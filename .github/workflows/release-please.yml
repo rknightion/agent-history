@@ -2,6 +2,14 @@ name: Release
 on:
   push:
     branches: [main]
+    # A release commit always changes CHANGELOG.md, so it is never filtered; workflow and Renovate config edits alone need no release run.
+    paths-ignore:
+      - ".github/**"
+      - "renovate.json"
+      - "renovate.json5"
+      - ".renovaterc"
+      - ".renovaterc.json"
+      - ".renovaterc.json5"
 permissions:
   contents: read
 concurrency:
