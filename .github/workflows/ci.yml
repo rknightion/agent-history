@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci:
-    name: just ci
+  # `just ci` is `check pg-test alerts-test`; each leg is its own job so they run in parallel.
+  # Keep this in step with the `ci` recipe in the justfile.
+  check:
+    name: just check
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -46,11 +48,57 @@ jobs:
           uv run --locked --group dev python -c "$check"
       - name: Install the leak-gate hooks (just check verifies them)
         run: just hooks
-      - name: just ci
+      - name: just check
         env:
           # Dependency-installing CI jobs never receive private leak terms.
           LEAK_SCAN_PUBLIC_ONLY: '1'
-        run: just ci
+        run: just check
+
+  pg-test:
+    name: pg-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - name: Set up Python (the bare python3 the justfile calls)
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Set up uv (resolves .python-version itself)
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: just pg-test
+        run: just pg-test
+
+  alerts-test:
+    name: alerts-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
+      - name: just alerts-test
+        run: just alerts-test
 
   history-scans:
     name: history-scans
@@ -107,7 +155,7 @@ jobs:
     # Aggregate gate: the one name a ruleset needs to require. It runs even when a
     # leaf fails or is skipped, and fails unless every leaf succeeded.
     if: ${{ always() }}
-    needs: [ci, history-scans, actionlint, zizmor]
+    needs: [check, pg-test, alerts-test, history-scans, actionlint, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
