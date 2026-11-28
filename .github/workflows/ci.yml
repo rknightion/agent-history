@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@0cc331c4859b1056333df332c7d31d23c9060c4c # v1.36.0
+        uses: rknightion/.github/.github/actions/setup-just@c2c3d98e29e9f340620d8ef396a8e6dcb45bda68 # v1.37.0
       - name: Set up Python (the bare python3 the justfile calls)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@0cc331c4859b1056333df332c7d31d23c9060c4c # v1.36.0
+        uses: rknightion/.github/.github/actions/setup-just@c2c3d98e29e9f340620d8ef396a8e6dcb45bda68 # v1.37.0
       - name: Set up Python (the bare python3 the justfile calls)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@0cc331c4859b1056333df332c7d31d23c9060c4c # v1.36.0
+        uses: rknightion/.github/.github/actions/setup-just@c2c3d98e29e9f340620d8ef396a8e6dcb45bda68 # v1.37.0
       - name: just alerts-test
         run: just alerts-test
 
