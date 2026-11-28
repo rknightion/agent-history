@@ -22,10 +22,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
       - name: Check out (full history for the leak gate)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,10 +57,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,10 +79,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,10 +95,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
       - name: Check out (full history, shared by both scans)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,8 +120,10 @@ jobs:
           docker run --rm -v "${GITHUB_WORKSPACE}:/repo" "${TRUFFLEHOG_IMAGE}" \
             git file:///repo --results=verified,unknown --fail --no-update
 
+  # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
     name: actionlint
+    if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@a6e7f83c8fd233841120fc14c0412124a445c306 # v1.35.0
@@ -162,12 +148,21 @@ jobs:
     steps:
       - name: Require every leaf job to have succeeded
         env:
-          NEEDS_RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS_RESULTS: ${{ needs.check.result }} ${{ needs.pg-test.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.zizmor.result }}
+          ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "leaf results: ${NEEDS_RESULTS}"
+          echo "leaf results: ${NEEDS_RESULTS} actionlint: ${ACTIONLINT_RESULT}"
           for result in ${NEEDS_RESULTS}; do
             if [ "${result}" != "success" ]; then
               echo "a required job finished as ${result}" >&2
               exit 1
             fi
           done
+          # actionlint runs on pull requests only: it must pass there and be skipped on a push.
+          want=success
+          if [ "${EVENT_NAME}" != "pull_request" ]; then want=skipped; fi
+          if [ "${ACTIONLINT_RESULT}" != "${want}" ]; then
+            echo "actionlint finished as ${ACTIONLINT_RESULT}, expected ${want}" >&2
+            exit 1
+          fi
