@@ -207,7 +207,10 @@ them; after a `kind = 'rebuild'` row in `ah.change_log`, re-page any cursor from
   `task_notification_summary` (`ah.conversation_classes()`), plus `reasoning`, `system_prompt`,
   `system_reminder`, `context_injection`, `hook_output`, `command_expansion`, `skill_body`,
   `local_command_output`, `agent_message` and `interrupt_marker`. `detail.source` names the
-  attachment type, tag or pi custom message type.
+  attachment type, tag or pi custom message type. Codex desktop ambient UI context (a
+  `function_call_output` in the `agent` namespace with no `call_id`) is `context_injection` with
+  source `ambient_output` and `detail.tool` naming the output; an unchanged repeat of the same
+  output name in a thread is not stored again.
 Complete reserved harness wrappers carried inside user prompt text are split into separate classed
 rows with source and `text_start`/`text_end` character offsets. A non-blank human remainder keeps
 one prompt row and its existing `event_uid`; whitespace-only remainder is retained on injected

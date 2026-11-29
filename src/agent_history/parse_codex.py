@@ -71,7 +71,12 @@ Parser v4 additions (every v3 row is emitted unchanged; new rows obey the same r
                       summary_parts, raw_parts}. Encrypted-only reasoning stores nothing.
     system_prompt     role system, first session_meta.base_instructions.text,
                       event_uid "<thread>:system_prompt", detail {source, provenance{type, model}}.
-    context_injection role system (developer role, world_state) or user (user-role injected blocks).
+    context_injection role system (developer role, world_state, ambient outputs) or user (user-role
+                      injected blocks). Ambient outputs: a desktop function_call_output in namespace
+                      `agent` with no call_id (in-app browser tabs, companion page snapshots); text =
+                      the output, detail {source: ambient_output, tool: <name>}; an output identical to
+                      the previous one of the same name in this thread is not stored again. They are
+                      not tool calls and never orphan_output issues.
     skill_body / interrupt_marker / hook_output / agent_message: see _classify.
       response_item message role user|developer is split per content block: event_uid
       "<uid>:<block index>", detail {"source": <leading tag> | agents_md | developer | user_text}.
@@ -371,6 +376,16 @@ def _output_text(output: Any) -> tuple[str | None, list[dict[str, Any]] | None]:
 def _tag(text: str) -> str | None:
     m = TAG_RE.match(text)
     return m.group(1) if m else None
+
+
+def _is_ambient_output(ptype: str, p: dict[str, Any]) -> bool:
+    """Codex desktop ambient UI context (in-app browser tabs, companion page snapshots).
+
+    Written as a function_call_output in the reserved `agent` namespace with an `fco_` id and no
+    call_id; no model call precedes it, so it is never an orphaned tool result.
+    """
+    return (ptype == "function_call_output" and not as_str(p.get("call_id"))
+            and as_str(p.get("namespace")) == "agent")
 
 
 def _hash(text: str) -> str:
@@ -686,6 +701,8 @@ class CodexParser:
             self._turn(turn_id)["boundary_kind"] = "start"
         elif rtype == "response_item" and ptype in {"function_call_output", "custom_tool_call_output",
                                                    "tool_search_output"}:
+            if _is_ambient_output(ptype, p):
+                return   # context written at turn start, not a call completing
             call_id = as_str(p.get("call_id"))
             call = self.s["calls"].get(call_id) or self.s["xc"].get(call_id)
             call_turn = call.get("t") if call else None
@@ -1217,6 +1234,24 @@ class CodexParser:
         return [MessageRow(AGENT, uid, key, ts, role, "agent_message", text, pos.byte_offset, pos.byte_length,
                            pos.line_number, turn_id, detail=detail)]
 
+    def _ambient_output(self, p: dict[str, Any], ts: datetime, pos: LinePos, uid: str,
+                        turn_id: str | None) -> list[Row]:
+        """Desktop ambient UI context written as an output with no call: context, not a tool result."""
+        key = self._key()
+        name = as_str(p.get("name")) or "?"
+        text, _parts = _output_text(p.get("output"))
+        if key is None or not text:
+            return []
+        digest = _hash(text)
+        seen = self.s.setdefault("amb", {})
+        if seen.get(name) == digest:
+            STATS["ambient_output_repeat"] += 1
+            return []
+        seen[name] = digest
+        return [MessageRow(AGENT, uid, key, ts, "system", "context_injection", text, pos.byte_offset,
+                           pos.byte_length, pos.line_number, turn_id,
+                           detail={"source": "ambient_output", "tool": name})]
+
     def _world_state(self, p: dict[str, Any], ts: datetime | None, pos: LinePos, uid: str) -> list[Row]:
         key = self._key()
         state = p.get("state")
@@ -1362,6 +1397,8 @@ class CodexParser:
             return self._call(ptype, p, ts, pos, uid, turn_id)
         if ptype in {"function_call_output", "custom_tool_call_output"}:
             call_id = as_str(p.get("call_id"))
+            if _is_ambient_output(ptype, p):
+                return self._ambient_output(p, ts, pos, uid, turn_id)
             io = self._io_output(call_id, p.get("output"), ts, pos) if call_id else []
             return io + self._output(ptype, p, ts, pos)
         if ptype == "reasoning":

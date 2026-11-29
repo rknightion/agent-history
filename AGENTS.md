@@ -114,6 +114,14 @@ turns, with explicit turn context taking precedence. These additive records reta
 10 for incremental compatibility; existing stored issues and historical effort rows are not repaired
 retroactively. No SQL migration or baseline-ledger change is needed.
 
+## Codex ambient outputs
+
+The Codex desktop app writes ambient UI context (in-app browser tabs, companion page snapshots) as a
+`function_call_output` in the `agent` namespace with no `call_id`. These are stored as
+`context_injection` messages (`detail.source` `ambient_output`, `detail.tool` the output name),
+never as tool calls or `orphan_output` issues. Parser version stays 10; existing issues and earlier
+sessions are not repaired retroactively.
+
 ## Claude ownership records
 
 `session-owner` records are recognised and counted without indexing account or organisation

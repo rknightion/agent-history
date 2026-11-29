@@ -1035,3 +1035,44 @@ def test_unknown_response_item_still_reports_issue(tmp_path):
     ])
     assert [(issue.kind, issue.detail) for issue in store.issues] == [
         ("unknown_type", "response_item/synthetic_future_item")]
+
+
+
+def _ambient(name, output, n):
+    return {"type": "function_call_output", "id": f"fco_synthetic-{n}", "name": name, "namespace": "agent",
+            "output": output, "internal_chat_message_metadata_passthrough": {"turn_id": f"t{n // 10}"}}
+
+
+def test_desktop_ambient_outputs_are_context_not_orphans(tmp_path):
+    def record(kind, payload, second):
+        return {"timestamp": f"2026-01-01T00:00:{second:02d}Z", "type": kind, "payload": payload}
+
+    page = 'Companion Page snapshot part 1 of 1:\n{"page_id":null,"document_view":null}'
+    tabs = "<in-app-browser-context>\n- Current URL: https://example.test/one\n</in-app-browser-context>\n"
+    records = [
+        record("session_meta", {"id": P}, 0),
+        record("event_msg", {"type": "task_started", "turn_id": "t1"}, 1),
+        record("response_item", _ambient("browser_tabs", tabs, 10), 2),
+        record("response_item", _ambient("codex_apps_open_page", '{"page_id":null}', 11), 2),
+        record("response_item", _ambient("codex_apps_selected_page_part_1_of_1", page, 12), 2),
+        record("event_msg", {"type": "task_complete", "turn_id": "t1"}, 3),
+        record("event_msg", {"type": "task_started", "turn_id": "t2"}, 4),
+        # Unchanged context is not stored again; a changed tab is.
+        record("response_item", _ambient("codex_apps_open_page", '{"page_id":null}', 21), 5),
+        record("response_item", _ambient("browser_tabs", tabs.replace("one", "two"), 22), 5),
+        # Outside the reserved namespace an output without a call is still an orphan.
+        record("response_item", {"type": "function_call_output", "output": "lost"}, 6),
+    ]
+    store = load_records(tmp_path, records)
+    rows = [(r["turn_key"], r["role"], r["detail"]["tool"], r["text"])
+            for r in by(store, "message", message_class="context_injection")]
+    assert rows == [
+        ("t1", "system", "browser_tabs", tabs),
+        ("t1", "system", "codex_apps_open_page", '{"page_id":null}'),
+        ("t1", "system", "codex_apps_selected_page_part_1_of_1", page),
+        ("t2", "system", "browser_tabs", tabs.replace("one", "two")),
+    ]
+    assert {r["detail"]["source"] for r in by(store, "message", message_class="context_injection")} == {
+        "ambient_output"}
+    assert not store.rows("tool_call") and not store.rows("tool_io")
+    assert [(i.kind, i.line_number) for i in store.issues] == [("orphan_output", 10)]
