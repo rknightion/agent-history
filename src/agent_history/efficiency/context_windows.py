@@ -3,12 +3,13 @@
 import re
 
 
-# Owner policy 2026-09-30: Opus, Sonnet and Fable use 1M; Haiku 4.5 uses 200K.
+# Owner policy 2026-09-30: Opus, Sonnet and Fable use 1M; Haiku 4.5 uses 200K. Haiku 5.5 is 1M (model overview, 2026-11-30).
 # Bare public identifiers (including date suffixes) do not need a [1m] marker.
 CLAUDE_CONTEXT_WINDOWS: dict[str, int] = {
     "opus": 1000000,
     "sonnet": 1000000,
     "fable": 1000000,
+    "haiku-5-5": 1000000,
     "haiku-4-5": 200000,
 }
 
@@ -21,8 +22,9 @@ def claude_context_window(model: object) -> int | None:
     match = re.fullmatch(r"claude-(opus|sonnet|fable)-[a-z0-9]+(?:-[a-z0-9]+)*", identifier)
     if match:
         return CLAUDE_CONTEXT_WINDOWS[match[1]]
-    if re.fullmatch(r"claude-haiku-4-5(?:-[a-z0-9]+)*", identifier):
-        return CLAUDE_CONTEXT_WINDOWS["haiku-4-5"]
+    match = re.fullmatch(r"claude-(haiku-(?:4|5)-5)(?:-[a-z0-9]+)*", identifier)
+    if match:
+        return CLAUDE_CONTEXT_WINDOWS[match[1]]
     return None
 
 

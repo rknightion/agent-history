@@ -51,6 +51,7 @@ PUBLIC_MODELS = frozenset(
         "claude-opus-4-1",
         "claude-opus-4-1-20250805",
         "claude-opus-4-20250514",
+        "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-sonnet-4-6",
         "claude-sonnet-4-5",
@@ -60,10 +61,15 @@ PUBLIC_MODELS = frozenset(
         "claude-fable-5-2",
         "claude-fable-5-1",
         "claude-fable-5",
+        "claude-haiku-5-5",
         "claude-haiku-4-5",
         "claude-haiku-4-5-20251001",
         "claude-3-5-haiku-20241022",
         "claude-3-haiku-20240307",
+        "gemini-4-neon-high",
+        "gemini-4-neon-low",
+        "gemini-4-hydrogen-tiered-high",
+        "gemini-4-hydrogen-tiered-xhigh",
     }
 )
 
