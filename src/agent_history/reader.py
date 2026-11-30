@@ -430,6 +430,75 @@ def narrow_rule_similarity(
     print(f"  similar human prompts near {path}@{sha[:12]}: before={b}  after={a}")
 
 
+# ah.policy_changes returns at most this many rows.
+POLICY_CHANGES_CAP = 1000
+
+
+def rule_effects_sql(path_expr: str, since_expr: str, days: int, ns: list[str] | None) -> str:
+    """One statement with the ah.rule_effect numbers for every change ah.policy_changes returns.
+
+    ah.rule_effect scans the message, event, turn and tool-call tables once per path, so calling it per
+    path takes minutes on a broad window. Its counts depend only on the commit time, so this reads each
+    table once for the whole span and counts per distinct time. test_analytics_pg pins the two equal.
+    """
+    scope = ns_literal(ns)
+    window = f"interval '{int(days)} days'"
+    in_scope = f"({scope} IS NULL OR s.namespace = ANY({scope}))"
+    counts, rates = [], []
+    for side, op in (("before", "<"), ("after", ">=")):
+        when = f"g.ts {op} w.committed_at"
+        counts += [
+            f"count(*) FILTER (WHERE {when} AND g.signal = 'turn') AS {side}_human_turns",
+            f"count(*) FILTER (WHERE {when} AND g.correction) AS {side}_corrections",
+            f"count(*) FILTER (WHERE {when} AND g.signal = 'denial') AS {side}_denials",
+            f"count(*) FILTER (WHERE {when} AND g.signal = 'error') AS {side}_tool_errors",
+            f"count(*) FILTER (WHERE {when} AND g.signal = 'interrupt') AS {side}_interrupts",
+        ]
+        rates += [
+            f"e.{side}_human_turns, e.{side}_corrections",
+            f"round(e.{side}_corrections * 100.0 / NULLIF(e.{side}_human_turns, 0), 2) AS {side}_corrections_per100",
+            f"e.{side}_denials",
+            f"round(e.{side}_denials * 100.0 / NULLIF(e.{side}_human_turns, 0), 2) AS {side}_denials_per100",
+            f"e.{side}_tool_errors, e.{side}_interrupts",
+        ]
+    return f"""
+WITH changes AS MATERIALIZED (
+    SELECT repo_slug, path, sha, committed_at FROM ah.policy_changes({path_expr}, {since_expr})),
+moments AS MATERIALIZED (SELECT DISTINCT committed_at FROM changes),
+span AS MATERIALIZED (
+    SELECT min(committed_at) - {window} AS lo, max(committed_at) + {window} AS hi FROM moments),
+signals AS MATERIALIZED (
+    SELECT m.ts, 'turn' AS signal, false AS correction
+    FROM span, ah.message m JOIN ah.session s ON s.id = m.session_id
+    WHERE m.message_class IN ('human_prompt', 'queued_prompt') AND m.ts >= span.lo AND m.ts < span.hi
+      AND {in_scope}
+    UNION ALL
+    SELECT e.ts, e.kind, e.kind <> 'denial' OR e.value IS NOT DISTINCT FROM 'user-rejected'
+    FROM span, ah.session_event e JOIN ah.session s ON s.id = e.session_id
+    WHERE e.kind IN ('interrupt', 'user_question', 'denial') AND e.ts >= span.lo AND e.ts < span.hi
+      AND {in_scope}
+    UNION ALL
+    SELECT t.completed_at, 'aborted', true
+    FROM span, ah.turn t JOIN ah.session s ON s.id = t.session_id
+    WHERE t.status = 'aborted' AND t.completed_at >= span.lo AND t.completed_at < span.hi
+      AND {in_scope}
+    UNION ALL
+    SELECT c.started_at, 'error', false
+    FROM span, ah.tool_call c JOIN ah.session s ON s.id = c.session_id
+    WHERE c.outcome = 'error' AND c.started_at >= span.lo AND c.started_at < span.hi
+      AND {in_scope}),
+effect AS (
+    SELECT w.committed_at,
+           {(", " + chr(10) + "           ").join(counts)}
+    FROM moments w
+    LEFT JOIN signals g ON g.ts >= w.committed_at - {window} AND g.ts < w.committed_at + {window}
+    GROUP BY w.committed_at)
+SELECT c.repo_slug, c.path, c.sha, c.committed_at, {", ".join(rates)}
+FROM changes c JOIN effect e ON e.committed_at = c.committed_at
+ORDER BY c.repo_slug, c.path, c.committed_at;
+"""
+
+
 # --- wrapped: pretty-print the jsonb report ---------------------------------------------------------
 
 
@@ -1512,36 +1581,34 @@ def execute(args) -> int:
             path_vars,
             fmt,
         )
+        if rc:
+            return rc
         changed = query(
-            f"SELECT DISTINCT repo_slug, path FROM ah.policy_changes({path_expr}, {since_expr});", path_vars
+            f"SELECT repo_slug, path, sha, committed_at FROM ah.policy_changes({path_expr}, {since_expr}) "
+            f"ORDER BY repo_slug, path, committed_at;",
+            path_vars,
         )
         if not changed:
             return rc
-        # rule_effect (and --similar's similar_messages) are namespace-scoped human-behaviour signals;
+        if len(changed) >= POLICY_CHANGES_CAP:
+            oldest = min(row["committed_at"] for row in changed)
+            print(
+                f"agent-history: capped at {POLICY_CHANGES_CAP} changes, so nothing before {oldest} is shown; "
+                f"pass a path pattern or a shorter --since",
+                file=sys.stderr,
+            )
+        # rule effects (and --similar's similar_messages) are namespace-scoped human-behaviour signals;
         # policy_changes itself is git-commit based and has no namespace to filter on.
         ns = namespaces(args)
-        for row in changed:
-            print(f"\n-- rule_effect: {row['repo_slug']} {row['path']} --", file=sys.stderr)
-            effects = query(
-                f"SELECT * FROM ah.rule_effect(:'repo', :'path', {int(args.days)}, "
-                f"{ns_literal(ns)}) ORDER BY committed_at;",
-                {"repo": row["repo_slug"], "path": row["path"]},
-            )
-            run(
-                f"SELECT sha, committed_at, before_human_turns, before_corrections, "
-                f"before_corrections_per100, before_denials, before_denials_per100, before_tool_errors, "
-                f"before_interrupts, after_human_turns, after_corrections, after_corrections_per100, "
-                f"after_denials, after_denials_per100, after_tool_errors, after_interrupts "
-                f"FROM ah.rule_effect(:'repo', :'path', {int(args.days)}, {ns_literal(ns)}) "
-                f"ORDER BY committed_at;",
-                {"repo": row["repo_slug"], "path": row["path"]},
-                fmt,
-            )
-            if args.similar:
-                for effect in effects:
-                    narrow_rule_similarity(
-                        row["repo_slug"], row["path"], effect["sha"], effect["committed_at"], int(args.days), ns
-                    )
+        print("\n-- rule effects --", file=sys.stderr)
+        rc = run(rule_effects_sql(path_expr, since_expr, int(args.days), ns), path_vars, fmt)
+        if rc:
+            return rc
+        if args.similar:
+            for row in changed:
+                narrow_rule_similarity(
+                    row["repo_slug"], row["path"], row["sha"], row["committed_at"], int(args.days), ns
+                )
         return 0
     if args.cmd == "permissions":
         since = since_sql(args.since) or "now() - interval '7 days'"
