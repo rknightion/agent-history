@@ -405,6 +405,29 @@ def test_rule_effect_before_after_windows(db):
 
 
 @needs_db
+@pytest.mark.parametrize("days", [1, 14, 3650])
+@pytest.mark.parametrize("namespaces", [None, ["claude-other"], ["claude-local"], ["no-such"]])
+def test_rules_batch_matches_rule_effect(db, namespaces, days):
+    from agent_history import reader
+
+    columns = ("repo_slug", "path", "sha", "committed_at",
+               *(f"{side}_{name}" for side in ("before", "after")
+                 for name in ("human_turns", "corrections", "corrections_per100", "denials", "denials_per100",
+                              "tool_errors", "interrupts")))
+    changes = [("github.com/example-org/ruletest", "rules/foo.md"), ("github.com/example-org/widget", "AGENTS.md")]
+    expected = []
+    for repo, path in changes:
+        expected += rows(db, f"SELECT {', '.join(columns)} FROM ah.rule_effect(%s, %s, %s, %s)",
+                         (repo, path, days, namespaces))
+    batch = rows(db, reader.rule_effects_sql("'%%'", LONG_AGO, days, namespaces))
+    got = [r for r in batch if (r["repo_slug"], r["path"]) in changes]
+    assert got == expected and len(got) == 2
+    if days == 3650 and namespaces is None:   # the widest window must exercise every signal, not compare zeros
+        for name in ("human_turns", "corrections", "denials", "tool_errors", "interrupts"):
+            assert sum(r[f"before_{name}"] + r[f"after_{name}"] for r in got) > 0, name
+
+
+@needs_db
 def test_permission_candidates_retried_ok(db):
     got = rows(db, f"SELECT * FROM ah.permission_candidates({LONG_AGO})")
     transcript = {(r["tool_name"], r["cmd_verb"]): r for r in got if r["source"] == "transcript"}
