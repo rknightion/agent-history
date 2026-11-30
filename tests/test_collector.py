@@ -43,6 +43,15 @@ def test_git_commits_drop_neutral_loop_alias_trailers(tmp_path):
     assert row["task_ids"] == ["TASK-1001"]
 
 
+def test_repo_context_is_the_same_whatever_the_host_default(monkeypatch):
+    monkeypatch.setattr(C, "REPO_CONTEXTS", {"github.com/own": "home", "github.com/own/client": "office"})
+    for default in ("home", "office"):
+        monkeypatch.setattr(C, "CONTEXT", default)
+        assert C.repo_context("github.com/Own/widget") == "home"
+        assert C.repo_context("github.com/own/client") == "office"
+        assert C.repo_context("github.com/owner-two/widget") == default
+
+
 def test_revert_detection():
     body = 'Revert "x"\n\nThis reverts commit 0123456789abcdef0123456789abcdef01234567.\n'
     assert C.reverts_sha(body) == "0123456789abcdef0123456789abcdef01234567"

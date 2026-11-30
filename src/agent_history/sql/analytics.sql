@@ -17,7 +17,7 @@ DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer
     ah.priced_usd(text, date, numeric, numeric, numeric, numeric, numeric), ah.remote_slug(text),
     ah.project_of(text), ah.excerpt_around(text, text, integer), ah.feature_key(text),
     ah.session_cost(bigint),
-    ah.policy_changes(text, timestamptz), ah.rule_effect(text, text, integer, text[]),
+    ah.policy_changes(text, timestamptz), ah.policy_changes(text, timestamptz, boolean, integer), ah.rule_effect(text, text, integer, text[]),
     ah.permission_candidates(timestamptz, text[]), ah.routing_report(timestamptz, text[]),
     ah.infra_actions(text, timestamptz, interval), ah.active_sessions(integer),
     ah.open_threads(timestamptz, text[]), ah.lesson_candidates(timestamptz, text[], integer),
@@ -1209,13 +1209,16 @@ $$;
 -- Provenance, policy and operational analytics. Queries are bounded by a time window, an indexed
 -- lookup, a ParadeDB top-K operation, or an explicit result limit.
 
--- ah.policy_changes(path_like text DEFAULT NULL, since timestamptz DEFAULT now() - interval '90 days')
+-- ah.policy_changes(path_like text DEFAULT NULL, since timestamptz DEFAULT now() - interval '90 days',
+--                   default_only boolean DEFAULT false, max_rows integer DEFAULT 1000)
 -- Output: repo_slug text, sha text, committed_at timestamptz, subject text, author_is_owner boolean,
 --         on_default boolean, path text, change char(1), old_path text, insertions integer, deletions integer
 -- With no path_like, matches common policy-file patterns; a supplied path_like replaces that set.
--- Results cover indexed git history and are capped at 1000 rows.
+-- default_only keeps commits on the default branch. Results cover indexed git history, newest first,
+-- at most max_rows (never more than 20000).
 CREATE OR REPLACE FUNCTION ah.policy_changes(path_like text DEFAULT NULL,
-                                             since timestamptz DEFAULT now() - interval '90 days')
+                                             since timestamptz DEFAULT now() - interval '90 days',
+                                             default_only boolean DEFAULT false, max_rows integer DEFAULT 1000)
 RETURNS TABLE (repo_slug text, sha text, committed_at timestamptz, subject text, author_is_owner boolean,
                on_default boolean, path text, change char(1), old_path text, insertions integer,
                deletions integer)
@@ -1225,11 +1228,12 @@ LANGUAGE sql STABLE AS $$
     FROM ah.git_commit_file gcf
     JOIN ah.git_commit gc ON gc.repo_slug = gcf.repo_slug AND gc.sha = gcf.sha
     WHERE gc.committed_at >= since
+      AND (NOT default_only OR gc.on_default)
       AND (CASE WHEN path_like IS NOT NULL THEN gcf.path LIKE path_like
                 ELSE gcf.path LIKE '%/rules/%' OR gcf.path LIKE '%/reference/%' OR gcf.path LIKE '%SKILL.md'
                      OR gcf.path LIKE '%AGENTS.md' OR gcf.path LIKE '%CLAUDE.md' END)
-    ORDER BY gc.committed_at DESC
-    LIMIT 1000
+    ORDER BY gc.committed_at DESC, gc.repo_slug, gc.sha, gcf.path
+    LIMIT LEAST(max_rows, 20000)
 $$;
 
 -- ah.rule_effect(repo_slug text, path text, days integer DEFAULT 14, namespaces text[] DEFAULT NULL)

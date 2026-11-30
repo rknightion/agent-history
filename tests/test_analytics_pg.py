@@ -390,6 +390,25 @@ def test_policy_changes_filters_to_policy_paths(db):
 
 
 @needs_db
+def test_policy_changes_default_branch_and_row_limit(db):
+    every = f"SELECT * FROM ah.policy_changes('%%', {LONG_AGO}"
+    base = rows(db, every + ")")
+    assert {r["on_default"] for r in base} == {True, None}
+    kept = rows(db, every + ", true)")
+    assert kept and all(r["on_default"] is True for r in kept) and len(kept) < len(base)
+    assert rows(db, every + ", false, 1)") == base[:1]
+    db.execute("INSERT INTO ah.git_commit_file (repo_slug, sha, path, change) SELECT repo_slug, sha, "
+               "'bulk/' || n, 'A' FROM ah.git_commit, generate_series(1, 20001) n WHERE sha = %s", (COMMIT_SHA,))
+    db.commit()
+    try:
+        assert len(rows(db, every + ")")) == 1000
+        assert len(rows(db, every + ", false, 50000)")) == 20000
+    finally:
+        db.execute("DELETE FROM ah.git_commit_file WHERE path LIKE 'bulk/%'")
+        db.commit()
+
+
+@needs_db
 def test_rule_effect_before_after_windows(db):
     got = rows(db, "SELECT * FROM ah.rule_effect('github.com/example-org/ruletest', 'rules/foo.md', "
                    "14, ARRAY['claude-other'])")

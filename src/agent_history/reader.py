@@ -430,29 +430,39 @@ def narrow_rule_similarity(
     print(f"  similar human prompts near {path}@{sha[:12]}: before={b}  after={a}")
 
 
-# ah.policy_changes returns at most this many rows.
-POLICY_CHANGES_CAP = 1000
+# The most rows ah.policy_changes returns.
+POLICY_CHANGES_CAP = 20000
 
 
-def rule_effects_sql(path_expr: str, since_expr: str, days: int, ns: list[str] | None) -> str:
+def policy_changes_sql(path_expr: str, since_expr: str, default_only: bool = False) -> str:
+    return f"ah.policy_changes({path_expr}, {since_expr}, {'true' if default_only else 'false'}, {POLICY_CHANGES_CAP})"
+
+
+def rule_effects_sql(
+    path_expr: str, since_expr: str, days: int, ns: list[str] | None, default_only: bool = False
+) -> str:
     """One statement with the ah.rule_effect numbers for every change ah.policy_changes returns.
 
     ah.rule_effect scans the message, event, turn and tool-call tables once per path, so calling it per
     path takes minutes on a broad window. Its counts depend only on the commit time, so this reads each
-    table once for the whole span and counts per distinct time. test_analytics_pg pins the two equal.
+    table once for the whole span and takes differences of running totals at each distinct time. test_analytics_pg pins the two equal.
     """
     scope = ns_literal(ns)
     window = f"interval '{int(days)} days'"
     in_scope = f"({scope} IS NULL OR s.namespace = ANY({scope}))"
+    measures = {
+        "human_turns": "signal = 'turn'",
+        "corrections": "correction",
+        "denials": "signal = 'denial'",
+        "tool_errors": "signal = 'error'",
+        "interrupts": "signal = 'interrupt'",
+    }
+    running = [f"count(*) FILTER (WHERE {test}) OVER upto AS {name}" for name, test in measures.items()]
     counts, rates = [], []
-    for side, op in (("before", "<"), ("after", ">=")):
-        when = f"g.ts {op} w.committed_at"
+    for side, first, last in (("before", -1, 0), ("after", 0, 1)):
         counts += [
-            f"count(*) FILTER (WHERE {when} AND g.signal = 'turn') AS {side}_human_turns",
-            f"count(*) FILTER (WHERE {when} AND g.correction) AS {side}_corrections",
-            f"count(*) FILTER (WHERE {when} AND g.signal = 'denial') AS {side}_denials",
-            f"count(*) FILTER (WHERE {when} AND g.signal = 'error') AS {side}_tool_errors",
-            f"count(*) FILTER (WHERE {when} AND g.signal = 'interrupt') AS {side}_interrupts",
+            f"max({name}) FILTER (WHERE edge = {last}) - max({name}) FILTER (WHERE edge = {first}) AS {side}_{name}"
+            for name in measures
         ]
         rates += [
             f"e.{side}_human_turns, e.{side}_corrections",
@@ -463,7 +473,7 @@ def rule_effects_sql(path_expr: str, since_expr: str, days: int, ns: list[str] |
         ]
     return f"""
 WITH changes AS MATERIALIZED (
-    SELECT repo_slug, path, sha, committed_at FROM ah.policy_changes({path_expr}, {since_expr})),
+    SELECT repo_slug, path, sha, committed_at FROM {policy_changes_sql(path_expr, since_expr, default_only)}),
 moments AS MATERIALIZED (SELECT DISTINCT committed_at FROM changes),
 span AS MATERIALIZED (
     SELECT min(committed_at) - {window} AS lo, max(committed_at) + {window} AS hi FROM moments),
@@ -487,12 +497,20 @@ signals AS MATERIALIZED (
     FROM span, ah.tool_call c JOIN ah.session s ON s.id = c.session_id
     WHERE c.outcome = 'error' AND c.started_at >= span.lo AND c.started_at < span.hi
       AND {in_scope}),
+tape AS (
+    SELECT committed_at + x.edge * {window} AS ts, 0 AS kind, committed_at, x.edge, NULL AS signal, false AS correction
+    FROM moments, (VALUES (-1), (0), (1)) AS x(edge)
+    UNION ALL
+    SELECT ts, 1, NULL, NULL, signal, correction FROM signals),
+-- A window edge sorts before a signal at the same instant, so each total counts signals strictly before it.
+totals AS (
+    SELECT kind, committed_at, edge,
+           {(", " + chr(10) + "           ").join(running)}
+    FROM tape WINDOW upto AS (ORDER BY ts, kind ROWS UNBOUNDED PRECEDING)),
 effect AS (
-    SELECT w.committed_at,
+    SELECT committed_at,
            {(", " + chr(10) + "           ").join(counts)}
-    FROM moments w
-    LEFT JOIN signals g ON g.ts >= w.committed_at - {window} AND g.ts < w.committed_at + {window}
-    GROUP BY w.committed_at)
+    FROM totals WHERE kind = 0 GROUP BY committed_at)
 SELECT c.repo_slug, c.path, c.sha, c.committed_at, {", ".join(rates)}
 FROM changes c JOIN effect e ON e.committed_at = c.committed_at
 ORDER BY c.repo_slug, c.path, c.committed_at;
@@ -1258,6 +1276,7 @@ def build_parser():
         action="store_true",
         help="embed the rule text at each commit and compare similar human prompts before/after",
     )
+    p.add_argument("--default-branch", action="store_true", help="only commits on the default branch")
     p = scoped(sub.add_parser("permissions", help="denial patterns worth a permission rule"))
     p.add_argument("--since", default="7d")
     p = scoped(sub.add_parser("routing", help="model routing / subagent spawn outcome report"))
@@ -1574,9 +1593,10 @@ def execute(args) -> int:
         since_expr = since_sql(args.since) or "now() - interval '90 days'"
         path_expr = ":'path_like'" if args.path_like else "NULL"
         path_vars = {"path_like": args.path_like} if args.path_like else {}
+        source = policy_changes_sql(path_expr, since_expr, args.default_branch)
         rc = run(
             f"SELECT repo_slug, sha, committed_at, subject, author_is_owner, on_default, path, change, "
-            f"insertions, deletions FROM ah.policy_changes({path_expr}, {since_expr}) "
+            f"insertions, deletions FROM {source} "
             f"ORDER BY committed_at DESC;",
             path_vars,
             fmt,
@@ -1584,8 +1604,7 @@ def execute(args) -> int:
         if rc:
             return rc
         changed = query(
-            f"SELECT repo_slug, path, sha, committed_at FROM ah.policy_changes({path_expr}, {since_expr}) "
-            f"ORDER BY repo_slug, path, committed_at;",
+            f"SELECT repo_slug, path, sha, committed_at FROM {source} ORDER BY repo_slug, path, committed_at;",
             path_vars,
         )
         if not changed:
@@ -1601,7 +1620,7 @@ def execute(args) -> int:
         # policy_changes itself is git-commit based and has no namespace to filter on.
         ns = namespaces(args)
         print("\n-- rule effects --", file=sys.stderr)
-        rc = run(rule_effects_sql(path_expr, since_expr, int(args.days), ns), path_vars, fmt)
+        rc = run(rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch), path_vars, fmt)
         if rc:
             return rc
         if args.similar:
