@@ -2,6 +2,7 @@
 
 import json
 import re
+from importlib.resources import files
 
 import pytest
 
@@ -48,8 +49,22 @@ def test_trusted_labels_through_shared_and_mcp_loader(tmp_path, monkeypatch):
             parse_config({**invalid, "metrics_labels": {"machines": ["worker-a"]}})
 
 
-@pytest.mark.parametrize("model", ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "claude-fable-5-2"])
-def test_priced_models_keep_their_public_label(model):
+SEED_PRICING = files("agent_history").joinpath("sql/seed_pricing.sql").read_text(encoding="utf-8")
+PRICED_MODELS = re.findall(r"^    \('([^']+)',", SEED_PRICING, re.MULTILINE)
+UNPRICED_MODELS = [
+    "gemini-4-neon-high",
+    "gemini-4-neon-low",
+    "gemini-4-hydrogen-tiered-high",
+    "gemini-4-hydrogen-tiered-xhigh",
+]
+
+
+def test_the_seed_names_the_models_it_prices():
+    assert {"claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol"} <= set(PRICED_MODELS)
+
+
+@pytest.mark.parametrize("model", [*PRICED_MODELS, *UNPRICED_MODELS])
+def test_known_models_keep_their_public_label(model):
     assert public_model(model) == model
     assert public_model(f"{model}-private") == "other"
 
