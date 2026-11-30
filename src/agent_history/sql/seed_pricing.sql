@@ -31,5 +31,9 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('claude-fable-5-1',         '2000-01-01', 10.00, 0.25,  12.50, 20.00, 50.00, 'anthropic pricing 2026-09-25'),
     ('claude-fable-5',           '2000-01-01', 10.00, 1.00,  12.50, 20.00, 50.00, 'anthropic pricing 2026-09-25'),
     ('claude-haiku-5-5',         '2000-01-01',  0.10, 0.01,  0.125, 0.20,  0.50, 'anthropic pricing 2026-10-14 (prompts up to 100k tokens; longer prompts cost 5x)'),
-    ('claude-haiku-4-5-20251001','2000-01-01',  1.00, 0.10,   1.25, 2.00,  5.00, 'anthropic pricing 2026-09-25 (Haiku 4.5)')
+    ('claude-haiku-4-5-20251001','2000-01-01',  1.00, 0.10,   1.25, 2.00,  5.00, 'anthropic pricing 2026-09-25 (Haiku 4.5)'),
+    ('gemini-4-neon-high',       '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
+    ('gemini-4-neon-low',        '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
+    ('gemini-4-hydrogen-tiered-high', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)'),
+    ('gemini-4-hydrogen-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)')
 ON CONFLICT (model, effective_from) DO NOTHING;
