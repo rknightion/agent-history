@@ -1476,7 +1476,9 @@ existing `git_commit.on_default = false` UPDATE: the commit and its file rows ar
 deleted. `operation = 'delete'` records the actual `backlog_done_event` DELETE. For an off-default
 UPDATE, `deleted_at` is the reconciliation timestamp, not evidence of physical deletion. Audit
 and mutation commit or roll back together; only exact locked rows are mutated. Unknown commits,
-on-default commits, unsuccessful fetches and dry runs produce neither mutation nor audit.
+on-default commits, unsuccessful fetches and dry runs produce neither mutation nor audit. A shallow
+clone never proves a commit left the branch, so it reconciles nothing, and its boundary commits
+(those whose parents it cut) supply no `git_commit` or `git_commit_file` rows.
 Rebuild preserves this table. The dedicated collector receives SELECT and INSERT on it, never
 UPDATE or DELETE; a role provisioned after migration needs those permissions and USAGE on its
 identity sequence.

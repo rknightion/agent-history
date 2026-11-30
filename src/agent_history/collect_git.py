@@ -468,6 +468,20 @@ def git(repo: Path, *args: str, timeout: int = 60, check: bool = True) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+def shallow_boundary(repo: Path) -> set[str]:
+    """Commits whose parents a shallow clone cut off; empty for a complete clone.
+
+    Git reports such a commit as a root that adds its whole tree, so this clone holds no evidence of
+    what the commit changed or how many parents it has.
+    """
+    listed = Path(git(repo, "rev-parse", "--git-path", "shallow").strip())
+    path = listed if listed.is_absolute() else repo / listed
+    try:
+        return set(path.read_text().split())
+    except FileNotFoundError:
+        return set()
+
+
 def repo_roots() -> list[Path]:
     return list(REPOSITORIES)
 
@@ -567,7 +581,12 @@ def branch_infos(info: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def off_branch(repo: Path, sha: str, ref: str) -> bool:
-    """True only when this clone has `sha` and it is provably not an ancestor of `ref`."""
+    """True only when this clone has `sha` and it is provably not an ancestor of `ref`.
+
+    A shallow clone proves nothing: the path from `ref` to `sha` may run through the cut history.
+    """
+    if shallow_boundary(repo):
+        return False
     if (
         subprocess.run(
             ["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
@@ -664,6 +683,8 @@ def _git_commits_one(info: dict[str, Any], days: int) -> list[dict[str, Any]]:
     tip, since = commit_snapshot(repo, info["ref"], days)
     meta = git(repo, "log", tip, since, "--format=%x1e%H%x1f%ct%x1f%ae%x1f%P%x1f%s%x1f%b", timeout=120)
     stats = parse_numstat(git(repo, "log", tip, since, "--format=%x1e%H", "--numstat", timeout=300))
+    # Read after the logs: a fetch that cuts history during the pass is then still seen.
+    cut = shallow_boundary(repo)
     # Let git recognise the terminal trailer block, rather than treating body mentions as lands.
     # NUL separates the fixed SHA/trailer fields; newlines inside trailer values stay inside a field.
     trailer_log = git(
@@ -687,6 +708,8 @@ def _git_commits_one(info: dict[str, Any], days: int) -> list[dict[str, Any]]:
         if len(fields) < 6:
             continue
         sha, ct, email, parents, subject, body = fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]
+        if sha in cut:
+            continue  # a complete clone of the repo supplies this commit; false statistics never do
         # Missing evidence is never a known zero or a known-empty trailer list: fail the repo pass
         # so its stored history stays as it was until a consistent read succeeds.
         if sha not in stats or sha not in task_ids:
@@ -737,7 +760,8 @@ def _git_commit_files_one(info: dict[str, Any], days: int) -> list[dict[str, Any
         "--diff-merges=first-parent",
         timeout=300,
     )
-    return parse_commit_files(info["slug"], out)
+    cut = shallow_boundary(repo)
+    return [row for row in parse_commit_files(info["slug"], out) if row["sha"] not in cut]
 
 
 class CICollectionError(RuntimeError):
