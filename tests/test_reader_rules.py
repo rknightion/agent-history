@@ -42,6 +42,17 @@ def test_database_calls_do_not_grow_with_paths(calls):
     assert "interval '7 days'" in calls["run"][1]  # effects cover the requested window only
 
 
+def test_default_branch_reaches_every_query(calls):
+    calls["changes"] = [change(1)]
+    for flag, value in ((["--default-branch"], "true"), ([], "false")):
+        calls["run"].clear()
+        calls["query"].clear()
+        assert reader.main(["rules", *flag]) == 0
+        statements = calls["run"] + calls["query"]
+        assert len(statements) == 3
+        assert all(f", {value}, {reader.POLICY_CHANGES_CAP})" in sql for sql in statements)
+
+
 def test_similar_narrows_each_listed_change(calls):
     calls["changes"] = [change(n) for n in range(3)]
     assert reader.main(["rules", "--similar"]) == 0
@@ -56,7 +67,7 @@ def test_no_changes_runs_no_effect_query(calls):
 def test_capped_listing_says_so(calls, capsys):
     calls["changes"] = [change(n) for n in range(reader.POLICY_CHANGES_CAP)]
     assert reader.main(["rules"]) == 0
-    assert "capped at 1000" in capsys.readouterr().err
+    assert f"capped at {reader.POLICY_CHANGES_CAP} changes" in capsys.readouterr().err
     calls["changes"] = calls["changes"][1:]
     assert reader.main(["rules"]) == 0
     assert "capped" not in capsys.readouterr().err

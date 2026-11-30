@@ -42,7 +42,9 @@ GITHUB_OWNERS = []
 
 
 def repo_context(slug: str) -> str:
-    return REPO_CONTEXTS.get(slug.lower(), CONTEXT)
+    """The configured context of a repository, else of its host/owner, else this host's default."""
+    slug = slug.lower()
+    return REPO_CONTEXTS.get(slug) or REPO_CONTEXTS.get(slug.rpartition("/")[0]) or CONTEXT
 
 
 FIRST_RUN_DAYS = 180
@@ -1702,7 +1704,7 @@ def collect(conn, config, context=None):
         info = {"path": repo, "slug": slug, "ref": ref, "refs": read_refs(repo, slug, ref), "emails": set()}
         rows = git_commits(info, config.git_days)
         for row in rows:
-            row["context"] = context or config.default_context
+            row["context"] = context or repo_context(slug)
         files = git_commit_files(info, config.git_days)
         with conn.transaction(), conn.cursor() as cur:
             upsert(cur, "git_commit", GIT_COLS, ["repo_slug", "sha"], rows)

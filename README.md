@@ -343,7 +343,9 @@ repository and does not create a CI observation or prevent collection of other r
 
 `[collector].homes` maps feature/permission-log home paths to namespace names. Feature locations
 are the homes' skills, plugins and MCP configuration; permission logs are `logs/permission-denied.jsonl`
-below each configured home. Optional keys are `machine`, `repo_contexts` (slug to context),
+below each configured home. Optional keys are `machine`, `repo_contexts` (a `host/owner/name` or
+`host/owner` to its context, the exact repository winning; without an entry each host writes its own
+`default_context`, so hosts with different defaults overwrite each other's value),
 `lock_file` and `journal_db`. Machine defaults to the local machine name, with
 `AGENT_HISTORY_MACHINE` as an override. There are no implicit repository or home scan roots.
 The collector DSN comes from `--dsn` on `collect`, then `AGENT_HISTORY_INGEST_DSN`,
