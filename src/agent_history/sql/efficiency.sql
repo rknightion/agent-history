@@ -132,6 +132,16 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
             WHEN tool IN ('TaskList', 'TaskGet', 'ListAgents') THEN 'status'
             WHEN tool IN ('Agent', 'Task', 'SendMessage', 'TaskStop', 'KillShell', 'Workflow', 'TeamCreate') THEN 'orchestrate'
             WHEN tool = 'AskUserQuestion' THEN 'human'
+            -- OpenCode's native tools (its native parser keeps their names).
+            WHEN agent = 'opencode' AND tool = 'subagent' THEN 'orchestrate'
+            WHEN agent = 'opencode' AND tool = 'question' THEN 'human'
+            WHEN agent = 'opencode' AND tool = 'shell' THEN CASE
+                WHEN ah.eff_truthy(args -> 'background') THEN 'work'
+                WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN
+                    CASE WHEN lower(COALESCE(args ->> 'command', '')) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                         THEN 'wait'
+                         WHEN ah.eff_truthy(result -> 'metadata' -> 'timeout') THEN 'wait' ELSE 'event' END
+                ELSE ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) END
             WHEN tool = 'Bash' THEN CASE
                 WHEN ah.eff_truthy(args -> 'run_in_background') THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN

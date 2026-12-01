@@ -5,7 +5,7 @@ optional; see config.example.toml. Without a file the indexer reads the three de
 
     claude-local = ~/.claude      codex-local = ~/.codex      pi-local = ~/.pi/agent
 
-A namespace is `<agent>-<profile>`: the agent (claude, codex, pi, opencode or antigravity) picks the parser (opencode and antigravity reuse the Claude one), the profile is
+A namespace is `<agent>-<profile>`: the agent (claude, codex, pi, opencode or antigravity) picks the parser (antigravity, and opencode's older Claude-shaped files, reuse the Claude one), the profile is
 a free label. Contexts are named search scopes over namespaces, not access-control boundaries: a
 reader can query every row through the `sql` tool. Use separate databases for real separation;
 reader roles on shared tables do not isolate rows without row-level security.

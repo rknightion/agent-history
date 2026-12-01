@@ -39,6 +39,8 @@ _CODEX_TOOL = {
     "request_user_input": "human",
     "request_user_input_async": "human",
 }
+# OpenCode's native tool names, beside the Claude-shaped ones its older plugin recorded.
+_OPENCODE_TOOL = {"subagent": "orchestrate", "question": "human"}
 _CLAUDE_TOOL = {
     "TaskOutput": "wait",
     "BashOutput": "wait",
@@ -128,6 +130,19 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             return kind
         return "work"
     if claude_family(agent):
+        if agent == "opencode" and name in _OPENCODE_TOOL:
+            return _OPENCODE_TOOL[name]
+        if agent == "opencode" and name == "shell":
+            if args.get("background"):
+                return "work"
+            command = str(args.get("command") or "")
+            kind = classify_exec("tools." + command)
+            if kind != "wait":
+                return kind
+            if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+                return "wait"
+            metadata = output.get("metadata") if isinstance(output.get("metadata"), dict) else {}
+            return "wait" if metadata.get("timeout") else "event"
         kind = _CLAUDE_TOOL.get(name)
         if kind == "wait":
             if name == "TaskOutput":

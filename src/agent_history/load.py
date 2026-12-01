@@ -43,6 +43,8 @@ SQL_DIR = PACKAGE_DIR / "sql"
 
 
 NAMESPACE_PREFIXES = ("claude-", "codex-", "pi-", "opencode-", "antigravity-")
+OPENCODE_V2_SUFFIX = ".v2.jsonl"
+OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
 
 
 def namespace_details(namespace: str) -> tuple[str, str, str | None]:
@@ -81,6 +83,12 @@ def file_role(agent: str, parts: tuple[str, ...]) -> str | None:
         return "subagent" if lineage("/".join(parts)).get("depth", 0) > 0 else None
     if parts[0] != "projects":
         return None
+    if agent == "opencode" and len(parts) == 3:
+        # OpenCode spools a native export and a hooks file beside the older Claude-shaped file.
+        if parts[-1].endswith(OPENCODE_V2_SUFFIX):
+            return "opencode_v2"
+        if parts[-1].endswith(OPENCODE_HOOKS_SUFFIX):
+            return "opencode_hooks"
     if "subagents" in parts:
         if "workflows" in parts:
             return "workflow_journal" if parts[-1] == "journal.jsonl" else "workflow_agent"
@@ -100,6 +108,8 @@ def logical_uid(agent: str, role: str, parts: tuple[str, ...]) -> str | None:
         return found.get("path") or found.get("root")
     if agent == "codex":
         return stem[-36:] if len(stem) >= 36 else stem
+    if role in ("opencode_v2", "opencode_hooks"):
+        return parts[-1].removesuffix(OPENCODE_V2_SUFFIX if role == "opencode_v2" else OPENCODE_HOOKS_SUFFIX)
     if role == "main":
         return stem
     try:
@@ -120,6 +130,7 @@ class SourceEntry:
     logical_uid: str | None
     hot: Path | None = None
     cold: Path | None = None
+    superseded: bool = False   # an OpenCode legacy file whose native .v2.jsonl sibling exists
 
     @property
     def path(self) -> Path:
@@ -165,7 +176,7 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
                     result[rel] = entry
                     entry.hot, entry.cold = None, None
                 setattr(result[rel], tier, source_path)
-        return result
+        return mark_superseded(result)
     selected = list(namespaces) if namespaces else list_namespaces(hot, cold)
     for tier, root in (("cold", cold), ("hot", hot)):
         if root is None or not root.is_dir():
@@ -193,7 +204,7 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
                         entry = result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
                                                           logical_uid(agent, role, parts))
                     setattr(entry, tier, path)
-    return result
+    return mark_superseded(result)
 
 
 def inventory_map(sources: dict[str, Path], *, strict: bool = False) -> dict[str, SourceEntry]:
@@ -245,7 +256,43 @@ def inventory_map(sources: dict[str, Path], *, strict: bool = False) -> dict[str
                     rel = f"{namespace}/{'/'.join(parts)}"
                     result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
                                               logical_uid(agent, role, parts), hot=path)
-    return result
+    return mark_superseded(result)
+
+
+# Claude-shaped OpenCode roles a native export replaces: the legacy session file and anything the
+# older plugin wrote under that session's directory.
+OPENCODE_LEGACY_ROLES = ("main", "subagent", "workflow_agent", "workflow_journal")
+
+
+def _opencode_session_split(rel_path: str) -> tuple[int, str]:
+    """(path parts up to and including the project directory, session id) of a legacy OpenCode file."""
+    parts = rel_path.split("/")
+    if "subagents" in parts:
+        index = parts.index("subagents")
+        return index - 1, parts[index - 1]
+    return len(parts) - 1, parts[-1].removesuffix(".jsonl")
+
+
+def mark_superseded(entries: dict[str, SourceEntry], known: Iterable[str] = ()) -> dict[str, SourceEntry]:
+    """Flag each OpenCode legacy file whose session has a native `<session>.v2.jsonl`: in this
+    inventory, among the sources the catalogue already holds, or beside either tier's copy on disk.
+    The flag only ever turns on, so a native file seen on one tier supersedes both tiers' copies."""
+    known = set(known)
+    for rel, entry in entries.items():
+        if entry.agent != "opencode" or entry.role not in OPENCODE_LEGACY_ROLES or entry.superseded:
+            continue
+        kept, session = _opencode_session_split(rel)
+        parts = rel.split("/")
+        levels = len(parts) - kept   # directories between the file and its project directory, plus one
+        sibling = "/".join([*parts[:kept], session + OPENCODE_V2_SUFFIX])
+        if sibling in entries or sibling in known:
+            entry.superseded = True
+            continue
+        for copy in (entry.hot, entry.cold):
+            if copy is not None and (copy.parents[levels - 1] / (session + OPENCODE_V2_SUFFIX)).is_file():
+                entry.superseded = True
+                break
+    return entries
 
 
 # Whole-file sidecar roles: optional bounded observations with no transcript rows of their own.
@@ -290,7 +337,7 @@ def check_rebuild_sources(conn: psycopg.Connection, sources: dict[str, Path],
             else:
                 cold_entry.cold, cold_entry.hot = cold_entry.path, None
                 entries[rel] = cold_entry
-    return entries, report
+    return mark_superseded(entries), report
 
 
 def cold_tier_ok(cold: Path | None, max_age_s: int = 48 * 3600) -> bool:
@@ -593,6 +640,11 @@ class Writer:
 
 
 def parser_for(agent: str, role: str | None = None) -> tuple[type, str]:
+    if agent == "opencode" and role in ("opencode_v2", "opencode_hooks"):
+        from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION, OpenCodeHooksParser, OpenCodeParser
+        if role == "opencode_hooks":
+            return OpenCodeHooksParser, HOOKS_PARSER_VERSION
+        return OpenCodeParser, PARSER_VERSION
     if model.claude_family(agent):
         from .parse_claude import ClaudeParser
         return ClaudeParser, model.PARSER_VERSION_CLAUDE
@@ -671,6 +723,12 @@ class RunStats:
 AGENT_PI = "pi"
 # pi transcript roles whose rows the source owns outright, so a parser upgrade reparses them per file.
 PI_REPARSE_ROLES = ("main", "subagent")
+# (agent, role) of every source that owns its rows outright and is reparsed from zero on a parser
+# upgrade instead of being refused: pi sessions and lanes, OpenCode native export and hooks files.
+REPARSE_ROLES = {(AGENT_PI, role) for role in PI_REPARSE_ROLES} | {("opencode", "opencode_v2"),
+                                                                  ("opencode", "opencode_hooks")}
+# parser_version of an OpenCode legacy file a native export superseded: it owns no rows.
+OPENCODE_SUPERSEDED = "superseded"
 
 OWNED_TABLES = ("message", "llm_call", "tool_call", "tool_op", "subagent_spawn", "pi_run_response", "hook_event", "compaction",
                 "git_event", "artifact", "session_event", "rate_limit_sample", "cost_state", "turn", "parse_issue",
@@ -728,6 +786,9 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
     if entry.role == "claude_subagent_meta":
         _process_subagent_meta_source(conn, writer, entry, existing, stats)
         return
+    if entry.superseded:
+        _process_superseded_source(conn, entry, existing, stats)
+        return
     path = entry.path
     try:
         stat = path.stat()
@@ -755,9 +816,9 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
             # Additive metadata-only replay: PiArtifactParser emits no session/content rows. KEEP
             # fills only the previously unknown agent name, without replacing known evidence.
             offset = 0
-        if existing["parser_version"] != parser_version and offset and entry.agent == AGENT_PI \
-                and entry.role in PI_REPARSE_ROLES and _readable_through(path, stat.st_size):
-            # A pi session or lane file owns all its rows: drop them and reparse from zero under the
+        if existing["parser_version"] != parser_version and offset and (entry.agent, entry.role) in REPARSE_ROLES \
+                and _readable_through(path, stat.st_size):
+            # A pi session or lane file, or an OpenCode native file, owns all its rows: drop them and reparse from zero under the
             # new parser, as for a rewritten source. Session rows keep their identity. The whole file
             # is read first, so an unreadable source keeps its rows and is refused below instead.
             stats.files_rewritten += 1
@@ -812,6 +873,84 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
                    offset, line_base, state, stats)
 
 
+# Rows of a superseded line are deleted from these tables; turn rows merge across lines and stay.
+RETRACT_TABLES = tuple(t for t in OWNED_TABLES if t != "turn")
+
+
+def apply_retractions(rows: list[Row]) -> tuple[list[Row], list[int]]:
+    """Drop the rows a later RetractRow supersedes and return the line offsets to delete as well."""
+    if not any(isinstance(row, model.RetractRow) for row in rows):
+        return rows, []
+    kept: list[Row] = []
+    offsets: list[int] = []
+    keep_types = (SessionRow, model.TurnRow, RecordTypeRow)
+    for row in rows:
+        if isinstance(row, model.RetractRow):
+            offsets.append(row.byte_offset)
+            kept = [r for r in kept if isinstance(r, keep_types) or getattr(r, "byte_offset", None) != row.byte_offset]
+        else:
+            kept.append(row)
+    return kept, offsets
+
+
+def retract_lines(conn: psycopg.Connection, source_id: int, offsets: list[int]) -> None:
+    """Delete what this source wrote from superseded lines (inside the caller's transaction)."""
+    conn.execute("INSERT INTO ah.dirty_session (session_id) SELECT DISTINCT session_id FROM ah.message "
+                 "WHERE source_id = %s AND byte_offset = ANY(%s) ON CONFLICT DO NOTHING", (source_id, offsets))
+    for table in RETRACT_TABLES:
+        conn.execute(f"DELETE FROM ah.{table} WHERE source_id = %s AND byte_offset = ANY(%s)", (source_id, offsets))
+
+
+def _supersede(conn: psycopg.Connection, source_id: int, prior_version: str | None,
+               tier_cols: tuple[Any, ...], stats: RunStats) -> None:
+    """Inside the caller's transaction: drop what a superseded legacy file owns and record it read."""
+    if prior_version != OPENCODE_SUPERSEDED:
+        purge_source(conn, source_id)
+        stats.files_rewritten += 1
+        conn.execute(
+            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'source_superseded',%s) "
+            "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
+            (source_id, "opencode.v2"))
+    conn.execute(
+        "UPDATE ah.source_file SET tier=%s, available_hot=%s, available_cold=%s, size_bytes=%s, mtime_ns=%s, "
+        "indexed_offset=%s, line_count=0, checkpoint_start=0, checkpoint_sha256=NULL, head_sha256=NULL, "
+        "parser_version=%s, parser_state='{}', status='indexed', nul_tail_bytes=0, indexed_at=now() WHERE id=%s",
+        (*tier_cols, tier_cols[3], OPENCODE_SUPERSEDED, source_id))
+
+
+def _process_superseded_source(conn: psycopg.Connection, entry: SourceEntry, existing: dict[str, Any] | None,
+                               stats: RunStats) -> None:
+    """An OpenCode legacy file whose session has a native export: it owns no rows and parses nothing.
+
+    Rows it contributed under an earlier run are purged once (`parse_issue` kind `source_superseded`);
+    later passes only refresh its size and tier, so it never shows as lag or as a missing source.
+    """
+    try:
+        stat = entry.path.stat()
+    except OSError:
+        return
+    tier_cols = (entry.tier, entry.hot is not None, entry.cold is not None, stat.st_size, stat.st_mtime_ns)
+    if (existing is not None and existing["parser_version"] == OPENCODE_SUPERSEDED and existing["status"] == "indexed"
+            and existing["indexed_offset"] == stat.st_size and existing["mtime_ns"] == stat.st_mtime_ns
+            and existing["tier"] == entry.tier and existing.get("available_hot") == (entry.hot is not None)
+            and existing.get("available_cold") == (entry.cold is not None)):
+        return
+    with conn.transaction():
+        if existing is None:
+            source_id = conn.execute(
+                "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
+                "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
+                 entry.logical_uid, *tier_cols, OPENCODE_SUPERSEDED)).fetchone()[0]
+            prior = OPENCODE_SUPERSEDED
+        else:
+            source_id, prior = existing["id"], existing["parser_version"]
+        _supersede(conn, source_id, prior, tier_cols, stats)
+    conn.commit()
+    stats.files_tier_only += 1
+
+
 def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: FileContext, source_id: int,
                    stat: os.stat_result, tier_cols: tuple[Any, ...], parser_cls, parser_version: str,
                    offset: int, line_base: int, state: dict[str, Any], stats: RunStats, *,
@@ -837,11 +976,14 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
                 rows.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="parser_exception",
                                           line_number=pos.line_number, detail=type(exc).__name__))
         rows.extend(parser.flush())
+        rows, retracted = apply_retractions(rows)
         last = batch[-1][1]
         end = last.byte_offset + last.byte_length
         new_state = json.loads(json.dumps(parser.state(), default=str))
         start, tail, head = checkpoints(path, end)
         with conn.transaction():
+            if retracted:
+                retract_lines(conn, source_id, retracted)
             touched = writer.write(rows, source_id, ctx)
             if touched:
                 with conn.cursor() as cur:
@@ -1060,6 +1202,17 @@ LINK_SQL = [
     WHERE s.child_session_id IS NULL AND s.agent = 'codex' AND s.child_session_uid IS NOT NULL
       AND c.agent = 'codex' AND c.session_uid = s.child_session_uid AND c.agent_id = ''
     """,
+    # OpenCode native: the subagent call names its child session, which names the spawning session
+    # as its parent. Requiring both keeps a Claude-shaped spawn (child_session_uid = its own session)
+    # from ever linking to a session.
+    """
+    UPDATE ah.subagent_spawn s SET child_session_id = c.id
+    FROM ah.session p, ah.session c
+    WHERE s.child_session_id IS NULL AND s.agent = 'opencode' AND s.child_agent_id IS NULL
+      AND s.child_session_uid IS NOT NULL AND p.id = s.parent_session_id
+      AND c.agent = 'opencode' AND c.session_uid = s.child_session_uid AND c.agent_id = ''
+      AND c.parent_session_uid = p.session_uid
+    """,
     """
     UPDATE ah.subagent_spawn s SET child_session_id = c.id
     FROM ah.session p, ah.session c
@@ -1180,6 +1333,7 @@ LINK_SQL = [
     WITH RECURSIVE chain AS (
         SELECT c.id, c.parent_session_id, 1 AS depth FROM ah.session c
         WHERE c.agent <> 'pi' AND c.parent_session_id IS NOT NULL AND c.spawn_depth IS NULL
+          AND NOT (c.agent = 'opencode' AND c.agent_id = '' AND c.is_subagent)
         UNION ALL
         SELECT chain.id, p.parent_session_id, chain.depth + 1 FROM chain JOIN ah.session p ON p.id = chain.parent_session_id
         WHERE p.parent_session_id IS NOT NULL AND p.parent_session_id <> p.id AND chain.depth < 16
@@ -1310,6 +1464,49 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
             FROM wanted w WHERE c.id=w.id AND
               (c.root_session_uid, c.root_session_id, c.spawn_depth) IS DISTINCT FROM
               (w.root_uid, w.root_id, w.depth)
+            RETURNING c.id
+        ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
+    """)
+
+
+def _link_opencode_lineage(conn: psycopg.Connection) -> None:
+    """OpenCode native sessions: each is its own catalogue session naming its parent by session id.
+
+    Parent, root and depth are resolved here, after every source of the pass is loaded, so a child
+    indexed before its parent (or a grandchild before its grandparent) links once the missing
+    session arrives. Root and depth are written only when the whole chain up to a top-level session
+    is known, and are corrected if an earlier pass saw less. Changed sessions join the pass.
+    """
+    conn.execute("""
+        WITH changed AS (
+            UPDATE ah.session c SET parent_session_id = p.id
+            FROM ah.session p
+            WHERE c.agent = 'opencode' AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
+              AND c.parent_session_id IS DISTINCT FROM p.id
+              AND p.agent = 'opencode' AND p.agent_id = '' AND p.session_uid = c.parent_session_uid AND p.id <> c.id
+            RETURNING c.id
+        ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
+    """)
+    conn.execute("""
+        WITH RECURSIVE chain AS (
+            SELECT c.id AS child_id, c.parent_session_id AS current_id, ARRAY[c.id] AS seen, 1 AS depth
+            FROM ah.session c
+            WHERE c.agent = 'opencode' AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
+              AND c.parent_session_id IS NOT NULL
+            UNION ALL
+            SELECT chain.child_id, p.parent_session_id, chain.seen || p.id, chain.depth + 1
+            FROM chain JOIN ah.session p ON p.id = chain.current_id
+            WHERE p.parent_session_uid IS NOT NULL AND p.parent_session_id IS NOT NULL
+              AND NOT p.id = ANY(chain.seen) AND chain.depth < 16
+        ), resolved AS (
+            SELECT chain.child_id, r.id AS root_id, r.session_uid AS root_uid, chain.depth
+            FROM chain JOIN ah.session r ON r.id = chain.current_id
+            WHERE r.parent_session_uid IS NULL AND NOT r.is_stub
+        ), changed AS (
+            UPDATE ah.session c SET root_session_id = v.root_id, root_session_uid = v.root_uid, spawn_depth = v.depth
+            FROM resolved v
+            WHERE c.id = v.child_id
+              AND (c.root_session_id, c.root_session_uid, c.spawn_depth) IS DISTINCT FROM (v.root_id, v.root_uid, v.depth)
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """)
@@ -1518,6 +1715,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
                 finish_refresh(conn, refresh_id, True)
             return result
         loops.repair_pi_spawns(conn)
+        _link_opencode_lineage(conn)
         for statement in LINK_SQL:
             conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
         conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
@@ -1665,8 +1863,10 @@ def schema_hash() -> str:
     digest = hashlib.sha256()
     for path in schema_sources():
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
     digest.update(f"{SCHEMA_VERSION}:{model.PARSER_VERSION_CLAUDE}:{model.PARSER_VERSION_CODEX}:{PI_PARSER_VERSION}".encode())
+    digest.update(f":opencode:{OPENCODE_PARSER_VERSION}:{HOOKS_PARSER_VERSION}".encode())
     digest.update(request_progress_code_hash().encode())
     return digest.hexdigest()
 
@@ -1678,6 +1878,7 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
     The baseline is the squashed schema, applied only to a database without schema `ah`.
     Migrations after it are numbered and recorded in ah.meta as `migration:<file>`.
     """
+    from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
     wanted = schema_hash()
     if not force:
@@ -1711,6 +1912,7 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
                            ("parser_version_claude", model.PARSER_VERSION_CLAUDE),
                            ("parser_version_codex", model.PARSER_VERSION_CODEX),
                            ("parser_version_pi", PI_PARSER_VERSION),
+                           ("parser_version_opencode", f"{OPENCODE_PARSER_VERSION}:{HOOKS_PARSER_VERSION}"),
                            ("request_progress_code_hash", request_progress_code_hash()),
                            ("schema_hash", wanted)):
             conn.execute("INSERT INTO ah.meta VALUES (%s,%s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
@@ -1771,6 +1973,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                         "SELECT id, rel_path, indexed_offset, line_count, checkpoint_start, checkpoint_sha256, "
                         "head_sha256, parser_version, status, mtime_ns, tier, available_hot, available_cold FROM ah.source_file")}
         conn.commit()
+        mark_superseded(entries, existing)
         if sources is not None and cold_sources is not None:
             from .source_availability import reconcile
             reconcile(conn, entries, existing, sources, cold_sources, log)
@@ -1992,6 +2195,7 @@ def rebuild(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                     source_entries[rel] = entry
         else:
             source_entries = inventory(hot, cold, strict=True)
+        mark_superseded(source_entries)
         # Deploying this package must install its SQL guard before the destructive commit,
         # even when the periodic indexer has not yet applied the new analytics hash.
         apply_schema(conn)
@@ -2188,11 +2392,16 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
                          "ON CONFLICT DO NOTHING", (sessions,))
             for row, entry, stat in plan:
                 source_id = row["id"]
+                tier_cols = (entry.tier, entry.hot is not None, entry.cold is not None, stat.st_size, stat.st_mtime_ns)
+                if entry.superseded:
+                    # A legacy OpenCode file whose native export arrived since it was indexed: drop
+                    # its rows rather than reparse them beside the native ones.
+                    _supersede(conn, source_id, row["parser_version"], tier_cols, stats)
+                    continue
                 purge_source(conn, source_id)
                 parser_cls, parser_version = parser_for(entry.agent, entry.role)
                 ctx = FileContext(str(entry.path), entry.rel_path, entry.namespace, entry.agent, entry.profile,
                                   entry.machine, entry.role)
-                tier_cols = (entry.tier, entry.hot is not None, entry.cold is not None, stat.st_size, stat.st_mtime_ns)
                 _parse_batches(conn, writer, entry.path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
                                0, 0, {}, stats, commit=False)
                 conn.execute(

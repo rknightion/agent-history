@@ -82,6 +82,12 @@ def _record(entry, agent, record):
         entry["child"] = isinstance(source, dict) and bool(source.get("subagent"))
     elif agent == "codex" and kind == "turn_context":
         entry["cwd"] = payload.get("cwd", entry.get("cwd"))
+    elif agent == "opencode" and record.get("format") == "opencode.v2":
+        # OpenCode's native export: the envelope carries cwd, the session record names a parent.
+        entry["cwd"] = record.get("cwd", entry.get("cwd"))
+        if kind is None and record.get("record") == "session":
+            session = record.get("session") if isinstance(record.get("session"), dict) else {}
+            entry["child"] = bool(session.get("parent_id")) or entry.get("child", False)
     elif claude_family(agent):
         entry["cwd"] = record.get("cwd", entry.get("cwd"))
         entry["child"] = bool(record.get("agentId")) or entry.get("child", False)
@@ -96,6 +102,11 @@ def _record(entry, agent, record):
     elif agent == "codex" and kind == "response_item" and payload.get("role") == "user":
         if parser.efficiency_codex_human_item(payload.get("content")):
             text = parser.efficiency_codex_human_text(payload.get("content"))
+    elif agent == "opencode" and record.get("record") == "message":
+        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        if message.get("type") == "user" and isinstance(data.get("text"), str):
+            text = data["text"]
     elif claude_family(agent) and kind == "user":
         content = message.get("content")
         results = isinstance(content, list) and any(

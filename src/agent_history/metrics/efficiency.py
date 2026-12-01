@@ -115,7 +115,15 @@ class EfficiencyCollector:
                     or not (len(parts) == 3 or (len(parts) >= 6 and parts[-2].startswith("run-")))
                 ):
                     continue
+                # OpenCode's hooks file holds no model calls; its native export is counted instead.
+                if agent == "opencode" and rel_path.endswith(rules.OPENCODE_HOOKS_SUFFIX):
+                    continue
                 sources[namespace + "/" + rel_path] = (home / rel_path, stat.st_size, stat.st_mtime_ns)
+        # A legacy OpenCode file whose session has a native export is superseded, as in the loader:
+        # counting both would count the session twice.
+        for rel in [r for r in sources if r.startswith("opencode-") and not r.endswith(rules.OPENCODE_NATIVE_SUFFIX)]:
+            if "/subagents/" not in rel and rel.removesuffix(".jsonl") + rules.OPENCODE_NATIVE_SUFFIX in sources:
+                del sources[rel]
         return sources
 
     def collect(self) -> tuple[Family, ...]:
@@ -158,6 +166,10 @@ class EfficiencyCollector:
                 if mtime_ns < stale_ns:
                     continue
                 skip = max(self.config.efficiency.baseline_ts, now - self.config.efficiency.first_parse_days * 86400)
+                legacy = files.get(rel.removesuffix(rules.OPENCODE_NATIVE_SUFFIX) + ".jsonl")
+                if rel.endswith(rules.OPENCODE_NATIVE_SUFFIX) and legacy:
+                    # What the superseded legacy file already counted is not counted again.
+                    skip = max(skip, float(legacy.get("counted") or 0))
                 entry = files[rel] = rules.efficiency_file_state(rel, skip)
             if (entry["size"], entry["mtime_ns"]) == (size, mtime_ns) and entry["offset"] >= size:
                 continue
