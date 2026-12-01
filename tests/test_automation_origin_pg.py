@@ -243,3 +243,71 @@ def test_reclassify_covers_a_stored_skill_prompt(clean, tmp_path):  # noqa: F811
     common.set_automation_prefixes(())
     assert load.reclassify_prompts(clean, hot, cold, log=quiet)["sessions"] == 1
     assert origin() == ("skill", None)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "text"),
+    [
+        ("verify:", "verify: nightly checks"),
+        ("[auto]", "\t\x0c[auto] nightly checks"),
+        ("verify:", " \x0b\nverify: nightly"),
+    ],
+)
+def test_reclassify_matches_prefixes_with_whitespace_and_v(clean, tmp_path, prefix, text):  # noqa: F811
+    """The prefilter's trim set must be whitespace only: a 'v' in it would eat a prefix such as 'verify:'."""
+    hot, cold = build_tree(tmp_path)
+    sid = "55555555-5555-4555-8555-555555555555"
+    path = hot / "claude-local" / "projects" / "-home-tester-ws" / f"{sid}.jsonl"
+    path.parent.mkdir(parents=True)
+    base = {
+        "sessionId": sid,
+        "isSidechain": False,
+        "userType": "external",
+        "entrypoint": "cli",
+        "cwd": "/home/tester/ws",
+    }
+    lines = [
+        {
+            **base,
+            "type": "user",
+            "uuid": "w1",
+            "timestamp": "2026-09-22T02:00:00.000Z",
+            "message": {"role": "user", "content": text},
+        },
+        {
+            **base,
+            "type": "assistant",
+            "uuid": "w2",
+            "timestamp": "2026-09-22T02:00:05.000Z",
+            "message": {
+                "role": "assistant",
+                "id": "m-w2",
+                "model": "synthetic-model",
+                "content": [{"type": "text", "text": "Synthetic reply."}],
+            },
+        },
+    ]
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    quiet = lambda *_: None  # noqa: E731
+    clean.execute("DELETE FROM ah.meta WHERE key='rebuild_in_progress'")
+    clean.commit()
+    assert load.refresh(clean, hot, cold, textfile=None, log=quiet).errors == 0
+
+    def origin():
+        row = clean.execute("SELECT prompt_origin FROM ah.message WHERE event_uid = 'w1'").fetchone()[0]
+        clean.commit()
+        return row
+
+    assert origin() == "typed"
+    common.set_automation_prefixes([prefix])
+    assert load.reclassify_prompts(clean, hot, cold, log=quiet)["sessions"] == 1
+    assert origin() == "automation"
+
+
+def test_prefilter_trim_set_has_no_v_escape():
+    """PostgreSQL before 18 reads E'\\v' as the letter v, which would trim 'v' off a prefix such as 'verify:'.
+    The disposable test server is newer, so pin the portable spelling (octal 013, vertical tab) in the source."""
+    import inspect
+
+    source = inspect.getsource(load.reclassify_candidates)
+    assert "\\013" in source and "\\v" not in source
