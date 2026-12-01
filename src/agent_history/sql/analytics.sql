@@ -9,6 +9,8 @@ SET search_path = ah, public, paradedb;
 -- Dropped and recreated each apply so a changed column list or RETURNS TABLE never wedges refresh.
 DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer), ah.loop_lanes(bigint),
     ah.search(text, text[], timestamptz, integer, text, text[]),
+    ah.search(text, text[], timestamptz, integer, text, text[], text),
+    ah.find_sessions(text, text[], integer, text),
     ah.session_timeline(text, text, integer, integer), ah.tool_reliability(timestamptz, text[]),
     ah.who_touched(text, integer), ah.hook_latency(timestamptz, text[]), ah.denials(timestamptz, text[]),
     ah.unused_features(integer), ah.why(text), ah.find_sessions(text, text[], integer),
@@ -151,7 +153,7 @@ CREATE OR REPLACE VIEW ah.v_session_summary AS
 SELECT s.id AS session_id, s.agent, s.namespace, s.profile, s.machine, s.session_uid, s.agent_id,
        s.is_subagent, s.spawn_kind, s.agent_type, s.root_session_id, s.parent_session_id,
        COALESCE(s.custom_title, s.title) AS title, s.cwd, s.git_branch, s.entrypoint,
-       s.cli_version_last, s.first_event_at, s.last_event_at, s.loop_run_id, s.loop_link_method,
+       s.cli_version_last, s.first_event_at, s.last_event_at, s.loop_run_id, s.loop_link_method, s.launch_kind,
        r.turns_human, r.turns_other, r.messages, r.llm_calls, r.synthetic_calls, r.input_uncached, r.cache_read,
        r.cache_write, r.output, r.reasoning, r.peak_context_tokens, r.tool_calls, r.tool_errors,
        r.tool_denials, r.tool_interrupts, r.subagents, r.compactions, r.commits, r.pushes,
@@ -353,12 +355,24 @@ RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
                  'compaction_summary', 'task_notification_summary']
 $$;
 
+-- The automation filter of search and find_sessions. automation: NULL or 'include' (no filter),
+-- 'exclude' (drop sessions whose launch_kind is 'automation') or 'only' (keep just those).
+CREATE OR REPLACE FUNCTION ah.automation_match(launch_kind text, automation text)
+RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE COALESCE(automation, 'include')
+        WHEN 'include' THEN true
+        WHEN 'exclude' THEN launch_kind IS DISTINCT FROM 'automation'
+        WHEN 'only' THEN COALESCE(launch_kind = 'automation', false)
+        ELSE false END
+$$;
+
 -- BM25 search over the message text surface with snippets. mode: all | any | phrase.
 -- Namespaces narrow search scope; they are not access control. Use separate databases for real
 -- separation; reader roles on shared tables do not isolate rows without row-level security.
 CREATE OR REPLACE FUNCTION ah.search(q text, namespaces text[] DEFAULT NULL,
                                      since timestamptz DEFAULT NULL, lim integer DEFAULT 20,
-                                     mode text DEFAULT 'all', classes text[] DEFAULT NULL)
+                                     mode text DEFAULT 'all', classes text[] DEFAULT NULL,
+                                     automation text DEFAULT NULL)
 RETURNS TABLE (message_id bigint, session_id bigint, agent text, namespace text, session_uid text,
                agent_id text, ts timestamptz, role text, message_class text, score real, snippet text,
                cwd text, title text)
@@ -367,6 +381,9 @@ DECLARE
     op text := CASE mode WHEN 'any' THEN '|||' WHEN 'phrase' THEN '###' ELSE '&&&' END;
     filters text := '';
 BEGIN
+    IF COALESCE(automation, 'include') NOT IN ('include', 'exclude', 'only') THEN
+        RAISE EXCEPTION 'automation must be include, exclude or only' USING ERRCODE = '22023';
+    END IF;
     -- The BM25 index is dropped during `rebuild` and recreated after the load: no index, no hits.
     IF to_regclass('ah.message_search_idx') IS NULL THEN RETURN; END IF;
     -- Built per call (EXECUTE) so only the filters actually given appear, as plain predicates that
@@ -374,6 +391,11 @@ BEGIN
     IF namespaces IS NOT NULL THEN filters := filters || ' AND m.namespace = ANY($2)'; END IF;
     IF classes IS NOT NULL THEN filters := filters || ' AND m.message_class = ANY($3)'; END IF;
     IF since IS NOT NULL THEN filters := filters || ' AND m.ts >= $4'; END IF;
+    IF automation = 'exclude' THEN
+        filters := filters || ' AND NOT EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
+    ELSIF automation = 'only' THEN
+        filters := filters || ' AND EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
+    END IF;
     RETURN QUERY EXECUTE format($q$
         SELECT h.id, h.session_id, h.agent, h.namespace, s.session_uid, s.agent_id, h.ts, h.role,
                h.message_class, h.score, h.snippet, s.cwd, COALESCE(s.custom_title, s.title)
@@ -781,7 +803,8 @@ END $$;
 -- Best sessions for a phrase: BM25 over messages (top 300 hits, grouped by session) plus the
 -- journal summaries' title/objective (top 100). Returns the hit session itself; is_subagent and
 -- root_session_uid let a caller resume the root instead.
-CREATE OR REPLACE FUNCTION ah.find_sessions(q text, namespaces text[] DEFAULT NULL, lim integer DEFAULT 10)
+CREATE OR REPLACE FUNCTION ah.find_sessions(q text, namespaces text[] DEFAULT NULL, lim integer DEFAULT 10,
+                                            automation text DEFAULT NULL)
 RETURNS TABLE (agent text, namespace text, session_uid text, agent_id text, cwd text, title text,
                last_event_at timestamptz, machine text, is_subagent boolean, root_session_uid text,
                score real, message_hits bigint, summary_hit boolean)
@@ -790,9 +813,19 @@ DECLARE
     mfilter text := '';
     sfilter text := '';
 BEGIN
+    IF COALESCE(automation, 'include') NOT IN ('include', 'exclude', 'only') THEN
+        RAISE EXCEPTION 'automation must be include, exclude or only' USING ERRCODE = '22023';
+    END IF;
     IF namespaces IS NOT NULL THEN
         mfilter := ' AND m.namespace = ANY($2)';
         sfilter := ' AND ss.namespace = ANY($2)';
+    END IF;
+    IF automation = 'exclude' THEN
+        mfilter := mfilter || ' AND NOT EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
+        sfilter := sfilter || ' AND NOT EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = ss.session_id AND xs.launch_kind = ''automation'')';
+    ELSIF automation = 'only' THEN
+        mfilter := mfilter || ' AND EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
+        sfilter := sfilter || ' AND EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = ss.session_id AND xs.launch_kind = ''automation'')';
     END IF;
     RETURN QUERY EXECUTE format($q$
         WITH mh AS (SELECT m.session_id, pdb.score(m.id)::real AS score

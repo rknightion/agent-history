@@ -63,6 +63,8 @@ CONFIG_KEYS = frozenset(
         "git",
         "identities",
         "metrics_labels",
+        "classification",
+        "classification.automation_prefixes",
     }
 )
 
@@ -212,6 +214,28 @@ def _metrics_labels(value: Any) -> MetricsLabels:
     return MetricsLabels(frozenset(value.get("machines", [])), frozenset(value.get("models", [])))
 
 
+@dataclass(frozen=True)
+class Classification:
+    """Prompt classification settings. automation_prefixes: a prompt whose text starts with one of
+    these (after leading whitespace) has prompt_origin 'automation'."""
+
+    automation_prefixes: tuple[str, ...] = ()
+
+
+def _classification(value: Any) -> Classification:
+    if value is None:
+        return Classification()
+    if not isinstance(value, dict) or set(value) - {"automation_prefixes"}:
+        raise ConfigError("[classification] accepts only automation_prefixes", key="classification")
+    prefixes = value.get("automation_prefixes", [])
+    if not isinstance(prefixes, list) or not all(isinstance(p, str) and p.strip() for p in prefixes):
+        raise ConfigError(
+            "classification.automation_prefixes must be a list of non-empty strings",
+            key="classification.automation_prefixes",
+        )
+    return Classification(tuple(prefixes))
+
+
 @dataclass
 class CollectorConfig:
     machine: str | None = None
@@ -241,6 +265,7 @@ class Config:
     litellm: LiteLLM = field(default_factory=LiteLLM)
     exporter: Exporter = field(default_factory=Exporter)
     metrics_labels: MetricsLabels = field(default_factory=MetricsLabels)
+    classification: Classification = field(default_factory=Classification)
     path: Path | None = None
 
     def namespaces(self, context: str | None = None) -> list[str]:
@@ -328,6 +353,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         "litellm",
         "exporter",
         "metrics_labels",
+        "classification",
     }
     unknown = set(data) - known
     if unknown:
@@ -530,6 +556,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         litellm=litellm,
         exporter=exporter,
         metrics_labels=_metrics_labels(data.get("metrics_labels")),
+        classification=_classification(data.get("classification")),
         path=path,
     )
 

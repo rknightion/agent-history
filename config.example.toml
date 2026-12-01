@@ -37,6 +37,15 @@ pi-local = "~/.pi/agent"
 # machines = ["worker-a"]
 # models = ["example-model"]
 
+# Prompt classification. A human or queued prompt whose text starts with one of these strings (after
+# leading whitespace) gets prompt_origin 'automation': it is not the owner's own words, so it is left
+# out of first_human_at, friction, corrections and orchestration signals, and a root session whose first
+# human prompt is automation gets ah.session.launch_kind = 'automation' (its descendants inherit it).
+# A launch message still wins over automation. Empty by default. After changing the list, run
+# `agent-history reclassify-prompts` to apply it to sessions already indexed.
+# [classification]
+# automation_prefixes = ["Scheduled run:", "[automation]"]
+
 # Efficiency collector. Workflow agent transcripts are counted unless disabled.
 # [efficiency]
 # workflow_transcripts = true

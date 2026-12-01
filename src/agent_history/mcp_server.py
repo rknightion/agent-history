@@ -266,15 +266,28 @@ mcp = MCPServer(
 )
 
 
-def search_impl(query: str, mode: str, since: str | None, limit: int, context: str | None) -> str:
+AutomationFilter = Literal["include", "exclude", "only"]
+
+
+def _automation_sql(automation: str) -> str:
+    """Trailing argument for the search functions; none by default, so the default call is unchanged."""
+    if automation not in ("include", "exclude", "only"):
+        raise ValueError("automation must be include, exclude or only")
+    return "" if automation == "include" else ", %s"
+
+
+def search_impl(
+    query: str, mode: str, since: str | None, limit: int, context: str | None, automation: str = "include"
+) -> str:
     ns, ctx = _ns(context)
+    extra = _automation_sql(automation)
     qvec = None if mode == "bm25" else _query_vector(query)
     note = "bm25 requested" if mode == "bm25" else ("" if qvec else "no query vector, BM25 only")
     rows = _run(
         "SELECT message_id, session_id, agent, namespace, session_uid, agent_id, ts, role, message_class, "
         "round(score::numeric, 3) AS score, bm25_rank, vec_rank, snippet, cwd, title "
-        "FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes())",
-        (query, qvec, ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)),
+        f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})",
+        (query, qvec, ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + ((automation,) if extra else ()),
     )
     return _header(ctx, ns, note) + "\n" + _json(rows)
 
@@ -287,25 +300,35 @@ def search(
     limit: int = 20,
     context: str | None = None,
     namespaces: list[str] | None = None,
+    automation: AutomationFilter = "include",
 ) -> str:
     """Search prompts, replies, sub-agent briefs/reports and compaction summaries by phrase.
 
     BM25 keyword search, fused with vector similarity when embeddings are configured (otherwise
-    BM25 only, noted in the header). `since` takes '7d', '2w', '12h' or an ISO timestamp."""
-    return search_impl(query, mode, since, limit, namespaces or context)
+    BM25 only, noted in the header). `since` takes '7d', '2w', '12h' or an ISO timestamp.
+    `automation` is 'include' (default), 'exclude' or 'only': sessions launched by automation."""
+    return search_impl(query, mode, since, limit, namespaces or context, automation)
 
 
-def find_sessions_impl(query: str, context: str | None) -> str:
+def find_sessions_impl(query: str, context: str | None, automation: str = "include") -> str:
     ns, ctx = _ns(context)
-    rows = _run("SELECT * FROM ah.find_sessions(%s, %s, %s)", (query, ns, 10))
+    extra = _automation_sql(automation)
+    rows = _run(
+        f"SELECT * FROM ah.find_sessions(%s, %s, %s{extra})", (query, ns, 10) + ((automation,) if extra else ())
+    )
     return _header(ctx, ns) + "\n" + _json(rows)
 
 
 @mcp.tool()
-def find_sessions(query: str, context: str | None = None, namespaces: list[str] | None = None) -> str:
+def find_sessions(
+    query: str,
+    context: str | None = None,
+    namespaces: list[str] | None = None,
+    automation: AutomationFilter = "include",
+) -> str:
     """Find past sessions by phrase. When a hit is a sub-agent, its root_session_uid is the session
-    to resume."""
-    return find_sessions_impl(query, namespaces or context)
+    to resume. `automation` is 'include' (default), 'exclude' or 'only': sessions launched by automation."""
+    return find_sessions_impl(query, namespaces or context, automation)
 
 
 def _in_context(rows: list[dict[str, Any]], ns: list[str]) -> list[dict[str, Any]]:

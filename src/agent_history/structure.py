@@ -338,7 +338,7 @@ FANOUT_TYPES = r"^(agent-workflows:)"
 FANOUT_MIN_SPAWNS = 8
 
 ORCH_SQL = [
-    "DROP TABLE IF EXISTS orch_roots, orch_tree, orch_root_kind, orch_new",
+    "DROP TABLE IF EXISTS orch_roots, orch_tree, orch_root_kind, orch_launch, orch_new",
     # Trees to recompute: the roots of dirty sessions, plus loop roots of dirty heuristic members.
     """
     CREATE TEMP TABLE orch_roots ON COMMIT DROP AS
@@ -365,6 +365,20 @@ ORCH_SQL = [
     """,
     "CREATE INDEX ON orch_tree (root_id)",
     "ANALYZE orch_tree",
+    # launch_kind: the lineage roots of the tree's members whose first human prompt is automation. The
+    # first human prompt is the earliest owner-sent prompt row: genuine, or automation (which is not).
+    """
+    CREATE TEMP TABLE orch_launch ON COMMIT DROP AS
+    SELECT x.root_id, 'automation'::text AS kind
+    FROM (SELECT DISTINCT COALESCE(s.root_session_id, s.id) AS root_id
+          FROM orch_tree t JOIN ah.session s ON s.id = t.session_id) x
+    WHERE 'automation' = (
+        SELECT m.prompt_origin FROM ah.message m
+        WHERE m.session_id = x.root_id AND m.message_class IN ('human_prompt', 'queued_prompt')
+          AND (ah.is_genuine_prompt(m.message_class, m.prompt_origin, m.text) OR m.prompt_origin = 'automation')
+        ORDER BY m.seq NULLS LAST, m.ts, m.event_uid
+        LIMIT 1)
+    """,
     "ANALYZE orch_roots",
     f"""
     CREATE TEMP TABLE orch_root_kind ON COMMIT DROP AS
@@ -438,7 +452,8 @@ ORCH_SQL = [
            CASE WHEN rk.kind <> 'none' THEN rk.root_id END AS orch_root,
            (rk.kind <> 'none' AND t.session_id <> rk.root_id) AS descendant,
            CASE WHEN t.session_id = rk.root_id THEN rk.evidence
-                WHEN t.via = 1 THEN 'loop_heuristic' ELSE 'lineage' END AS evidence
+                WHEN t.via = 1 THEN 'loop_heuristic' ELSE 'lineage' END AS evidence,
+           (SELECT lk.kind FROM orch_launch lk WHERE lk.root_id = COALESCE(s.root_session_id, s.id)) AS launch_kind
     FROM orch_tree t
     JOIN orch_root_kind rk ON rk.root_id = t.root_id
     JOIN ah.session s ON s.id = t.session_id
@@ -454,12 +469,14 @@ ORCH_SQL = [
 
 ORCH_APPLY_SQL = """
 UPDATE ah.session s SET orchestration_kind = n.kind, orchestration_root_session_id = n.orch_root,
-       is_orchestration_descendant = n.descendant, orchestration_evidence = n.evidence
+       is_orchestration_descendant = n.descendant, orchestration_evidence = n.evidence,
+       launch_kind = n.launch_kind
 FROM orch_new n
 WHERE s.id = n.session_id
   AND (s.orchestration_kind IS DISTINCT FROM n.kind OR s.orchestration_root_session_id IS DISTINCT FROM n.orch_root
        OR s.is_orchestration_descendant IS DISTINCT FROM n.descendant
-       OR s.orchestration_evidence IS DISTINCT FROM n.evidence)
+       OR s.orchestration_evidence IS DISTINCT FROM n.evidence
+       OR s.launch_kind IS DISTINCT FROM n.launch_kind)
 RETURNING s.id
 """
 

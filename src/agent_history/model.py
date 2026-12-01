@@ -182,7 +182,7 @@ MESSAGE_CLASSES = (
     "interrupt_marker",      # "[Request interrupted by user...]" and equivalents
 )
 PROMPT_ORIGINS = ("typed", "pasted", "slash_command", "skill", "hook", "local_command", "launch_message",
-                  "compaction_continuation", "agent_message", "interrupt", "other")
+                  "compaction_continuation", "agent_message", "interrupt", "other", "automation")
 
 
 @dataclass

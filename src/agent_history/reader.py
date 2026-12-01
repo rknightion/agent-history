@@ -340,6 +340,27 @@ def resume_command(row: dict[str, str]) -> tuple[str | None, list[str]]:
     return f"{prefix}{env + ' ' if env else ''}{tool}", warnings
 
 
+AUTOMATION_MODES = ("include", "exclude", "only")
+AUTOMATION_HELP = (
+    "sessions launched by automation (see [classification] automation_prefixes): include them (default), "
+    "exclude them or show only them"
+)
+
+
+def automation_arg(mode: str) -> str:
+    """Trailing SQL argument for ah.search, ah.hybrid_search and ah.find_sessions; none by default, so the
+    default query is unchanged."""
+    return "" if mode == "include" else f", '{mode}'" if mode in AUTOMATION_MODES else ""
+
+
+def automation_where(column: str, mode: str) -> str:
+    if mode == "exclude":
+        return f" WHERE {column} IS DISTINCT FROM 'automation'"
+    if mode == "only":
+        return f" WHERE {column} = 'automation'"
+    return ""
+
+
 def ns_literal(ns: list[str] | None) -> str:
     if ns is None:
         return "NULL::text[]"
@@ -1185,6 +1206,7 @@ def build_parser():
     p.add_argument("--since")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--class", dest="classes", action="append")
+    p.add_argument("--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP)
     p.add_argument(
         "--w-vec",
         type=float,
@@ -1238,6 +1260,7 @@ def build_parser():
     p.add_argument("query")
     p.add_argument("--pick", type=int, default=1, help="resume the Nth match (default 1)")
     p.add_argument("--limit", type=int, default=5, help="matches to list")
+    p.add_argument("--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP)
     p = sub.add_parser("task", help="effort on one backlog task (sessions mentioning it)")
     p.add_argument("key")
     p = scoped(sub.add_parser("limits", help="rate-limit forecast per window"))
@@ -1329,7 +1352,8 @@ def execute(args) -> int:
                 f"v.vec_rank, left(substr(m.text, v.char_start + 1, v.char_end - v.char_start), 240) "
                 f"AS snippet, s.cwd, COALESCE(s.custom_title, s.title) AS title "
                 f"FROM v JOIN ah.message m ON m.id = v.message_id "
-                f"JOIN ah.session s ON s.id = m.session_id ORDER BY v.vec_rank;",
+                f"JOIN ah.session s ON s.id = m.session_id{automation_where('s.launch_kind', args.automation)} "
+                f"ORDER BY v.vec_rank;",
                 variables,
                 fmt,
             )
@@ -1338,7 +1362,7 @@ def execute(args) -> int:
             f"SELECT message_id, session_id, agent, namespace, session_uid, agent_id, ts, role, "
             f"message_class, round(score::numeric, 4) AS score, bm25_rank, vec_rank, snippet, "
             f"cwd, title FROM ah.hybrid_search(:'q', {qvec_expr}, {ns_literal(ns)}, {since_expr}, "
-            f"{int(args.limit)}, {w_vec}, {classes});",
+            f"{int(args.limit)}, {w_vec}, {classes}{automation_arg(args.automation)});",
             variables,
             fmt,
         )
@@ -1470,7 +1494,7 @@ def execute(args) -> int:
     if args.cmd == "resume":
         rows = query(
             f"SELECT * FROM ah.find_sessions(:'q', {ns_literal(namespaces(args))}, "
-            f"{max(int(args.limit), int(args.pick))});",
+            f"{max(int(args.limit), int(args.pick))}{automation_arg(args.automation)});",
             {"q": args.query},
         )
         if not rows:

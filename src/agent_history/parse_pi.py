@@ -737,7 +737,8 @@ class PiParser:
             )
         else:
             if human or not injections:
-                self._human(ts)
+                if prompt_origin(human) != "automation":
+                    self._human(ts)
                 rows.append(
                     self._msg(
                         uid,

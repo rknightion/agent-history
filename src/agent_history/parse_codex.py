@@ -1064,9 +1064,10 @@ class CodexParser:
                 )
             )
         if human:
-            self._human(ts)
             origin = prompt_origin(human)
-            if origin != "launch_message" and (skill or SKILL_INVOKE_RE.match(human)):
+            if origin != "automation":
+                self._human(ts)
+            if origin not in ("launch_message", "automation") and (skill or SKILL_INVOKE_RE.match(human)):
                 origin = "skill"
             rows.append(
                 MessageRow(

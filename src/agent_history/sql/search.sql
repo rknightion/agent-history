@@ -9,6 +9,7 @@
 SET search_path = ah, public, paradedb;
 
 DROP FUNCTION IF EXISTS ah.hybrid_search(text, halfvec, text[], timestamptz, integer, real, text[]),
+    ah.hybrid_search(text, halfvec, text[], timestamptz, integer, real, text[], text),
     ah.hybrid_search_summaries(text, halfvec, text[], timestamptz, integer, real),
     ah.similar_messages(halfvec, text[], timestamptz, timestamptz, integer, real, text[]),
     ah.vector_candidates(halfvec, text[], timestamptz, timestamptz, text[], integer, boolean) CASCADE;
@@ -71,19 +72,23 @@ END $$;
 -- Output columns match ah.search plus bm25_rank / vec_rank (NULL when that branch missed).
 CREATE OR REPLACE FUNCTION ah.hybrid_search(q text, qvec halfvec, namespaces text[] DEFAULT NULL,
                                             since timestamptz DEFAULT NULL, lim integer DEFAULT 20,
-                                            w_vec real DEFAULT 0.7, classes text[] DEFAULT NULL)
+                                            w_vec real DEFAULT 0.7, classes text[] DEFAULT NULL,
+                                            automation text DEFAULT NULL)
 RETURNS TABLE (message_id bigint, session_id bigint, agent text, namespace text, session_uid text,
                agent_id text, ts timestamptz, role text, message_class text, score real,
                bm25_rank integer, vec_rank integer, snippet text, cwd text, title text)
 LANGUAGE sql STABLE AS $$
     WITH b AS (
         SELECT h.message_id, h.snippet, row_number() OVER (ORDER BY h.score DESC, h.message_id)::int AS r
-        FROM ah.search(q, namespaces, since, 100, 'any', classes) h),
+        FROM ah.search(q, namespaces, since, 100, 'any', classes, automation) h),
     v AS (
         SELECT x.message_id, x.char_start, x.char_end,
                row_number() OVER (ORDER BY x.distance, x.message_id)::int AS r
         FROM (SELECT * FROM ah.vector_candidates(qvec, namespaces, since, NULL, classes, 200)
-              ORDER BY distance LIMIT 200) x),
+              ORDER BY distance LIMIT 200) x
+        WHERE COALESCE(automation, 'include') = 'include'
+           OR ah.automation_match((SELECT vs.launch_kind FROM ah.message vm JOIN ah.session vs ON vs.id = vm.session_id
+                                   WHERE vm.id = x.message_id), automation)),
     f AS (
         SELECT COALESCE(b.message_id, v.message_id) AS message_id, b.r AS br, v.r AS vr, b.snippet,
                v.char_start, v.char_end,
