@@ -263,6 +263,10 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
     oc.write(home, oc.ROOT, oc.root_records())
     oc.write(home, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
     oc.write(home, oc.ROOT, oc.legacy_records(), ".jsonl")  # superseded: never counted beside the export
+    # a legacy subagent file under the superseded session is superseded with it
+    subagents = oc.project_dir(home) / oc.ROOT / "subagents"
+    subagents.mkdir(parents=True)
+    (subagents / "agent-worker.jsonl").write_text(oc.jsonl(oc.legacy_records()))
     config = parse_config(
         {
             "sources": {oc.NAMESPACE: str(home / oc.NAMESPACE)},
@@ -273,6 +277,11 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
     assert sorted(rel.rsplit("/", 1)[-1] for rel in collector.inventory()) == [f"{oc.ROOT}.v2.jsonl"]
     families = collector.collect()
     assert _samples(families, "agent_efficiency_llm_calls_total") == 3
+    # failures agree with the catalogue, whichever way OpenCode recorded them (state, exit, error flag, timeout)
+    catalogue = parse(oc.write(tmp_path / "catalogue", oc.ROOT, oc.root_records()))
+    failed = [c for c in catalogue.rows("tool_call") if c["is_error"]]
+    assert len(failed) > 2
+    assert _samples(families, "agent_efficiency_tool_failures_total") == len(failed)
     assert _samples(families, "agent_efficiency_output_tokens_total") == 20 + 30 + 10 + 15
     assert _samples(families, "agent_efficiency_spawns_total") == 1
     assert _samples(families, "agent_efficiency_compactions_total") == 1

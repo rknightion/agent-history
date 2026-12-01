@@ -122,7 +122,9 @@ class EfficiencyCollector:
         # A legacy OpenCode file whose session has a native export is superseded, as in the loader:
         # counting both would count the session twice.
         for rel in [r for r in sources if r.startswith("opencode-") and not r.endswith(rules.OPENCODE_NATIVE_SUFFIX)]:
-            if "/subagents/" not in rel and rel.removesuffix(".jsonl") + rules.OPENCODE_NATIVE_SUFFIX in sources:
+            # The older plugin's <session>/subagents/ files belong to that session and go with it.
+            session = rel.split("/subagents/")[0] if "/subagents/" in rel else rel.removesuffix(".jsonl")
+            if session + rules.OPENCODE_NATIVE_SUFFIX in sources:
                 del sources[rel]
         return sources
 

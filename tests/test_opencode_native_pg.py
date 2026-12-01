@@ -43,9 +43,14 @@ COUNTED = (
 def conn():
     connection = load.connect(DSN)
     load.apply_schema(connection, force=True)
-    connection.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    truncate = "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    connection.execute(truncate)
     connection.commit()
     yield connection
+    # the suite shares one catalogue: later tests read its parse issues and totals
+    connection.rollback()
+    connection.execute(truncate)
+    connection.commit()
     connection.close()
 
 

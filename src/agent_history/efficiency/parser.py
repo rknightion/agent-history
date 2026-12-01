@@ -32,6 +32,12 @@ def pi_format():
     return parse_pi
 
 
+def opencode_format():
+    from agent_history import parse_opencode  # loaded only for OpenCode native files
+
+    return parse_opencode
+
+
 EFFICIENCY_STATE_VERSION = 2
 EFFICIENCY_BUDGET_SECONDS = 20.0
 EFFICIENCY_FIRST_PARSE_SECONDS = 3 * 86400
@@ -2279,7 +2285,8 @@ class EfficiencyParser:
             end_ts = ended / 1000 if isinstance(ended, (int, float)) and not isinstance(ended, bool) else ts
             if state.get("status") in ("completed", "error"):
                 entry = self.tool_output(end_ts, part.get("id"), lambda _rule: "event")
-                if entry is not None and state.get("status") == "error":
+                outcome = opencode_format().tool_outcome(state.get("status"), state.get("error"), state.get("metadata"))
+                if entry is not None and outcome.get("is_error"):
                     self.tool_failure(end_ts, entry[1])
         if data.get("finish") in ("stop", "length", "error", "content-filter") and not s["pending"]:
             s["in_task"] = False
