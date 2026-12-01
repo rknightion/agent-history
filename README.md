@@ -76,7 +76,10 @@ Optional, in `~/.config/agent-history/config.toml` (or `$AGENT_HISTORY_CONFIG`);
 [config.example.toml](config.example.toml). The parts that matter most:
 
 - **sources**: which agent homes to read, as `namespace = "directory"`. The namespace prefix
-  (`claude-`, `codex-`, `pi-`) picks the parser. Several homes of one agent are several namespaces.
+  (`claude-`, `codex-`, `pi-`, `opencode-`, `antigravity-`) picks the parser. Several homes of one agent are
+  several namespaces. An `opencode-` home is a spool with `projects/<dir>/<session>.v2.jsonl` (the native
+  export) and `<session>.hooks.jsonl` (the plugin); an older Claude-shaped `<session>.jsonl` there is parsed
+  only until the session's native export appears (CONTRACT.md, "OpenCode native transcripts").
 - **contexts**: named search scopes, each a set of namespaces. They filter search results, but are
   not an access-control boundary: a database reader can query every row through `sql` or another
   context. For real separation, use separate databases; reader roles on the same tables do not

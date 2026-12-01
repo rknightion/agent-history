@@ -11,7 +11,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .model import (KEEP, MAX, MERGE, MIN, NOTHING, OR, UPDATE, FileContext, LinePos,
-                    ParseIssueRow, Row)
+                    ParseIssueRow, RetractRow, Row)
+
+# Tables whose rows a RetractRow leaves alone, as the loader does: they merge across lines.
+RETRACT_KEEP = ("session", "turn", "subagent_spawn", "record_type_seen")
 
 
 def _merge(policy: str, old: Any, new: Any) -> Any:
@@ -42,8 +45,23 @@ class MemStore:
     def __init__(self) -> None:
         self.tables: dict[str, dict[tuple, dict[str, Any]]] = {}
         self.issues: list[ParseIssueRow] = []
+        self.origin: dict[tuple[str, tuple], str] = {}
+
+    def retract(self, byte_offset: int, source: str = "") -> None:
+        """Delete the rows `source` wrote from the line at `byte_offset` (load.retract_lines)."""
+        for name, table in self.tables.items():
+            if name in RETRACT_KEEP:
+                continue
+            for key in [k for k, v in table.items()
+                        if v.get("byte_offset") == byte_offset and self.origin.get((name, k), "") == source]:
+                del table[key]
+                self.origin.pop((name, key), None)
+        self.issues = [i for i in self.issues if i.byte_offset != byte_offset]
 
     def upsert(self, row: Row, source: str = "") -> None:
+        if isinstance(row, RetractRow):
+            self.retract(row.byte_offset, source)
+            return
         if isinstance(row, ParseIssueRow):
             self.issues.append(row)
         cols = row.columns()
@@ -52,6 +70,7 @@ class MemStore:
         existing = table.get(key)
         if existing is None:
             table[key] = dict(cols)
+            self.origin[(row.TABLE, key)] = source
             return
         if row.TABLE == "record_type_seen":  # the loader adds counts across batches
             existing["count"] = (existing.get("count") or 0) + (cols.get("count") or 0)

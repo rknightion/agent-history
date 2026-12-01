@@ -187,7 +187,7 @@ anything you keep outside the catalogue on natural keys:
 
 | Object | Natural key |
 |---|---|
-| session | `(agent, session_uid, agent_id)`: Claude main `(claude, sessionId, '')`, Claude sub-agent `(claude, parent sessionId, agentId)`, Codex `(codex, thread id, '')`, pi `(pi, header id, '')` |
+| session | `(agent, session_uid, agent_id)`: Claude main `(claude, sessionId, '')`, Claude sub-agent `(claude, parent sessionId, agentId)`, Codex `(codex, thread id, '')`, pi `(pi, header id, '')`, OpenCode native `(opencode, session id, '')` for every session, child sessions included |
 | message | `(agent, event_uid)` |
 | tool_call, tool I/O of a call | `(agent, call_uid)`; `tool_io.io_uid = call_uid` |
 | tool_op, tool I/O of an op | `(agent, item_uid)`; `tool_io.io_uid = 'item:' \|\| item_uid` |
@@ -222,8 +222,9 @@ an unambiguously complete reserved wrapper inherit its outer class without defin
 Recognisers do not guess away provenance; stored content is retained losslessly. Updated parser versions require retained transcripts to be re-parsed or rebuilt before
 historical search and class counts reflect this boundary.
 
-A pi session or lane file indexed under an older pi parser version is purged and reparsed from
-byte zero on the next refresh (`parse_issue` kind `parser_reparsed`), once the whole file reads back.
+A pi session or lane file, or an OpenCode native export or hooks file, indexed under an older
+parser version is purged and reparsed from byte zero on the next refresh (`parse_issue` kind
+`parser_reparsed`), once the whole file reads back.
 pi artifact files replay from version `6` to `6-links1` in place, and pi progress files are outside
 this check. Any other indexed file whose parser version changed is refused (`status = 'error'`, kind
 `parser_upgraded`) until `agent-history rebuild`.
@@ -310,6 +311,109 @@ indexed-content timestamps do not advance for availability updates.
   gets `parent_session_uid` from the session whose indexed file path ends with that path. Explicit
   agent names from retained spawn/artifact metadata, including `-low` agents, supply lane roles;
   directory names and timing alone never choose an agent type.
+
+### OpenCode native transcripts
+
+An `opencode-*` namespace spools each OpenCode session as append-only files in
+`projects/<encoded-cwd>/` (the session's first directory with every `/` and `.` replaced by `-`):
+
+| File | Writer | Role | Parser |
+|---|---|---|---|
+| `<session>.v2.jsonl` | exporter, from OpenCode's own database | `opencode_v2` | `parse_opencode.OpenCodeParser` |
+| `<session>.hooks.jsonl` | plugin, what the database does not hold | `opencode_hooks` | `parse_opencode.OpenCodeHooksParser` |
+| `<session>.jsonl` | the older Claude-shaped plugin | `main` | the Claude parser, until superseded |
+
+Every line is an envelope `{"format": "opencode.v2", "record", "uuid", "timestamp", "sessionId", ...}`.
+The `uuid` is a hash of the record kind, key and payload, so an unchanged re-export repeats it. A
+later line with the same record key supersedes an earlier one. Raw OpenCode columns keep their epoch
+millisecond times; only the envelope `timestamp` is ISO 8601. Export records: `session` (key the
+session id: the `session_v2` columns by name plus `cwd` and `gitBranch`), `message` (key the
+message id: the `session_message` row with `data`, its `session_part` rows as `parts` ordered by
+`ordinal`, and `settled`), `instructions` (resolved instruction state), `blob` (one per
+referenced blob, base64), `job` (background job rows) and `removed` (a message that no longer
+exists). Plugin records: `context` (the system parts and tool listing of one model request, once
+per distinct hash) and `nested_call` (one Code Mode inner call, with `parentCallID` naming its
+`execute` call when known). An unknown record kind, message type or part type is a parse issue
+(`unknown_type`, its detail naming `format/`, `record/`, `message/` or `part/` and the value),
+never a crash.
+
+**Supersession.** A legacy `<session>.jsonl`, and any file the older plugin wrote under
+`<session>/subagents/`, is superseded when `<session>.v2.jsonl` exists: in the same inventory, on
+either tier's copy on disk, or among the sources the catalogue already holds. A superseded file
+owns no rows and parses nothing: rows it contributed earlier are purged once, and its
+`source_file` row stays `indexed` with `parser_version = 'superseded'` and `indexed_offset = size_bytes`, so it is neither lag nor a missing source to a
+rebuild. Incremental index, rebuild and `reclassify-prompts` all apply it; a reclassify that meets a
+legacy file superseded since it was indexed purges it instead of reparsing it. A legacy file with no
+native sibling is parsed by the Claude parser as before. The efficiency collector skips the same
+files and starts a native file's counts after what its legacy file already counted.
+
+**Rewritten messages.** A `message` line whose id an earlier line of the same file already wrote
+replaces it: the parser yields a retraction for the earlier line, and the loader deletes every row
+that line wrote (turn rows excepted, which merge) before writing the new ones, whether the earlier
+line is in the same batch or an earlier run. The message keeps the turn it was first written in.
+The parser remembers line offsets for a day of transcript time (at most 4096 messages); a rewrite
+of an older message upserts by the same keys without deleting, so text first written stays.
+`removed` records keep the earlier rows and add a `session_event` (`message_removed`).
+
+**Mapping.** The agent label stays `opencode`. Rows carry `raw_record_origin` = the OpenCode
+message type.
+
+- Session: `title`, `cwd` (envelope, else `directory`), `git_branch`, `cli_version_*` = `version`,
+  `model_provider`, `entrypoint` `opencode`. `parent_id` sets `is_subagent`,
+  `parent_session_uid`, `spawn_kind` `subagent` and `agent_type` = the session's agent
+  (`explicit`). `fork_session_id` sets `forked_from_uid` and a `fork` continuation. Parent, root
+  and depth are resolved after each pass from the parent chain, so a child indexed before its parent
+  (at any depth) links when the parent arrives; root and depth are written only once the chain
+  reaches a top-level session.
+- Turns follow OpenCode's idle markers: a prompt while idle opens a turn keyed by its message id
+  (origin `human`; in a child `subagent_brief` for the first, `peer` after), a prompt while busy
+  is a `queued_prompt` in the open turn, and `idle` closes it with status `completed`, `error` or
+  `aborted` (abort reason the error type). A synthetic, system or skill message while idle belongs
+  to a pending turn that the next model call opens (origin `task_notification` for a subagent
+  result, `other` otherwise).
+- `user` is `human_prompt`/`queued_prompt` with the shared prompt origin (in a child: the first is
+  `subagent_brief`, later ones `agent_message`); its files are `prompt` attachments (textual ones
+  decoded, media refs keep `detail.hash`) and its skills with text are `skill_body`. `synthetic` is
+  `system_reminder` (`detail.source` its metadata source), except a subagent background result,
+  which is `subagent_report` and completes the spawn. `system` is `context_injection`, `skill` is
+  `skill_body` plus a `skill_invoke` event, and a user's `shell` is `local_command_output` (command,
+  newline, output). Agent, model and location switches are `session_event` rows.
+- `assistant` is one `llm_call` keyed by message id: model, provider, effort (`model.variant` unless
+  `default`), `input_uncached` = `tokens.input`, `cache_read`, `cache_write_5m` = `tokens.cache.write`
+  (no TTL split is recorded), **`output` = `tokens.output` + `tokens.reasoning`**, `reasoning`,
+  `cost_usd` = `cost` (provenance unknown, so `cost_from_provider` stays NULL), `stop_reason` =
+  `finish`, `raw_stop_reason` = `rawFinish`, the error type and status, `attempts` = retry attempt
+  + 1 when a retry is recorded, `ttft_ms` and `duration_ms` (created to first token and to stream
+  end). Parts are read in ordinal order (inline `data.content` when there are none): text is
+  `assistant_text` (`<message>:text:<ordinal>`), reasoning is `reasoning`
+  (`<message>:reasoning:<ordinal>`; native data with no text is an empty row with `detail.encrypted`
+  or `detail.opaque` and the native key names).
+- A tool part is a `tool_call` and `tool_io` row keyed by its call id: input, output text, output
+  file parts as metadata and `tool_result` attachments, `result_json` = `{metadata, error}`. The
+  outcome is `error` when the state is `error`, `metadata.error` is true or `metadata.exit` is
+  non-zero (`exit_code` = `metadata.exit`); `denied` for `permission.rejected`, `interrupted` for
+  `aborted` (and a killed shell), `timeout` for a shell timeout. A running or streaming part has no
+  outcome until a later line settles it. Shell calls feed the same commit and push extraction as a
+  Claude `Bash` call.
+- `file_touch`: `read` (read), `write` (create, or edit when it reports an overwrite; lines from the
+  written content), `edit` (edit; additions and deletions from `metadata.files`), and every entry of
+  `metadata.files` of `patch` and `execute` (added, deleted, modified as create, delete, edit, with
+  their counts). Code Mode inner calls never add file touches.
+- The `subagent` tool without `sessionID` is a `subagent_spawn` (spawn uid the call id, child
+  session uid `metadata.sessionID`, requested type and model, description, background) plus a
+  `<call>:brief` `subagent_brief` in the parent; with `sessionID` it is a follow-up
+  (`meta.followup_session`), not a spawn. A spawn links to its child only when the child names the
+  spawning session as its parent. Job records and subagent results set its completion.
+- `compaction`: completed is a `compaction` row (trigger the reason), a `compaction` session event
+  and a `compaction_summary` message; failed and unsettled ones are session events. Its usage is an
+  `llm_call` with `stop_reason` `compaction`, which the efficiency classifier leaves out.
+- `instructions` values and `context` system parts are `system_prompt` rows keyed by content
+  (`<session>:system:<sha>`), so a repeat adds nothing; a context's tool listing is
+  `context_injection`. `blob` records are `attachment_record` attachments (`<session>:blob:<hash>`),
+  `job` records are `job` session events.
+- `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
+  `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
+  Without a hooks file the inner list stays in the `execute` call's `result_json`.
 
 ### pi compaction session events
 
@@ -1421,7 +1525,9 @@ subject line cut to 200 characters, the commit time and the commit's valid trail
 `sql/efficiency.sql`. Rows from pi `usage` entries and compaction summaries are not model calls of
 the conversation and are excluded.
 
-Supported today: Claude Code, Codex and pi sessions. The classifier uses tool-result byte offsets
+Supported today: Claude Code, Codex, pi and OpenCode sessions (OpenCode's native tools: `subagent`
+orchestrates, `question` waits on a human, `shell` follows the `Bash` rules with `background` and a
+recorded timeout). The classifier uses tool-result byte offsets
 and Claude raw-record origin to order events where recorded timestamps tie or disagree with their
 physical position. Existing catalogue rows do not acquire these fields merely by applying the
 migrations: rebuild from retained transcripts before relying on exact per-call parity. A rebuild

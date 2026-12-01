@@ -31,6 +31,14 @@ from agent_history.efficiency import classify_tool_result  # noqa: E402
         ("codex", "functions.exec_command", "sleep 60\n" + "x" * 80, '{"exit_code": 0}'),
         ("claude", "Bash", {"command": "git status"}, {}),
         ("claude", "TaskOutput", {"task_id": "x"}, {"status": "running"}),
+        ("opencode", "subagent", {"agent": "explore", "prompt": "x"}, {"metadata": {"sessionID": "ses_x"}}),
+        ("opencode", "question", {}, {}),
+        ("opencode", "shell", {"command": "git status"}, {"metadata": {"exit": 0}}),
+        ("opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"exit": 0}}),
+        ("opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"timeout": True}}),
+        ("opencode", "shell", {"command": "sleep 60"}, {"metadata": {"exit": 0}}),
+        ("opencode", "shell", {"command": "sleep 60", "background": True}, {}),
+        ("opencode", "Bash", {"command": "git status"}, {}),
     ],
 )
 def test_sql_tool_classifier_matches_public_python(conn, agent, name, args, result):  # noqa: F811

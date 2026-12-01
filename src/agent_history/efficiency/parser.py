@@ -21,12 +21,21 @@ from agent_history.model import claude_family
 from .context_windows import PI_CONTEXT_WINDOWS, claude_context_window
 
 CLAUDE_NAMESPACES = ("claude-", "opencode-", "antigravity-")
+# OpenCode's native export (parse_opencode); its hooks file holds no model calls.
+OPENCODE_NATIVE_SUFFIX = ".v2.jsonl"
+OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
 
 
 def pi_format():
     from agent_history import parse_pi  # loaded only for pi transcript parsing
 
     return parse_pi
+
+
+def opencode_format():
+    from agent_history import parse_opencode  # loaded only for OpenCode native files
+
+    return parse_opencode
 
 
 EFFICIENCY_STATE_VERSION = 2
@@ -490,6 +499,11 @@ class LoopMap:
 def efficiency_session_keys(relative: str, file_state: dict[str, Any]) -> tuple[str | None, str | None]:
     """Catalogue natural key of a transcript file, and of its parent thread when it is a worker."""
     namespace = relative.split("/", 1)[0]
+    if namespace.startswith("opencode-") and relative.endswith(OPENCODE_NATIVE_SUFFIX):
+        # A native OpenCode session is its own catalogue session; a child names its parent session.
+        stem = relative.rsplit("/", 1)[-1].removesuffix(OPENCODE_NATIVE_SUFFIX)
+        parent = file_state.get("parent")
+        return loop_session_key("opencode", stem, ""), loop_session_key("opencode", parent, "") if parent else None
     if namespace.startswith(CLAUDE_NAMESPACES):
         # The catalogue keys rows by their real agent: opencode-* and antigravity-* namespaces carry their own agent, not 'claude'.
         agent = namespace.split("-", 1)[0]
@@ -1283,7 +1297,13 @@ class EfficiencyParser:
         self.namespace = relative.split("/", 1)[0]
         self.agent = self.namespace.split("-", 1)[0]
         self.line = (
-            self.codex_line if self.agent == "codex" else self.pi_line if self.agent == "pi" else self.claude_line
+            self.codex_line
+            if self.agent == "codex"
+            else self.pi_line
+            if self.agent == "pi"
+            else self.opencode_line
+            if self.agent == "opencode" and relative.endswith(OPENCODE_NATIVE_SUFFIX)
+            else self.claude_line
         )
         self._loop: tuple[Any, str] | None = None
 
@@ -2151,6 +2171,125 @@ class EfficiencyParser:
             kinds = entry[6][0][1:]
             flags = self.delivery_output(ts, kinds, result_text, "")
             self.deliver(ts, kinds, 1 if message.get("isError") else 0, flags)
+
+    # -- OpenCode native export ("opencode.v2", parse_opencode's shapes) ------
+    def opencode_line(self, raw: bytes) -> None:
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            return
+        if isinstance(record, dict) and record.get("format") == "opencode.v2":
+            self.opencode_record(record)
+
+    def opencode_record(self, record: dict[str, Any]) -> None:
+        """Count a native session's model calls, tools, spawns, prompts and compactions once each.
+
+        A message is counted when it is first exported settled; an unsettled copy and a later
+        rewrite of a recently counted message add nothing.
+        """
+        s = self.s
+        kind = record.get("record")
+        if kind == "session":
+            session = record.get("session") if isinstance(record.get("session"), dict) else {}
+            s["tid"] = session.get("id") or s["tid"]
+            s["meta"] = True
+            if session.get("parent_id"):
+                s["parent"] = session["parent_id"]
+                s["role"] = "worker"
+            model = session.get("model") if isinstance(session.get("model"), dict) else {}
+            if s["model"] is None and isinstance(model.get("id"), str):
+                s["model"] = model["id"]
+            return
+        if kind != "message" or record.get("settled") is False:
+            return
+        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        mid = message.get("id")
+        if not isinstance(mid, str) or mid in s["mids"]:
+            return
+        s["mids"].append(mid)
+        del s["mids"][:-EFFICIENCY_MAX_IDS]
+        created = (data.get("time") or {}).get("created") if isinstance(data.get("time"), dict) else None
+        ts = created / 1000 if isinstance(created, (int, float)) and not isinstance(created, bool) else None
+        ts = ts if ts is not None else efficiency_event_ts(record.get("timestamp"))
+        if ts is not None:
+            self.tick(ts)
+        event_ts = ts if ts is not None else s["last"]
+        if (
+            s["role"] == "solo"
+            and s["tid"]
+            and self.run.loops.label(loop_session_key("opencode", s["tid"], ""), None, event_ts) != LOOP_NONE
+        ):
+            s["role"] = "root"
+        mtype = message.get("type")
+        if mtype == "user":
+            if s["role"] != "worker":
+                self.human_message(event_ts, data.get("text") if isinstance(data.get("text"), str) else "")
+            s["trig"] = "user"
+            s["in_task"] = True
+        elif mtype == "synthetic":
+            source = (data.get("metadata") or {}).get("source") if isinstance(data.get("metadata"), dict) else None
+            s["trig"] = "agent_msg" if source == "subagent" else "event"
+            s["in_task"] = True
+        elif mtype == "compaction" and data.get("status") == "completed":
+            self.compaction(event_ts)
+        elif mtype == "idle":
+            if data.get("outcome") in ("failed", "interrupted"):
+                self.turn_error(event_ts, "api_error" if data.get("outcome") == "failed" else "aborted")
+            s["in_task"] = False
+        elif mtype == "assistant":
+            self.opencode_assistant(event_ts, data, record.get("parts"))
+
+    def opencode_assistant(self, ts: float | None, data: dict[str, Any], parts: Any) -> None:
+        s = self.s
+        model = data.get("model") if isinstance(data.get("model"), dict) else {}
+        if isinstance(model.get("id"), str) and model["id"]:
+            s["model"] = model["id"]
+        tokens = data.get("tokens") if isinstance(data.get("tokens"), dict) else {}
+        if tokens:
+            cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+            hit = int(cache.get("read") or 0)
+            total = int(tokens.get("input") or 0) + hit + int(cache.get("write") or 0)
+            self.llm_call(ts, total, hit, int(tokens.get("output") or 0) + int(tokens.get("reasoning") or 0))
+        if isinstance(data.get("error"), dict):
+            self.turn_error(ts, "api_error")
+        items = [p.get("data") for p in parts if isinstance(p, dict)] if isinstance(parts, list) and parts else None
+        if items is None:
+            items = data.get("content") if isinstance(data.get("content"), list) else []
+        for part in items:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            state = part.get("state") if isinstance(part.get("state"), dict) else {}
+            args = state.get("input") if isinstance(state.get("input"), dict) else {}
+            name = part.get("name")
+            cls, target, rule, extra = "work", "other", "exec", None
+            if name == "shell":
+                command = args.get("command") if isinstance(args.get("command"), str) else ""
+                cls = "work" if args.get("background") is True else efficiency_cls_exec("tools." + command)
+                if cls == "wait":
+                    target = efficiency_poll_target(command)
+                    if target == "sleep":
+                        rule = "sleep"
+            elif name == "subagent":
+                cls = "orchestrate"
+                if not args.get("sessionID") and state.get("status") == "completed":
+                    self.spawn(ts)
+                    agent_type = args.get("agent")
+                    self.spawn_route(
+                        ts, ["spawn", "inherit", "inherit", self.spawn_value(agent_type, "default"), "none"]
+                    )
+            elif name == "question":
+                cls = "human"
+            self.tool_call(ts, part.get("id"), cls, target, None, rule, None, extra)
+            ended = (part.get("time") or {}).get("completed") if isinstance(part.get("time"), dict) else None
+            end_ts = ended / 1000 if isinstance(ended, (int, float)) and not isinstance(ended, bool) else ts
+            if state.get("status") in ("completed", "error"):
+                entry = self.tool_output(end_ts, part.get("id"), lambda _rule: "event")
+                outcome = opencode_format().tool_outcome(state.get("status"), state.get("error"), state.get("metadata"))
+                if entry is not None and outcome.get("is_error"):
+                    self.tool_failure(end_ts, entry[1])
+        if data.get("finish") in ("stop", "length", "error", "content-filter") and not s["pending"]:
+            s["in_task"] = False
 
     # -- Claude project transcript -------------------------------------------
     def claude_line(self, raw: bytes) -> None:

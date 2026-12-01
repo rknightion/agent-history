@@ -26,7 +26,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar, Iterable, Protocol
 
-# Agents whose transcripts use the Claude Code line shape. opencode-* and antigravity-* namespaces reuse the Claude parser.
+# Agents whose transcripts use the Claude Code line shape. antigravity-* namespaces, and the older Claude-shaped
+# files of opencode-* namespaces, reuse the Claude parser; OpenCode's native files have their own (parse_opencode).
 CLAUDE_FAMILY = ("claude", "opencode", "antigravity")
 
 
@@ -58,7 +59,8 @@ class FileContext:
     agent: str
     profile: str
     machine: str | None
-    file_role: str        # main | subagent | workflow_agent | workflow_journal | pi_artifact | pi_progress | claude_subagent_meta
+    file_role: str        # main | subagent | workflow_agent | workflow_journal | pi_artifact | pi_progress |
+                          # claude_subagent_meta | opencode_v2 | opencode_hooks
 
 
 @dataclass(frozen=True)
@@ -774,6 +776,19 @@ class ContinuationRow(Row):
     ts: datetime
     byte_offset: int
     evidence: str                    # e.g. 'continued-in', 'forked_from_id'
+
+
+@dataclass
+class RetractRow(Row):
+    """Not a table row: the line at `byte_offset` of this source has been superseded by a later line.
+
+    The loader deletes every row this source wrote from that line (turn rows excepted: they merge
+    across lines) and drops any not yet written, before it writes the rows that follow. Only a
+    format whose later lines replace earlier ones by key (OpenCode native files) yields it.
+    """
+    TABLE: ClassVar[str] = ""
+    KEY: ClassVar[tuple[str, ...]] = ()
+    byte_offset: int
 
 
 # --- rows keyed on the source file -------------------------------------------------------------
