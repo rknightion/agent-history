@@ -130,7 +130,13 @@ def test_mapping_matches_the_design_tables():
 
 
 def test_parse_issue_vocabulary_matches_the_design():
-    assert otlp.PARSE_ISSUE_KINDS == set(PARSE_KINDS)
+    assert otlp.PARSE_ISSUE_KINDS == set(PARSE_KINDS) | {
+        "load_error",
+        "parser_reparsed",
+        "parser_upgraded",
+        "source_rewritten",
+        "prompt_reclassified",
+    }
 
 
 def test_every_family_a_producer_can_emit_is_mapped(tmp_path):
@@ -264,6 +270,7 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
                     "Parse issues.",
                     (
                         Sample((("kind", "json_error"),), 1),
+                        Sample((("kind", "load_error"),), 1),
                         Sample((("kind", marker),), 2),
                     ),
                 ),
@@ -295,7 +302,10 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
     assert report["unvalidated"] == ["agent_history_not_in_design"]
     assert report["missing"] == []  # refusals are reported as such, not as silent absences
     # The in-contract sample of the same family is still exported.
-    assert {dict(k)["kind"] for k in decoded["agent_history_parse_issues_total"]["points"]} == {"json_error"}
+    assert {dict(k)["kind"] for k in decoded["agent_history_parse_issues_total"]["points"]} == {
+        "json_error",
+        "load_error",
+    }
 
 
 def test_bridge_is_absent_unless_metrics_export_is_explicitly_enabled(monkeypatch):

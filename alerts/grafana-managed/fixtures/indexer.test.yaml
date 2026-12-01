@@ -237,6 +237,23 @@
     {
       "input_series": [
         {
+          "series": "agent_history_parse_issues_total{kind=\"parser_reparsed\",job=\"agent-history-index\"}",
+          "values": "10x200 12x200"
+        }
+      ],
+      "interval": "1m",
+      "name": "routine reparse",
+      "promql_expr_test": [
+        {
+          "eval_time": "390m",
+          "exp_samples": [],
+          "expr": "(max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h))"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
           "series": "agent_history_parse_issues_total{kind=\"unknown_type\",job=\"agent-history-index\"}",
           "values": "10x400"
         }
@@ -247,7 +264,7 @@
         {
           "eval_time": "390m",
           "exp_samples": [],
-          "expr": "(max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h))"
+          "expr": "(max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h))"
         }
       ]
     },
@@ -269,7 +286,7 @@
               "value": 2
             }
           ],
-          "expr": "(max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h))"
+          "expr": "(max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h))"
         }
       ]
     },
@@ -291,7 +308,7 @@
               "value": 3
             }
           ],
-          "expr": "(max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h))"
+          "expr": "(max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h))"
         }
       ]
     },

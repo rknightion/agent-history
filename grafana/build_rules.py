@@ -139,9 +139,12 @@ INDEX_RUN_FAILED = f"1 - max({INDEX_RUN_SUCCESS}) > 0"
 # keep the raw fallback during rolling adoption so missing new telemetry never hides a backlog.
 LAG_STUCK = f"min_over_time((max({ACTIONABLE_LAG}) or on() max({LAG}))[{LAG_WINDOW}:1m]) > 0"
 # New parse issues per kind against the window start; a kind that first appears counts in full.
+ACTIONABLE_PARSE_ISSUES = PARSE_ISSUES.replace(
+    "{", '{kind!~"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified",', 1
+)
 PARSE_ISSUES_NEW = (
-    f"(max by (kind) ({PARSE_ISSUES}) - max by (kind) ({PARSE_ISSUES} offset {PARSE_WINDOW}) > 0)"
-    f" or (max by (kind) ({PARSE_ISSUES}) > 0 unless max by (kind) ({PARSE_ISSUES} offset {PARSE_WINDOW}))"
+    f"(max by (kind) ({ACTIONABLE_PARSE_ISSUES}) - max by (kind) ({ACTIONABLE_PARSE_ISSUES} offset {PARSE_WINDOW}) > 0)"
+    f" or (max by (kind) ({ACTIONABLE_PARSE_ISSUES}) > 0 unless max by (kind) ({ACTIONABLE_PARSE_ISSUES} offset {PARSE_WINDOW}))"
 )
 ARCHIVE_STALE = f"time() - max({ARCHIVE_RECEIPT}) > {ARCHIVE_STALE_SECONDS}"
 ARCHIVE_JOB_FAILED = f"max({SERVICE_FAILED}) > 0"
@@ -589,6 +592,8 @@ def indexer_fixtures() -> dict:
         [],
     )
     kind = PARSE_ISSUES.replace("{", '{kind="unknown_type",', 1)
+    reparse = PARSE_ISSUES.replace("{", '{kind="parser_reparsed",', 1)
+    case("routine reparse", [(reparse, "10x200 12x200")], PARSE_ISSUES_NEW, "390m", [])
     case("parse issues flat", [(kind, "10x400")], PARSE_ISSUES_NEW, "390m", [])
     case("parse issues rose", [(kind, "10x200 12x200")], PARSE_ISSUES_NEW, "390m", one(2, '{kind="unknown_type"}'))
     case(

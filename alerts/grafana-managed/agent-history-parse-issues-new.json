@@ -24,7 +24,7 @@
             "type": "prometheus",
             "uid": "grafanacloud-prom"
           },
-          "expr": "(max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{job=\"agent-history-index\"} offset 6h))",
+          "expr": "(max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) - max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h) > 0) or (max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"}) > 0 unless max by (kind) (agent_history_parse_issues_total{kind!~\"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified\",job=\"agent-history-index\"} offset 6h))",
           "instant": true,
           "range": false,
           "refId": "A"
