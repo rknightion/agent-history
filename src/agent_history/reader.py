@@ -353,14 +353,6 @@ def automation_arg(mode: str) -> str:
     return "" if mode == "include" else f", '{mode}'" if mode in AUTOMATION_MODES else ""
 
 
-def automation_where(column: str, mode: str) -> str:
-    if mode == "exclude":
-        return f" WHERE {column} IS DISTINCT FROM 'automation'"
-    if mode == "only":
-        return f" WHERE {column} = 'automation'"
-    return ""
-
-
 def ns_literal(ns: list[str] | None) -> str:
     if ns is None:
         return "NULL::text[]"
@@ -1345,15 +1337,15 @@ def execute(args) -> int:
                 f"WITH v AS (SELECT message_id, char_start, char_end, distance, "
                 f"row_number() OVER (ORDER BY distance)::int AS vec_rank "
                 f"FROM ah.vector_candidates({qvec_expr}, {ns_literal(ns)}, {since_expr}, NULL, "
-                f"{classes}, {int(args.limit)}) ORDER BY distance LIMIT {int(args.limit)}) "
+                f"{classes}, {int(args.limit)}{', false' + automation_arg(args.automation) if args.automation != 'include' else ''}) "
+                f"ORDER BY distance LIMIT {int(args.limit)}) "
                 f"SELECT m.id AS message_id, m.session_id, m.agent, m.namespace, s.session_uid, "
                 f"s.agent_id, m.ts, m.role, m.message_class, "
                 f"round((1.0 / (60 + v.vec_rank))::numeric, 4) AS score, NULL::int AS bm25_rank, "
                 f"v.vec_rank, left(substr(m.text, v.char_start + 1, v.char_end - v.char_start), 240) "
                 f"AS snippet, s.cwd, COALESCE(s.custom_title, s.title) AS title "
                 f"FROM v JOIN ah.message m ON m.id = v.message_id "
-                f"JOIN ah.session s ON s.id = m.session_id{automation_where('s.launch_kind', args.automation)} "
-                f"ORDER BY v.vec_rank;",
+                f"JOIN ah.session s ON s.id = m.session_id ORDER BY v.vec_rank;",
                 variables,
                 fmt,
             )

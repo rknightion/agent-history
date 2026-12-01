@@ -6,6 +6,9 @@ Synthetic rows only. Skipped unless AGENT_HISTORY_TEST_DSN names a *_test databa
 from __future__ import annotations
 
 import json
+import shutil
+
+from pathlib import Path
 
 import pytest
 
@@ -211,3 +214,32 @@ def test_reclassify_applies_and_removes_the_prefix(clean, tmp_path):  # noqa: F8
     common.set_automation_prefixes(())
     assert load.reclassify_prompts(clean, hot, cold, log=quiet)["sessions"] == 1
     assert state() == ("typed", False, None)
+
+
+def test_reclassify_covers_a_stored_skill_prompt(clean, tmp_path):  # noqa: F811
+    """Codex gives automation precedence over skill, so a stored skill prompt can need the reparse."""
+    hot, cold = build_tree(tmp_path)
+    target = hot / "codex-local" / "sessions" / "2026" / "09" / "26"
+    target.mkdir(parents=True)
+    source = Path(__file__).parent / "fixtures" / "codex_v4" / "v4_modern.jsonl"
+    shutil.copy(source, target / "rollout-2026-09-26T00-00-00-00000000-0000-4000-8000-0000000000aa.jsonl")
+    quiet = lambda *_: None  # noqa: E731
+    clean.execute("DELETE FROM ah.meta WHERE key='rebuild_in_progress'")
+    clean.commit()
+    assert load.refresh(clean, hot, cold, textfile=None, log=quiet).errors == 0
+
+    def origin():
+        row = clean.execute(
+            "SELECT m.prompt_origin, s.launch_kind FROM ah.message m JOIN ah.session s ON s.id = m.session_id "
+            "WHERE m.text LIKE '$synthetic-skill%' AND m.message_class = 'human_prompt'"
+        ).fetchone()
+        clean.commit()
+        return row
+
+    assert origin() == ("skill", None)
+    common.set_automation_prefixes(["$synthetic-skill"])
+    assert load.reclassify_prompts(clean, hot, cold, log=quiet)["sessions"] == 1
+    assert origin() == ("automation", "automation")
+    common.set_automation_prefixes(())
+    assert load.reclassify_prompts(clean, hot, cold, log=quiet)["sessions"] == 1
+    assert origin() == ("skill", None)

@@ -2090,7 +2090,8 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
         for session_id, text in cur:
             if session_id not in sessions and text and split_prompt_injections(text, legacy_peer=True)[1]:
                 sessions.add(session_id)
-    # Automation origin: a typed or pasted prompt that now starts with a configured prefix, and a prompt
+    # Automation origin takes precedence over pasted, typed and (Codex) skill, so a stored prompt with any of
+    # those origins that now starts with a configured prefix, and a prompt
     # stored as automation that no longer does (the prefix list changed). Both need the reparse.
     prefixes = automation_prefixes()
     like = [p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for p in prefixes]
@@ -2098,7 +2099,7 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
         cur.execute(
             "SELECT m.session_id, m.text, m.prompt_origin FROM ah.message m JOIN ah.session s ON s.id = m.session_id "
             "WHERE s.agent = ANY(%s) AND m.message_class IN ('human_prompt', 'queued_prompt') "
-            "AND (m.prompt_origin = 'automation' OR (m.prompt_origin IN ('typed', 'pasted') "
+            "AND (m.prompt_origin = 'automation' OR (m.prompt_origin IN ('typed', 'pasted', 'skill') "
             "AND ltrim(m.text, E' \\t\\r\\n\\f\\v') LIKE ANY(%s)))",
             (list(RECLASSIFY_AGENTS), like))
         for session_id, text, stored in cur:

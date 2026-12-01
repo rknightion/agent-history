@@ -12,14 +12,15 @@ DROP FUNCTION IF EXISTS ah.hybrid_search(text, halfvec, text[], timestamptz, int
     ah.hybrid_search(text, halfvec, text[], timestamptz, integer, real, text[], text),
     ah.hybrid_search_summaries(text, halfvec, text[], timestamptz, integer, real),
     ah.similar_messages(halfvec, text[], timestamptz, timestamptz, integer, real, text[]),
-    ah.vector_candidates(halfvec, text[], timestamptz, timestamptz, text[], integer, boolean) CASCADE;
+    ah.vector_candidates(halfvec, text[], timestamptz, timestamptz, text[], integer, boolean),
+    ah.vector_candidates(halfvec, text[], timestamptz, timestamptz, text[], integer, boolean, text) CASCADE;
 
 -- Nearest chunks for a query vector, collapsed to one row per message (or summary) by best
 -- distance. Internal building block; output: (message_id, summary_id, distance, char_start, char_end).
 -- summaries = true searches summary chunks instead of message chunks.
 CREATE OR REPLACE FUNCTION ah.vector_candidates(qvec halfvec, namespaces text[], since timestamptz,
                                                 until timestamptz, classes text[], lim integer,
-                                                summaries boolean DEFAULT false)
+                                                summaries boolean DEFAULT false, automation text DEFAULT NULL)
 RETURNS TABLE (message_id bigint, summary_id bigint, distance real, char_start integer, char_end integer)
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
@@ -35,6 +36,13 @@ BEGIN
     IF classes IS NOT NULL AND NOT summaries THEN
         filters := filters || ' AND EXISTS (SELECT 1 FROM ah.message m WHERE m.id = c.message_id'
                            || ' AND m.message_class = ANY($6))';
+    END IF;
+    -- automation exclude/only narrows the candidate chunks themselves, before the count, the exact scan's
+    -- ordering and the HNSW scan's limit; NULL and include add nothing, so that SQL is unchanged.
+    IF automation = 'exclude' OR automation = 'only' THEN
+        filters := filters || CASE WHEN automation = 'exclude' THEN ' AND NOT EXISTS' ELSE ' AND EXISTS' END
+                           || ' (SELECT 1 FROM ah.message am JOIN ah.session asn ON asn.id = am.session_id'
+                           || ' WHERE am.id = c.message_id AND asn.launch_kind = ''automation'')';
     END IF;
     EXECUTE format('SELECT count(*) FROM (SELECT 1 FROM ah.chunk c WHERE c.model = $2 %s LIMIT 50001) x', filters)
         INTO n USING qvec, active, namespaces, since, until, classes;
@@ -84,11 +92,8 @@ LANGUAGE sql STABLE AS $$
     v AS (
         SELECT x.message_id, x.char_start, x.char_end,
                row_number() OVER (ORDER BY x.distance, x.message_id)::int AS r
-        FROM (SELECT * FROM ah.vector_candidates(qvec, namespaces, since, NULL, classes, 200)
-              ORDER BY distance LIMIT 200) x
-        WHERE COALESCE(automation, 'include') = 'include'
-           OR ah.automation_match((SELECT vs.launch_kind FROM ah.message vm JOIN ah.session vs ON vs.id = vm.session_id
-                                   WHERE vm.id = x.message_id), automation)),
+        FROM (SELECT * FROM ah.vector_candidates(qvec, namespaces, since, NULL, classes, 200, false, automation)
+              ORDER BY distance LIMIT 200) x),
     f AS (
         SELECT COALESCE(b.message_id, v.message_id) AS message_id, b.r AS br, v.r AS vr, b.snippet,
                v.char_start, v.char_end,

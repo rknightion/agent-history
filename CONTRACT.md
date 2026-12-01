@@ -129,7 +129,7 @@ changed sources it does not, which is why the drain above remains the operationa
 older prompt classifier left unsplit (harness wrappers and legacy peer envelopes), without a
 rebuild or a parser-version change. It selects Claude and Codex sessions whose stored prompt text
 the current classifier would split, and any Claude, Codex, pi, opencode or antigravity session whose
-stored prompt origin disagrees with the configured `automation_prefixes` (a typed or pasted prompt that
+stored prompt origin disagrees with the configured `automation_prefixes` (a typed, pasted or skill prompt that
 now matches, or an `automation` prompt that no longer does). It then reparses every source contributing to them from byte zero
 in one transaction under the writer lock, followed by the post-pass. Readers see the previous
 complete rows or the new complete rows, never a partial transcript, and the rebuild marker is not
@@ -439,8 +439,8 @@ redaction, new grant or change to existing list-price views is introduced.
   NULL or `include` (the default: no filter), `exclude` (drop sessions with `launch_kind = 'automation'`) or
   `only`; anything else raises. The reader CLI (`search` and `resume`: `--automation`) and the MCP `search`
   and `find_sessions` tools (`automation`) pass it only when it is not `include`. The filter reaches the
-  BM25 and vector candidate sets before ranking, except the CLI's `--mode vector`, which filters its top
-  results.
+  BM25 and vector candidate sets before any limit or ranking (`ah.vector_candidates` takes the same
+  argument after `summaries`), in the CLI's `--mode vector` too.
 - `ah.session_timeline`, `ah.find_sessions`, `ah.why`, `ah.who_touched`, `ah.recent_loops`,
   `ah.active_sessions`, `ah.infra_actions` back the MCP tools.
 
