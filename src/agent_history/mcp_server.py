@@ -283,12 +283,20 @@ def search_impl(
     extra = _automation_sql(automation)
     qvec = None if mode == "bm25" else _query_vector(query)
     note = "bm25 requested" if mode == "bm25" else ("" if qvec else "no query vector, BM25 only")
-    rows = _run(
+    statement = (
         "SELECT message_id, session_id, agent, namespace, session_uid, agent_id, ts, role, message_class, "
         "round(score::numeric, 3) AS score, bm25_rank, vec_rank, snippet, cwd, title "
-        f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})",
-        (query, qvec, ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + ((automation,) if extra else ()),
+        f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})"
     )
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + ((automation,) if extra else ())
+    try:
+        rows = _run(statement, (query, qvec, *scope))
+    except ToolError as exc:
+        cause = exc.__cause__
+        if qvec is None or not isinstance(cause, psycopg.errors.QueryCanceled) or "statement timeout" not in str(cause):
+            raise
+        rows = _run(statement, (query, None, *scope))
+        note = "hybrid search timed out, BM25 only"
     return _header(ctx, ns, note) + "\n" + _json(rows)
 
 

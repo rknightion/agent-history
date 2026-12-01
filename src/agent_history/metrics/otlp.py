@@ -228,6 +228,11 @@ COMPONENT_UNITS = {"_bucket": "{observation}", "_count": "{observation}", "_sum"
 # Producer vocabularies. A value outside its producer's enum is refused by OTLP, never reclassified.
 PARSE_ISSUE_KINDS = frozenset(
     {
+        "load_error",
+        "parser_reparsed",
+        "parser_upgraded",
+        "source_rewritten",
+        "prompt_reclassified",
         "json_error",
         "nul_tail",
         "not_object",
