@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.14.0](https://github.com/rknightion/agent-history/compare/v0.13.1...v0.14.0) (2026-12-01)
+
+
+### Features
+
+* **classify:** mark automation prompts and sessions ([#183](https://github.com/rknightion/agent-history/issues/183)) ([b7832b7](https://github.com/rknightion/agent-history/commit/b7832b7b0b15ff4eebbb6bc1c588e6de02bdc030))
+* **load:** accept antigravity-* namespaces with the Claude parser ([#160](https://github.com/rknightion/agent-history/issues/160)) ([5f7f2d6](https://github.com/rknightion/agent-history/commit/5f7f2d63c3560e69acfdce685f9d594981c29d6e))
+* **pricing:** price the Gemini 4 models Antigravity records ([#179](https://github.com/rknightion/agent-history/issues/179)) ([06ac953](https://github.com/rknightion/agent-history/commit/06ac953df89763231637de0252a0992f8b0a36c0))
+* **rules:** whole-window changes, a default-branch option and host-independent repo context ([#173](https://github.com/rknightion/agent-history/issues/173)) ([a065055](https://github.com/rknightion/agent-history/commit/a065055501b5a006f32f8cd29ad4ce2d125aa760))
+
+
+### Bug Fixes
+
+* **codex:** store desktop ambient outputs as context, not orphans ([#169](https://github.com/rknightion/agent-history/issues/169)) ([7d518d4](https://github.com/rknightion/agent-history/commit/7d518d4fd36f1ffef678d096dda08de2710653fd))
+* **collect:** a shallow clone is not evidence of change or of leaving the branch ([#172](https://github.com/rknightion/agent-history/issues/172)) ([ae0b287](https://github.com/rknightion/agent-history/commit/ae0b28787ef23b7bc4d8fc1e20968b8d0f518710))
+* **metrics:** label Sonnet 5.5, Haiku 5.5 and Gemini models, and give Haiku 5.5 its window ([#174](https://github.com/rknightion/agent-history/issues/174)) ([5440878](https://github.com/rknightion/agent-history/commit/54408787b0d0fa485ee384cc8fcc536bc6c21a64))
+* **reader:** count rule effects in one query instead of one per path ([#171](https://github.com/rknightion/agent-history/issues/171)) ([045e4c0](https://github.com/rknightion/agent-history/commit/045e4c06ea5d3827ca10f6284a77417a8af284a5))
+
 ## [0.13.1](https://github.com/rknightion/agent-history/compare/v0.13.0...v0.13.1) (2026-11-26)
 
 
