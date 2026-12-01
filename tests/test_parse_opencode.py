@@ -193,7 +193,7 @@ def test_unknown_records_and_types_are_issues_not_crashes(tmp_path):
         {"format": "other", "record": "session"},
     ]
     store = parse(oc.write(tmp_path, oc.ROOT, records))
-    assert sorted(i.kind for i in store.issues) == ["unknown_format", "unknown_message_type", "unknown_record"]
+    assert sorted(i.kind for i in store.issues) == ["unknown_type", "unknown_type", "unknown_type"]
 
 
 def test_revised_message_replaces_its_rows(tmp_path):

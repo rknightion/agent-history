@@ -319,14 +319,18 @@ class _Base:
         if sid and self.s["sid"] is None:
             self.s["sid"] = sid
         if record.get("format") != FORMAT:
-            rows.append(ParseIssueRow(pos.byte_offset, "unknown_format", pos.line_number, as_str(record.get("format"))))
+            rows.append(
+                ParseIssueRow(
+                    pos.byte_offset, "unknown_type", pos.line_number, f"format/{as_str(record.get('format'))}"
+                )
+            )
             return None, ts, rows
         if kind not in self.known:
-            rows.append(ParseIssueRow(pos.byte_offset, "unknown_record", pos.line_number, kind))
+            rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"record/{kind}"))
             self._count(kind or "?", "", record, ts)
             return None, ts, rows
         if sid and sid != self.s["sid"]:
-            rows.append(ParseIssueRow(pos.byte_offset, "foreign_session", pos.line_number))
+            rows.append(ParseIssueRow(pos.byte_offset, "session_mismatch", pos.line_number))
             return None, ts, rows
         return kind, ts, rows
 
@@ -556,7 +560,7 @@ class OpenCodeParser(_Base):
         if kind == "message":
             return rows + self._message(record, ts, pos)
         if ts is None:
-            rows.append(ParseIssueRow(pos.byte_offset, "missing_timestamp", pos.line_number, kind))
+            rows.append(ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"))
             return rows
         self._count(kind, "", record, ts)
         if kind == "instructions":
@@ -747,7 +751,7 @@ class OpenCodeParser(_Base):
             return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "message.id")]
         ts = _dt(_obj(data.get("time")).get("created")) or _dt(message.get("time_created")) or env_ts
         if ts is None:
-            return [ParseIssueRow(pos.byte_offset, "missing_timestamp", pos.line_number, mtype)]
+            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{mtype}")]
         self.s["last_iso"] = max(self.s["last_iso"] or "", ts.isoformat())
         rows: list[Row] = []
         settled = record.get("settled") is not False
@@ -759,7 +763,7 @@ class OpenCodeParser(_Base):
         else:
             previous = None
         if mtype not in MESSAGE_TYPES:
-            rows.append(ParseIssueRow(pos.byte_offset, "unknown_message_type", pos.line_number, mtype))
+            rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"message/{mtype}"))
             self.s["msgs"][mid] = [pos.byte_offset, ts.timestamp(), settled, None, None]
             return rows
         self._seen(ts)
@@ -1290,7 +1294,7 @@ class OpenCodeParser(_Base):
             elif ptype == "tool":
                 rows.extend(self._tool(mid, part, ts, pos, turn, settled))
             else:
-                rows.append(ParseIssueRow(pos.byte_offset, "unknown_part_type", pos.line_number, ptype))
+                rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"part/{ptype}"))
         return rows
 
     def _reasoning(self, mid, ordinal, part, ts, pos, turn, model) -> MessageRow:
@@ -1586,7 +1590,7 @@ class OpenCodeHooksParser(_Base):
         if kind is None:
             return rows
         if ts is None:
-            rows.append(ParseIssueRow(pos.byte_offset, "missing_timestamp", pos.line_number, kind))
+            rows.append(ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"))
             return rows
         self._count(kind, as_str(record.get("kind")) or as_str(record.get("tool")) or "", record, ts)
         if kind == "context":

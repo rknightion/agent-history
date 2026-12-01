@@ -334,14 +334,14 @@ referenced blob, base64), `job` (background job rows) and `removed` (a message t
 exists). Plugin records: `context` (the system parts and tool listing of one model request, once
 per distinct hash) and `nested_call` (one Code Mode inner call, with `parentCallID` naming its
 `execute` call when known). An unknown record kind, message type or part type is a parse issue
-(`unknown_record`, `unknown_message_type`, `unknown_part_type`), never a crash.
+(`unknown_type`, its detail naming `format/`, `record/`, `message/` or `part/` and the value),
+never a crash.
 
 **Supersession.** A legacy `<session>.jsonl`, and any file the older plugin wrote under
 `<session>/subagents/`, is superseded when `<session>.v2.jsonl` exists: in the same inventory, on
 either tier's copy on disk, or among the sources the catalogue already holds. A superseded file
-owns no rows and parses nothing: rows it contributed earlier are purged once (`parse_issue` kind
-`source_superseded`), and its `source_file` row stays `indexed` with `parser_version =
-'superseded'` and `indexed_offset = size_bytes`, so it is neither lag nor a missing source to a
+owns no rows and parses nothing: rows it contributed earlier are purged once, and its
+`source_file` row stays `indexed` with `parser_version = 'superseded'` and `indexed_offset = size_bytes`, so it is neither lag nor a missing source to a
 rebuild. Incremental index, rebuild and `reclassify-prompts` all apply it; a reclassify that meets a
 legacy file superseded since it was indexed purges it instead of reparsing it. A legacy file with no
 native sibling is parsed by the Claude parser as before. The efficiency collector skips the same

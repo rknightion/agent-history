@@ -907,10 +907,6 @@ def _supersede(conn: psycopg.Connection, source_id: int, prior_version: str | No
     if prior_version != OPENCODE_SUPERSEDED:
         purge_source(conn, source_id)
         stats.files_rewritten += 1
-        conn.execute(
-            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'source_superseded',%s) "
-            "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
-            (source_id, "opencode.v2"))
     conn.execute(
         "UPDATE ah.source_file SET tier=%s, available_hot=%s, available_cold=%s, size_bytes=%s, mtime_ns=%s, "
         "indexed_offset=%s, line_count=0, checkpoint_start=0, checkpoint_sha256=NULL, head_sha256=NULL, "
@@ -922,8 +918,8 @@ def _process_superseded_source(conn: psycopg.Connection, entry: SourceEntry, exi
                                stats: RunStats) -> None:
     """An OpenCode legacy file whose session has a native export: it owns no rows and parses nothing.
 
-    Rows it contributed under an earlier run are purged once (`parse_issue` kind `source_superseded`);
-    later passes only refresh its size and tier, so it never shows as lag or as a missing source.
+    Rows it contributed under an earlier run are purged once; its `source_file.parser_version` records that.
+    Later passes only refresh its size and tier, so it never shows as lag or as a missing source.
     """
     try:
         stat = entry.path.stat()

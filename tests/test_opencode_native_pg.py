@@ -150,7 +150,8 @@ def test_legacy_then_native_supersedes_without_duplicates(conn, tmp_path):
     )
     assert legacy_source[1:] == ("superseded", "indexed", True)
     assert one(conn, "SELECT count(*) FROM ah.message WHERE source_id = %s", legacy_source[0]) == (0,)
-    assert one(conn, "SELECT kind FROM ah.parse_issue WHERE source_id = %s", legacy_source[0]) == ("source_superseded",)
+    # supersession is expected behaviour, so it raises no parse issue (they alert)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue WHERE source_id = %s", legacy_source[0]) == (0,)
     assert one(conn, "SELECT count(*) FROM ah.message WHERE text = 'I will commit it.'") == (1,)
     # the legacy file grows (the old plugin still running): still nothing parsed, nothing refused
     with (hot / oc.NAMESPACE / "projects" / oc.PROJECT / f"{oc.ROOT}.jsonl").open("a") as handle:
