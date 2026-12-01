@@ -873,8 +873,9 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
                    offset, line_base, state, stats)
 
 
-# Rows of a superseded line are deleted from these tables; turn rows merge across lines and stay.
-RETRACT_TABLES = tuple(t for t in OWNED_TABLES if t != "turn")
+# Rows of a superseded line are deleted from these tables. Turn and spawn rows merge across lines and
+# stay: a spawn's completion arrives on a later line but carries the launch line's offset.
+RETRACT_TABLES = tuple(t for t in OWNED_TABLES if t not in ("turn", "subagent_spawn"))
 
 
 def apply_retractions(rows: list[Row]) -> tuple[list[Row], list[int]]:
@@ -883,7 +884,7 @@ def apply_retractions(rows: list[Row]) -> tuple[list[Row], list[int]]:
         return rows, []
     kept: list[Row] = []
     offsets: list[int] = []
-    keep_types = (SessionRow, model.TurnRow, RecordTypeRow)
+    keep_types = (SessionRow, model.TurnRow, model.SubagentSpawnRow, RecordTypeRow)
     for row in rows:
         if isinstance(row, model.RetractRow):
             offsets.append(row.byte_offset)

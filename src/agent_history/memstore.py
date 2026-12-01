@@ -14,7 +14,7 @@ from .model import (KEEP, MAX, MERGE, MIN, NOTHING, OR, UPDATE, FileContext, Lin
                     ParseIssueRow, RetractRow, Row)
 
 # Tables whose rows a RetractRow leaves alone, as the loader does: they merge across lines.
-RETRACT_KEEP = ("session", "turn", "record_type_seen")
+RETRACT_KEEP = ("session", "turn", "subagent_spawn", "record_type_seen")
 
 
 def _merge(policy: str, old: Any, new: Any) -> Any:

@@ -260,6 +260,18 @@ def test_revised_message_replaces_its_rows(conn, tmp_path, split):
     assert one(conn, "SELECT count(*) FROM ah.tool_io WHERE output_text = 'ok'") == (1,)
 
 
+def test_rewriting_a_launch_message_keeps_the_workers_completion(conn, tmp_path):
+    hot = tmp_path / "hot"
+    records = oc.root_records()
+    launch = next(r for r in records if r["record"] == "message" and r["message"]["id"] == "msg_a2")
+    path = oc.write(hot, oc.ROOT, records)
+    index(conn, hot)
+    with path.open("a") as handle:
+        handle.write(oc.jsonl([launch]))
+    index(conn, hot)
+    assert conn.execute("SELECT completion_status FROM ah.subagent_spawn").fetchall() == [("completed",)]
+
+
 def test_child_indexed_before_its_parent_links_later(conn, tmp_path):
     hot = tmp_path / "hot"
     oc.write(hot, oc.GRANDCHILD, oc.child_records(oc.GRANDCHILD, oc.CHILD, 7000))

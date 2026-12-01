@@ -196,6 +196,14 @@ def test_unknown_records_and_types_are_issues_not_crashes(tmp_path):
     assert sorted(i.kind for i in store.issues) == ["unknown_type", "unknown_type", "unknown_type"]
 
 
+def test_rewriting_a_launch_message_keeps_the_workers_completion(tmp_path):
+    records = oc.root_records()
+    launch = next(r for r in records if r["record"] == "message" and r["message"]["id"] == "msg_a2")
+    store = parse(oc.write(tmp_path, oc.ROOT, [*records, launch]))
+    spawn = store.rows("subagent_spawn")
+    assert [(s["completion_status"], s["completed_at"] is not None) for s in spawn] == [("completed", True)]
+
+
 def test_revised_message_replaces_its_rows(tmp_path):
     early = oc.assistant(
         oc.ROOT,
