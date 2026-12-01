@@ -450,6 +450,9 @@ def _dispatch(args, parser, argv, reader_commands):
         _config_failure = exc
         print(f"agent-history: config: {exc}", file=sys.stderr)
         return 2
+    from .common import set_automation_prefixes
+
+    set_automation_prefixes(config.classification.automation_prefixes)
 
     if args.command in reader_commands:
         # Preserve the reader's arguments, SQL and output shape, including search's hybrid modes.

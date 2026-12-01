@@ -120,7 +120,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         ELSE 'other' END
 $$;
 
--- Genuine owner text: the prompt_origin values that are the owner's own words.
+-- Genuine owner text: the prompt_origin values that are the owner's own words. 'automation' (a prompt
+-- starting with a configured automation prefix) is not in the list, so it is not genuine.
 -- Built-in harness control commands (/model, /clear, ...) are typed but are not a genuine prompt.
 DROP FUNCTION IF EXISTS ah.is_genuine_prompt(text, text);
 CREATE OR REPLACE FUNCTION ah.is_genuine_prompt(message_class text, prompt_origin text, txt text DEFAULT NULL)
@@ -141,7 +142,7 @@ SELECT s.id AS session_id, s.agent, s.session_uid, s.agent_id, s.namespace, s.is
        s.orchestration_kind, s.is_orchestration_descendant, s.orchestration_evidence,
        r.agent AS root_agent, r.session_uid AS root_session_uid, r.agent_id AS root_agent_id,
        s.orchestration_root_session_id, s.loop_run_id, l.launch_uid AS loop_launch_uid, l.repo_slug AS loop_repo_slug,
-       l.naming AS loop_naming, l.loop_number, s.first_event_at, s.last_event_at
+       l.naming AS loop_naming, l.loop_number, s.first_event_at, s.last_event_at, s.launch_kind
 FROM ah.session s
 LEFT JOIN ah.session r ON r.id = s.orchestration_root_session_id
 LEFT JOIN ah.loop_run l ON l.id = s.loop_run_id

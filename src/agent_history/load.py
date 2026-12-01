@@ -2060,8 +2060,11 @@ def rebuild(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
 
 # --- prompt reclassification -------------------------------------------------------------------
 
-# Parsers whose prompt rows the shared prompt classifier splits (common.split_prompt_injections).
-RECLASSIFY_AGENTS = ("claude", "codex")
+# Parsers whose prompt rows a reclassify run may reparse: the shared prompt classifier splits injected
+# text (common.split_prompt_injections) and sets the prompt origin, including 'automation'.
+RECLASSIFY_AGENTS = ("claude", "codex", "pi", "opencode", "antigravity")
+# Of those, the parsers whose prompt rows the injection splitter classifies.
+INJECTION_AGENTS = ("claude", "codex")
 # Tables whose rows name the source that contributed them to a session.
 _SESSION_SOURCE_TABLES = ("message", "llm_call", "tool_call", "tool_op", "turn", "session_event",
                           "hook_event", "compaction")
@@ -2073,7 +2076,8 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
     Read-only. A cheap text prefilter bounds the scan; the classifier itself decides. The
     stored text carries no record provenance, so this may over-select a typed prompt: its
     reparse is then a no-op. The reparse, not this selection, is authoritative."""
-    from .common import LEGACY_PEER_PREFIX, PROMPT_INJECTION_CLASSES, split_prompt_injections
+    from .common import (LEGACY_PEER_PREFIX, PROMPT_INJECTION_CLASSES, automation_prefixes, prompt_origin,
+                         split_prompt_injections)
 
     tags = "|".join(re.escape(tag) for tag in PROMPT_INJECTION_CLASSES)
     sessions: set[int] = set()
@@ -2082,9 +2086,24 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
             "SELECT m.session_id, m.text FROM ah.message m JOIN ah.session s ON s.id = m.session_id "
             "WHERE s.agent = ANY(%s) AND m.message_class IN ('human_prompt', 'queued_prompt') "
             "AND (strpos(m.text, %s) > 0 OR m.text ~ %s)",
-            (list(RECLASSIFY_AGENTS), LEGACY_PEER_PREFIX.rstrip("\n"), f"</?({tags})[\\s>]"))
+            (list(INJECTION_AGENTS), LEGACY_PEER_PREFIX.rstrip("\n"), f"</?({tags})[\\s>]"))
         for session_id, text in cur:
             if session_id not in sessions and text and split_prompt_injections(text, legacy_peer=True)[1]:
+                sessions.add(session_id)
+    # Automation origin takes precedence over pasted, typed and (Codex) skill, so a stored prompt with any of
+    # those origins that now starts with a configured prefix, and a prompt
+    # stored as automation that no longer does (the prefix list changed). Both need the reparse.
+    prefixes = automation_prefixes()
+    like = [p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for p in prefixes]
+    with conn.cursor(name="reclassify_automation") as cur:
+        cur.execute(
+            "SELECT m.session_id, m.text, m.prompt_origin FROM ah.message m JOIN ah.session s ON s.id = m.session_id "
+            "WHERE s.agent = ANY(%s) AND m.message_class IN ('human_prompt', 'queued_prompt') "
+            "AND (m.prompt_origin = 'automation' OR (m.prompt_origin IN ('typed', 'pasted', 'skill') "
+            "AND ltrim(m.text, E' \\t\\r\\n\\f\\013') LIKE ANY(%s)))",
+            (list(RECLASSIFY_AGENTS), like))
+        for session_id, text, stored in cur:
+            if session_id not in sessions and text and (prompt_origin(text) == "automation") != (stored == "automation"):
                 sessions.add(session_id)
     conn.commit()
     return sorted(sessions)

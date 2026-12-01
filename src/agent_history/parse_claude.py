@@ -792,7 +792,8 @@ class ClaudeParser:
                 okind = og.get("kind") if isinstance(og, dict) else (og if isinstance(og, str) else None)
                 origin = "agent_message" if (a.get("isMeta") or okind not in (None, "human")) else prompt_origin(text)
                 out.append(self._msg(uid, ts, "user", "queued_prompt", text, pos, rec, origin=origin))
-                self._human_time(ts)
+                if origin != "automation":
+                    self._human_time(ts)
         elif sub == "deferred_tools_delta":
             detail = {}
             for src, dst in (("pendingMcpServers", "pending"), ("failedMcpServers", "failed"),
@@ -1108,7 +1109,7 @@ class ClaudeParser:
                     )
                 )
             self._prompt_injections(out, injections, human, uid, key, ts, pos, rec)
-        if prompt and (human or not injections):
+        if prompt and (human or not injections) and not (human and prompt_origin(human) == "automation"):
             self._human_time(ts)
         nimg = len(
             self._images(

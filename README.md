@@ -126,6 +126,13 @@ ordering needs result offsets and Claude record origins populated by a rebuild; 
 without them cannot establish the same-millisecond ordering. A rebuild cannot recover transcripts
 that have already been deleted (see CONTRACT.md). Optional `[cold_sources]` preserves cold-only history on rebuild; run `agent-history rebuild-check` for read-only tier counts and refusal decisions before rebuilding. `agent-history reclassify-prompts` (with `--dry-run` first) re-applies the current prompt classifier to historical sessions without a rebuild (see CONTRACT.md).
 
+Automation sessions can be marked: list the opening phrases your scheduled jobs use in
+`[classification] automation_prefixes` (see `config.example.toml`). A prompt that starts with one gets
+`prompt_origin = 'automation'`, is not counted as owner text, and a root session it opens gets
+`ah.session.launch_kind = 'automation'`, inherited by its sub-agents. `agent-history search` and
+`agent-history resume` take `--automation include|exclude|only` (the MCP `search` and `find_sessions` tools
+take `automation`); the default keeps every session. Run `reclassify-prompts` after changing the list.
+
 The package ships the catalogue, search, classifier and application container. The Compose
 template is for local deployment.
 

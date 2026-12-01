@@ -947,11 +947,37 @@ BARE_LAUNCH_PATH = re.compile(r"^\s*`?\s*\S*launch-[\w.-]+\.(?:txt|md)\s*`?\s*$"
 PASTED_MARKERS = ("<pasted_content", "[Pasted text #")
 
 
+# Prompts a scheduled job or other automation sends start with a fixed, operator-chosen phrase.
+# config.toml [classification] automation_prefixes lists them; the CLI sets them once at start-up.
+_AUTOMATION_PREFIXES: tuple[str, ...] = ()
+
+
+def set_automation_prefixes(prefixes) -> None:
+    """Set the prefixes that mark a prompt as automation. Empty strings are ignored."""
+    global _AUTOMATION_PREFIXES
+    _AUTOMATION_PREFIXES = tuple(p for p in prefixes if isinstance(p, str) and p.strip())
+
+
+def automation_prefixes() -> tuple[str, ...]:
+    return _AUTOMATION_PREFIXES
+
+
+def is_automation_prompt(text: str) -> bool:
+    """True when the text, after leading whitespace, starts with a configured automation prefix."""
+    if not _AUTOMATION_PREFIXES:
+        return False
+    body = text.lstrip()
+    return any(body.startswith(prefix) for prefix in _AUTOMATION_PREFIXES)
+
+
 def prompt_origin(text: str) -> str:
-    """Origin of genuine owner text: launch_message | pasted | typed. Callers set slash_command,
-    skill, local_command etc. themselves; this only separates the three kinds of typed prompt."""
+    """Origin of genuine owner text: launch_message | automation | pasted | typed. Callers set
+    slash_command, skill, local_command etc. themselves; this only separates the kinds of typed
+    prompt. Precedence: launch_message, then automation (a configured prefix), pasted, typed."""
     if LAUNCH_PHRASE.search(text[:8000]) or BARE_LAUNCH_PATH.match(text):
         return "launch_message"
+    if is_automation_prompt(text):
+        return "automation"
     if any(marker in text for marker in PASTED_MARKERS):
         return "pasted"
     return "typed"

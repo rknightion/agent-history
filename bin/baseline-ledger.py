@@ -64,6 +64,8 @@ REPLAYED = (
     "057_opencode_loop_tracking.sql",
     # Widens the agent checks again; the baseline dump keeps the three-agent checks.
     "058_antigravity_agent.sql",
+    # Widens the prompt origin check and adds session.launch_kind; the baseline dump has neither.
+    "059_automation_origin.sql",
 )
 
 

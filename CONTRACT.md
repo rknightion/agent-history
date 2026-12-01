@@ -128,7 +128,9 @@ changed sources it does not, which is why the drain above remains the operationa
 `agent-history reclassify-prompts` corrects stored `human_prompt` and `queued_prompt` rows that an
 older prompt classifier left unsplit (harness wrappers and legacy peer envelopes), without a
 rebuild or a parser-version change. It selects Claude and Codex sessions whose stored prompt text
-the current classifier would split, then reparses every source contributing to them from byte zero
+the current classifier would split, and any Claude, Codex, pi, opencode or antigravity session whose
+stored prompt origin disagrees with the configured `automation_prefixes` (a typed, pasted or skill prompt that
+now matches, or an `automation` prompt that no longer does). It then reparses every source contributing to them from byte zero
 in one transaction under the writer lock, followed by the post-pass. Readers see the previous
 complete rows or the new complete rows, never a partial transcript, and the rebuild marker is not
 used. Session human-activity bounds are reset before the reparse so they are recomputed. Each
@@ -250,7 +252,18 @@ filtering hot sources does not retire other configured mappings. Parser offsets,
 indexed-content timestamps do not advance for availability updates.
 
 - `message.prompt_origin` on prompts: `typed`, `pasted`, `slash_command`, `skill`, `local_command`,
-  `launch_message` (a loop root's launch prompt) or `agent_message`.
+  `launch_message` (a loop root's launch prompt), `automation` or `agent_message`. `automation` is a
+  human or queued prompt whose text, after leading whitespace, starts with one of the operator's
+  `[classification] automation_prefixes` (empty by default). Precedence: `launch_message`, then
+  `automation`, then `pasted`, then `typed`. It is not genuine owner text: `ah.is_genuine_prompt` is false for
+  it, so `first_human_at`, `first_prompt_*`, `human_prompts`, friction, corrections and orchestration
+  ignore it. All parsers (Claude, Codex, pi, opencode and antigravity) apply it; the prefix list is
+  not part of the parser version, so after changing it run `agent-history reclassify-prompts`.
+- `ah.session.launch_kind` (`'automation'` or NULL): set on a root session whose first human prompt (the
+  earliest genuine or automation prompt) has origin `automation`, inherited by every session that
+  names it as `root_session_id`, and cleared when that stops holding. It is computed in the
+  structure post-pass with the orchestration columns and shown in `ah.v_session_orchestration` and
+  `ah.v_session_summary`.
 - `ah.tool_io`: one row per call (`kind = 'call'`) and per Codex executed operation (`kind = 'op'`),
   with the text columns above, `*_truncated` when the source truncated it, and `*_bytes` /
   `*_sha256` of each stored text.
@@ -419,9 +432,15 @@ redaction, new grant or change to existing list-price views is introduced.
   a reviewer or a plain sub-agent, and its orchestration root.
 - Change feed: every index run gets a `refresh_id` (`ah.refresh_log`), appends one `ah.change_log`
   row per changed session and sends `NOTIFY ah_refresh, '<refresh_id>'` on commit.
-- `ah.search(q, namespaces, since, lim, mode, classes)`: BM25 over message text (`all`, `any` or
-  `phrase`). `ah.hybrid_search(q, qvec, namespaces, since, lim, w_vec, classes)`: reciprocal rank
+- `ah.search(q, namespaces, since, lim, mode, classes, automation)`: BM25 over message text (`all`, `any` or
+  `phrase`). `ah.hybrid_search(q, qvec, namespaces, since, lim, w_vec, classes, automation)`: reciprocal rank
   fusion of message BM25, tool I/O BM25 and message-chunk vectors; `qvec` NULL means BM25 only.
+- `automation` on `ah.search`, `ah.hybrid_search` and `ah.find_sessions(q, namespaces, lim, automation)` is
+  NULL or `include` (the default: no filter), `exclude` (drop sessions with `launch_kind = 'automation'`) or
+  `only`; anything else raises. The reader CLI (`search` and `resume`: `--automation`) and the MCP `search`
+  and `find_sessions` tools (`automation`) pass it only when it is not `include`. The filter reaches the
+  BM25 and vector candidate sets before any limit or ranking (`ah.vector_candidates` takes the same
+  argument after `summaries`), in the CLI's `--mode vector` too.
 - `ah.session_timeline`, `ah.find_sessions`, `ah.why`, `ah.who_touched`, `ah.recent_loops`,
   `ah.active_sessions`, `ah.infra_actions` back the MCP tools.
 
