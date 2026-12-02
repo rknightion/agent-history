@@ -64,7 +64,7 @@ pg-test:
     writer="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
     reader="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
     docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$admin" -e POSTGRES_DB=agent_history_test \
-        -p 127.0.0.1::5432 "{{ paradedb_image }}" > /dev/null
+        -p 127.0.0.1::5432 "{{ paradedb_image }}" postgres -c session_preload_libraries=pg_ivm > /dev/null
     trap 'docker rm -f -v "$name" > /dev/null 2>&1 || true' EXIT
     for _ in $(seq 1 90); do
         docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d agent_history_test > /dev/null 2>&1 && break

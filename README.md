@@ -70,6 +70,12 @@ Embeddings are off by default; do not start the embedder unless you have explici
 approved an embeddings endpoint. This is a local deployment template, not evidence of a live
 cutover or successful deployment.
 
+For a database outside this Compose setup, install and preload `pg_ivm` before migration 063
+to enable incremental performance rollups. Append it to `shared_preload_libraries` or
+`session_preload_libraries` and restart PostgreSQL. With pg_ivm 1.13, recreate incremental
+materialised views after a logical restore or `pg_upgrade`. See the
+[pg_ivm 1.13 setup and restore notes](https://github.com/sraoss/pg_ivm/blob/v1.13/README.md#configuration).
+
 ## Configuration
 
 Optional, in `~/.config/agent-history/config.toml` (or `$AGENT_HISTORY_CONFIG`); see

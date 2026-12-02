@@ -66,9 +66,11 @@ RETURNS numeric LANGUAGE sql STABLE AS $$
                      ORDER BY a.effective_from DESC LIMIT 1), 1)
 $$;
 
--- What a token bundle cost: ah.priced_usd (list) times the namespace's ah.price_factor, doubled on
--- the 'priority' service tier (OpenAI's Fast mode bills twice the standard rate; Claude sessions
--- record only 'standard'). A model with no catalogue price falls back to recorded, the cost the
+-- Estimate a token bundle at list price, adjusted for the service tier and namespace.
+-- OpenAI's API rates (developers.openai.com/api/docs/pricing) bill Fast at twice Standard.
+-- GPT-6.2 Ultrafast is three times Standard through 2027-02-28 and six times after that.
+-- GPT-6 Astra and GPT-6.1 Sol Ultrafast bill at six times Standard.
+-- A model with no catalogue price falls back to recorded, the cost the
 -- harness recorded for those calls (pass it only when every call in the bundle recorded one), taken
 -- as list price and so also times the factor. Every cost the catalogue reports goes through this
 -- function; ah.priced_usd stays the list price.
@@ -77,7 +79,15 @@ CREATE OR REPLACE FUNCTION ah.cost_usd(p_namespace text, p_model text, p_day dat
                                        recorded numeric DEFAULT NULL)
 RETURNS numeric LANGUAGE sql STABLE AS $$
     SELECT COALESCE(ah.priced_usd(p_model, p_day, inp, cread, cw5, cw1, outp)
-                        * CASE WHEN p_tier = 'priority' THEN 2 ELSE 1 END,
+                        * CASE
+                            WHEN p_tier IN ('priority', 'fast') THEN 2
+                            WHEN p_tier = 'ultrafast'
+                                 AND p_model IN ('gpt-6.2-astra', 'gpt-6.2-sol')
+                                 AND p_day < DATE '2027-03-01' THEN 3
+                            WHEN p_tier = 'ultrafast'
+                                 AND p_model IN ('gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-astra', 'gpt-6.1-sol') THEN 6
+                            ELSE 1
+                          END,
                     recorded)
            * ah.price_factor(p_namespace, p_day)
 $$;
@@ -139,7 +149,7 @@ BEGIN
 END $$;
 
 -- Cost per session from llm_call through ah.cost_usd (all agents): priced_cost_usd carries the
--- namespace's price adjustment and the priority tier, list_cost_usd is the same tokens at list price
+-- namespace's price adjustment and service tier, list_cost_usd is the same tokens at list price
 -- (ah.priced_usd, no fallback). Filter by session_id: the
 -- predicate is pushed into the aggregate, so a lookup reads only that session's calls.
 -- snapshot_calls (Claude only, NULL for Codex): calls with no stop_reason carry just the streamed

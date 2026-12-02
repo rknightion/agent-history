@@ -72,6 +72,7 @@ REPLAYED = (
     "061_automode_unchecked_denial.sql",
     # Creates ah.price_adjustment; the baseline dump has no such table.
     "062_price_adjustment.sql",
+    "063_llm_call_perf.sql",
 )
 
 

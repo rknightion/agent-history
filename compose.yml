@@ -23,6 +23,7 @@ x-worker: &worker
 services:
   db:
     image: paradedb/paradedb:18-v0.25.10@sha256:188591a0bc317beb2c6d6d3f9ef0cb3e859d09ecc15a71dda5e9a027876686cf
+    command: ["postgres", "-c", "session_preload_libraries=pg_ivm"]
     environment:
       POSTGRES_DB: agent_history
       POSTGRES_USER: postgres

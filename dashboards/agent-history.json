@@ -1830,6 +1830,120 @@
           }
         }
       },
+      "call_generation_rate": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "time_series",
+                        "rawQuery": true,
+                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.output_tps) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.output_tps IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Output tokens per second during generation, measured from first token to completion. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
+          "id": 343,
+          "links": [],
+          "title": "Generation speed by tier and role",
+          "vizConfig": {
+            "group": "timeseries",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "drawStyle": "line",
+                    "fillOpacity": 10,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "smooth",
+                    "lineWidth": 2,
+                    "pointSize": 6,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "never",
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  },
+                  "decimals": 1,
+                  "mappings": [],
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "suffix:tokens/s"
+                },
+                "overrides": []
+              },
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "displayMode": "table",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
       "call_p50": {
         "kind": "Panel",
         "spec": {
@@ -2036,6 +2150,120 @@
                     ]
                   },
                   "unit": "suffix:tokens/s"
+                },
+                "overrides": []
+              },
+              "options": {
+                "legend": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "displayMode": "table",
+                  "placement": "bottom",
+                  "showLegend": true
+                },
+                "tooltip": {
+                  "hideZeros": false,
+                  "mode": "multi",
+                  "sort": "desc"
+                }
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
+      "call_tier_ttft": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "time_series",
+                        "rawQuery": true,
+                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.ttft_ms) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.ttft_ms IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Elapsed time from the request to the first recorded token. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
+          "id": 344,
+          "links": [],
+          "title": "Time to first token by tier and role",
+          "vizConfig": {
+            "group": "timeseries",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "palette-classic"
+                  },
+                  "custom": {
+                    "axisBorderShow": false,
+                    "axisCenteredZero": false,
+                    "axisColorMode": "text",
+                    "axisLabel": "",
+                    "axisPlacement": "auto",
+                    "barAlignment": 0,
+                    "drawStyle": "line",
+                    "fillOpacity": 10,
+                    "gradientMode": "none",
+                    "hideFrom": {
+                      "legend": false,
+                      "tooltip": false,
+                      "viz": false
+                    },
+                    "insertNulls": false,
+                    "lineInterpolation": "smooth",
+                    "lineWidth": 2,
+                    "pointSize": 6,
+                    "scaleDistribution": {
+                      "type": "linear"
+                    },
+                    "showPoints": "never",
+                    "spanNulls": false,
+                    "stacking": {
+                      "group": "A",
+                      "mode": "none"
+                    },
+                    "thresholdsStyle": {
+                      "mode": "off"
+                    }
+                  },
+                  "decimals": 1,
+                  "mappings": [],
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "ms"
                 },
                 "overrides": []
               },
@@ -9795,7 +10023,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Sum of clipped persisted pi assistant request intervals / catalogue launch-to-end wall time, capped at one. Includes linked relaunch roots, excludes lane and compaction time. Incomplete timing omits the share; coverage is plotted separately. Tool, review, wait and idle time remain in the denominator.",
-          "id": 343,
+          "id": 345,
           "links": [],
           "title": "Root model-time share",
           "vizConfig": {
@@ -9907,7 +10135,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: root assistant text messages containing owner question, question(s) for (the) owner, or owner/you followed within 160 characters on the same line by a question mark. At most one match per message, divided by root assistant text messages, times 1000. Not verified owner interventions.",
-          "id": 344,
+          "id": 346,
           "links": [],
           "title": "Approximate owner questions / 1k root messages",
           "vizConfig": {
@@ -10019,7 +10247,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: root assistant text messages containing the word park, parked, parks or parking. At most one match per message, divided by root assistant text messages, times 1000. Mentions, quoted text and negations can match; not the authoritative closeout/state park count.",
-          "id": 345,
+          "id": 347,
           "links": [],
           "title": "Approximate owner parks / 1k root messages",
           "vizConfig": {
@@ -10131,7 +10359,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: number of root assistant text messages containing for-ratification or for ratification. Multiple rulings in one message count once; mentions are not verified rulings.",
-          "id": 346,
+          "id": 348,
           "links": [],
           "title": "Approximate for-ratification rulings",
           "vizConfig": {
@@ -10243,7 +10471,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Indexed lanes whose latest return status is complete / all indexed lanes. Missing returns do not count as complete. No indexed lanes is unknown. A complete return is not root acceptance or publication.",
-          "id": 347,
+          "id": 349,
           "links": [],
           "title": "Lane complete rate",
           "vizConfig": {
@@ -10355,7 +10583,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Catalogue tasks_done, with its existing closeout/state/Done-flip precedence. Unknown delivery counts are omitted.",
-          "id": 348,
+          "id": 350,
           "links": [],
           "title": "Tasks done",
           "vizConfig": {
@@ -10467,7 +10695,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Catalogue list-price estimate for root and linked lanes, not an invoice or recorded provider cost. Missing token components or prices omit the estimate rather than publishing a subtotal.",
-          "id": 349,
+          "id": 351,
           "links": [],
           "title": "Estimated loop cost",
           "vizConfig": {
@@ -10579,7 +10807,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Seconds since the latest observed completion, not index freshness. Gauge values are repeated, not new loop completions.",
-          "id": 351,
+          "id": 353,
           "links": [],
           "title": "Completed-loop observation age",
           "vizConfig": {
@@ -10713,7 +10941,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Timed root assistant calls versus all root assistant calls, excluding compaction, usage and synthetic records. Only valid ended pi progress linked by response identity supplies timing; other harnesses remain unsupported.",
-          "id": 350,
+          "id": 352,
           "links": [],
           "title": "Root model-time coverage",
           "vizConfig": {
@@ -41972,10 +42200,10 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "call_throughput"
+                          "name": "call_generation_rate"
                         },
                         "height": 10,
-                        "width": 24,
+                        "width": 12,
                         "x": 0,
                         "y": 0
                       }
@@ -41985,7 +42213,20 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "call_p50"
+                          "name": "call_tier_ttft"
+                        },
+                        "height": 10,
+                        "width": 12,
+                        "x": 12,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "call_throughput"
                         },
                         "height": 10,
                         "width": 24,
@@ -41998,12 +42239,25 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
+                          "name": "call_p50"
+                        },
+                        "height": 10,
+                        "width": 24,
+                        "x": 0,
+                        "y": 20
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "call_cache_miss"
                         },
                         "height": 9,
                         "width": 24,
                         "x": 0,
-                        "y": 20
+                        "y": 30
                       }
                     },
                     {
@@ -42016,7 +42270,7 @@
                         "height": 9,
                         "width": 24,
                         "x": 0,
-                        "y": 29
+                        "y": 39
                       }
                     }
                   ]

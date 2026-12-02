@@ -1,6 +1,7 @@
 -- Optional seed for ah.model_pricing (USD per million tokens): list prices as published on the
 -- date in each row's source, applied to all history (effective_from 2000-01-01). Add a newer
--- effective_from row when a price changes. Long-context surcharges and fast modes are not modelled.
+-- effective_from row when a price changes. ah.cost_usd applies service tier adjustments to these
+-- Standard rates. Estimates use short-context prices and omit long-context surcharges.
 -- Load with `agent-history seed-pricing`. A row that already exists is left as it is, so an
 -- operator's own price for a model is never replaced.
 

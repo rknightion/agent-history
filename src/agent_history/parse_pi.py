@@ -79,9 +79,10 @@ Subagents
   the run id selects the launching call and its spawn row (spawn_uid = call id) gains
   completion_status and completed_at. The "Session file:" line is not used (no run/path pairing).
 
-Runtime entry
-  `custom` entry `loop-pi-runtime` {v:1, variant, models:{<id>:{service_tier}}}: llm_call.service_tier
-  of calls to that model in the same session; absent means NULL.
+Speed evidence
+  llm_call.service_tier comes from loopPiTiming.requestedServiceTier (priority or ultrafast),
+  then the service-tier response header. A loop-pi-speed custom entry records a speed_change
+  session event with the root's selected speed as value and the lanes' speed in detail.
 
 Known gaps: a pi `/fork` copy re-keys copied entries under the new session (entry ids are only
 unique within a file).
@@ -459,7 +460,7 @@ class PiParser:
             "calls": {}, "wf": {},
         }
         self.s.update(state or {})
-        self.s.setdefault("tiers", {})   # model id -> service tier, from the session's loop-pi-runtime entry
+        self.s.pop("tiers", None)  # Legacy runtime metadata is not per-call evidence.
         self.sub = ctx.file_role != "main"
         self.lin = lineage(ctx.rel_path)
         self._types: dict[tuple[str, str], list[Any]] = {}
@@ -527,8 +528,14 @@ class PiParser:
                                         f"usage:{as_str(record.get('kind')) or 'unknown'}", ts, pos))
         elif rtype in {"compaction", "branch_summary"}:
             rows.extend(self._compaction(rtype, record, uid, ts, pos))
-        elif rtype == "custom" and as_str(record.get("customType")) == "loop-pi-runtime":
-            self._runtime(record.get("data"))
+        elif rtype == "custom" and record.get("customType") == "loop-pi-speed":
+            data = record.get("data")
+            if isinstance(data, dict):
+                root, lanes = as_str(data.get("root")), as_str(data.get("lanes"))
+                speeds = {"standard", "fast", "ultrafast"}
+                if root in speeds and lanes in speeds:
+                    rows.append(SessionEventRow(AGENT, uid, self._key(), ts, "speed_change", pos.byte_offset,
+                                                self.s["cur"], root, {"lanes": lanes}))
         elif rtype == "session_info":
             name = as_str(record.get("name"))
             if name:
@@ -650,14 +657,6 @@ class PiParser:
             rows.append(ContinuationRow(AGENT, s["sid"], parent_uid, "fork", key, ts, pos.byte_offset,
                                         "parentSession"))
         return rows
-
-    def _runtime(self, data: Any) -> None:
-        """loop-pi-runtime {v:1, variant, models:{<id>:{service_tier}}}: tier per model for this session."""
-        models = data.get("models") if isinstance(data, dict) and data.get("v") == 1 else None
-        if not isinstance(models, dict):
-            return
-        self.s["tiers"] = {mid: tier[:32] for mid, cfg in models.items() if isinstance(mid, str)
-                           and isinstance(cfg, dict) and (tier := as_str(cfg.get("service_tier")))}
 
     def _model_change(self, record: dict[str, Any], uid: str, ts: datetime, pos: LinePos) -> list[Row]:
         model, provider = as_str(record.get("modelId")), as_str(record.get("provider"))
@@ -891,6 +890,8 @@ class PiParser:
         m = message or {}
         timing = m.get("loopPiTiming") if isinstance(m.get("loopPiTiming"), dict) else {}
         headers = timing.get("headers") if isinstance(timing.get("headers"), dict) else {}
+        requested_tier = as_str(timing.get("requestedServiceTier"))
+        tier = requested_tier if requested_tier in {"priority", "ultrafast"} else as_str(headers.get("service-tier"))
         start = _recorded_epoch_ms(m.get("timestamp"))
         duration = _interval_ms(start, entry_ts)
         kind, status = self._error_kind(error) if error is not None or stop == "error" else (None, None)
@@ -903,7 +904,7 @@ class PiParser:
                            cache_read=as_int(usage.get("cacheRead")),
                            cache_write_5m=write, cache_write_1h=None if write is None else 0,
                            output=as_int(usage.get("output")),
-                           service_tier=as_str(headers.get("service-tier")) or self.s["tiers"].get(model),
+                           service_tier=tier,
                            request_id=as_str(headers.get("x-request-id")),
                            reasoning=as_int(usage.get("reasoning")), effort=as_str(m.get("thinkingLevel")) or self.s["effort"],
                            duration_ms=duration, latency_basis="pi_request_to_entry" if duration is not None else None,
