@@ -15,6 +15,8 @@ from pathlib import Path
 
 import psycopg
 
+from . import run_refusals
+
 # --- repos -----------------------------------------------------------------------------------
 
 REPO_SQL = [
@@ -572,6 +574,7 @@ def classify_errors(conn: psycopg.Connection) -> None:
     conn.execute("ANALYZE error_now")
     for statement in ERROR_SQL:
         conn.execute(statement)
+    run_refusals.project_pending(conn)
     conn.execute("DELETE FROM ah.error_classification_pending q USING error_now n "
                  "WHERE q.row_type=n.row_type AND q.row_id=n.row_id AND q.generation=n.generation")
 
