@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/rknightion/agent-history/compare/v0.15.0...v0.15.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **pi:** retain structured refusal codes and document outcome replay ([4d5bf09](https://github.com/rknightion/agent-history/commit/4d5bf0968704360d48a1f15ae801ee8f473e6c23))
+
 ## [0.15.0](https://github.com/rknightion/agent-history/compare/v0.14.0...v0.15.0) (2026-12-02)
 
 
