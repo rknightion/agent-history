@@ -739,6 +739,22 @@ Migration `054_requeue_synthetic_rollups.sql` marks those sessions once more wit
 so a catalogue that applied 053 before its rollup wrote `synthetic_calls` is recomputed without a
 manual step or a rebuild; on any other catalogue it only recomputes them again.
 
+### Pricing
+
+`ah.priced_usd(model, day, ...)` is the list price of a token bundle from `ah.model_pricing`.
+`ah.cost_usd(namespace, model, day, service_tier, ..., recorded)` is what every reported cost uses:
+the list price times `ah.price_factor(namespace, day)`, the multiplier of the namespace's latest
+`ah.price_adjustment` row in effect on that day (1 when it has none), doubled on the `priority`
+service tier (OpenAI's Fast mode; Claude sessions record only `standard`). A model with no catalogue
+price falls back to `recorded`, the sum of the calls' `llm_call.cost_usd` when every call recorded one,
+taken as list price and so also times the multiplier. `ah.v_daily_usage` is NULL for a model and day
+when any of its groups is. `ah.price_adjustment` is
+empty unless an operator loads rows (for example with `seed-pricing --file`): a namespace billed
+at a negotiated rate, a promotion that billed nothing (multiplier 0) or a credit price above list.
+`ah.v_session_cost` and `ah.v_daily_usage` also report `list_cost_usd`, the same tokens at list
+price with no adjustment, tier or fallback. Stored copies (`session_rollup.priced_cost_usd`,
+`loops.priced_cost_usd`) take a changed adjustment when they are next recomputed.
+
 ### Model calls, squash merges and run time in the read side
 
 A `<synthetic>` row is never a model call on the read side. `session_rollup.llm_calls`,
@@ -961,9 +977,9 @@ Migration `024_loop_progress.sql` adds nullable columns on the same grant-preser
 - `llm_calls bigint`: recorded model calls; `input_uncached`, `cache_read`, `cache_write` and
   `output` (all bigint): token totals. Cache writes combine the 5-minute and 1-hour buckets.
   Missing calls or any missing component of a token total leaves that total NULL.
-- `priced_cost_usd numeric`: USD at the recorded model's effective catalogue price. No calls,
+- `priced_cost_usd numeric`: USD through `ah.cost_usd` (see "Pricing" below). No calls,
   any unpriced call or any missing token component leaves the total NULL, not a partial cost or
-  zero. This is list-price accounting, not an invoice.
+  zero. It is an estimate from tokens, not an invoice.
 - `tool_errors bigint` and `api_errors bigint`: recorded tool failures and API-error calls.
   No tool/call evidence leaves the respective count NULL; known outcomes can establish zero.
   `commits bigint` includes recorded commits/cherry-picks; `pushes bigint` counts recorded pushes,

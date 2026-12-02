@@ -17,6 +17,8 @@ DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer
     ah.correction_digest(timestamptz, text[]), ah.task_effort(text),
     ah.search_summaries(text, text[], timestamptz, integer), ah.week(timestamptz, text[]),
     ah.priced_usd(text, date, numeric, numeric, numeric, numeric, numeric), ah.remote_slug(text),
+    ah.price_factor(text, date),
+    ah.cost_usd(text, text, date, text, numeric, numeric, numeric, numeric, numeric, numeric),
     ah.project_of(text), ah.excerpt_around(text, text, integer), ah.feature_key(text),
     ah.session_cost(bigint),
     ah.policy_changes(text, timestamptz), ah.policy_changes(text, timestamptz, boolean, integer), ah.rule_effect(text, text, integer, text[]),
@@ -54,6 +56,30 @@ RETURNS numeric LANGUAGE sql STABLE AS $$
     FROM ah.model_pricing p
     WHERE p.model = p_model AND p.effective_from <= p_day
     ORDER BY p.effective_from DESC LIMIT 1
+$$;
+
+-- The namespace's price multiplier on a day: its latest ah.price_adjustment row in effect, else 1.
+CREATE OR REPLACE FUNCTION ah.price_factor(p_namespace text, p_day date)
+RETURNS numeric LANGUAGE sql STABLE AS $$
+    SELECT COALESCE((SELECT a.multiplier FROM ah.price_adjustment a
+                     WHERE a.namespace = p_namespace AND a.effective_from <= p_day
+                     ORDER BY a.effective_from DESC LIMIT 1), 1)
+$$;
+
+-- What a token bundle cost: ah.priced_usd (list) times the namespace's ah.price_factor, doubled on
+-- the 'priority' service tier (OpenAI's Fast mode bills twice the standard rate; Claude sessions
+-- record only 'standard'). A model with no catalogue price falls back to recorded, the cost the
+-- harness recorded for those calls (pass it only when every call in the bundle recorded one), taken
+-- as list price and so also times the factor. Every cost the catalogue reports goes through this
+-- function; ah.priced_usd stays the list price.
+CREATE OR REPLACE FUNCTION ah.cost_usd(p_namespace text, p_model text, p_day date, p_tier text,
+                                       inp numeric, cread numeric, cw5 numeric, cw1 numeric, outp numeric,
+                                       recorded numeric DEFAULT NULL)
+RETURNS numeric LANGUAGE sql STABLE AS $$
+    SELECT COALESCE(ah.priced_usd(p_model, p_day, inp, cread, cw5, cw1, outp)
+                        * CASE WHEN p_tier = 'priority' THEN 2 ELSE 1 END,
+                    recorded)
+           * ah.price_factor(p_namespace, p_day)
 $$;
 
 -- host/owner/name from a git remote URL (https, ssh or scp form), the git_commit.repo_slug shape.
@@ -112,7 +138,9 @@ BEGIN
     RETURN left(txt, width) || CASE WHEN length(txt) > width THEN '...' ELSE '' END;
 END $$;
 
--- Priced cost per session from llm_call x model_pricing (all agents). Filter by session_id: the
+-- Cost per session from llm_call through ah.cost_usd (all agents): priced_cost_usd carries the
+-- namespace's price adjustment and the priority tier, list_cost_usd is the same tokens at list price
+-- (ah.priced_usd, no fallback). Filter by session_id: the
 -- predicate is pushed into the aggregate, so a lookup reads only that session's calls.
 -- snapshot_calls (Claude only, NULL for Codex): calls with no stop_reason carry just the streamed
 -- usage snapshot (anthropics/claude-code#84223), so output is a lower bound when it is above zero.
@@ -126,10 +154,12 @@ SELECT x.session_id, sum(x.calls) AS llm_calls,
        sum(x.cache_write_5m) AS cache_write_5m, sum(x.cache_write_1h) AS cache_write_1h,
        sum(x.output) AS output, sum(x.cost) AS priced_cost_usd,
        CASE WHEN bool_or(x.claude) THEN sum(x.snapshot) END AS snapshot_calls,
-       sum(x.synthetic) AS synthetic_calls
-FROM (SELECT g.*, ah.priced_usd(g.model, g.day, g.input_uncached, g.cache_read, g.cache_write_5m,
-                                g.cache_write_1h, g.output) AS cost
-      FROM (SELECT c.session_id, c.model, c.ts::date AS day,
+       sum(x.synthetic) AS synthetic_calls, sum(x.list) AS list_cost_usd
+FROM (SELECT g.*, ah.cost_usd(s.namespace, g.model, g.day, g.service_tier, g.input_uncached, g.cache_read,
+                              g.cache_write_5m, g.cache_write_1h, g.output, g.recorded) AS cost,
+             ah.priced_usd(g.model, g.day, g.input_uncached, g.cache_read, g.cache_write_5m,
+                           g.cache_write_1h, g.output) AS list
+      FROM (SELECT c.session_id, c.model, c.ts::date AS day, c.service_tier,
                    count(*) FILTER (WHERE c.model IS DISTINCT FROM '<synthetic>') AS calls,
                    count(*) FILTER (WHERE c.model = '<synthetic>') AS synthetic,
                    sum(c.input_uncached) AS input_uncached, sum(c.cache_read) AS cache_read,
@@ -137,8 +167,10 @@ FROM (SELECT g.*, ah.priced_usd(g.model, g.day, g.input_uncached, g.cache_read, 
                    sum(c.output) AS output,
                    count(*) FILTER (WHERE c.stop_reason IS NULL AND NOT c.is_api_error
                                       AND c.model IS DISTINCT FROM '<synthetic>') AS snapshot,
-                   bool_or(c.agent = 'claude') AS claude
-            FROM ah.llm_call c GROUP BY 1, 2, 3) g) x
+                   bool_or(c.agent = 'claude') AS claude,
+                   CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END AS recorded
+            FROM ah.llm_call c GROUP BY 1, 2, 3, 4) g
+      JOIN ah.session s ON s.id = g.session_id) x
 GROUP BY x.session_id;
 
 -- One session's priced cost via ah.v_session_cost. A per-call lookup (llm_call_session_idx): a
@@ -229,7 +261,7 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        COALESCE(rw.pushes, 0) + COALESCE(m.pushes, 0) AS pushes,
        COALESCE(rw.api_errors, 0) + COALESCE(m.api_errors, 0) AS api_errors,
        GREATEST(rw.peak_context_tokens, m.peak_context_tokens) AS peak_context_tokens,
-       -- Priced at model_pricing: root activity inside the window plus member sessions whole.
+       -- Priced through ah.cost_usd: root activity inside the window plus member sessions whole.
        COALESCE(rw.priced_cost_usd, 0) + COALESCE(m.priced_cost_usd, 0) AS priced_cost_usd
 FROM ah.loop_run l
 LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
@@ -267,11 +299,12 @@ LEFT JOIN LATERAL (
               AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS commits,
            (SELECT count(*) FROM ah.git_event g WHERE g.session_id = l.root_session_id AND g.op = 'push'
               AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS pushes,
-           (SELECT sum(ah.priced_usd(z.model, z.day, z.i, z.cr, z.w5, z.w1, z.o))
-            FROM (SELECT model, ts::date AS day, sum(input_uncached) AS i, sum(cache_read) AS cr,
-                         sum(cache_write_5m) AS w5, sum(cache_write_1h) AS w1, sum(output) AS o
+           (SELECT sum(ah.cost_usd(root.namespace, z.model, z.day, z.tier, z.i, z.cr, z.w5, z.w1, z.o, z.rc))
+            FROM (SELECT model, ts::date AS day, service_tier AS tier, sum(input_uncached) AS i,
+                         sum(cache_read) AS cr, sum(cache_write_5m) AS w5, sum(cache_write_1h) AS w1,
+                         sum(output) AS o, CASE WHEN count(cost_usd) = count(*) THEN sum(cost_usd) END AS rc
                   FROM ah.llm_call WHERE session_id = l.root_session_id
-                    AND ts >= l.launch_ts AND ts < COALESCE(l.end_ts, 'infinity') GROUP BY 1, 2) z) AS priced_cost_usd
+                    AND ts >= l.launch_ts AND ts < COALESCE(l.end_ts, 'infinity') GROUP BY 1, 2, 3) z) AS priced_cost_usd
     FROM (SELECT count(*) FILTER (WHERE model IS DISTINCT FROM '<synthetic>') AS llm_calls,
                  count(*) FILTER (WHERE model = '<synthetic>') AS synthetic_calls,
                  sum(input_uncached) AS input_uncached, sum(cache_read) AS cache_read,
@@ -500,24 +533,34 @@ CROSS JOIN LATERAL (SELECT count(*) AS wait_agent_calls FROM ah.tool_call w
 CROSS JOIN LATERAL (SELECT count(*) AS root_llm_calls FROM ah.llm_call l
                     WHERE l.session_id = f.session_id AND l.model IS DISTINCT FROM '<synthetic>') l;
 
--- Daily token usage per namespace/agent/model, priced at model_pricing (NULL = model not priced).
--- Tokens are summed per day first and priced once per group (5m and 1h cache writes priced apart).
+-- Daily token usage per namespace/agent/model, priced through ah.cost_usd (NULL = model not priced and
+-- no recorded cost); list_cost_usd is the same tokens at list price. Tokens are summed per day and
+-- service tier first and priced once per group (5m and 1h cache writes priced apart).
 -- The '<synthetic>' model's group keeps its row with llm_calls 0 and its rows in synthetic_calls.
 CREATE OR REPLACE VIEW ah.v_daily_usage AS
 SELECT d.day, d.namespace, d.agent, d.model, d.llm_calls, d.synthetic_calls, d.input_uncached, d.cache_read,
        COALESCE(d.cache_write_5m, 0) + COALESCE(d.cache_write_1h, 0) AS cache_write,
        d.output, d.reasoning,
-       ah.priced_usd(d.model, d.day::date, d.input_uncached, d.cache_read, d.cache_write_5m,
-                     d.cache_write_1h, d.output) AS priced_cost_usd,
-       d.cache_write_5m, d.cache_write_1h
-FROM (SELECT date_trunc('day', c.ts) AS day, s.namespace, c.agent, c.model,
+       d.priced_cost_usd, d.cache_write_5m, d.cache_write_1h, d.list_cost_usd
+FROM (SELECT t.day, t.namespace, t.agent, t.model, sum(t.llm_calls) AS llm_calls,
+             sum(t.synthetic_calls) AS synthetic_calls, sum(t.input_uncached) AS input_uncached,
+             sum(t.cache_read) AS cache_read, sum(t.cache_write_5m) AS cache_write_5m,
+             sum(t.cache_write_1h) AS cache_write_1h, sum(t.output) AS output, sum(t.reasoning) AS reasoning,
+             CASE WHEN bool_and(t.cost IS NOT NULL) THEN sum(t.cost) END AS priced_cost_usd,
+             sum(ah.priced_usd(t.model, t.day::date, t.input_uncached, t.cache_read, t.cache_write_5m,
+                               t.cache_write_1h, t.output)) AS list_cost_usd
+      FROM (SELECT u.*, ah.cost_usd(u.namespace, u.model, u.day::date, u.service_tier, u.input_uncached, u.cache_read,
+                                    u.cache_write_5m, u.cache_write_1h, u.output, u.recorded) AS cost
+      FROM (SELECT date_trunc('day', c.ts) AS day, s.namespace, c.agent, c.model, c.service_tier,
              count(*) FILTER (WHERE c.model IS DISTINCT FROM '<synthetic>') AS llm_calls,
              count(*) FILTER (WHERE c.model = '<synthetic>') AS synthetic_calls,
              sum(c.input_uncached) AS input_uncached, sum(c.cache_read) AS cache_read,
              sum(c.cache_write_5m) AS cache_write_5m, sum(c.cache_write_1h) AS cache_write_1h,
-             sum(c.output) AS output, sum(c.reasoning) AS reasoning
+             sum(c.output) AS output, sum(c.reasoning) AS reasoning,
+             CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END AS recorded
       FROM ah.llm_call c
       JOIN ah.session s ON s.id = c.session_id
+      GROUP BY 1, 2, 3, 4, 5) u) t
       GROUP BY 1, 2, 3, 4) d;
 
 -- User-correction signals per session: interrupts, rejections, questions, aborted turns, queue edits.
@@ -1683,8 +1726,8 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
                sum(c.input_uncached) AS input_uncached, sum(c.cache_read) AS cache_read,
                sum(COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0)) AS cache_write,
                sum(c.output) AS output,
-               sum(ah.priced_usd(c.model, c.ts::date, c.input_uncached, c.cache_read, c.cache_write_5m,
-                                 c.cache_write_1h, c.output)) AS priced_cost_usd
+               sum(ah.cost_usd(ss.namespace, c.model, c.ts::date, c.service_tier, c.input_uncached, c.cache_read,
+                               c.cache_write_5m, c.cache_write_1h, c.output, c.cost_usd)) AS priced_cost_usd
         FROM ah.llm_call c JOIN ss ON ss.id = c.session_id
         WHERE c.ts >= since AND c.ts < until
         GROUP BY c.model),

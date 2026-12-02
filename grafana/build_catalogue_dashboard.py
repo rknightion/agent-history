@@ -68,25 +68,27 @@ JS = "JOIN ah.session s ON s.id = {a}.session_id"
 # Cost and token panels read ah.llm_call directly, not the day-grain ah.v_daily_usage view: a daily
 # row is stamped at local midnight, so any range that does not contain a midnight shows nothing.
 LLM = f"FROM ah.llm_call l {JS.format(a='l')} WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
-USD = "ah.priced_usd(l.model, l.ts::date, l.input_uncached, l.cache_read, l.cache_write_5m, l.cache_write_1h, l.output)"
 
 
 def priced(dims="", where="", src=None):
-    """Tokens summed per (dims, model, day) first, then priced once per group: ah.priced_usd per
-    llm_call row costs 10-35 s over 90 days. dims: comma-terminated select list ('' for a total)."""
+    """Tokens summed per (dims, model, day, namespace, service tier) first, then priced once per group
+    through ah.cost_usd (pricing each llm_call row costs 10-35 s over 90 days). rc is the recorded
+    cost when every call in the group has one. dims: comma-terminated select list ('' for a total)."""
     depth, n = 0, 0
     for ch in dims:  # top-level commas: each dimension is comma-terminated
         depth += (ch == "(") - (ch == ")")
         n += ch == "," and depth == 0
-    group = ", ".join(str(i) for i in range(1, n + 3))
+    group = ", ".join(str(i) for i in range(1, n + 5))
     return (
-        f"(SELECT {dims} l.model, l.ts::date AS d, sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, "
-        f"sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o "
+        f"(SELECT {dims} l.model, l.ts::date AS d, s.namespace AS ns, l.service_tier AS tier, "
+        f"sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, "
+        f"sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o, "
+        f"CASE WHEN count(l.cost_usd) = count(*) THEN sum(l.cost_usd) END AS rc "
         f"{src or LLM} {where} GROUP BY {group}) g"
     )
 
 
-GUSD = "ah.priced_usd(g.model, g.d, g.i, g.cr, g.w5, g.w1, g.o)"
+GUSD = "ah.cost_usd(g.ns, g.model, g.d, g.tier, g.i, g.cr, g.w5, g.w1, g.o, g.rc)"
 # Codex rows carry NULL cache-write columns: a bare a + b + c is NULL for every Codex call.
 TOK = "(coalesce(l.input_uncached,0) + coalesce(l.cache_read,0) + coalesce(l.cache_write_5m,0) + coalesce(l.cache_write_1h,0) + coalesce(l.output,0))"
 CIN = "(coalesce(l.input_uncached,0) + coalesce(l.cache_read,0) + coalesce(l.cache_write_5m,0) + coalesce(l.cache_write_1h,0))"
@@ -788,7 +790,7 @@ stat(
 stat(
     "ov_cost",
     "Priced cost",
-    "ah.llm_call priced at ah.model_pricing list prices, not the bill.",
+    "ah.llm_call priced through ah.cost_usd: ah.model_pricing list prices times any ah.price_adjustment for the namespace, priority tier doubled.",
     [sql(f"SELECT coalesce(sum({GUSD}),0) FROM {priced()}")],
     unit="currencyUSD",
     decimals=2,
@@ -1531,7 +1533,7 @@ ROOTS = f"(SELECT count(*) FROM ah.session WHERE $__timeFilter(first_event_at) A
 stat(
     "co_total",
     "Priced cost",
-    "All agents at list price (ah.llm_call x ah.model_pricing).",
+    "All agents through ah.cost_usd (list price times any namespace price adjustment).",
     [sql(f"SELECT coalesce(sum({GUSD}),0) FROM {priced()}")],
     unit="currencyUSD",
     decimals=2,
@@ -1623,10 +1625,10 @@ timeseries(
 bars(
     "co_class",
     "Priced cost by token class",
-    "Cost per bucket split into uncached input, cache read, cache write and output at list price.",
+    "Cost per bucket split into uncached input, cache read, cache write and output, through ah.cost_usd.",
     [
         sql(
-            f'SELECT g.time, sum(ah.priced_usd(g.model, g.d, g.i, 0, 0, 0, 0)) AS "input (uncached)", sum(ah.priced_usd(g.model, g.d, 0, g.cr, 0, 0, 0)) AS "cache read", sum(ah.priced_usd(g.model, g.d, 0, 0, g.w5, g.w1, 0)) AS "cache write", sum(ah.priced_usd(g.model, g.d, 0, 0, 0, 0, g.o)) AS output FROM {priced(BUCKET.format(col="l.ts") + ",")} GROUP BY 1 ORDER BY 1',
+            f'SELECT g.time, sum(ah.cost_usd(g.ns, g.model, g.d, g.tier, g.i, 0, 0, 0, 0)) AS "input (uncached)", sum(ah.cost_usd(g.ns, g.model, g.d, g.tier, 0, g.cr, 0, 0, 0)) AS "cache read", sum(ah.cost_usd(g.ns, g.model, g.d, g.tier, 0, 0, g.w5, g.w1, 0)) AS "cache write", sum(ah.cost_usd(g.ns, g.model, g.d, g.tier, 0, 0, 0, 0, g.o)) AS output FROM {priced(BUCKET.format(col="l.ts") + ",")} GROUP BY 1 ORDER BY 1',
             ts=True,
         )
     ],
@@ -1639,7 +1641,7 @@ table(
     "Root sessions started in range with their whole subagent tree priced from ah.llm_call. Click a session to drill down.",
     [
         sql(
-            f"WITH t AS (SELECT r.id AS root, l.session_id, l.model, l.ts::date AS d, count(*) FILTER (WHERE l.model IS DISTINCT FROM '<synthetic>') AS calls, sum(l.output) AS output, sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o FROM ah.session r JOIN ah.session s ON coalesce(s.root_session_id, s.id) = r.id JOIN ah.llm_call l ON l.session_id = s.id WHERE $__timeFilter(r.first_event_at) AND NOT r.is_subagent AND {NSAG('r')} GROUP BY 1,2,3,4), c AS (SELECT root, count(DISTINCT session_id) AS sessions, sum(calls) AS llm_calls, sum(output) AS output, sum(ah.priced_usd(model, d, i, cr, w5, w1, o)) AS cost_usd FROM t GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 30) SELECT r.namespace, r.agent, r.session_uid, {RP('ah.project_of(r.cwd)')} AS project, {TX('coalesce(r.custom_title, r.title)')} AS title, r.first_event_at AS started, c.sessions, c.llm_calls, c.output, c.cost_usd FROM c JOIN ah.session r ON r.id = c.root ORDER BY c.cost_usd DESC NULLS LAST"
+            f"WITH t AS (SELECT r.id AS root, l.session_id, l.model, l.ts::date AS d, s.namespace AS ns, l.service_tier AS tier, CASE WHEN count(l.cost_usd) = count(*) THEN sum(l.cost_usd) END AS rc, count(*) FILTER (WHERE l.model IS DISTINCT FROM '<synthetic>') AS calls, sum(l.output) AS output, sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o FROM ah.session r JOIN ah.session s ON coalesce(s.root_session_id, s.id) = r.id JOIN ah.llm_call l ON l.session_id = s.id WHERE $__timeFilter(r.first_event_at) AND NOT r.is_subagent AND {NSAG('r')} GROUP BY 1,2,3,4,5,6), c AS (SELECT root, count(DISTINCT session_id) AS sessions, sum(calls) AS llm_calls, sum(output) AS output, sum(ah.cost_usd(ns, model, d, tier, i, cr, w5, w1, o, rc)) AS cost_usd FROM t GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 30) SELECT r.namespace, r.agent, r.session_uid, {RP('ah.project_of(r.cwd)')} AS project, {TX('coalesce(r.custom_title, r.title)')} AS title, r.first_event_at AS started, c.sessions, c.llm_calls, c.output, c.cost_usd FROM c JOIN ah.session r ON r.id = c.root ORDER BY c.cost_usd DESC NULLS LAST"
         )
     ],
     cols=[
