@@ -620,6 +620,39 @@ def test_pi_parser_upgrade_reparses_each_file_and_equals_a_fresh_index(clean, tm
     clean.rollback()
 
 
+def test_pi_bash_exit_code_survives_catalogue_load_and_v12_replay(clean, tmp_path):  # noqa: F811
+    from test_parse_pi import AT, bash_pair
+
+    home = tmp_path / "pi"
+    path = home / "sessions" / "-synthetic-" / f"{ROOT_UID}.jsonl"
+    path.parent.mkdir(parents=True)
+    records = [
+        {"type": "session", "version": 3, "id": ROOT_UID, "timestamp": AT},
+        *bash_pair(1, "exit 7", "(no output)\n\nCommand exited with code 7", error=True),
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    def refresh():
+        stats = load.refresh(clean, None, None, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
+        assert stats.errors == 0
+        return stats
+
+    def outcome():
+        return clean.execute(
+            "SELECT exit_code, is_error, outcome, error_class FROM ah.tool_call WHERE agent='pi' AND call_uid='c1'"
+        ).fetchone()
+
+    assert refresh().files_parsed == 1
+    assert outcome() == (7, True, "error", "nonzero_exit")
+    clean.execute("UPDATE ah.source_file SET parser_version='12' WHERE agent='pi'")
+    clean.execute("UPDATE ah.tool_call SET exit_code=NULL, error_class='tool_error' WHERE agent='pi'")
+    clean.commit()
+    assert refresh().files_rewritten == 1
+    assert outcome() == (7, True, "error", "nonzero_exit")
+    assert refresh().files_parsed == 0
+    clean.rollback()
+
+
 def test_pi_parser_upgrade_keeps_rows_when_the_source_cannot_be_read(clean, tmp_path, monkeypatch):  # noqa: F811
     hot, cold = build(tmp_path)
     assert load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None).errors == 0
