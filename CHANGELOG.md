@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/rknightion/agent-history/compare/v0.14.0...v0.15.0) (2026-12-02)
+
+
+### Features
+
+* **opencode:** parse native OpenCode transcripts ([#184](https://github.com/rknightion/agent-history/issues/184)) ([c634c52](https://github.com/rknightion/agent-history/commit/c634c52abdf5618184469dafc96a5e7cb981d692))
+* record requested tiers and measure call generation speed ([#191](https://github.com/rknightion/agent-history/issues/191)) ([ec1c988](https://github.com/rknightion/agent-history/commit/ec1c9883105872a29353350c10dae6f39347637d))
+
+
+### Bug Fixes
+
+* **claude:** record auto mode's unchecked-script refusal as automode-unchecked ([#188](https://github.com/rknightion/agent-history/issues/188)) ([da804fd](https://github.com/rknightion/agent-history/commit/da804fd61a61cfed0e70bc3caffa7265dfafa034))
+
 ## [0.14.0](https://github.com/rknightion/agent-history/compare/v0.13.1...v0.14.0) (2026-12-01)
 
 
