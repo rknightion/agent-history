@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/rknightion/agent-history/compare/v0.15.1...v0.16.0) (2026-12-02)
+
+
+### Features
+
+* **catalogue:** read retained review carry attestations ([#207](https://github.com/rknightion/agent-history/issues/207)) ([38eb9e9](https://github.com/rknightion/agent-history/commit/38eb9e998612b452fa997d6e45476112cfcc7493))
+
 ## [0.15.1](https://github.com/rknightion/agent-history/compare/v0.15.0...v0.15.1) (2026-12-02)
 
 
