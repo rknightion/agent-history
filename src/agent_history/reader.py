@@ -644,23 +644,24 @@ runs AS (
 )
 """
 
-# Prices as ah.v_session_cost: one ah.priced_usd per model and day. Relaunch sessions are root.
+# Prices as ah.v_session_cost: one ah.cost_usd per model, day and service tier. Relaunch sessions are root.
 USAGE_ROWS_SQL = (
     "WITH "
     + USAGE_SCOPE
     + """, calls AS (
     SELECT DISTINCT ON (c.id) c.id, m.role, c.model, c.ts, c.input_uncached, c.cache_read,
-           c.cache_write_5m, c.cache_write_1h, c.output
-    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id
+           c.cache_write_5m, c.cache_write_1h, c.output, c.service_tier, c.cost_usd, s.namespace
+    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id JOIN ah.session s ON s.id = c.session_id
     WHERE NOT m.windowed OR (c.ts >= m.launch_ts AND c.ts < COALESCE(m.end_ts, 'infinity'))
     ORDER BY c.id, m.role
 ), priced AS (
     -- Claude Code's '<synthetic>' records are written by the client: never a call, counted apart.
     SELECT role, model, count(*) FILTER (WHERE model IS DISTINCT FROM '<synthetic>') AS calls,
            count(*) FILTER (WHERE model = '<synthetic>') AS synthetic,
-           ah.priced_usd(model, ts::date, sum(input_uncached), sum(cache_read), sum(cache_write_5m),
-                         sum(cache_write_1h), sum(output)) AS cost
-    FROM calls GROUP BY role, model, ts::date
+           ah.cost_usd(namespace, model, ts::date, service_tier, sum(input_uncached), sum(cache_read),
+                       sum(cache_write_5m), sum(cache_write_1h), sum(output),
+                       CASE WHEN count(cost_usd) = count(*) THEN sum(cost_usd) END) AS cost
+    FROM calls GROUP BY role, model, ts::date, namespace, service_tier
 )
 SELECT role, COALESCE(model, '(unknown)') AS model, sum(calls) AS calls, sum(cost) AS cost,
        COALESCE(sum(calls) FILTER (WHERE cost IS NULL), 0) AS unpriced, sum(synthetic) AS synthetic
@@ -714,8 +715,8 @@ SPEND_BY_ROLE_SQL = (
     + USAGE_SCOPE
     + """, calls AS (
     SELECT DISTINCT ON (c.id) c.id, m.role, c.model, c.ts, c.input_uncached, c.cache_read, c.cache_write_5m,
-           c.cache_write_1h, c.output
-    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id
+           c.cache_write_1h, c.output, c.service_tier, c.cost_usd, s.namespace
+    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id JOIN ah.session s ON s.id = c.session_id
     WHERE NOT m.windowed OR (c.ts >= m.launch_ts AND c.ts < COALESCE(m.end_ts, 'infinity'))
     ORDER BY c.id, m.role
 ), priced AS (
@@ -724,9 +725,10 @@ SPEND_BY_ROLE_SQL = (
            sum(cache_read) AS cache_read,
            sum(CASE WHEN cache_write_5m IS NULL AND cache_write_1h IS NULL THEN NULL
                     ELSE COALESCE(cache_write_5m, 0) + COALESCE(cache_write_1h, 0) END) AS cache_write,
-           ah.priced_usd(model, ts::date, sum(input_uncached), sum(cache_read), sum(cache_write_5m),
-                         sum(cache_write_1h), sum(output)) AS cost
-    FROM calls WHERE model IS DISTINCT FROM '<synthetic>' GROUP BY role, model, ts::date
+           ah.cost_usd(namespace, model, ts::date, service_tier, sum(input_uncached), sum(cache_read),
+                       sum(cache_write_5m), sum(cache_write_1h), sum(output),
+                       CASE WHEN count(cost_usd) = count(*) THEN sum(cost_usd) END) AS cost
+    FROM calls WHERE model IS DISTINCT FROM '<synthetic>' GROUP BY role, model, ts::date, namespace, service_tier
 ), spend AS (
     SELECT role, sum(calls) AS calls, sum(input_uncached) AS input_uncached, sum(output) AS output,
            sum(cache_read) AS cache_read, sum(cache_write) AS cache_write, sum(cost) AS cost,

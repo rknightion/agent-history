@@ -182,7 +182,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="apply the baseline schema, migrations and analytics SQL")
-    seed = sub.add_parser("seed-pricing", help="insert the optional list-price seed into ah.model_pricing")
+    seed = sub.add_parser(
+        "seed-pricing", help="run the optional list-price seed, or --file <sql>, such as ah.price_adjustment rows"
+    )
     seed.add_argument("--file", type=Path, default=SQL_DIR / "seed_pricing.sql")
 
     idx = sub.add_parser("index", help="incremental index of new or changed transcript bytes")

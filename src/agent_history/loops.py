@@ -881,13 +881,13 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                        CASE WHEN live.status = 'finished' THEN l.end_ts END AS end_ts
                 FROM ah.loop_run l JOIN ah.loops live USING (launch_uid) WHERE l.launch_uid = %s
             ), members AS (
-                SELECT s.id, s.last_event_at, s.agent,
+                SELECT s.id, s.last_event_at, s.agent, s.namespace,
                        (s.id = l.root_session_id OR s.loop_link_method = 'relaunch') AS is_root,
                        l.launch_ts, l.end_ts
                 FROM target l JOIN ah.session s ON s.id = l.root_session_id OR
                     (s.loop_run_id = l.id AND s.id <> l.root_session_id)
             ), calls AS (
-                SELECT c.* FROM members s JOIN ah.llm_call c ON c.session_id = s.id
+                SELECT c.*, s.namespace FROM members s JOIN ah.llm_call c ON c.session_id = s.id
                 WHERE NOT s.is_root OR (c.ts >= s.launch_ts AND c.ts < COALESCE(s.end_ts, 'infinity'))
             ), usage AS (
                 -- Claude Code's client-written '<synthetic>' records are not model calls: they are left
@@ -908,8 +908,9 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                 SELECT CASE WHEN input_uncached IS NOT NULL AND cache_read IS NOT NULL
                                  AND cache_write_5m IS NOT NULL AND cache_write_1h IS NOT NULL
                                  AND output IS NOT NULL
-                            THEN ah.priced_usd(model, ts::date, input_uncached, cache_read,
-                                               cache_write_5m, cache_write_1h, output) END AS cost FROM calls
+                            THEN ah.cost_usd(namespace, model, ts::date, service_tier, input_uncached,
+                                             cache_read, cache_write_5m, cache_write_1h, output, cost_usd)
+                       END AS cost FROM calls
                 -- A '<synthetic>' record is no model call and has no price: it never makes the cost unknown.
                 WHERE model IS DISTINCT FROM '<synthetic>'
             ), costs AS (

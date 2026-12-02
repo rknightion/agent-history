@@ -657,4 +657,4 @@ def test_loop_spend_by_role_flag_prints_only_the_section(monkeypatch, capsys):
     assert reader.main(["loop", "4", "--spend-by-role"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("## Spend by role\n") and "Usage as of" not in out
-    assert "ARRAY[4]::bigint[]" in seen[-1] and "ah.priced_usd" in seen[-1]
+    assert "ARRAY[4]::bigint[]" in seen[-1] and "ah.cost_usd" in seen[-1]

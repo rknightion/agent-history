@@ -267,3 +267,52 @@ def test_existing_catalogue_init_does_not_replay_recorded_migrations(catalogue_6
     )
     assert rate_61(conn) == []
     assert cost(conn, session) == (1, 1, None, None)
+
+
+def test_namespace_adjustment_priority_tier_and_recorded_fallback(catalogue):
+    """ah.cost_usd: the namespace multiplier in effect on the call's day, priority doubled, list kept
+    apart, and a model with no price falls back to the cost the harness recorded."""
+    conn, session = catalogue
+    seed_pricing()
+    conn.execute("UPDATE ah.session SET namespace = 'synthetic-work' WHERE id = %s", (session,))
+    conn.execute(
+        "INSERT INTO ah.price_adjustment (namespace, effective_from, multiplier, source) VALUES "
+        "('synthetic-work', '2026-08-01', 9, 'test'), ('synthetic-work', '2026-09-01', 0.5, 'test'), "
+        "('synthetic-work', '2026-10-01', 3, 'test')"
+    )
+    try:
+        list_cost = "SELECT priced_cost_usd, list_cost_usd FROM ah.v_session_cost WHERE session_id = %s"
+        # The 2026-09-26 call takes the September row: not the earlier August one, not the later October one.
+        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("6.10"), Decimal("12.20"))
+        assert conn.execute(
+            "SELECT sum(priced_cost_usd), sum(list_cost_usd) FROM ah.v_daily_usage WHERE namespace = 'synthetic-work'"
+        ).fetchone() == (Decimal("6.10"), Decimal("12.20"))
+        conn.execute("UPDATE ah.llm_call SET service_tier = 'priority' WHERE session_id = %s", (session,))
+        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("12.20"), Decimal("12.20"))
+        # Another namespace pays list price.
+        conn.execute("UPDATE ah.session SET namespace = 'synthetic-personal' WHERE id = %s", (session,))
+        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("24.40"), Decimal("12.20"))
+        conn.execute(
+            "UPDATE ah.llm_call SET model = 'synthetic-unpriced', cost_usd = 0.75 WHERE session_id = %s", (session,)
+        )
+        assert conn.execute(
+            "SELECT priced_cost_usd, list_cost_usd, unpriced_calls FROM ah.v_session_cost WHERE session_id = %s",
+            (session,),
+        ).fetchone() == (Decimal("0.75"), None, None)
+        # A recorded cost is taken as list price, so the namespace multiplier applies to it too.
+        conn.execute("UPDATE ah.session SET namespace = 'synthetic-work' WHERE id = %s", (session,))
+        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("0.375"), None)
+        # One call without a recorded cost leaves the bundle unpriced rather than partly priced.
+        conn.execute(
+            "UPDATE ah.llm_call SET cost_usd = NULL WHERE ctid = "
+            "(SELECT ctid FROM ah.llm_call WHERE session_id = %s LIMIT 1)",
+            (session,),
+        )
+        assert conn.execute(list_cost, (session,)).fetchone() == (None, None)
+        assert conn.execute(
+            "SELECT sum(priced_cost_usd) FROM ah.v_daily_usage WHERE namespace = 'synthetic-work'"
+        ).fetchone() == (None,)
+    finally:
+        conn.rollback()
+        conn.execute("DELETE FROM ah.price_adjustment WHERE namespace = 'synthetic-work'")
+        conn.commit()

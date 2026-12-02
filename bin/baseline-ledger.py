@@ -70,6 +70,8 @@ REPLAYED = (
     "060_opencode_native_roles.sql",
     # Reclassifies indexed rows; a fresh catalogue has none, so replaying it is a no-op.
     "061_automode_unchecked_denial.sql",
+    # Creates ah.price_adjustment; the baseline dump has no such table.
+    "062_price_adjustment.sql",
 )
 
 
