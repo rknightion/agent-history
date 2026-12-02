@@ -74,6 +74,7 @@ REPLAYED = (
     "062_price_adjustment.sql",
     "063_llm_call_perf.sql",
     "064_tool_call_duration_comment.sql",
+    "065_run_tool_refusals.sql",
 )
 
 

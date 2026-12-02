@@ -271,6 +271,8 @@ indexed-content timestamps do not advance for availability updates.
 - `tool_call.error_class` on failed calls: `denied`, `timeout`, `interrupted`, `validation_error`,
   `not_found`, `permission`, `network`, `nonzero_exit`, `tool_error`, `fake_cell_wait` (a Codex
   code-mode wait on a cell id the session never returned) or `other`, with `error_excerpt`.
+- `tool_call.refusal_code` records a recognised first-line refusal from a supported run tool.
+  It is independent of `error_class`. See [run-tool refusals](#run-tool-refusals) for coverage.
 - `session.agent_type` is the child's type with `agent_type_source` `explicit` (recorded in the
   child or its exact spawn request) or `default` (the request omitted it and the harness default is
   known). Display names never supply a type.
@@ -321,6 +323,35 @@ indexed-content timestamps do not advance for availability updates.
   gets `parent_session_uid` from the session whose indexed file path ends with that path. Explicit
   agent names from retained spawn/artifact metadata, including `-low` agents, supply lane roles;
   directory names and timing alone never choose an agent type.
+
+### Run-tool refusals
+
+`ah.tool_call.refusal_code` is nullable text (migration `065_run_tool_refusals.sql`). It holds
+only a code listed in the invoked tool's help at adoption, for `run-check`, `run-drive` or
+`run-coordinator`. It does not hold arguments, output or refusal text. The normal unredacted
+`ah.tool_io` payload and the existing error classification are unchanged.
+
+The projection needs a directly attributable, single literal invocation with a bare name or
+path and a failed result. It accepts captured first lines in stderr, stdout and combined output,
+removing only known harness framing. Each line must start `refused: <code>: <text>`; no search
+through later lines is performed. First-line refusals that disagree, are uncoded, or have a code
+unknown to that executable cannot produce a value. Truncated I/O, a successful or non-terminal
+result and a timeout, interruption or denial do not supply a code. Shell wrappers, compound
+commands, substitutions and unsupported command forms are not inferred.
+
+Supported evidence is Claude-shaped `Bash`, pi `bash` / `functions.bash`, a pi `watch_process`
+whose native result proves its tail is complete, Codex `exec_command` with a recorded nonzero
+process exit (framed output or matched native end event), and native OpenCode `shell`. Async
+`watch_start`, later polls and Codex operation-only rows are not correlated into a call. NULL
+means no attributable, recognised code, not success and not evidence that no refusal occurred.
+
+The migration queues retained candidate calls starting at `2026-12-02 17:13:57 UTC`, the
+producer landing, for the next successful refresh. The transactional work queue recomputes
+appends and I/O changes, and a rebuild reprojects retained source evidence with the same cutoff.
+No parser version changes or transcript replay are required to backfill stored I/O. Missing
+calls and unsupported or uncaptured result shapes cannot be recovered. Coverage reports should
+state the date window, count NULLs separately for their selected direct invocations, and not add
+old prose or unobserved calls to the refusal count.
 
 ### OpenCode native transcripts
 
@@ -724,8 +755,11 @@ first such write's tool I/O uid, has `mode = 'run'`, `protocol = 'v5'`, `naming 
 write's time and no loop number or launch hash. Its lanes are the root's sessions that start in
 the half-open window up to the root's next run. `ah.loops.loop` holds the run name and
 `goal_sha256` is NULL; `ah.loops.repo` is the collected origin of the run's documents, else the
-captured remote of the root, else the checkout fallback below. No v3 or historical rule reads
-these rows, and no rule of this dialect reads rows of another dialect: on a shared root, a run of
+captured remote of the root, else the checkout fallback. This is telemetry attribution, not
+verified launch checkout identity. A shared native namespace can lack a session machine, and
+paths and document bytes can be identical across machines. Neither this repository field nor a
+`finished` status based on path attribution authorises claim cleanup. No v3 or historical rule
+reads these rows, and no rule of this dialect reads rows of another dialect: on a shared root, a run of
 one dialect never bounds a window, tie or lifecycle line of the other.
 
 A run planned in one session and run by a pi root moves to the pi root. When the session that wrote
