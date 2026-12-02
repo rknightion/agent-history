@@ -66,6 +66,9 @@ docker compose up -d indexer
 
 `index` is incremental: it remembers how far it read each file and only parses new bytes. The
 indexer repeats every 60 seconds by default, and BM25 indexes are created after the first load.
+When replaying retained pi sessions, it updates tool exit outcomes without clearing previously
+indexed model service tiers. A result with no recorded outcome evidence stays unknown rather than
+being marked successful.
 Embeddings are off by default; do not start the embedder unless you have explicitly configured and
 approved an embeddings endpoint. This is a local deployment template, not evidence of a live
 cutover or successful deployment.
