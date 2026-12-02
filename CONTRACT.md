@@ -279,6 +279,16 @@ indexed-content timestamps do not advance for availability updates.
   window, `meta.nested_in` naming the parent, and the arguments exactly as recorded (a call whose
   arguments the source left out for size has an empty, truncated input). No file touch, artifact or
   git event is derived from a nested call.
+- pi top-level tool results use the recorded boolean `isError`. A missing or invalid flag leaves
+  `is_error` and `outcome` NULL unless a bash exit code establishes the outcome. For bash, a
+  non-zero `details.exit_code` establishes failure even if the flag is false; zero never cancels
+  an explicit error. If no valid structured code is present, a bash error can supply a code via
+  the native `Command exited with code N` trailer. The parser requires the exact final status
+  after a blank line in a single text part of a matching bash result with `isError: true`.
+  An ordinary successful result without a recorded code stays successful with NULL `exit_code`;
+  it is not assigned zero. Output and result details are retained unchanged. The next index of a
+  readable older pi session or lane file reapplies these rules from its source, not from stored
+  output alone. Rows whose source is no longer available are not repaired by this change.
 - Claude Code, Code Mode: a tool a REPL script ran is recorded as a client-written assistant message
   (top-level `isVirtual`, model `<synthetic>`, zero usage, one `tool_use` whose id starts `repl_`) and
   a virtual result. It is not a model call: no `llm_call` row, response line count, model switch or
@@ -460,6 +470,14 @@ transcripts are required. No live catalogue rebuild is implied by migration appl
 | `ah.subagent_spawn` | `timeout_ms bigint`, `deadline_at timestamptz` | Explicit valid integer spawn timeout in milliseconds. A deadline is a recorded timezone-aware ISO timestamp or explicit epoch-millisecond value converted to UTC, never computed from completion or a relative timeout. Invalid or non-finite values remain NULL. |
 | `ah.subagent_spawn` | `run_fanout_budget int`, `spawn_budget int`, `active_async_capacity int`, `lifecycle_status text` | Explicit retained spawn/run budget, capacity and lifecycle metadata. Budget/capacity objects contribute only a valid finite integer `.limit`; legacy scalar integers are retained directly. Unlimited/invalid values remain NULL; `.used`, `.remaining`, observed child counts and liveness are not limits. Existing launch/completion status policies are unchanged. |
 | `ah.tool_op` | `mcp_plugin_id text`, `mcp_read_only bool` | Explicit executed MCP-operation plugin identifier and read-only annotation (including Codex operation metadata), not classification from tool name or arguments. |
+
+`ah.tool_call.duration_ms` is not directly comparable across pi and Claude. For top-level pi calls,
+this is the elapsed time from the assistant entry containing the call to the matched tool result
+entry (using the parser's last entry timestamp when one is missing). It can include scheduling or
+queue time and is not the shell process runtime. A pi Code Mode inner call uses its recorded
+`durationMs`. Claude prefers recorded result duration and falls back to a call-to-result timestamp
+interval. Migration `064_tool_call_duration_comment.sql` documents this distinction in the schema;
+it changes no values.
 
 ### Additive transcript fields (migration 052)
 
@@ -1109,8 +1127,14 @@ same way (absent means 0, `cache_write_1h = 0`). A zeroed breakdown beside a non
 For pi calls, `llm_call.service_tier` uses the assistant's `loopPiTiming.requestedServiceTier`
 (`priority` or `ultrafast`), falling back to the `service-tier` response header and then NULL.
 NULL covers calls with no tier evidence, including standard requests with no response header.
-These rules apply to newly parsed records, including appends to an indexed session. The parser
-version stays 12, so the upgrade keeps tiers already stored in the catalogue.
+The speed change did not bump parser version 12, so it applied to new records, including appends,
+without changing tiers that were already indexed. On a later pi parser-version replay, including
+version 13 for shell outcomes, the loader keeps a previously known tier for a call at the same
+source, byte offset, session and response id when the indexed prefix passes the normal checkpoint
+checks. This leaves the call in its existing pricing and performance tier even if the parser's
+current precedence would differ. A rewritten or truncated prefix does not inherit tiers. Legacy
+runtime hints and stored parser state never supply a tier to a new call. The replay and tier
+preservation commit together for each pi transcript.
 `loop-pi-speed` custom entries record `speed_change` session events, with the selected root speed
 as `value` and the selected lane speed as `detail.lanes`. A pi
 `Background task completed|failed: **<agent>**` notification

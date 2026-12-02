@@ -115,7 +115,8 @@ AGENT = "pi"
 # independently repairable by the existing metadata-only post-pass.
 # Version 11 reclassifies the current pi-subagents parent wake text as a task notification.
 # Version 12 records the tools a codemode script ran (`nestedCalls`) as their own tool_call and tool_io rows.
-PARSER_VERSION = "12"
+# Version 13 replays tool results to distinguish unknown outcomes and recover retained bash exit codes.
+PARSER_VERSION = "13"
 # The exact user-role wake texts pi-subagents sends after a pending subagent notice, oldest first.
 PARENT_WAKE_TEXTS = frozenset({
     "Subagent updates above.",
@@ -135,6 +136,7 @@ TURN_STATUS = {"stop": "completed", "length": "completed", "error": "error", "ab
 ORIGINS = {"loop-watch": "loop_watch", "loop-wake": "loop_wake", "loop-continuation": "loop_continuation",
            "subagent-notify": "task_notification", "subagent-incremental-child-notify": "task_notification"}
 BUILTIN = {"read", "bash", "edit", "write", "grep", "find", "ls"}
+BASH_EXIT_STATUS = re.compile(r"\n\nCommand exited with code (-?[1-9][0-9]{0,9})\Z")
 TOUCH = {"read": "read", "write": "create", "edit": "edit"}
 ARTIFACT_ACTION = {"read": "read", "write": "written", "edit": "edited"}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -1029,7 +1031,21 @@ class PiParser:
         content = m.get("content")
         text = _text(content) if isinstance(content, list) else (content if isinstance(content, str) else None)
         details = m.get("details") if isinstance(m.get("details"), dict) else None
-        is_error = bool(m.get("isError"))
+        flag = m.get("isError")
+        is_error = flag if type(flag) is bool else None
+        exit_code = _recorded_int((details or {}).get("exit_code"), signed=True)
+        if call["n"] == "bash":
+            # Native pi persists the human-readable trailer and isError, but not the bash tool's
+            # structuredContent. Never treat ordinary successful output or other tools as a status.
+            if (exit_code is None and is_error is True and m.get("toolName") == "bash"
+                    and isinstance(content, list) and len(content) == 1):
+                block = content[0]
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                    if (match := BASH_EXIT_STATUS.search(block["text"])) is not None:
+                        exit_code = _recorded_int(int(match[1]), signed=True)
+            if exit_code is not None and is_error is not True:
+                is_error = exit_code != 0
+        outcome = None if is_error is None else ("error" if is_error else "ok")
         meta = dict(call.get("m") or {})
         rows: list[Row] = []
         default_async_launch = False
@@ -1060,7 +1076,7 @@ class PiParser:
                     "spawnBudget": telemetry["spawn_budget"],
                     "activeAsyncCapacity": telemetry["active_async_capacity"]}
                 if meta.get("agent") and (meta.get("async") is True or meta.get("mode") == "async"
-                                          or default_async_launch) and not is_error:
+                                          or default_async_launch) and is_error is False:
                     rows.append(SubagentSpawnRow(
                         AGENT, call_id, key, call["bo"], turn_key=call.get("t"),
                         spawned_at=datetime.fromtimestamp(call["e"], ts.tzinfo),
@@ -1071,9 +1087,8 @@ class PiParser:
         parts = _images(content)
         rows.append(ToolCallRow(AGENT, call_id, key, call["n"], call["bo"], turn_key=call.get("t"), ended_at=ts,
                                 duration_ms=duration if duration >= 0 else None, output_bytes=json_size(content),
-                                outcome="error" if is_error else "ok", is_error=is_error, meta=meta or None,
-                                background=True if default_async_launch else None,
-                                exit_code=_recorded_int((details or {}).get("exit_code"), signed=True),
+                                outcome=outcome, is_error=is_error, meta=meta or None,
+                                background=True if default_async_launch else None, exit_code=exit_code,
                                 deadline_hit=(details or {}).get("deadline_hit")
                                 if type((details or {}).get("deadline_hit")) is bool else None))
         rows.append(ToolIoRow(AGENT, call_id, key, ts, pos.byte_offset, "call", tool_name=call["n"], call_uid=call_id,
@@ -1086,7 +1101,7 @@ class PiParser:
                                       size_bytes=img["bytes"]))
         if call["n"] == "codemode":
             rows.extend(self._nested_calls(m.get("nestedCalls"), call_id, call, ts, pos))
-        if call["n"] == "bash" and text and not is_error:
+        if call["n"] == "bash" and text and is_error is False:
             commits, pushes = git_from_output(text)
             commit_op = "cherry_pick" if "cherry-pick" in (call.get("a") or {}).get("command", "") else "commit"
             for branch, sha in commits:
@@ -1095,7 +1110,7 @@ class PiParser:
             for _old, new, _src, dst in pushes:
                 rows.append(GitEventRow(AGENT, f"{call_id}:push:{new}", key, ts, "push", "output_regex",
                                         pos.byte_offset, call.get("t"), call_id, self.s["cwd"], dst[:200], new[:12]))
-        if call["n"] == "bash" and not is_error:
+        if call["n"] == "bash" and is_error is False:
             commits, pushes = git_from_output(text or "")
             ops = git_ops_from_command((call.get("a") or {}).get("command"))
             for op, n in git_event_extras(ops, len(commits), len(pushes)):

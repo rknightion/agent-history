@@ -948,10 +948,42 @@ def test_tool_result_metadata_preserves_known_false_and_zero(tmp_path, details, 
     store = synth(tmp_path, records)
     call = one(store, "tool_call")
     assert (call["exit_code"], call["deadline_hit"]) == (exit_code, deadline)
-    assert call["outcome"] == "ok" and call["timed_out"] is None
+    assert call["outcome"] == ("error" if exit_code else "ok") and call["timed_out"] is None
     io = one(store, "tool_io")
     assert io["output_truncated"] is truncated and io["output_text"] == "Synthetic retained output."
     assert json.loads(io["result_json"]) == details
+
+
+@pytest.mark.parametrize("flag,details,output,expected", [
+    pytest.param(False, {"exit_code": 0}, "(no output)", (0, False, "ok"), id="recorded-zero"),
+    pytest.param(False, None, "(no output)", (None, False, "ok"), id="success-without-code"),
+    pytest.param(False, {"exit_code": 7}, "synthetic", (7, True, "error"), id="recorded-nonzero"),
+    pytest.param(None, {"exit_code": 0}, "synthetic", (0, False, "ok"), id="zero-without-flag"),
+    pytest.param(True, None, "(no output)\n\nCommand exited with code 7", (7, True, "error"), id="native-nonzero"),
+    pytest.param(True, {"exit_code": 9}, "output\n\nCommand exited with code 7", (9, True, "error"), id="metadata-wins"),
+    pytest.param(True, {"exit_code": 0}, "Command aborted", (0, True, "error"), id="zero-does-not-erase-error"),
+    pytest.param(True, None, "Command timed out after 2 seconds", (None, True, "error"), id="error-without-code"),
+    pytest.param(False, None, "output\n\nCommand exited with code 7", (None, False, "ok"), id="stdout-lookalike"),
+    pytest.param(True, None, "output\n\nCommand exited with code 7\n\nCommand aborted", (None, True, "error"),
+                 id="not-final-status"),
+    pytest.param(True, None, "output\n\nCommand exited with code 2147483648", (None, True, "error"), id="overflow"),
+    pytest.param(None, None, "synthetic", (None, None, None), id="missing-flag"),
+    pytest.param("false", None, "synthetic", (None, None, None), id="malformed-flag"),
+])
+def test_bash_tool_outcome_from_retained_pi_result(tmp_path, flag, details, output, expected):
+    records = bash_pair(1, "git commit -qm example", output)
+    result = records[1]["message"]
+    if flag is None:
+        result.pop("isError")
+    else:
+        result["isError"] = flag
+    if details is not None:
+        result["details"] = details
+    store = synth(tmp_path, records)
+    call = one(store, "tool_call")
+    assert (call["exit_code"], call["is_error"], call["outcome"]) == expected
+    assert one(store, "tool_io")["output_text"] == output
+    assert bool(store.rows("git_event")) is (expected[1] is False)
 
 
 @pytest.mark.parametrize("recorded", [None, -1, True, "2", 1.5, 2**63])

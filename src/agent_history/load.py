@@ -823,12 +823,36 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
             # is read first, so an unreadable source keeps its rows and is refused below instead.
             stats.files_rewritten += 1
             with conn.transaction():
+                indexed_tiers = []
+                if entry.agent == AGENT_PI and stat.st_size >= offset and prefix_verified(existing, path):
+                    indexed_tiers = conn.execute(
+                        "SELECT session_id, response_id, byte_offset, service_tier FROM ah.llm_call "
+                        "WHERE source_id=%s AND agent='pi' AND byte_offset<%s AND service_tier IS NOT NULL",
+                        (source_id, offset)).fetchall()
                 purge_source(conn, source_id)
                 conn.execute(
                     "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'parser_reparsed',%s) "
                     "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
                     (source_id, f"{existing['parser_version']}->{parser_version}"))
+                if entry.agent == AGENT_PI:
+                    # Commit the purge, replay and tier restoration together so a failed replay
+                    # can retry with the same indexed evidence. Never restore parser runtime hints.
+                    _parse_batches(conn, writer, path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
+                                   0, 0, {}, stats, commit=False)
+                    if indexed_tiers:
+                        if not prefix_verified(existing, path):
+                            raise OSError("indexed prefix changed during pi parser replay")
+                        conn.execute(
+                            "UPDATE ah.llm_call AS c SET service_tier = prior.tier "
+                            "FROM unnest(%s::bigint[], %s::text[], %s::bigint[], %s::text[]) "
+                            "AS prior(session_id, response_id, byte_offset, tier) "
+                            "WHERE c.agent='pi' AND c.source_id=%s AND c.session_id=prior.session_id "
+                            "AND c.response_id=prior.response_id AND c.byte_offset=prior.byte_offset "
+                            "AND c.service_tier IS DISTINCT FROM prior.tier",
+                            (*map(list, zip(*indexed_tiers)), source_id))
             conn.commit()
+            if entry.agent == AGENT_PI:
+                return
             offset = 0
             existing = {**existing, "indexed_offset": 0, "parser_version": parser_version, "status": "pending"}
         if existing["parser_version"] != parser_version and offset:
