@@ -1127,8 +1127,14 @@ same way (absent means 0, `cache_write_1h = 0`). A zeroed breakdown beside a non
 For pi calls, `llm_call.service_tier` uses the assistant's `loopPiTiming.requestedServiceTier`
 (`priority` or `ultrafast`), falling back to the `service-tier` response header and then NULL.
 NULL covers calls with no tier evidence, including standard requests with no response header.
-These rules apply to newly parsed records, including appends to an indexed session. The parser
-version stays 12, so the upgrade keeps tiers already stored in the catalogue.
+The speed change did not bump parser version 12, so it applied to new records, including appends,
+without changing tiers that were already indexed. On a later pi parser-version replay, including
+version 13 for shell outcomes, the loader keeps a previously known tier for a call at the same
+source, byte offset, session and response id when the indexed prefix passes the normal checkpoint
+checks. This leaves the call in its existing pricing and performance tier even if the parser's
+current precedence would differ. A rewritten or truncated prefix does not inherit tiers. Legacy
+runtime hints and stored parser state never supply a tier to a new call. The replay and tier
+preservation commit together for each pi transcript.
 `loop-pi-speed` custom entries record `speed_change` session events, with the selected root speed
 as `value` and the selected lane speed as `detail.lanes`. A pi
 `Background task completed|failed: **<agent>**` notification

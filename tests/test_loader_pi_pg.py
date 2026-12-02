@@ -747,14 +747,14 @@ def test_pi_speed_metrics_from_indexed_calls(clean, tmp_path):  # noqa: F811
     clean.rollback()
 
 
-def test_pi_speed_upgrade_keeps_indexed_tiers_and_applies_to_appends(clean, tmp_path):  # noqa: F811
+@pytest.fixture
+def indexed_pi_tiers(clean, tmp_path):  # noqa: F811
     home = tmp_path / "pi"
     path = home / "sessions" / "synthetic" / f"{ROOT_UID}.jsonl"
     path.parent.mkdir(parents=True)
     model = "gpt-6.2-sol"
 
-    def assistant(i, tier=None):
-        timing = {} if tier is None else {"requestedServiceTier": tier}
+    def assistant(i, timing):
         return {
             "type": "message", "id": f"upgrade-{i}", "timestamp": f"2026-10-01T10:00:{i:02d}Z",
             "message": {
@@ -765,31 +765,100 @@ def test_pi_speed_upgrade_keeps_indexed_tiers_and_applies_to_appends(clean, tmp_
         }
 
     def refresh():
-        return load.refresh(clean, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
+        return load.refresh(clean, None, None, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
 
     records = [
         {"type": "session", "version": 3, "id": ROOT_UID, "timestamp": "2026-10-01T10:00:00Z"},
         {"type": "custom", "customType": "loop-pi-runtime", "timestamp": "2026-10-01T10:00:00Z",
-         "data": {"v": 1, "models": {model: {"service_tier": "default"}}}},
-        assistant(1),
+         "data": {"v": 1, "models": {model: {"service_tier": "priority"}}}},
+        assistant(1, {}),
+        assistant(2, {"requestedServiceTier": "ultrafast", "headers": {"service-tier": "default"}}),
     ]
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
     assert refresh().errors == 0
 
-    # Version 12 used to store both a tier from the runtime entry and its parser state.
-    clean.execute("UPDATE ah.llm_call SET service_tier = 'default' WHERE response_id = 'upgrade-1'")
-    clean.execute(
-        "UPDATE ah.source_file SET parser_version = '12', parser_state = parser_state || %s::jsonb",
-        (json.dumps({"tiers": {model: "default"}}),),
-    )
+    # Old v12 used the runtime tier when no response header was recorded, and preferred the
+    # response header even when the request tier was recorded. Its resume state had this map.
+    clean.execute("UPDATE ah.llm_call SET service_tier = 'priority' WHERE response_id = 'upgrade-1'")
+    clean.execute("UPDATE ah.llm_call SET service_tier = 'default' WHERE response_id = 'upgrade-2'")
+    clean.execute("UPDATE ah.source_file SET parser_state = parser_state || %s::jsonb",
+                  (json.dumps({"tiers": {model: "priority"}}),))
     clean.commit()
-    with path.open("a") as handle:
-        for record in (assistant(2), assistant(3, "ultrafast")):
-            handle.write(json.dumps(record) + "\n")
 
+    def append():
+        with path.open("a") as handle:
+            for record in (assistant(3, {}), assistant(4, {"requestedServiceTier": "ultrafast"})):
+                handle.write(json.dumps(record) + "\n")
+
+    return path, refresh, append
+
+
+INDEXED_PI_TIERS = [("upgrade-1", "priority"), ("upgrade-2", "default")]
+APPENDED_PI_TIERS = [("upgrade-3", None), ("upgrade-4", "ultrafast")]
+
+
+def _pi_tiers(db):
+    return db.execute("SELECT response_id, service_tier FROM ah.llm_call ORDER BY ts").fetchall()
+
+
+def _mark_pi_v12(db):
+    db.execute("UPDATE ah.source_file SET parser_version = '12' WHERE agent = 'pi'")
+    db.commit()
+
+
+def test_pi_speed_upgrade_keeps_indexed_tiers_and_applies_to_appends(clean, indexed_pi_tiers):  # noqa: F811
+    _, refresh, append = indexed_pi_tiers
+    # Leave the stored parser version unchanged: this is the original same-version speed upgrade.
+    append()
     stats = refresh()
     assert stats.errors == 0 and stats.files_parsed == 1 and stats.files_rewritten == 0
-    assert clean.execute("SELECT response_id, service_tier FROM ah.llm_call ORDER BY ts").fetchall() == [
-        ("upgrade-1", "default"), ("upgrade-2", None), ("upgrade-3", "ultrafast"),
+    assert stats.lines == 2
+    assert _pi_tiers(clean) == INDEXED_PI_TIERS + APPENDED_PI_TIERS
+    clean.rollback()
+
+
+def test_pi_v12_replay_preserves_indexed_tiers_and_uses_current_rules_for_appends(clean, indexed_pi_tiers):  # noqa: F811
+    path, refresh, append = indexed_pi_tiers
+    _mark_pi_v12(clean)
+    before = path.stat().st_size
+    append()
+    stats = refresh()
+    assert stats.errors == 0 and stats.files_parsed == 1 and stats.files_rewritten == 1
+    assert stats.lines == 6 and stats.bytes == path.stat().st_size > before
+    assert _pi_tiers(clean) == INDEXED_PI_TIERS + APPENDED_PI_TIERS
+    assert clean.execute("SELECT service_tier, call_count FROM ah.llm_call_perf_daily "
+                         "ORDER BY service_tier NULLS FIRST").fetchall() == [
+        (None, 1), ("default", 1), ("priority", 1), ("ultrafast", 1),
     ]
+    assert refresh().files_parsed == 0
+    assert _pi_tiers(clean) == INDEXED_PI_TIERS + APPENDED_PI_TIERS
+    clean.rollback()
+
+
+def test_pi_v12_replay_does_not_keep_tiers_from_a_rewritten_prefix(clean, indexed_pi_tiers):  # noqa: F811
+    path, refresh, _ = indexed_pi_tiers
+    _mark_pi_v12(clean)
+    # Replace content without moving the original response IDs or their byte offsets.
+    path.write_text(path.read_text().replace('"input": 1', '"input": 2', 1))
+    stats = refresh()
+    assert stats.errors == 0 and stats.files_rewritten == 1
+    assert _pi_tiers(clean) == [("upgrade-1", None), ("upgrade-2", "ultrafast")]
+    clean.rollback()
+
+
+def test_pi_v12_replay_keeps_tiers_if_writing_fails(clean, indexed_pi_tiers, monkeypatch):  # noqa: F811
+    _, refresh, append = indexed_pi_tiers
+    _mark_pi_v12(clean)
+    append()
+
+    def fail_write(*_):
+        raise RuntimeError("synthetic write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(load.Writer, "write", fail_write)
+        assert refresh().errors == 1
+    assert _pi_tiers(clean) == INDEXED_PI_TIERS
+    assert clean.execute("SELECT parser_version FROM ah.source_file WHERE agent = 'pi'").fetchone() == ("12",)
+    assert refresh().files_rewritten == 1
+    assert _pi_tiers(clean) == INDEXED_PI_TIERS + APPENDED_PI_TIERS
     clean.rollback()
