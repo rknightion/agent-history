@@ -20,6 +20,8 @@ ALTER ROLE ah_reader SET statement_timeout = '60s';
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_search;
+SELECT 'CREATE EXTENSION IF NOT EXISTS pg_ivm'
+WHERE EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_ivm') \gexec
 CREATE SCHEMA IF NOT EXISTS ah AUTHORIZATION ah_writer;
 ALTER SCHEMA ah OWNER TO ah_writer;
 GRANT USAGE ON SCHEMA ah TO ah_reader;

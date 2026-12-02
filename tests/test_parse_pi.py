@@ -572,21 +572,57 @@ def test_quiet_and_dir_scoped_git_commands_are_captured_by_command_text(tmp_path
     ]
 
 
-def test_runtime_entry_sets_service_tier_for_its_model_only(tmp_path):
-    usage = {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}
+def test_speed_changes_and_per_call_tier_evidence(tmp_path):
+    def assistant(i, timing=None):
+        return {
+            "type": "message",
+            "id": f"a{i}",
+            "timestamp": f"2026-10-01T10:00:{i:02d}.000Z",
+            "message": telemetry_assistant(model="gpt-6.2-sol", responseId=f"r{i}", loopPiTiming=timing),
+        }
 
-    def assistant(i, model):
-        return {"type": "message", "id": f"a{i}", "timestamp": f"2026-10-01T10:00:{i:02d}.000Z",
-                "message": {"role": "assistant", "model": model, "responseId": f"r{i}", "stopReason": "stop",
-                            "usage": usage, "content": []}}
-    store = synth(tmp_path, [
-        {"type": "custom", "customType": "loop-pi-runtime", "id": "rt", "timestamp": AT,
-         "data": {"v": 1, "variant": "burn-fast", "models": {"gpt-6.1-sol": {"service_tier": "priority"}}}},
-        assistant(1, "gpt-6.1-sol"), assistant(2, "other-model"),
-    ])
-    assert {c["response_id"]: c["service_tier"] for c in store.rows("llm_call")} == {"r1": "priority", "r2": None}
-    bare = synth(tmp_path, [assistant(1, "gpt-6.1-sol")], "bare.jsonl")
-    assert [c["service_tier"] for c in bare.rows("llm_call")] == [None]
+    def speed(i, root, lanes):
+        return {
+            "type": "custom",
+            "customType": "loop-pi-speed",
+            "id": f"s{i}",
+            "timestamp": f"2026-10-01T10:00:{i:02d}.000Z",
+            "data": {"root": root, "lanes": lanes},
+        }
+
+    store = synth(
+        tmp_path,
+        [
+            {
+                "type": "custom",
+                "customType": "loop-pi-runtime",
+                "id": "rt",
+                "timestamp": AT,
+                "data": {"v": 1, "models": {"gpt-6.2-sol": {"service_tier": "default"}}},
+            },
+            assistant(1),
+            speed(2, "fast", "standard"),
+            assistant(3, {"requestedServiceTier": "priority", "headers": {"service-tier": "default"}}),
+            speed(4, "ultrafast", "fast"),
+            assistant(5, {"requestedServiceTier": "ultrafast"}),
+            speed(6, "standard", "fast"),
+            assistant(7, {"headers": {}}),
+            assistant(8, {"requestedServiceTier": ["priority"], "headers": {"service-tier": "fast"}}),
+        ],
+    )
+
+    assert [(c["response_id"], c["service_tier"]) for c in store.rows("llm_call")] == [
+        ("r1", None),
+        ("r3", "priority"),
+        ("r5", "ultrafast"),
+        ("r7", None),
+        ("r8", "fast"),
+    ]
+    assert [(e["value"], e["detail"]["lanes"]) for e in by(store, "session_event", kind="speed_change")] == [
+        ("fast", "standard"),
+        ("ultrafast", "fast"),
+        ("standard", "fast"),
+    ]
 
 
 def test_cache_write_zero_is_kept_and_priced_as_the_5m_write(tmp_path):

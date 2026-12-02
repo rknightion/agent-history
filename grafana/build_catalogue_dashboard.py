@@ -4728,9 +4728,47 @@ table(
         col("has_unknown_model_cost", text_colour=steps("yellow")),
     ],
 )
+# Percentiles are calculated from calls inside the selected time range.
+for key, title, metric, unit, description in (
+    (
+        "call_generation_rate",
+        "Generation speed by model, tier and role",
+        "output_tps",
+        "suffix:tokens/s",
+        "Output tokens per second during generation, measured from first token to completion.",
+    ),
+    (
+        "call_tier_ttft",
+        "Time to first token by model, tier and role",
+        "ttft_ms",
+        "ms",
+        "Elapsed time from the request to the first recorded token.",
+    ),
+):
+    timeseries(
+        key,
+        title,
+        description + " Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
+        [
+            sql(
+                f"SELECT {BUCKET.format(col='l.ts')}, concat_ws(' / ', l.agent, {CALL_MODEL}, {CALL_TIER}, l.role, p.label) AS metric, "
+                f"percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.{metric}) AS value "
+                "FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) "
+                f"WHERE $__timeFilter(l.ts) AND {NSAG('l')} AND {CALL_FILTER} AND l.{metric} IS NOT NULL "
+                "GROUP BY 1,2,p.fraction ORDER BY 1,2",
+                ts=True,
+            )
+        ],
+        unit=unit,
+        decimals=1,
+        minv=0,
+        legend_mode="table",
+        calcs=["lastNotNull"],
+    )
 tab(
     "Call telemetry",
     [
+        (10, [("call_generation_rate", 12), ("call_tier_ttft", 12)]),
         (10, [("call_throughput", 24)]),
         (10, [("call_p50", 24)]),
         (9, [("call_cache_miss", 24)]),

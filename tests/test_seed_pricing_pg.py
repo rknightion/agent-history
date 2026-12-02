@@ -316,3 +316,23 @@ def test_namespace_adjustment_priority_tier_and_recorded_fallback(catalogue):
         conn.rollback()
         conn.execute("DELETE FROM ah.price_adjustment WHERE namespace = 'synthetic-work'")
         conn.commit()
+
+
+def test_gpt_62_speed_tier_rates(catalogue):
+    conn, _ = catalogue
+    seed_pricing()
+    cases = [
+        ("gpt-6.2-sol", "priority", "2026-12-02", Decimal("20")),
+        ("gpt-6.2-astra", "fast", "2026-12-02", Decimal("80")),
+        ("gpt-6.2-sol", "ultrafast", "2027-02-28", Decimal("30")),
+        ("gpt-6.2-astra", "ultrafast", "2027-03-01", Decimal("240")),
+        ("gpt-6.2-sol", None, "2026-12-02", Decimal("10")),
+    ]
+    for model, tier, day, expected in cases:
+        assert (
+            conn.execute(
+                "SELECT ah.cost_usd('synthetic', %s, %s, %s, 0, 0, 0, 0, 1000000)",
+                (model, day, tier),
+            ).fetchone()[0]
+            == expected
+        )

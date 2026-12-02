@@ -744,9 +744,13 @@ manual step or a rebuild; on any other catalogue it only recomputes them again.
 `ah.priced_usd(model, day, ...)` is the list price of a token bundle from `ah.model_pricing`.
 `ah.cost_usd(namespace, model, day, service_tier, ..., recorded)` is what every reported cost uses:
 the list price times `ah.price_factor(namespace, day)`, the multiplier of the namespace's latest
-`ah.price_adjustment` row in effect on that day (1 when it has none), doubled on the `priority`
-service tier (OpenAI's Fast mode; Claude sessions record only `standard`). A model with no catalogue
-price falls back to `recorded`, the sum of the calls' `llm_call.cost_usd` when every call recorded one,
+`ah.price_adjustment` row in effect on that day (1 when it has none), and the service tier multiplier.
+The [OpenAI API token rates](https://developers.openai.com/api/docs/pricing) put Fast (`priority`
+or `fast`) at 2× Standard. GPT-6.2 Astra and Sol Ultrafast use 3× through the pricing day of
+2027-02-28 and 6× from 2027-03-01. GPT-6 Astra and GPT-6.1 Sol Ultrafast use 6×.
+These USD estimates are based on known rates and tier evidence. Subscription allowance and credit
+consumption follow the account's own terms. A model with no catalogue price falls back to
+`recorded`, the sum of the calls' `llm_call.cost_usd` when every call recorded one,
 taken as list price and so also times the multiplier. `ah.v_daily_usage` is NULL for a model and day
 when any of its groups is. `ah.price_adjustment` is
 empty unless an operator loads rows (for example with `seed-pricing --file`): a namespace billed
@@ -766,6 +770,23 @@ it, because a synthetic row is the only record of some API errors. The same spli
 `llm_calls + synthetic_calls` is the earlier `llm_calls`. `ah.efficiency_calls`, the
 fake-cell-wait views, `ah.v_notify_lag`, `ah.active_sessions` and the loop health query skip
 the row; `loop --usage` prints it as one "Synthetic records" line.
+
+`ah.llm_call_perf` projects real call rows with their timestamp, namespace, model, effort, service
+tier and session role. Top-level sessions use `root`, children use their recorded agent type,
+and children without a recorded type use `(unknown lane)`. Generation time is duration minus
+time to first token (TTFT), in milliseconds. A missing or negative input or an out-of-order
+interval leaves generation time NULL. Output tokens per second use the catalogue's output token
+count, which already includes any recorded reasoning tokens, and require positive generation time.
+The rates are based on the harness's recorded timings and keep its measurement limits.
+
+`ah.llm_call_perf_daily` groups by UTC day, model, service tier and role across namespaces.
+It provides a call count and separate counts, sums, minima and maxima for TTFT, generation time
+and output tokens per second. Measurement aggregates ignore NULL. When `pg_ivm` is installed before
+migration 063, the view reads a rollup maintained transactionally as calls or session roles change.
+With the extension absent at migration time, the same view computes the rollup on read.
+`ah.llm_call_perf_percentiles(from, to)` computes p50 and p90 for TTFT and output tokens per second
+from calls in a half-open timestamp range. It filters on the indexed `llm_call.ts` and uses the same
+UTC grouping.
 
 `ah.v_agent_commit_quality` resolves a commit its sha does not resolve through the same session's
 nearest pull request event at or after it (else the latest before it): the earliest default-branch
@@ -1084,9 +1105,15 @@ absorb a failure (a later `||`, `;` or newline then another command, `&`, or a p
 body counts; here-document bodies are not commands. pi
 `cacheWrite` is stored as `cache_write_5m` with `cache_write_1h = 0` (0 stays 0), so loop
 `cache_write` and `priced_cost_usd` are known for pi loops. Codex `cache_write_input_tokens` is stored the
-same way (absent means 0, `cache_write_1h = 0`); a zeroed breakdown beside a non-zero total stays NULL. pi's `loop-pi-runtime` custom entry
-(`{v:1, variant, models:{<id>:{service_tier}}}`) sets `llm_call.service_tier` for calls to that model
-in the same session, else NULL. A pi `Background task completed|failed: **<agent>**` notification
+same way (absent means 0, `cache_write_1h = 0`). A zeroed breakdown beside a non-zero total stays NULL.
+For pi calls, `llm_call.service_tier` uses the assistant's `loopPiTiming.requestedServiceTier`
+(`priority` or `ultrafast`), falling back to the `service-tier` response header and then NULL.
+NULL covers calls with no tier evidence, including standard requests with no response header.
+These rules apply to newly parsed records, including appends to an indexed session. The parser
+version stays 12, so the upgrade keeps tiers already stored in the catalogue.
+`loop-pi-speed` custom entries record `speed_change` session events, with the selected root speed
+as `value` and the selected lane speed as `detail.lanes`. A pi
+`Background task completed|failed: **<agent>**` notification
 sets `completion_status` on the spawn row of the async launch named by its
 `async-subagent-runs/<runId>` line.
 

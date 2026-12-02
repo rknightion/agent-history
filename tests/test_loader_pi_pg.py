@@ -10,6 +10,7 @@ import importlib.util
 import json
 import shutil
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -629,4 +630,133 @@ def test_pi_parser_upgrade_keeps_rows_when_the_source_cannot_be_read(clean, tmp_
     stats = load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None)
     assert stats.files_rewritten == 0 and stats.errors > 0
     assert clean.execute("SELECT count(*) FROM ah.message").fetchone()[0] == before
+    clean.rollback()
+
+
+def test_pi_speed_metrics_from_indexed_calls(clean, tmp_path):  # noqa: F811
+    home = tmp_path / "pi"
+    path = home / "sessions" / "synthetic" / f"{ROOT_UID}.jsonl"
+    path.parent.mkdir(parents=True)
+    start_ms = 1790848800000
+    records = [{"type": "session", "version": 3, "id": ROOT_UID, "timestamp": "2026-10-01T10:00:00Z"}]
+    for i, (tier, end, first) in enumerate(((None, 10, 2304), ("priority", 20, 14808), ("ultrafast", 30, 29021))):
+        timing = {"firstTokenAt": start_ms + first}
+        if tier is not None:
+            timing["requestedServiceTier"] = tier
+        records.append(
+            {
+                "type": "message",
+                "id": f"perf-{i}",
+                "timestamp": f"2026-10-01T10:00:{end}Z",
+                "message": {
+                    "role": "assistant",
+                    "responseId": f"perf-{i}",
+                    "timestamp": start_ms,
+                    "model": "gpt-6.2-sol",
+                    "stopReason": "stop",
+                    "thinkingLevel": "high",
+                    "content": [],
+                    "usage": {"input": 1, "output": 376, "reasoning": 76},
+                    "loopPiTiming": timing,
+                },
+            }
+        )
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+
+    stats = load.refresh(clean, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
+    assert stats.errors == 0 and stats.files_parsed == 1
+    results = clean.execute(
+        "SELECT namespace, effort, service_tier, role, generation_ms, round(output_tps, 2) "
+        "FROM ah.llm_call_perf ORDER BY ts"
+    ).fetchall()
+    assert [(ns, effort, tier, role, ms, float(tps)) for ns, effort, tier, role, ms, tps in results] == [
+        ("pi-local", "high", None, "root", 7696, 48.86),
+        ("pi-local", "high", "priority", "root", 5192, 72.42),
+        ("pi-local", "high", "ultrafast", "root", 979, 384.07),
+    ]
+
+    if clean.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_ivm')").fetchone()[0]:
+        assert clean.execute(
+            "SELECT ispopulated FROM pgivm.pg_ivm_immv WHERE immvrelid = 'ah.llm_call_perf_daily_immv'::regclass"
+        ).fetchone() == (True,)
+        writes_sql = (
+            "SELECT n_tup_ins, n_tup_upd, n_tup_del FROM pg_stat_xact_user_tables "
+            "WHERE relid = 'ah.llm_call_perf_daily_immv'::regclass"
+        )
+        writes_before = clean.execute(writes_sql).fetchone()
+        clean.execute("UPDATE ah.session SET last_event_at = last_event_at + interval '1 second'")
+        assert clean.execute(writes_sql).fetchone() == writes_before
+
+    # A lane link discovered after calls were loaded moves the rollup rows with the session.
+    clean.execute("UPDATE ah.session SET is_subagent = true, agent_type = 'synthetic-worker'")
+    clean.execute("UPDATE ah.llm_call SET service_tier = 'priority', ttft_ms = -1 WHERE response_id = 'perf-0'")
+    clean.execute("UPDATE ah.llm_call SET ttft_ms = duration_ms WHERE response_id = 'perf-2'")
+    assert clean.execute(
+        "SELECT generation_ms, output_tps FROM ah.llm_call_perf WHERE response_id IN ('perf-0', 'perf-2') ORDER BY ts"
+    ).fetchall() == [(None, None), (0, None)]
+    assert clean.execute(
+        "SELECT role, call_count, ttft_count, generation_count, output_tps_count, "
+        "ttft_ms_sum, generation_ms_min, generation_ms_max "
+        "FROM ah.llm_call_perf_daily WHERE service_tier = 'priority'"
+    ).fetchall() == [("synthetic-worker", 2, 1, 1, 1, 14808, 5192, 5192)]
+
+    assert clean.execute(
+        "SELECT service_tier, p50_ttft_ms, p90_ttft_ms, round(p50_output_tps::numeric, 2), "
+        "round(p90_output_tps::numeric, 2) FROM ah.llm_call_perf_percentiles("
+        "'2026-10-01T10:00:10Z', '2026-10-01T10:00:30Z')"
+    ).fetchone() == ("priority", 14808, 14808, Decimal("72.42"), Decimal("72.42"))
+
+    clean.execute("DELETE FROM ah.llm_call WHERE response_id = 'perf-1'")
+    assert clean.execute(
+        "SELECT call_count, ttft_count, ttft_ms_sum, generation_ms_min "
+        "FROM ah.llm_call_perf_daily WHERE service_tier = 'priority'"
+    ).fetchall() == [(1, 0, None, None)]
+    clean.rollback()
+
+
+def test_pi_speed_upgrade_keeps_indexed_tiers_and_applies_to_appends(clean, tmp_path):  # noqa: F811
+    home = tmp_path / "pi"
+    path = home / "sessions" / "synthetic" / f"{ROOT_UID}.jsonl"
+    path.parent.mkdir(parents=True)
+    model = "gpt-6.2-sol"
+
+    def assistant(i, tier=None):
+        timing = {} if tier is None else {"requestedServiceTier": tier}
+        return {
+            "type": "message", "id": f"upgrade-{i}", "timestamp": f"2026-10-01T10:00:{i:02d}Z",
+            "message": {
+                "role": "assistant", "responseId": f"upgrade-{i}", "model": model,
+                "stopReason": "stop", "content": [], "usage": {"input": 1, "output": 1},
+                "loopPiTiming": timing,
+            },
+        }
+
+    def refresh():
+        return load.refresh(clean, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
+
+    records = [
+        {"type": "session", "version": 3, "id": ROOT_UID, "timestamp": "2026-10-01T10:00:00Z"},
+        {"type": "custom", "customType": "loop-pi-runtime", "timestamp": "2026-10-01T10:00:00Z",
+         "data": {"v": 1, "models": {model: {"service_tier": "default"}}}},
+        assistant(1),
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    assert refresh().errors == 0
+
+    # Version 12 used to store both a tier from the runtime entry and its parser state.
+    clean.execute("UPDATE ah.llm_call SET service_tier = 'default' WHERE response_id = 'upgrade-1'")
+    clean.execute(
+        "UPDATE ah.source_file SET parser_version = '12', parser_state = parser_state || %s::jsonb",
+        (json.dumps({"tiers": {model: "default"}}),),
+    )
+    clean.commit()
+    with path.open("a") as handle:
+        for record in (assistant(2), assistant(3, "ultrafast")):
+            handle.write(json.dumps(record) + "\n")
+
+    stats = refresh()
+    assert stats.errors == 0 and stats.files_parsed == 1 and stats.files_rewritten == 0
+    assert clean.execute("SELECT response_id, service_tier FROM ah.llm_call ORDER BY ts").fetchall() == [
+        ("upgrade-1", "default"), ("upgrade-2", None), ("upgrade-3", "ultrafast"),
+    ]
     clean.rollback()
