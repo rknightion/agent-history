@@ -1851,7 +1851,7 @@
                         "editorMode": "code",
                         "format": "time_series",
                         "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.output_tps) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.output_tps IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
+                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.model, '(unrecorded)'), coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.output_tps) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.output_tps IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
                       },
                       "version": "v0"
                     },
@@ -1866,7 +1866,7 @@
           "description": "Output tokens per second during generation, measured from first token to completion. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
           "id": 343,
           "links": [],
-          "title": "Generation speed by tier and role",
+          "title": "Generation speed by model, tier and role",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",
@@ -2194,7 +2194,7 @@
                         "editorMode": "code",
                         "format": "time_series",
                         "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.ttft_ms) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.ttft_ms IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
+                        "rawSql": "SELECT $__timeGroupAlias(l.ts, $bucket, NULL), concat_ws(' / ', l.agent, coalesce(l.model, '(unrecorded)'), coalesce(l.service_tier, '(unrecorded)'), l.role, p.label) AS metric, percentile_cont(p.fraction) WITHIN GROUP (ORDER BY l.ttft_ms) AS value FROM ah.llm_call_perf l CROSS JOIN (VALUES ('p50', 0.5), ('p90', 0.9)) AS p(label, fraction) WHERE $__timeFilter(l.ts) AND ('__all__' IN ($namespace) OR l.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR l.agent IN ($agent)) AND ('__all__' IN (${model:sqlstring}) OR coalesce(l.model, '(unrecorded)') IN (${model:sqlstring})) AND ('__all__' IN (${service_tier:sqlstring}) OR coalesce(l.service_tier, '(unrecorded)') IN (${service_tier:sqlstring})) AND ('__all__' IN (${effort:sqlstring}) OR coalesce(l.effort, '(unrecorded)') IN (${effort:sqlstring})) AND l.ttft_ms IS NOT NULL GROUP BY 1,2,p.fraction ORDER BY 1,2"
                       },
                       "version": "v0"
                     },
@@ -2209,7 +2209,7 @@
           "description": "Elapsed time from the request to the first recorded token. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
           "id": 344,
           "links": [],
-          "title": "Time to first token by tier and role",
+          "title": "Time to first token by model, tier and role",
           "vizConfig": {
             "group": "timeseries",
             "kind": "VizConfig",
