@@ -380,3 +380,41 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
     load.apply_schema(db, force=True)
     db.commit()
     assert db.execute("SELECT count(*) FROM ah.llm_call WHERE session_id = %s", (sid,)).fetchone()[0] == 4
+
+
+def test_migration_061_reclassifies_auto_mode_unchecked_refusals(clean):
+    db = clean
+    sid = session(db, "measure-automode")
+    unchecked = "This code was NOT run. Auto mode could not check it, because it contains a \\uXXXX escape."
+    rows = (
+        ("toolu_unchecked", "REPL", unchecked),
+        ("toolu_rule", "Bash", "Permission to use Bash has been denied."),
+    )
+    for uid, tool, text in rows:
+        db.execute(
+            "INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, started_at, outcome, denial_kind, "
+            "source_id, byte_offset) VALUES ('claude', %s, %s, %s, %s, 'denied', 'permission-rule', 0, 0)",
+            (uid, sid, tool, AT),
+        )
+        db.execute(
+            "INSERT INTO ah.tool_io (agent, io_uid, session_id, namespace, profile, kind, tool_name, call_uid, ts, "
+            "output_text, source_id, byte_offset) VALUES ('claude', %s, %s, 'ns', 'p', 'call', %s, %s, %s, %s, 0, 0)",
+            (uid, sid, tool, uid, AT, text),
+        )
+        db.execute(
+            "INSERT INTO ah.session_event (agent, event_uid, session_id, ts, kind, value, source_id, byte_offset) "
+            "VALUES ('claude', %s, %s, %s, 'denial', 'permission-rule', 0, 0)",
+            (uid + ":denial", sid, AT),
+        )
+    db.execute("DELETE FROM ah.meta WHERE key = 'migration:061_automode_unchecked_denial.sql'")
+    db.commit()
+    load.apply_schema(db, force=True)
+    db.commit()
+    kinds = dict(db.execute("SELECT call_uid, denial_kind FROM ah.tool_call WHERE session_id = %s", (sid,)).fetchall())
+    assert kinds == {"toolu_unchecked": "automode-unchecked", "toolu_rule": "permission-rule"}
+    events = dict(
+        db.execute(
+            "SELECT event_uid, value FROM ah.session_event WHERE session_id = %s AND kind = 'denial'", (sid,)
+        ).fetchall()
+    )
+    assert events == {"toolu_unchecked:denial": "automode-unchecked", "toolu_rule:denial": "permission-rule"}

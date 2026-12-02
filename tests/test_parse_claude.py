@@ -1577,3 +1577,40 @@ def test_code_mode_malformed_data_flow_records_are_ignored(tmp_path):
     store = _cm_load(tmp_path, [_cm_real(5, "toolu_repl1"), bad, worse, *pair])
     assert _cm_nested(store)[cid] is None
     assert not [i for i in store.issues if i.kind == "unknown_type"]
+
+
+AUTOMODE_UNCHECKED_TEXT = ("This code was NOT run. Auto mode could not check it, because it contains a \\uXXXX escape. "
+                           "This is not a judgment that the code is unsafe.")
+
+
+def test_automode_unchecked_refusal_is_its_own_denial_kind(tmp_path):
+    """Code Mode refuses a script auto mode cannot check before the classifier sees it; Claude Code records
+    that as permission-rule, which hides it among the rules' own denials."""
+    base = {"sessionId": SID, "isSidechain": False, "userType": "external", "entrypoint": "cli"}
+    lines = [
+        {**base, "type": "assistant", "uuid": "am-1", "timestamp": "2026-11-20T10:00:00Z",
+         "message": {"id": "msg_am", "role": "assistant", "model": "claude-opus-5-5", "content": [
+             {"type": "tool_use", "id": "toolu_am1", "name": "REPL", "input": {"code": "1"}},
+             {"type": "tool_use", "id": "toolu_am2", "name": "Bash", "input": {"command": "true"}}]}},
+        {**base, "type": "user", "uuid": "am-2", "timestamp": "2026-11-20T10:00:01Z",
+         "toolDenialKind": "permission-rule",
+         "message": {"role": "user", "content": [
+             {"type": "tool_result", "tool_use_id": "toolu_am1", "content": AUTOMODE_UNCHECKED_TEXT,
+              "is_error": True}]}},
+        {**base, "type": "user", "uuid": "am-3", "timestamp": "2026-11-20T10:00:02Z",
+         "toolDenialKind": "permission-rule",
+         "message": {"role": "user", "content": [
+             {"type": "tool_result", "tool_use_id": "toolu_am2", "content": "Permission to use Bash has been denied.",
+              "is_error": True}]}},
+    ]
+    path = tmp_path / "automode.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in lines))
+    store = MemStore()
+    run_file(ClaudeParser, FileContext(str(path), "claude-test/projects/automode.jsonl", "claude-test",
+                                      "claude", "test", None, "main"), store)
+    calls = {r["call_uid"]: r for r in store.rows("tool_call")}
+    assert calls["toolu_am1"]["denial_kind"] == "automode-unchecked"
+    assert calls["toolu_am1"]["outcome"] == "denied"
+    assert calls["toolu_am2"]["denial_kind"] == "permission-rule"
+    events = {r["event_uid"]: r["value"] for r in by(store, "session_event", kind="denial")}
+    assert events == {"toolu_am1:denial": "automode-unchecked", "toolu_am2:denial": "permission-rule"}

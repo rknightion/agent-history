@@ -68,6 +68,8 @@ REPLAYED = (
     "059_automation_origin.sql",
     # Widens the file role check for the OpenCode native roles; the baseline dump has the older check.
     "060_opencode_native_roles.sql",
+    # Reclassifies indexed rows; a fresh catalogue has none, so replaying it is a no-op.
+    "061_automode_unchecked_denial.sql",
 )
 
 

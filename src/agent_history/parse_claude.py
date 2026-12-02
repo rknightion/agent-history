@@ -1321,6 +1321,8 @@ class ClaudeParser:
         interrupted = as_bool(tur_d.get("interrupted"))
         timed_out = True if tur_d.get("timedOutAfterMs") is not None else None
         head = ctext[:300] if isinstance(ctext, str) else ""
+        if denial == "permission-rule" and head.startswith(AUTOMODE_UNCHECKED):
+            denial = "automode-unchecked"
         if denial is None and isinstance(tur, str) and tur.startswith("User rejected tool use"):
             denial = "user-rejected"
         if denial is None and head.startswith("The user doesn't want to proceed with this tool use"):
@@ -1845,6 +1847,11 @@ class ClaudeParser:
             return
         out.append(row)
 
+
+# Code Mode refuses a script auto mode cannot check (a \\uXXXX escape) before the classifier sees it, and
+# Claude Code records the refusal as toolDenialKind permission-rule with reason "other". It is auto mode's
+# refusal, not a permission rule's, so it gets its own kind. migrations/061 reclassifies indexed rows.
+AUTOMODE_UNCHECKED = "This code was NOT run. Auto mode could not check it"
 
 PERMISSION_FIELDS = {"decision": "permission_decision", "source": "permission_source",
                      "reasonType": "permission_reason", "reasonCode": "permission_code",
