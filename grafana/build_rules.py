@@ -1,4 +1,8 @@
-#!/usr/bin/env python3.15
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Generate the agent-history Grafana-managed alert rules and their promtool fixtures.
 
 Edit this file, then run `just gen-alerts`; `just alerts-check` fails on drift.

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate the synthetic pi session fixtures in this directory (deterministic; rerun after editing).
 
 Every record is hand-built in the pi v3 session format (docs/session-format.md in pi-coding-agent)
@@ -17,9 +16,10 @@ and the shapes pi-subagents writes. No content comes from a real session. Layout
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,7 +41,7 @@ WORKER_DIR = "6e000000-0000-4000-8000-000000000002"
 
 class Clock:
     def __init__(self, start: str):
-        self.t = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
+        self.t = datetime.fromisoformat(start).replace(tzinfo=UTC)
 
     def tick(self, ms: int = 1000) -> str:
         self.t += timedelta(milliseconds=ms)
@@ -331,6 +331,7 @@ def loop_root(root: Path) -> None:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
     sessions = HERE / "sessions"
     if sessions.exists():
         shutil.rmtree(sessions)

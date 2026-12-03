@@ -90,6 +90,8 @@ that work; nothing here depends on it.
 ## Task interface
 
 `just check` is the gate before every commit. `just ci` adds the database tests and needs Docker.
+Repository utilities use locked uv with Python 3.15. Both Python CI jobs run `just typecheck-tools`.
+That recipe checks the utilities, not the application or test suite.
 
 ## Task tracking
 
@@ -102,7 +104,9 @@ id into a file, commit message or pull request.
 - `bin/leak-scan` runs from the git hooks in `hooks/` (installed by `just setup`), in `just check`
   and in CI. Never commit with `--no-verify` and never set `core.hooksPath` in this repository.
 - `bin/leak-scan`, `bin/leak-terms-hash`, `bin/test_leak_scan.py` and `hooks/` are shared verbatim
-  with another repository: change them there first, then copy them here unchanged.
+  with another repository: change them there first, then copy them here unchanged. They retain
+  their portable Python fallback so the leak gate can run without uv or a project environment.
+  The managed `.github/privacy/sweep` also retains its upstream launcher and is checked byte for byte.
 - `leak-patterns.public.txt` holds generic shapes only; the private term list lives outside the
   repository. Public code may name `camden` and system paths under `/opt`, `/etc`, `/usr/local`,
   `/var/lib` and `/nasmount`. Never commit credentials or credential paths, real transcripts or

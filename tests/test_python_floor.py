@@ -6,7 +6,9 @@ The hooks prefer 3.15 and fall back to python3.
 The contributor kit's portable privacy sweep keeps its upstream shebang only if its bytes match.
 """
 
+import os
 import subprocess
+import tomllib
 from hashlib import sha256
 from pathlib import Path
 
@@ -31,17 +33,21 @@ def tracked_shebangs():
                 and sha256(path.read_bytes()).hexdigest() == MANAGED_SWEEP_SHA256
             ), f"{name} must match the pinned managed privacy sweep bytes"
             continue
-        if not path.is_file() or name in SHARED or name.startswith("tests/fixtures/"):
+        if not path.is_file() or name in SHARED:
             continue
         with path.open("rb") as handle:
             first = handle.readline().decode("utf-8", "replace").rstrip("\n")
-        if first.startswith("#!") and "python" in first:
+        if first.startswith("#!") and ("python" in first or "uv run" in first):
             yield name, first
 
 
 def test_python_scripts_name_python_3_15():
-    wrong = {name: first for name, first in tracked_shebangs() if first != "#!/usr/bin/env python3.15"}
-    assert not wrong, f"these must start with #!/usr/bin/env python3.15: {wrong}"
+    for name, first in tracked_shebangs():
+        assert first == "#!/usr/bin/env -S uv run --script", name
+        lines = (REPO / name).read_text().splitlines()
+        assert lines[1] == "# /// script", name
+        metadata = tomllib.loads("\n".join(line.removeprefix("# ") for line in lines[2 : lines.index("# ///")]))
+        assert metadata["requires-python"] == ">=3.15", name
 
 
 def test_justfile_never_runs_the_bare_python3_except_for_the_shared_scan():
@@ -60,9 +66,12 @@ def test_justfile_python_is_3_15():
         check=True,
         capture_output=True,
         text=True,
-        env={"PATH": __import__("os").environ["PATH"]},
+        env={"PATH": os.environ["PATH"], "PYTHON": "python3"},
     ).stdout
-    assert "--python 3.15" in out
+    assert out.strip() == "uv run --locked python"
+    assert (REPO / ".python-version").read_text().strip() == "3.15"
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())
+    assert project["project"]["requires-python"] == ">=3.15"
 
 
 def test_git_hooks_prefer_python_3_15_and_fall_back():

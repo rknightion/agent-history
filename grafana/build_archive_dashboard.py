@@ -1,7 +1,6 @@
-#!/usr/bin/env python3.15
 """Generate the agent session archive Grafana dashboard (Dashboard v2, GitSync resource shape).
 
-Edit this file, then run `python3 grafana/build_archive_dashboard.py`; `--check` fails on drift.
+Run `just gen-dashboards` to regenerate or `just dashboards-check` to check for drift.
 """
 
 from __future__ import annotations

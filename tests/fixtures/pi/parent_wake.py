@@ -6,7 +6,6 @@ user-role wake mirror the retained record shapes; pi does not persist the extens
 
 from __future__ import annotations
 
-
 WAKE = "Subagent updates above."
 CURRENT_WAKE = (
     "Inspect subagent updates above. Answer pending supervisor requests within your authority. "

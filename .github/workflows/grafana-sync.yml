@@ -44,12 +44,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up uv without a dependency cache
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.12'
+          enable-cache: 'false'
+
       - name: Verify the generated rules and dashboards match their source
         run: |
           set -euo pipefail
-          python3 grafana/build_rules.py --check
-          python3 grafana/build_catalogue_dashboard.py --check
-          python3 grafana/build_archive_dashboard.py --check
+          uv run --locked --only-group utilities python grafana/build_rules.py --check
+          uv run --locked --only-group utilities python grafana/build_catalogue_dashboard.py --check
+          uv run --locked --only-group utilities python grafana/build_archive_dashboard.py --check
 
       - name: Install gcx
         run: |
@@ -93,7 +99,7 @@ jobs:
           FOLDER_ENV: RULES_FOLDER_UID
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          uv run --locked --only-group utilities python - <<'PY'
           import json
           import os
           import urllib.error
@@ -121,7 +127,7 @@ jobs:
           PY
           mapfile -t folder_uids < <(
             gcx resources get folders --context "$GRAFANA_CONTEXT" --limit 0 -o json \
-              | python3 -c '
+              | uv run --locked --only-group utilities python -c '
           import json
           import os
           import sys
@@ -142,7 +148,7 @@ jobs:
           set -euo pipefail
           deployment_dir="$(mktemp -d "${RUNNER_TEMP}/agent-history-rules.XXXXXX")"
           cp alerts/grafana-managed/*.json "$deployment_dir/"
-          python3 - "$deployment_dir" "$RULES_FOLDER_UID" <<'PY'
+          uv run --locked --only-group utilities python - "$deployment_dir" "$RULES_FOLDER_UID" <<'PY'
           import json
           import sys
           from pathlib import Path
@@ -169,7 +175,7 @@ jobs:
 
       - name: Verify Grafana rules semantically
         run: |
-          python3 scripts/grafana-verify-rules.py \
+          uv run --locked --only-group utilities python scripts/grafana-verify-rules.py \
             --expected-dir "$RULES_DEPLOY_DIR" \
             --folder-uid "$RULES_FOLDER_UID" \
             --context "$GRAFANA_CONTEXT"
@@ -183,7 +189,7 @@ jobs:
           FOLDER_ENV: DASHBOARDS_FOLDER_UID
         run: |
           set -euo pipefail
-          python3 - <<'PY'
+          uv run --locked --only-group utilities python - <<'PY'
           import json
           import os
           import urllib.error
@@ -211,7 +217,7 @@ jobs:
           PY
           mapfile -t folder_uids < <(
             gcx resources get folders --context "$GRAFANA_CONTEXT" --limit 0 -o json \
-              | python3 -c '
+              | uv run --locked --only-group utilities python -c '
           import json
           import os
           import sys
@@ -234,7 +240,7 @@ jobs:
           set -euo pipefail
           dashboards_dir="$(mktemp -d "${RUNNER_TEMP}/agent-history-dashboards.XXXXXX")"
           cp dashboards/*.json "$dashboards_dir/"
-          python3 - "$dashboards_dir" "$DASHBOARDS_FOLDER_UID" <<'PY'
+          uv run --locked --only-group utilities python - "$dashboards_dir" "$DASHBOARDS_FOLDER_UID" <<'PY'
           import json
           import os
           import re
@@ -267,9 +273,9 @@ jobs:
         run: |
           set -euo pipefail
           for path in "$DASHBOARDS_DEPLOY_DIR"/*.json; do
-            uid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"]["name"])' "$path")"
+            uid="$(uv run --locked --only-group utilities python -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"]["name"])' "$path")"
             gcx resources get "dashboards/${uid}" --context "$GRAFANA_CONTEXT" -o json \
-              | python3 -c '
+              | uv run --locked --only-group utilities python -c '
           import json
           import sys
           def pruned(value):

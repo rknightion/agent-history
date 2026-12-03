@@ -1,4 +1,3 @@
-#!/usr/bin/env python3.15
 """Generate dashboards/agent-history.json (dashboard uid agent-history).
 
 dashboard.grafana.app/v2, tabbed. Panel shapes follow
@@ -15,7 +14,7 @@ Data sources:
 Every SQL panel filters on $namespace and $agent with the '__all__' sentinel; functions that take a
 namespace array get NSARR. Text variables are interpolated with :sqlstring so quotes are escaped.
 
-Run:  python3 grafana/build_catalogue_dashboard.py   (`--check` fails on drift and writes nothing)
+Run `just gen-dashboards` to regenerate or `just dashboards-check` to check for drift.
 """
 
 import argparse
@@ -4790,39 +4789,49 @@ HEALTH_PANELS = [
         "root_model_time_share_ratio",
         "Root model-time share",
         "percentunit",
-        "Sum of clipped persisted pi assistant request intervals / catalogue launch-to-end wall time, capped at one. "
-        "Includes linked relaunch roots, excludes lane and compaction time. Incomplete timing omits the share; "
-        "coverage is plotted separately. Tool, review, wait and idle time remain in the denominator.",
+        (
+            "Sum of clipped persisted pi assistant request intervals / catalogue launch-to-end wall time, capped at one. "
+            "Includes linked relaunch roots, excludes lane and compaction time. Incomplete timing omits the share; "
+            "coverage is plotted separately. Tool, review, wait and idle time remain in the denominator."
+        ),
     ),
     (
         "owner_questions_per_1k_root_messages",
         "Approximate owner questions / 1k root messages",
         "short",
-        "Text heuristic: root assistant text messages containing owner question, question(s) for (the) owner, "
-        "or owner/you followed within 160 characters on the same line by a question mark. "
-        "At most one match per message, divided by root assistant text messages, times 1000. Not verified owner interventions.",
+        (
+            "Text heuristic: root assistant text messages containing owner question, question(s) for (the) owner, "
+            "or owner/you followed within 160 characters on the same line by a question mark. "
+            "At most one match per message, divided by root assistant text messages, times 1000. Not verified owner interventions."
+        ),
     ),
     (
         "owner_parks_per_1k_root_messages",
         "Approximate owner parks / 1k root messages",
         "short",
-        "Text heuristic: root assistant text messages containing the word park, parked, parks or parking. "
-        "At most one match per message, divided by root assistant text messages, times 1000. "
-        "Mentions, quoted text and negations can match; not the authoritative closeout/state park count.",
+        (
+            "Text heuristic: root assistant text messages containing the word park, parked, parks or parking. "
+            "At most one match per message, divided by root assistant text messages, times 1000. "
+            "Mentions, quoted text and negations can match; not the authoritative closeout/state park count."
+        ),
     ),
     (
         "ratification_rulings",
         "Approximate for-ratification rulings",
         "short",
-        "Text heuristic: number of root assistant text messages containing for-ratification or for ratification. "
-        "Multiple rulings in one message count once; mentions are not verified rulings.",
+        (
+            "Text heuristic: number of root assistant text messages containing for-ratification or for ratification. "
+            "Multiple rulings in one message count once; mentions are not verified rulings."
+        ),
     ),
     (
         "lane_complete_rate_ratio",
         "Lane complete rate",
         "percentunit",
-        "Indexed lanes whose latest return status is complete / all indexed lanes. Missing returns do not count as complete. "
-        "No indexed lanes is unknown. A complete return is not root acceptance or publication.",
+        (
+            "Indexed lanes whose latest return status is complete / all indexed lanes. Missing returns do not count as complete. "
+            "No indexed lanes is unknown. A complete return is not root acceptance or publication."
+        ),
     ),
     (
         "tasks_done",
@@ -4834,8 +4843,10 @@ HEALTH_PANELS = [
         "estimated_cost_usd",
         "Estimated loop cost",
         "currencyUSD",
-        "Catalogue list-price estimate for root and linked lanes, not an invoice or recorded provider cost. "
-        "Missing token components or prices omit the estimate rather than publishing a subtotal.",
+        (
+            "Catalogue list-price estimate for root and linked lanes, not an invoice or recorded provider cost. "
+            "Missing token components or prices omit the estimate rather than publishing a subtotal."
+        ),
     ),
 ]
 for index, (metric, title, unit, desc) in enumerate(HEALTH_PANELS):
