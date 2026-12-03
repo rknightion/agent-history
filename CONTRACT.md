@@ -353,6 +353,21 @@ calls and unsupported or uncaptured result shapes cannot be recovered. Coverage 
 state the date window, count NULLs separately for their selected direct invocations, and not add
 old prose or unobserved calls to the refusal count.
 
+### Review carry attestations
+
+`ah.v_review_carry` (migration `066_review_carry_view.sql`) reads retained `run-drive carry-review`
+results in place. It returns `repo`, `pr`, `old_sha`, `new_sha`, `reason`, the natural session key
+(`agent`, `session_uid`, `agent_id`) and `ts` (recorded call completion). The reason is a decoded
+producer-attested string, not independently verified or redacted. The view exposes no raw tool I/O,
+changes no grants, and needs no transcript reparse or rebuild.
+
+Only attributable, completed, successful literal shell calls qualify. The view checks whole
+lines in stdout, stderr and combined output, collapsing copies of the same line within one call
+and excluding ambiguous or malformed evidence. It accepts bounded complete pi watch tails and
+requires recorded process success for Codex. Shell wrappers, async continuations, operation-only
+rows and absent or truncated evidence are not inferred. Reason validation uses the database's
+Unicode tables, so a character not yet assigned there is conservatively excluded.
+
 ### OpenCode native transcripts
 
 An `opencode-*` namespace spools each OpenCode session as append-only files in

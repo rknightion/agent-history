@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+        uses: rknightion/.github/.github/actions/setup-just@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
       - name: Set up Python (the bare python3 the justfile calls)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+        uses: rknightion/.github/.github/actions/setup-just@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
       - name: Set up Python (the bare python3 the justfile calls)
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+        uses: rknightion/.github/.github/actions/setup-just@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
       - name: just alerts-test
         run: just alerts-test
 
@@ -126,7 +126,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+    uses: rknightion/.github/.github/workflows/actionlint.yml@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
 
   zizmor:
     name: zizmor
@@ -134,7 +134,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+    uses: rknightion/.github/.github/workflows/zizmor.yml@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
 
   ci-success:
     name: ci-success
