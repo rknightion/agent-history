@@ -3,14 +3,19 @@
 bin/leak-scan, bin/leak-terms-hash, bin/test_leak_scan.py and hooks/ are shared verbatim with another
 repository and stay version-agnostic on purpose: the git hooks must keep scanning where 3.15 is absent.
 The hooks prefer 3.15 and fall back to python3.
+The contributor kit's portable privacy sweep keeps its upstream shebang only if its bytes match.
 """
 
 import subprocess
+from hashlib import sha256
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SHARED = {"bin/leak-scan", "bin/leak-terms-hash", "bin/test_leak_scan.py"}
 HOOKS = ("pre-commit", "commit-msg", "pre-push")
+MANAGED_SWEEP = ".github/privacy/sweep"
+# rknightion/.github vended/privacy/sweep at ceff78416399d48947d7bd6add1717e954228973.
+MANAGED_SWEEP_SHA256 = "b7c06fbe82e5232f18ceb2d313479ecf75b12561c7cd7907b66f7aae5003ff75"
 
 
 def tracked_shebangs():
@@ -19,6 +24,13 @@ def tracked_shebangs():
     ).stdout.split("\0")
     for name in filter(None, names):
         path = REPO / name
+        if name == MANAGED_SWEEP:
+            assert (
+                path.is_file()
+                and not path.is_symlink()
+                and sha256(path.read_bytes()).hexdigest() == MANAGED_SWEEP_SHA256
+            ), f"{name} must match the pinned managed privacy sweep bytes"
+            continue
         if not path.is_file() or name in SHARED or name.startswith("tests/fixtures/"):
             continue
         with path.open("rb") as handle:
