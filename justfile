@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# The Python the repository's own scripts run on: 3.15, resolved by uv unless PYTHON names an interpreter. Never the bare python3, which can be older.
-python := env("PYTHON", "uv run --no-project --python 3.15 python")
+# Match the locked project environment and its .python-version.
+python := "uv run --locked python"
 
 # renovate: datasource=docker depName=paradedb/paradedb
 paradedb_image := "paradedb/paradedb:18-v0.25.10@sha256:188591a0bc317beb2c6d6d3f9ef0cb3e859d09ecc15a71dda5e9a027876686cf"
@@ -35,6 +35,11 @@ lint:
     uv run --locked --group dev ruff check .
     just --dump --dump-format json > /dev/null
 
+# Type-check the repository utilities. Application and test typing debt is tracked separately.
+[group('check')]
+typecheck-tools:
+    uv run --locked --group dev ty check bin/baseline-ledger.py grafana scripts tests/fixtures/pi
+
 # Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them)
 [group('check')]
 test:
@@ -48,7 +53,7 @@ otlp-parity:
 
 # The pre-commit gate: format, lint, tests and the leak gate
 [group('check')]
-check: fmt-check lint baseline-ledger-check alerts-check dashboards-check test leak
+check: fmt-check lint typecheck-tools baseline-ledger-check alerts-check dashboards-check test leak
 
 # check plus the legs that need a Docker daemon
 [group('check')]
@@ -56,7 +61,7 @@ ci: check pg-test alerts-test
 
 # Needs a Docker daemon: the database tests against a disposable ParadeDB container
 [group('check')]
-pg-test:
+pg-test: typecheck-tools
     #!/usr/bin/env bash
     set -euo pipefail
     name="agent-history-test-$$"

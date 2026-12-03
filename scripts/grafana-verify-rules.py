@@ -1,4 +1,8 @@
-#!/usr/bin/env python3.15
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Compare generated Grafana rule resources with their live semantic state."""
 
 from __future__ import annotations
@@ -9,9 +13,9 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
-
+from typing import Any
 
 COLLECTIONS = (
     ("alertrules.v0alpha1.rules.alerting.grafana.app", "AlertRule"),
@@ -125,7 +129,7 @@ def expected_resources(path: Path, folder_uid_value: str) -> dict[tuple[str, str
     for manifest in sorted(path.glob("*.json")):
         resource = json.loads(manifest.read_text())
         if not isinstance(resource, dict):
-            raise ValueError(f"expected object in {manifest}")
+            raise ValueError(f"expected object in {manifest}")  # noqa: TRY004 - Malformed manifest data.
         name = resource.get("metadata", {}).get("name")
         kind = resource.get("kind")
         if kind not in {"AlertRule", "RecordingRule"} or not isinstance(name, str) or not name:
