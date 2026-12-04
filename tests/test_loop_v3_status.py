@@ -12,7 +12,10 @@ NOW = datetime(2026, 10, 4, 12, tzinfo=timezone.utc)
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("Progress.\nWAITING: review until 2026-10-04T13:00:00Z\n\n", ("waiting", NOW.replace(hour=13))),
+        (
+            "Progress.\nWAITING: review until 2026-10-04T13:00:00Z\n\n",
+            ("waiting", NOW.replace(hour=13)),
+        ),
         ("WAITING: review until 2026-10-04T13:00Z", ("waiting", NOW.replace(hour=13))),
         ("WAITING: review until 2026-10-04T12:00Z", None),
         ("WAITING: review until 2026-10-04T13:00", None),
