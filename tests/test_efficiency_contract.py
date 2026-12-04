@@ -14,24 +14,10 @@ import time
 from pathlib import Path
 
 import pytest
-
-from agent_history.efficiency.parser import (
-    EFFICIENCY_BUDGET_CHECK_LINES,
-    EFFICIENCY_LOOP_RETAIN_SECONDS,
-    LOOP_MAP_MAX_AGE_SECONDS,
-    EfficiencyParser,
-    EfficiencyRun,
-    efficiency_file_state,
-    efficiency_session_keys,
-    loop_label_value,
-    read_efficiency_state,
-)
-from agent_history.metrics.archive import ArchiveCollector
 from efficiency_transcripts import (
     CLAUDE,
     CODEX,
     UNLOOPED,
-    Harness,
     calls,
     claude,
     claude_result,
@@ -57,6 +43,30 @@ from efficiency_transcripts import (
     wait_agent,
     waited,
 )
+from efficiency_transcripts import (
+    Harness as TranscriptHarness,
+)
+
+from agent_history.efficiency.parser import (
+    EFFICIENCY_BUDGET_CHECK_LINES,
+    EFFICIENCY_LOOP_RETAIN_SECONDS,
+    LOOP_MAP_MAX_AGE_SECONDS,
+    EfficiencyParser,
+    EfficiencyRun,
+    efficiency_file_state,
+    efficiency_session_keys,
+    loop_label_value,
+    read_efficiency_state,
+)
+from agent_history.metrics.archive import ArchiveCollector
+
+
+class Harness(TranscriptHarness):
+    now: float
+
+
+class LoopedHarness(Harness):
+    b: float
 
 
 @pytest.fixture
@@ -213,8 +223,8 @@ def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
             ts, "assistant", {"id": mid, "model": "claude-test", "role": "assistant", "usage": use, "content": content}
         )
 
-    def result(ts: float, tool_id: str, **extra: object) -> str:
-        return claude_result(ts, tool_id, "x", **extra)
+    def result(ts: float, tool_id: str, *, is_error: bool = False, **extra: object) -> str:
+        return claude_result(ts, tool_id, "x", is_error=is_error, **extra)
 
     eff.claude_file(
         "sess-1.jsonl",
@@ -1741,14 +1751,14 @@ def test_efficiency_session_keys_match_catalogue_natural_keys():
 
 
 @pytest.fixture
-def looped(tmp_path: Path, monkeypatch) -> Harness:
-    harness = Harness(tmp_path, monkeypatch, time.time() - 5000)
+def looped(tmp_path: Path, monkeypatch) -> LoopedHarness:
+    harness = LoopedHarness(tmp_path, monkeypatch, time.time() - 5000)
     harness.now = harness.baseline + 5000
     harness.b = harness.baseline + 100
     return harness
 
 
-def loop_rows(h: Harness) -> tuple[list, list]:
+def loop_rows(h: LoopedHarness) -> tuple[list, list]:
     """Catalogue rows: loop16 ends with its report write; loop17 has no end evidence and its root went quiet."""
     b = h.b
     roots = [
@@ -1763,7 +1773,7 @@ def loop_rows(h: Harness) -> tuple[list, list]:
     return roots, members
 
 
-def write_loop_threads(h: Harness) -> None:
+def write_loop_threads(h: LoopedHarness) -> None:
     b = h.b
     h.codex_file(
         "rollout-root.jsonl",
@@ -1801,7 +1811,7 @@ def by_loop(samples: dict, name: str) -> dict[str, float]:
     return totals
 
 
-def test_events_are_attributed_to_the_loop_window_lane_or_none(looped: Harness):
+def test_events_are_attributed_to_the_loop_window_lane_or_none(looped: LoopedHarness):
     write_loop_threads(looped)
     samples = looped.collect(looped.now, loop_rows=loop_rows(looped))
     n = lambda **labels: total(samples, "agent_efficiency_llm_calls_total", **labels)
@@ -1824,7 +1834,7 @@ def test_events_are_attributed_to_the_loop_window_lane_or_none(looped: Harness):
     assert samples[("agent_efficiency_loop_map_loops", frozenset())] == 2
 
 
-def test_cached_loop_map_bridges_an_outage_then_expires(looped: Harness):
+def test_cached_loop_map_bridges_an_outage_then_expires(looped: LoopedHarness):
     write_loop_threads(looped)
     looped.collect(looped.now, loop_rows=loop_rows(looped))
     lane = looped.codex_dir / "rollout-lane-1.jsonl"
@@ -1843,7 +1853,7 @@ def test_cached_loop_map_bridges_an_outage_then_expires(looped: Harness):
     assert "loop_map" not in looped.saved()
 
 
-def test_loop_series_are_pruned_after_retention(looped: Harness):
+def test_loop_series_are_pruned_after_retention(looped: LoopedHarness):
     """Mapped loops are not capped (tests/test_efficiency_collector.py); they retire after the retention window."""
     write_loop_threads(looped)
     samples = looped.collect(looped.now, loop_rows=loop_rows(looped))
