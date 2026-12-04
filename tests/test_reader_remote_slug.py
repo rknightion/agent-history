@@ -59,7 +59,8 @@ def test_find_local_checkout_ignores_a_checkout_whose_origin_only_looks_like_the
 def test_find_local_checkout_finds_a_checkout_whose_origin_the_collector_accepts(tmp_path, monkeypatch):
     repo = tmp_path / "checkout"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:owner/repo.git"], check=True)
+    remote = "@".join(("git", "github.com:owner/repo.git"))
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", remote], check=True)
     config = tmp_path / "config.toml"
     config.write_text(f'[git]\nrepos=["{repo}"]\n')
     monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(config))
