@@ -23,7 +23,9 @@ spec.loader.exec_module(fixture)
 def parse(tmp_path, records, batch_lines=1):
     path = tmp_path / "root.jsonl"
     path.write_text("".join(json.dumps(row) + "\n" for row in records))
-    ctx = FileContext(str(path), "pi-test/sessions/slug/root.jsonl", "pi-test", "pi", "test", None, "main")
+    ctx = FileContext(
+        str(path), "pi-test/sessions/slug/root.jsonl", "pi-test", "pi", "test", None, "main"
+    )
     store = MemStore()
     run_file(PiParser, ctx, store, batch_lines=batch_lines)
     return store
@@ -89,10 +91,15 @@ def test_literal_or_mixed_genuine_user_text_is_not_a_wake(tmp_path, text, notice
     message = next(r for r in store.rows("message") if r["event_uid"].endswith(":typed"))
     assert message["message_class"] == "human_prompt"
     assert message["text"] == text
-    assert [r["turn_key"] for r in store.rows("turn") if r.get("origin") == "human"] == ["launch", "typed"]
+    assert [r["turn_key"] for r in store.rows("turn") if r.get("origin") == "human"] == [
+        "launch",
+        "typed",
+    ]
 
 
-@pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="Disposable database DSN not set")
+@pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="Disposable database DSN not set"
+)
 def test_parent_wakes_through_loader_have_correct_session_rollup(clean, tmp_path):  # noqa: F811
     from agent_history import load
 
@@ -105,12 +112,16 @@ def test_parent_wakes_through_loader_have_correct_session_rollup(clean, tmp_path
     path.write_text("".join(json.dumps(row) + "\n" for row in fixture.records()))
     stats = load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None)
     assert stats.errors == 0 and stats.files_parsed == 1
-    assert clean.execute("SELECT turns_human, turns_other FROM ah.session_rollup").fetchall() == [(2, 2)]
+    assert clean.execute("SELECT turns_human, turns_other FROM ah.session_rollup").fetchall() == [
+        (2, 2)
+    ]
     assert clean.execute(
         "SELECT text FROM ah.message WHERE message_class = 'human_prompt' ORDER BY byte_offset"
     ).fetchall() == [("Start the synthetic work.",), ("Please check the final result.",)]
     assert (
-        clean.execute("SELECT count(*) FROM ah.message WHERE message_class = 'task_notification_summary'").fetchone()[0]
+        clean.execute(
+            "SELECT count(*) FROM ah.message WHERE message_class = 'task_notification_summary'"
+        ).fetchone()[0]
         == 4
     )
     clean.rollback()

@@ -35,7 +35,11 @@ def test_rebuild_catalogues_cold_only_and_prefers_hot(clean, tmp_path):  # noqa:
         }
     )
     stats = load.rebuild(
-        clean, sources=config.sources, cold_sources=config.cold_sources, textfile=None, log=lambda *_: None
+        clean,
+        sources=config.sources,
+        cold_sources=config.cold_sources,
+        textfile=None,
+        log=lambda *_: None,
     )
     assert stats.errors == 0
     assert clean.execute(
@@ -61,7 +65,9 @@ def test_rebuild_refuses_before_lock_or_truncate(clean, tmp_path, monkeypatch, f
     monkeypatch.setattr(load, "try_lock", lambda _: pytest.fail("refusal must precede writer lock"))
     with pytest.raises(SystemExit, match=r"rebuild refused: claude-local count=1"):
         load.rebuild(clean, sources=sources, cold_sources=cold_sources, textfile=None)
-    assert clean.execute("SELECT rel_path FROM ah.source_file ORDER BY rel_path").fetchall() == before
+    assert (
+        clean.execute("SELECT rel_path FROM ah.source_file ORDER BY rel_path").fetchall() == before
+    )
 
 
 def test_unsearchable_cold_tree_refuses_with_complete_hot_catalogue(clean, tmp_path, monkeypatch):  # noqa: F811
@@ -74,10 +80,15 @@ def test_unsearchable_cold_tree_refuses_with_complete_hot_catalogue(clean, tmp_p
     clean.commit()
     archive.chmod(0o400)
     try:
-        monkeypatch.setattr(load, "try_lock", lambda _: pytest.fail("refusal must precede writer lock"))
+        monkeypatch.setattr(
+            load, "try_lock", lambda _: pytest.fail("refusal must precede writer lock")
+        )
         with pytest.raises(SystemExit, match=r"rebuild refused: claude-local count=1"):
             load.rebuild(clean, sources=sources, cold_sources=cold_sources, textfile=None)
-        assert clean.execute("SELECT rel_path FROM ah.source_file ORDER BY rel_path").fetchall() == before
+        assert (
+            clean.execute("SELECT rel_path FROM ah.source_file ORDER BY rel_path").fetchall()
+            == before
+        )
     finally:
         archive.chmod(0o700)
 
@@ -89,7 +100,9 @@ def test_without_cold_directories_retains_hot_only_behavior(clean, tmp_path):  #
     assert config.cold_sources == {}
     stats = load.rebuild(clean, sources=config.sources, textfile=None, log=lambda *_: None)
     assert stats.errors == 0
-    assert clean.execute("SELECT count(*) FROM ah.source_file WHERE rel_path = %s", (rel,)).fetchone() == (0,)
+    assert clean.execute(
+        "SELECT count(*) FROM ah.source_file WHERE rel_path = %s", (rel,)
+    ).fetchone() == (0,)
 
 
 def test_read_only_check_cli(clean, tmp_path, monkeypatch, capsys):  # noqa: F811
@@ -120,7 +133,9 @@ def test_rebuild_rechecks_catalogue_after_writer_lock(clean, tmp_path, monkeypat
     def concurrent_writer_then_lock(connection):
         # A completed writer changes the catalogue after preflight, before this
         # rebuild obtains its lock. The newly protected path is absent in both tiers.
-        connection.execute("UPDATE ah.source_file SET rel_path = %s WHERE rel_path = %s", (added_rel, rel))
+        connection.execute(
+            "UPDATE ah.source_file SET rel_path = %s WHERE rel_path = %s", (added_rel, rel)
+        )
         connection.commit()
         return original_lock(connection)
 
@@ -128,7 +143,12 @@ def test_rebuild_rechecks_catalogue_after_writer_lock(clean, tmp_path, monkeypat
     with pytest.raises(SystemExit, match=r"rebuild refused: claude-local count=1"):
         load.rebuild(clean, sources=sources, cold_sources=cold_sources, textfile=None)
     assert clean.execute("SELECT count(*) FROM ah.source_file").fetchone()[0] == before_count
-    assert clean.execute("SELECT count(*) FROM ah.source_file WHERE rel_path = %s", (added_rel,)).fetchone()[0] == 1
+    assert (
+        clean.execute(
+            "SELECT count(*) FROM ah.source_file WHERE rel_path = %s", (added_rel,)
+        ).fetchone()[0]
+        == 1
+    )
     clean.rollback()
     # The refusal also releases the writer lock.
     with load.connect(DSN) as other:

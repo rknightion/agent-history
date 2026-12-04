@@ -106,7 +106,9 @@ def root(eff, agent, text, legacy=False, *, prompt=None):
                 "content": [{"type": "text", "text": body}],
             },
         )
-        activity = lambda ts: claude_tool(ts, "a2", "tool", "Read", {"file_path": "/synthetic/file"})
+        activity = lambda ts: claude_tool(
+            ts, "a2", "tool", "Read", {"file_path": "/synthetic/file"}
+        )
     else:
         directory = eff.hot / "pi-local" / "sessions" / "-synthetic-"
         directory.mkdir(parents=True)
@@ -117,7 +119,12 @@ def root(eff, agent, text, legacy=False, *, prompt=None):
                     pi_record(start, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3),
                     pi_message(start + 1, "u", "user", content=[{"type": "text", "text": prompt}]),
                     pi_call(
-                        start + 2, "a1", "r1", "spawn", "subagent", {"tasks": [{"agent": "worker", "task": "work"}]}
+                        start + 2,
+                        "a1",
+                        "r1",
+                        "spawn",
+                        "subagent",
+                        {"tasks": [{"agent": "worker", "task": "work"}]},
                     ),
                     pi_result(
                         start + 3,
@@ -172,19 +179,34 @@ def test_v3_stall_quiet_and_resume(eff, agent, state, expected):
     samples = eff.collect(now)
     saved = eff.saved()
     assert {entry["proto"] for entry in saved["files"].values()} == {"v3"}
-    assert value(samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local") == expected
+    assert (
+        value(
+            samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local"
+        )
+        == expected
+    )
     assert value(
         samples, "agent_efficiency_root_no_lane_seconds", agent=agent, namespace=f"{agent}-local"
     ) == pytest.approx(1388 * expected, abs=0.01)
     # Quiet state survives an unchanged collection and is cleared by fresh activity.
     assert (
-        value(eff.collect(now + 1), "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local")
+        value(
+            eff.collect(now + 1),
+            "agent_efficiency_roots_without_lanes",
+            agent=agent,
+            namespace=f"{agent}-local",
+        )
         == expected
     )
     with path.open("a") as handle:
         handle.write(activity(now + 2))
     assert (
-        value(eff.collect(now + 3), "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local")
+        value(
+            eff.collect(now + 3),
+            "agent_efficiency_roots_without_lanes",
+            agent=agent,
+            namespace=f"{agent}-local",
+        )
         == 1
     )
 
@@ -198,12 +220,19 @@ def test_minute_only_wait_renders_quiet_until_expiry(eff, agent):
     gauges = [
         float(line.rsplit(" ", 1)[1])
         for line in text.splitlines()
-        if line.startswith(("agent_efficiency_roots_without_lanes{", "agent_efficiency_root_no_lane_seconds{"))
+        if line.startswith(
+            ("agent_efficiency_roots_without_lanes{", "agent_efficiency_root_no_lane_seconds{")
+        )
         and f'agent="{agent}"' in line
     ]
     assert gauges == [0, 0]
     assert (
-        value(eff.collect(deadline), "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local")
+        value(
+            eff.collect(deadline),
+            "agent_efficiency_roots_without_lanes",
+            agent=agent,
+            namespace=f"{agent}-local",
+        )
         == 1
     )
 
@@ -216,25 +245,40 @@ def test_minute_only_wait_renders_quiet_until_expiry(eff, agent):
         (["first-loop7", "second-loop7"], "", "none"),
     ],
 )
-def test_report_precedence_and_ambiguity_control_protocol(eff, agent, report_names, contract, expected):
+def test_report_precedence_and_ambiguity_control_protocol(
+    eff, agent, report_names, contract, expected
+):
     prompt = "You are the root. " + contract + "Write "
     prompt += " or ".join(f"codex/report-{name}.md" for name in report_names)
     prompt += ". Background notes: codex/closeout-notes-loop1.md."
     root(eff, agent, "Working", prompt=prompt)
     samples = eff.collect(eff.baseline + 1400)
     assert {entry["proto"] for entry in eff.saved()["files"].values()} == {expected}
-    assert value(samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local") == (
-        1 if expected == "v2.1" else 0
-    )
+    assert value(
+        samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local"
+    ) == (1 if expected == "v2.1" else 0)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_wait_expires_without_new_transcript_activity(eff, legacy):
     now = eff.baseline + 1400
     root(eff, "codex", f"WAITING: gate until {iso(now + 60)}", legacy=legacy)
-    assert value(eff.collect(now), "agent_efficiency_roots_without_lanes", agent="codex", namespace="codex-local") == 0
     assert (
-        value(eff.collect(now + 60), "agent_efficiency_roots_without_lanes", agent="codex", namespace="codex-local")
+        value(
+            eff.collect(now),
+            "agent_efficiency_roots_without_lanes",
+            agent="codex",
+            namespace="codex-local",
+        )
+        == 0
+    )
+    assert (
+        value(
+            eff.collect(now + 60),
+            "agent_efficiency_roots_without_lanes",
+            agent="codex",
+            namespace="codex-local",
+        )
         == 1
     )
 
@@ -252,7 +296,12 @@ def test_old_cached_prompt_is_recovered_without_recounting(eff, agent):
         entry.pop("quiet", None)
     eff.state.write_text(json.dumps(saved))
     samples = eff.collect(now + 1)
-    assert value(samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local") == 0
+    assert (
+        value(
+            samples, "agent_efficiency_roots_without_lanes", agent=agent, namespace=f"{agent}-local"
+        )
+        == 0
+    )
     recovered = eff.saved()
     assert {entry["proto"] for entry in recovered["files"].values()} == {"v3"}
     assert recovered["totals"] == totals

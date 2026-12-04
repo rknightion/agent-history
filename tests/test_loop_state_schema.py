@@ -52,11 +52,40 @@ BODIES = [
         "base": "base",
         "questions": [],
     },
-    {"ev": "gate", "scope": "composed", "sha": "base", "cmd": "proof", "exit": None, "lane": "one", "base": "base"},
+    {
+        "ev": "gate",
+        "scope": "composed",
+        "sha": "base",
+        "cmd": "proof",
+        "exit": None,
+        "lane": "one",
+        "base": "base",
+    },
     {"ev": "accept", "task": "EX-1", "accepted": True, "reason": "green", "lane": "one"},
-    {"ev": "park", "task": "EX-1", "reason": "decision", "needs": "owner", "lane": "one", "until": "later"},
-    {"ev": "land", "task": "EX-1", "sha": "base", "gate": "green", "mode": "pre-green", "lane": "one", "ci": "proof"},
-    {"ev": "revert", "sha": "base", "reverted_by": "revert", "reason": "root-decision", "task": "EX-1"},
+    {
+        "ev": "park",
+        "task": "EX-1",
+        "reason": "decision",
+        "needs": "owner",
+        "lane": "one",
+        "until": "later",
+    },
+    {
+        "ev": "land",
+        "task": "EX-1",
+        "sha": "base",
+        "gate": "green",
+        "mode": "pre-green",
+        "lane": "one",
+        "ci": "proof",
+    },
+    {
+        "ev": "revert",
+        "sha": "base",
+        "reverted_by": "revert",
+        "reason": "root-decision",
+        "task": "EX-1",
+    },
     {"ev": "watch", "op": "start", "what": "worker", "deadline": "later"},
     {"ev": "heartbeat", "at": "2026-10-04T12:00:00.123456Z"},
     {"ev": "judgement", "text": "synthetic", "task": "EX-1", "lane": "one"},
@@ -75,7 +104,9 @@ def test_every_frozen_event_body_is_validated_and_fingerprinted(body):
     assert loops.state_progress(encoded(framed(invalid))) is None
 
 
-@pytest.mark.parametrize("body", [e for e in BODIES if e["ev"] != "heartbeat"], ids=lambda e: e["ev"])
+@pytest.mark.parametrize(
+    "body", [e for e in BODIES if e["ev"] != "heartbeat"], ids=lambda e: e["ev"]
+)
 def test_invalid_members_of_unprojected_and_projected_events_invalidate_snapshot(body):
     # Every supplied required/optional member must have the frozen type. A list
     # with a non-string item is invalid for strlist and owned as well as scalars.
@@ -102,7 +133,9 @@ def test_return_review_counts_do_not_accept_booleans_as_integers(key, value):
 
 
 def test_judgement_limit_is_utf8_bytes_not_characters():
-    assert loops.state_progress(encoded(framed({"ev": "judgement", "text": "é" * 2048}))) is not None
+    assert (
+        loops.state_progress(encoded(framed({"ev": "judgement", "text": "é" * 2048}))) is not None
+    )
     assert loops.state_progress(encoded(framed({"ev": "judgement", "text": "é" * 2049}))) is None
 
 
@@ -117,7 +150,9 @@ def test_return_artifact_is_optional_typed_and_fingerprinted():
     body = {**BODIES[2], "artifact": "/fixture/full return.md"}
     parsed = loops.state_progress(encoded(framed(body)))
     assert parsed is not None
-    assert '"artifact": "/fixture/full return.md"' in cast(loops._StateEvents, parsed[2]).ledger[2][1]
+    assert (
+        '"artifact": "/fixture/full return.md"' in cast(loops._StateEvents, parsed[2]).ledger[2][1]
+    )
     assert loops.state_outcomes([(parsed[1], parsed[2])]) == (0, 0, 0)
     for invalid in (None, "", "relative.md", "/nul" + chr(0), 1, True, [], {}):
         assert loops.state_progress(encoded(framed({**body, "artifact": invalid}))) is None

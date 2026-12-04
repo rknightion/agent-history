@@ -36,7 +36,13 @@ EXTERNAL = {
 }
 # OTLP series carry only job, service_name and service_version plus their own attributes.
 FORBIDDEN = ("instance=", "component=", "exported_instance=", "env=")
-UNIT_SUFFIX = {"s": "seconds", "ms": "milliseconds", "By": "bytes", "%": "percent", "min": "minutes"}
+UNIT_SUFFIX = {
+    "s": "seconds",
+    "ms": "milliseconds",
+    "By": "bytes",
+    "%": "percent",
+    "min": "minutes",
+}
 
 
 def generator():
@@ -73,7 +79,9 @@ def stored(name: str) -> str:
 
 
 STORED = {stored(name): name for name in SPECS}
-STORED.update({f"{name}{part}_total": name for name in HISTOGRAMS for part in ("_bucket", "_sum", "_count")})
+STORED.update(
+    {f"{name}{part}_total": name for name in HISTOGRAMS for part in ("_bucket", "_sum", "_count")}
+)
 
 
 def queries(dashboard):
@@ -186,14 +194,18 @@ def test_loop_variable_defaults_to_all_and_keeps_unlabelled_history(dashboard):
 
 
 def element(dashboard, panel_id):
-    return next(e["spec"] for e in dashboard["spec"]["elements"].values() if e["spec"]["id"] == panel_id)
+    return next(
+        e["spec"] for e in dashboard["spec"]["elements"].values() if e["spec"]["id"] == panel_id
+    )
 
 
 def test_stalled_loop_companion_panel_carries_the_alert_thresholds(dashboard):
     companion = element(dashboard, 167)
     assert companion["vizConfig"]["group"] == "timeseries"
     expr = companion["data"]["spec"]["queries"][0]["spec"]["query"]["spec"]["expr"]
-    assert "agent_efficiency_root_no_lane_seconds" in expr and "by(namespace)" in expr.replace(" ", "")
+    assert "agent_efficiency_root_no_lane_seconds" in expr and "by(namespace)" in expr.replace(
+        " ", ""
+    )
     steps = companion["vizConfig"]["spec"]["fieldConfig"]["defaults"]["thresholds"]["steps"]
     assert [step["value"] for step in steps if step["value"] is not None] == [900, 1200]
 
@@ -208,13 +220,19 @@ def test_protocol_poll_share_stats_compare_v2_1_against_everything_else(dashboar
 
 
 def test_agent_changes_annotation_reads_the_grafana_tag(dashboard):
-    (annotation,) = [a for a in dashboard["spec"]["annotations"] if a["spec"]["name"] == "Agent changes"]
+    (annotation,) = [
+        a for a in dashboard["spec"]["annotations"] if a["spec"]["name"] == "Agent changes"
+    ]
     spec = annotation["spec"]
     assert spec["enable"]
     # Dashboard v2 strict decoding rejects spec.datasource; the datasource lives on the DataQuery.
     assert "datasource" not in spec
     query = spec["query"]
-    assert (query["kind"], query["group"], query["datasource"]) == ("DataQuery", "grafana", {"name": "-- Grafana --"})
+    assert (query["kind"], query["group"], query["datasource"]) == (
+        "DataQuery",
+        "grafana",
+        {"name": "-- Grafana --"},
+    )
     assert query["spec"]["tags"] == ["agent-change"] and query["spec"]["type"] == "tags"
     assert not query["spec"]["matchAny"]
 
@@ -222,11 +240,17 @@ def test_agent_changes_annotation_reads_the_grafana_tag(dashboard):
 def test_dashboards_describe_current_alerts_and_failure_semantics():
     import json
 
-    texts = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "dashboards").glob("*.json")}
+    texts = {
+        path.name: path.read_text(encoding="utf-8") for path in (ROOT / "dashboards").glob("*.json")
+    }
     rules = {path.stem for path in (ROOT / "alerts" / "grafana-managed").glob("*.json")}
     # No panel may present itself as the companion of an alert that no longer exists.
     assert "agent-history-loop-root-stalled" not in rules
-    assert not [name for name, text in texts.items() if "AgentLoopRootStalled" in text or "loop root stalled" in text]
+    assert not [
+        name
+        for name, text in texts.items()
+        if "AgentLoopRootStalled" in text or "loop root stalled" in text
+    ]
     panels = json.loads(texts["agent-history.json"])
     found = [
         element["spec"]["description"]

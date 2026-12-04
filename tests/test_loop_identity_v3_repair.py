@@ -35,7 +35,12 @@ def patch_fixture(tmp_path, patches):
             {
                 "type": "response_item",
                 "timestamp": (AT + timedelta(seconds=10 + 20 * index)).isoformat(),
-                "payload": {"type": "custom_tool_call", "call_id": uid, "name": "apply_patch", "input": patch},
+                "payload": {
+                    "type": "custom_tool_call",
+                    "call_id": uid,
+                    "name": "apply_patch",
+                    "input": patch,
+                },
             },
             {
                 "type": "response_item",
@@ -63,7 +68,9 @@ def add_patch(content, delimiter="\n"):
 
 
 def retained_writes(path):
-    context = FileContext(str(path), "codex-test/repair", "codex-test", "codex", "test", None, "main")
+    context = FileContext(
+        str(path), "codex-test/repair", "codex-test", "codex", "test", None, "main"
+    )
     store = MemStore()
     parser, _ = load.parser_for("codex")
     run_file(parser, context, store)
@@ -72,7 +79,9 @@ def retained_writes(path):
     for io in sorted(store.rows("tool_io"), key=lambda row: row["ts"]):
         call = calls[io["call_uid"]]
         assert call["outcome"] == "ok" and call["ended_at"] is not None
-        observed = structured_closeout(io["tool_name"], io["input_text"], CLOSEOUT, CWD, io["ts"], call["ended_at"])
+        observed = structured_closeout(
+            io["tool_name"], io["input_text"], CLOSEOUT, CWD, io["ts"], call["ended_at"]
+        )
         if observed is not None:
             writes.append(observed)
     return writes

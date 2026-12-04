@@ -15,14 +15,20 @@ from agent_history import reader
 
 
 def service_environment(tmp_path):
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("PG", "AGENT_HISTORY_"))}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PG", "AGENT_HISTORY_"))
+    }
     config = tmp_path / "config.toml"
     config.write_text("")
     env.update(AGENT_HISTORY_CONFIG=str(config), PGSERVICEFILE=str(tmp_path / "service.conf"))
     return env
 
 
-def service_handshake_probe(tmp_path, service_timeout=None, environment_timeout=None, startup_delay=0):
+def service_handshake_probe(
+    tmp_path, service_timeout=None, environment_timeout=None, startup_delay=0
+):
     # Trace the real resolver child, without replacing its command or libpq call.
     probe = """
 import json, subprocess, time
@@ -117,7 +123,11 @@ reader.load_env()
                 raise
         trace.extend(json.loads(line) for line in stdout.splitlines())
     trace.sort(key=lambda item: item["at"])
-    print(json.dumps({"service_timeout": service_timeout, "startup_delay": startup_delay, "trace": trace}))
+    print(
+        json.dumps(
+            {"service_timeout": service_timeout, "startup_delay": startup_delay, "trace": trace}
+        )
+    )
     assert process.returncode != 0
     assert stderr.strip() == "agent-history: cannot resolve reader service connection"
     assert password not in stdout + stderr
@@ -136,7 +146,9 @@ def test_unresponsive_service_resolution_is_bounded_and_does_not_disclose_passwo
     "service_timeout,environment_timeout,startup_delay",
     [("2", "37", 0), ("2", "37", 2), ("37", "2", 0), ("0", "2", 0)],
 )
-def test_service_file_timeout_controls_delayed_handshake(tmp_path, service_timeout, environment_timeout, startup_delay):
+def test_service_file_timeout_controls_delayed_handshake(
+    tmp_path, service_timeout, environment_timeout, startup_delay
+):
     service_handshake_probe(tmp_path, service_timeout, environment_timeout, startup_delay)
 
 
@@ -150,7 +162,8 @@ def test_reader_service_timeout_keeps_explicit_precedence(monkeypatch, tmp_path,
     # Populate lower-priority sources with conflicting policies.
     service_timeout = value if source == "service" else "23" if source == "dsn" else None
     (tmp_path / "service.conf").write_text(
-        "[synthetic]\n" + (f"connect_timeout={service_timeout}\n" if service_timeout is not None else "")
+        "[synthetic]\n"
+        + (f"connect_timeout={service_timeout}\n" if service_timeout is not None else "")
     )
     for key in list(os.environ):
         if key.startswith(("PG", "AGENT_HISTORY_")):
@@ -159,7 +172,9 @@ def test_reader_service_timeout_keeps_explicit_precedence(monkeypatch, tmp_path,
         monkeypatch.setenv(key, setting)
     monkeypatch.setenv("PGCONNECT_TIMEOUT", value if source == "environment" else "11")
     overrides = {"connect_timeout": value} if source == "dsn" else {}
-    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", make_conninfo(dsn, service="synthetic", **overrides))
+    monkeypatch.setenv(
+        "AGENT_HISTORY_READER_DSN", make_conninfo(dsn, service="synthetic", **overrides)
+    )
     assert reader.load_env()["PGCONNECT_TIMEOUT"] == value
 
 
@@ -181,7 +196,13 @@ def test_reader_service_default_timeout_is_transferred_to_psql(monkeypatch, tmp_
 
 @pytest.mark.parametrize(
     "source, through_service",
-    [("dsn", False), ("dsn", True), ("service", True), ("environment", False), ("environment", True)],
+    [
+        ("dsn", False),
+        ("dsn", True),
+        ("service", True),
+        ("environment", False),
+        ("environment", True),
+    ],
 )
 def test_rejected_password_from_any_source_is_in_no_error_text(tmp_path, source, through_service):
     dsn = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
@@ -193,7 +214,9 @@ def test_rejected_password_from_any_source_is_in_no_error_text(tmp_path, source,
     # from the real connection path, not a simulated one.
     password = "synthetic-" + "rejected-" + source
     env = service_environment(tmp_path)
-    (tmp_path / "service.conf").write_text("[synthetic]\n" + (f"password={password}\n" if source == "service" else ""))
+    (tmp_path / "service.conf").write_text(
+        "[synthetic]\n" + (f"password={password}\n" if source == "service" else "")
+    )
     if source == "environment":
         env["PGPASSWORD"] = password
     if through_service:
@@ -281,6 +304,8 @@ def test_invalid_service_handoff_is_bounded_and_generic(monkeypatch, message):
 
     monkeypatch.setattr(reader.subprocess, "run", broken_child)
     start = time.monotonic()
-    with pytest.raises(SystemExit, match="^agent-history: cannot resolve reader service connection$"):
+    with pytest.raises(
+        SystemExit, match="^agent-history: cannot resolve reader service connection$"
+    ):
         reader._service_connection_settings("service=synthetic")
     assert time.monotonic() - start < 3

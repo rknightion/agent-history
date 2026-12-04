@@ -22,7 +22,10 @@ def history(tmp_path):
         shas.append(_run(full, "rev-parse", "HEAD").strip())
     shallow = tmp_path / "shallow"
     subprocess.run(
-        ["git", "clone", "-q", "--depth=2", full.as_uri(), str(shallow)], check=True, timeout=30, capture_output=True
+        ["git", "clone", "-q", "--depth=2", full.as_uri(), str(shallow)],
+        check=True,
+        timeout=30,
+        capture_output=True,
     )
     return full, shallow, shas
 
@@ -33,7 +36,9 @@ def test_boundary_commit_supplies_no_commit_or_file_rows(history):
     assert C.shallow_boundary(shallow) == {shas[2]}
     assert {r["sha"] for r in C.git_commits(_info(full), 30)} == set(shas)
     assert {r["sha"] for r in C.git_commits(_info(shallow), 30)} == {shas[3]}
-    assert [(r["sha"], r["path"]) for r in C.git_commit_files(_info(shallow), 30)] == [(shas[3], "file3.md")]
+    assert [(r["sha"], r["path"]) for r in C.git_commit_files(_info(shallow), 30)] == [
+        (shas[3], "file3.md")
+    ]
 
 
 def test_a_real_root_commit_still_lists_its_files(history):
@@ -47,7 +52,9 @@ def test_cut_history_is_never_proof_of_leaving_the_branch(history):
     # The object is present but its path from main is cut: what a truncating fetch leaves behind.
     _run(shallow, "fetch", "-q", "--depth=1", "origin", shas[1])
     reachable = subprocess.run(
-        ["git", "-C", str(shallow), "merge-base", "--is-ancestor", shas[1], "main"], timeout=30, check=False
+        ["git", "-C", str(shallow), "merge-base", "--is-ancestor", shas[1], "main"],
+        timeout=30,
+        check=False,
     )
     assert reachable.returncode == 1, "fixture: git must call the commit unreachable"
     assert C.off_branch(shallow, shas[1], "main") is False

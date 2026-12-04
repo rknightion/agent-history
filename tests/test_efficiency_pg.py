@@ -14,7 +14,8 @@ import pytest
 from test_loader_pg import DSN, clean, conn  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
 from agent_history import load  # noqa: E402
@@ -31,7 +32,12 @@ from agent_history.efficiency import classify_tool_result  # noqa: E402
         ("codex", "functions.exec_command", "sleep 60\n" + "x" * 80, '{"exit_code": 0}'),
         ("claude", "Bash", {"command": "git status"}, {}),
         ("claude", "TaskOutput", {"task_id": "x"}, {"status": "running"}),
-        ("opencode", "subagent", {"agent": "explore", "prompt": "x"}, {"metadata": {"sessionID": "ses_x"}}),
+        (
+            "opencode",
+            "subagent",
+            {"agent": "explore", "prompt": "x"},
+            {"metadata": {"sessionID": "ses_x"}},
+        ),
         ("opencode", "question", {}, {}),
         ("opencode", "shell", {"command": "git status"}, {"metadata": {"exit": 0}}),
         ("opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"exit": 0}}),
@@ -79,7 +85,12 @@ def calls(conn, session_uid: str) -> list[tuple[str, str, str]]:  # noqa: F811
 def loaded(clean, tmp_path):  # noqa: F811
     shutil.copytree(FIX, tmp_path / "pi-local")
     stats = load.refresh(
-        clean, None, None, sources={"pi-local": tmp_path / "pi-local"}, textfile=None, log=lambda *_: None
+        clean,
+        None,
+        None,
+        sources={"pi-local": tmp_path / "pi-local"},
+        textfile=None,
+        log=lambda *_: None,
     )
     assert stats.errors == 0
     return clean
@@ -136,7 +147,8 @@ def test_claude_ignores_attachment_notification_before_call(loaded):
     )
     assert (
         loaded.execute(
-            "SELECT trigger FROM ah.efficiency_calls(NULL, %s, '') WHERE llm_call_id = %s", (ASYNC, first_call[0])
+            "SELECT trigger FROM ah.efficiency_calls(NULL, %s, '') WHERE llm_call_id = %s",
+            (ASYNC, first_call[0]),
         ).fetchone()[0]
         == "user"
     )
@@ -144,9 +156,15 @@ def test_claude_ignores_attachment_notification_before_call(loaded):
 
 
 def test_children_are_workers(loaded):
-    assert calls(loaded, MAPPER) == [("resp_mapper_01", "worker", "user"), ("resp_mapper_02", "worker", "work")]
+    assert calls(loaded, MAPPER) == [
+        ("resp_mapper_01", "worker", "user"),
+        ("resp_mapper_02", "worker", "work"),
+    ]
     # a parent message after the tool result is the latest event before the second call
-    assert calls(loaded, WORKER) == [("resp_worker_01", "worker", "user"), ("resp_worker_02", "worker", "user")]
+    assert calls(loaded, WORKER) == [
+        ("resp_worker_01", "worker", "user"),
+        ("resp_worker_02", "worker", "user"),
+    ]
 
 
 def test_loop_root_injected_events(loaded):
@@ -169,7 +187,8 @@ def test_error_retries_and_status_list(loaded):
 
 def test_usage_and_compaction_rows_are_not_calls(loaded):
     total = loaded.execute(
-        "SELECT count(*) FROM ah.llm_call l JOIN ah.session s ON s.id = l.session_id WHERE s.session_uid = %s", (LOOP,)
+        "SELECT count(*) FROM ah.llm_call l JOIN ah.session s ON s.id = l.session_id WHERE s.session_uid = %s",
+        (LOOP,),
     ).fetchone()[0]
     assert total == 9 and len(calls(loaded, LOOP)) == 8  # one row is the compaction's usage
 
@@ -186,8 +205,16 @@ def test_per_session_totals(loaded):
 
 
 def test_namespace_filter(loaded):
-    assert loaded.execute("SELECT count(*) FROM ah.efficiency_calls(ARRAY['claude-local'])").fetchone()[0] == 0
-    assert loaded.execute("SELECT count(*) FROM ah.efficiency_calls(ARRAY['pi-local'])").fetchone()[0] == 26
+    assert (
+        loaded.execute(
+            "SELECT count(*) FROM ah.efficiency_calls(ARRAY['claude-local'])"
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        loaded.execute("SELECT count(*) FROM ah.efficiency_calls(ARRAY['pi-local'])").fetchone()[0]
+        == 26
+    )
     loaded.rollback()
 
 

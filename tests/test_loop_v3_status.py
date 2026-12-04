@@ -21,7 +21,10 @@ NOW = datetime(2026, 10, 4, 12, tzinfo=UTC)
         ("WAITING: review until 2026-10-04T13:00", None),
         ("PAUSED: owner decision", ("paused", None)),
         ("WAITING: review until 2026-10-04T13:00:00+00:00", ("waiting", NOW.replace(hour=13))),
-        ("WAITING: review until 2026-10-04T12:00:00.000001Z", ("waiting", NOW.replace(microsecond=1))),
+        (
+            "WAITING: review until 2026-10-04T12:00:00.000001Z",
+            ("waiting", NOW.replace(microsecond=1)),
+        ),
         ("WAITING: review until 2026-11-31T13:00:00Z", None),
         ("WAITING: review until 2026-10-04T12:00:00Z", None),
         ("WAITING: review until 2026-10-03T13:00:00Z", None),

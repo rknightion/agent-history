@@ -19,7 +19,15 @@ def test_unconfigured_root_warning(tmp_path, monkeypatch, capsys):
     checkout.mkdir()
     subprocess.run(["git", "init", str(checkout)], check=True, capture_output=True)
     subprocess.run(
-        ["git", "-C", str(checkout), "remote", "add", "origin", "https://github.com/example/widget.git"],
+        [
+            "git",
+            "-C",
+            str(checkout),
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/widget.git",
+        ],
         check=True,
     )
     transcript = sessions / "root.jsonl"
@@ -31,7 +39,12 @@ def test_unconfigured_root_warning(tmp_path, monkeypatch, capsys):
                 "type": "message",
                 "message": {
                     "role": "user",
-                    "content": [{"type": "text", "text": "You are the root. Write codex/closeout-widget-loop1.md"}],
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "You are the root. Write codex/closeout-widget-loop1.md",
+                        }
+                    ],
                 },
             }
         )
@@ -82,7 +95,15 @@ def test_exact_repository_observation_and_admission_scope_freshness(tmp_path, mo
         repo.mkdir()
         subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
         subprocess.run(
-            ["git", "-C", str(repo), "remote", "add", "origin", f"https://github.com/example/{name}.git"],
+            [
+                "git",
+                "-C",
+                str(repo),
+                "remote",
+                "add",
+                "origin",
+                f"https://github.com/example/{name}.git",
+            ],
             check=True,
         )
         (sessions / f"{name}.jsonl").write_text(
@@ -91,7 +112,10 @@ def test_exact_repository_observation_and_admission_scope_freshness(tmp_path, mo
             + json.dumps(
                 {
                     "type": "message",
-                    "message": {"role": "user", "content": "You are the root. Write codex/closeout-widget-loop1.md"},
+                    "message": {
+                        "role": "user",
+                        "content": "You are the root. Write codex/closeout-widget-loop1.md",
+                    },
                 }
             )
             + "\n"
@@ -107,7 +131,9 @@ def test_exact_repository_observation_and_admission_scope_freshness(tmp_path, mo
     monkeypatch.setattr(collect_git, "ALLOWED_OWNERS", {("github.com", "other")})
     result = checkout_observer.collect(config)
     assert result["loop_checkout_observation"] == "complete"
-    assert result["warnings"] == [{"step": "loop_checkout", "warning": "unconfigured_allowlisted_checkout", "count": 1}]
+    assert result["warnings"] == [
+        {"step": "loop_checkout", "warning": "unconfigured_allowlisted_checkout", "count": 1}
+    ]
     assert collect_git.ALLOWED_REPOS == {"github.com/other/project"}
     assert collect_git.ALLOWED_OWNERS == {("github.com", "other")}
     assert config.git_repos == []
@@ -130,7 +156,9 @@ def test_observer_storage_failure_does_not_stop_other_collectors(tmp_path, monke
     monkeypatch.setattr("agent_history.config.load_config", lambda _: config)
     monkeypatch.setattr(collect_git, "machine_name", lambda: ("example-machine", "example-machine"))
     calls = []
-    monkeypatch.setattr(collect_git.Collector, "repositories", lambda _: calls.append("repositories"))
+    monkeypatch.setattr(
+        collect_git.Collector, "repositories", lambda _: calls.append("repositories")
+    )
     monkeypatch.setattr(collect_git.Collector, "homes", lambda *args: calls.append("homes"))
 
     def fail(*args):
@@ -158,7 +186,9 @@ def test_implicit_default_sources_are_not_observed(tmp_path, monkeypatch, capsys
     def refuse_inventory(*args):
         raise AssertionError("implicit homes must not be scanned")
 
-    monkeypatch.setattr("agent_history.metrics.efficiency.EfficiencyCollector.inventory", refuse_inventory)
+    monkeypatch.setattr(
+        "agent_history.metrics.efficiency.EfficiencyCollector.inventory", refuse_inventory
+    )
     assert collect_git._main(["--dry-run", "--config", str(path)]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["loop_checkout_observation"] == "unavailable"

@@ -16,7 +16,13 @@ pytestmark = helpers.pytestmark
 
 def late_open_rows(*, close=True):
     rows = framed(
-        {"ev": "admit", "task": "EX-0001", "source": "envelope", "owned": ["src"], "accept": "proof"},
+        {
+            "ev": "admit",
+            "task": "EX-0001",
+            "source": "envelope",
+            "owned": ["src"],
+            "accept": "proof",
+        },
         {"ev": "park", "task": "EX-0001", "reason": "decision", "needs": "owner"},
     )
     rows = [rows[1], rows[2], rows[0]]
@@ -27,7 +33,9 @@ def late_open_rows(*, close=True):
     return rows
 
 
-@pytest.mark.parametrize("case", ["closed", "no-open", "pre-open-close", "worker-close", "before-launch"])
+@pytest.mark.parametrize(
+    "case", ["closed", "no-open", "pre-open-close", "worker-close", "before-launch"]
+)
 def test_late_open_public_outcomes(clean, tmp_path, case):
     launch(clean, tmp_path)
     rows = late_open_rows()
@@ -52,9 +60,9 @@ def test_late_open_public_outcomes(clean, tmp_path, case):
     load.post_passes(clean)
     assert surface(clean) == [expected]
     if case in ("pre-open-close", "worker-close", "no-open"):
-        assert clean.execute("SELECT end_evidence FROM ah.loop_run JOIN ah.loops USING (launch_uid)").fetchone() != (
-            "state_close",
-        )
+        assert clean.execute(
+            "SELECT end_evidence FROM ah.loop_run JOIN ah.loops USING (launch_uid)"
+        ).fetchone() != ("state_close",)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -81,9 +89,9 @@ def test_late_open_invalid_copy_withholds_all_proof(clean, tmp_path, reverse, co
     clean.commit()
     load.post_passes(clean)
     assert surface(clean) == [("stale", None, None, None, None)]
-    assert clean.execute("SELECT end_evidence FROM ah.loop_run JOIN ah.loops USING (launch_uid)").fetchone() != (
-        "state_close",
-    )
+    assert clean.execute(
+        "SELECT end_evidence FROM ah.loop_run JOIN ah.loops USING (launch_uid)"
+    ).fetchone() != ("state_close",)
 
 
 @pytest.mark.parametrize("case", ["bad-prefix", "bad-open"])

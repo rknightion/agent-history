@@ -36,13 +36,17 @@ EXPECTED = {"autovacuum_vacuum_threshold": "25", "autovacuum_vacuum_scale_factor
 
 
 def writer_dsn(name):
-    return make_conninfo(DSN, dbname=name, options="-c statement_timeout=60000 -c lock_timeout=10000")
+    return make_conninfo(
+        DSN, dbname=name, options="-c statement_timeout=60000 -c lock_timeout=10000"
+    )
 
 
 @pytest.fixture
 def catalogue():
     """Isolated database, with the same extensions and schema owner as roles.sql."""
-    assert "agent_history_test" in database_name(ADMIN_DSN), "disposable administrative DSN required"
+    assert "agent_history_test" in database_name(ADMIN_DSN), (
+        "disposable administrative DSN required"
+    )
     name = f"agent_history_test_autovacuum_{uuid.uuid4().hex}"
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
@@ -88,10 +92,12 @@ def assert_tuned(name, extra=None):
     for table in TARGETS:
         assert options[table] == EXPECTED | (extra or {})
     with psycopg.connect(writer_dsn(name)) as conn:
-        assert conn.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (
-            1,
-        )
-        assert conn.execute("SELECT value FROM ah.meta WHERE key = 'schema_version'").fetchone() == ("1",)
+        assert conn.execute(
+            "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT value FROM ah.meta WHERE key = 'schema_version'"
+        ).fetchone() == ("1",)
     return options
 
 
@@ -103,7 +109,9 @@ def test_fresh_public_init_persists_exact_autovacuum_options(catalogue):
 
 
 @pytest.mark.parametrize("preserve_unrelated", [False, True])
-def test_public_init_upgrades_033_and_preserves_other_reloptions(catalogue, tmp_path, monkeypatch, preserve_unrelated):
+def test_public_init_upgrades_033_and_preserves_other_reloptions(
+    catalogue, tmp_path, monkeypatch, preserve_unrelated
+):
     previous = tmp_path / "sql033"
     shutil.copytree(load.SQL_DIR, previous)
     # Only the disposable SQL copy loses the new migration, never the repository history.
@@ -114,19 +122,21 @@ def test_public_init_upgrades_033_and_preserves_other_reloptions(catalogue, tmp_
         patch.setattr(load, "SQL_DIR", previous)
         assert cli.main(["--config", str(config), "--dsn", writer_dsn(catalogue), "init"]) == 0
     with psycopg.connect(writer_dsn(catalogue)) as conn:
-        assert conn.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + PREVIOUS,)).fetchone() == (
-            1,
-        )
-        assert conn.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (
-            0,
-        )
+        assert conn.execute(
+            "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + PREVIOUS,)
+        ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+        ).fetchone() == (0,)
         for table in TARGETS:
             assert conn.execute(
                 "SELECT reloptions FROM pg_class WHERE oid = %s::regclass", ("ah." + table,)
             ).fetchone() == (None,)
         if preserve_unrelated:
             for table in (*TARGETS, "backlog_done_scan"):
-                conn.execute(sql.SQL("ALTER TABLE ah.{} SET (fillfactor = 80)").format(sql.Identifier(table)))
+                conn.execute(
+                    sql.SQL("ALTER TABLE ah.{} SET (fillfactor = 80)").format(sql.Identifier(table))
+                )
     before = reloptions(catalogue)
     run_init(catalogue)
     extra = {"fillfactor": "80"} if preserve_unrelated else {}

@@ -65,16 +65,33 @@ def test_real_v3_collected_state_absence_does_not_hide_independent_trailers(clea
     root_header = {**header(ROOT), "cwd": str(repo)}
     prompt = "You are the root. Read codex/charter-synthetic-loop14.md. Write codex/closeout-synthetic-loop14.md."
     activity = assistant("working", [{"type": "text", "text": "Working."}], stopReason="stop")
-    activity["timestamp"] = activity["message"]["timestamp"] = (AT + timedelta(minutes=5)).isoformat()
-    write(repo / "sessions/synthetic/root.jsonl", [root_header, message("launch", "user", prompt), activity])
-    assert load.refresh(clean, sources={"pi-test": repo}, textfile=None, log=lambda *_: None).errors == 0
+    activity["timestamp"] = activity["message"]["timestamp"] = (
+        AT + timedelta(minutes=5)
+    ).isoformat()
+    write(
+        repo / "sessions/synthetic/root.jsonl",
+        [root_header, message("launch", "user", prompt), activity],
+    )
+    assert (
+        load.refresh(clean, sources={"pi-test": repo}, textfile=None, log=lambda *_: None).errors
+        == 0
+    )
     assert clean.execute("SELECT mode FROM ah.loop_run").fetchone() == ("v3",)
     metadata = list(collect_loop_metadata.metadata(repo, "integration"))
     assert len(metadata) == 1 and metadata[0]["kind"] == "charter"
-    ingest(clean, "loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, metadata)
+    ingest(
+        clean, "loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, metadata
+    )
     state_file = codex / "state-synthetic-loop14.jsonl"
     rows = framed(
-        {"ev": "dispatch", "lane": "one", "task": "TASK-1001", "agent": "worker", "run": "one", "base": "base"}
+        {
+            "ev": "dispatch",
+            "lane": "one",
+            "task": "TASK-1001",
+            "agent": "worker",
+            "run": "one",
+            "base": "base",
+        }
     )
     rows[0] = {k: v for k, v in rows[0].items() if k not in ("goal_sha256", "envelope", "tier")}
     rows[0].update(charter_sha256=digest, first_wave=["TASK-1001"])
@@ -83,7 +100,9 @@ def test_real_v3_collected_state_absence_does_not_hide_independent_trailers(clea
         state_file.write_text(encoded(events))
         captured = list(collect_receipts.states(repo, machine))
         assert len(captured) == 1
-        ingest(clean, "loop_state", collect_receipts.STATE_COLS, collect_receipts.STATE_KEY, captured)
+        ingest(
+            clean, "loop_state", collect_receipts.STATE_COLS, collect_receipts.STATE_KEY, captured
+        )
 
     try:
         state(rows)
@@ -95,7 +114,16 @@ def test_real_v3_collected_state_absence_does_not_hide_independent_trailers(clea
         )
         (repo / "change.py").write_text("VALUE = 1\n")
         git(repo, "add", "--", "change.py")
-        git(repo, "commit", "-q", "-m", "Synthetic change", "-m", "Task: TASK-1001", at=AT + timedelta(seconds=3))
+        git(
+            repo,
+            "commit",
+            "-q",
+            "-m",
+            "Synthetic change",
+            "-m",
+            "Task: TASK-1001",
+            at=AT + timedelta(seconds=3),
+        )
         days = max(1, (datetime.now(UTC) - AT).days + 1)
         commits = collect_git.git_commits(
             {"path": repo, "ref": "main", "slug": REPO, "emails": {"export@example.com"}}, days
@@ -131,6 +159,8 @@ def test_real_v3_collected_state_absence_does_not_hide_independent_trailers(clea
         state(contradictory, "integration-conflict")
         assert project(clean) == (None, None, None)
     finally:
-        clean.execute("DELETE FROM ah.loop_state WHERE machine IN ('integration','integration-conflict')")
+        clean.execute(
+            "DELETE FROM ah.loop_state WHERE machine IN ('integration','integration-conflict')"
+        )
         clean.execute("DELETE FROM ah.git_commit WHERE repo_slug=%s", (REPO,))
         clean.commit()

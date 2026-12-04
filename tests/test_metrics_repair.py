@@ -42,7 +42,9 @@ def test_failed_collector_keeps_the_collection_and_throttles(tmp_path, monkeypat
     assert collection.updated is not None and collection.updated > 0
     assert collection.metrics() == text
     assert broken.calls == 1
-    assert any("broken" in key and value["value"] == 1 for key, value in collection.state.counters.items())
+    assert any(
+        "broken" in key and value["value"] == 1 for key, value in collection.state.counters.items()
+    )
 
 
 def test_worker_textfiles_have_dedicated_writable_volume():

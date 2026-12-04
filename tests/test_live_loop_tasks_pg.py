@@ -25,7 +25,9 @@ from agent_history import load  # noqa: E402
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 ROLE_SCRIPT = Path(load.SQL_DIR) / "live_loop_tasks_role.sql"
 MIGRATION = "043_live_loop_tasks.sql"
 CWD = "/tmp/synthetic-project"
@@ -52,7 +54,9 @@ def db():
 
 @pytest.fixture
 def conn(db):
-    db.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    db.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     db.execute("DELETE FROM ah.meta WHERE key = 'rebuild_in_progress'")
     db.commit()
     yield db
@@ -148,10 +152,21 @@ class Claude:
     def dispatch(self, call: str, brief: str) -> None:
         agent = "a" + uuid.uuid4().hex[:16]
         self.agents[call] = agent
-        tool = {"description": "lane", "prompt": brief, "subagent_type": "worker", "run_in_background": True}
+        tool = {
+            "description": "lane",
+            "prompt": brief,
+            "subagent_type": "worker",
+            "run_in_background": True,
+        }
         self.assistant([{"type": "tool_use", "id": call, "name": "Agent", "input": tool}])
         self.user(
-            [{"type": "tool_result", "tool_use_id": call, "content": "Async agent launched successfully."}],
+            [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call,
+                    "content": "Async agent launched successfully.",
+                }
+            ],
             toolUseResult={"isAsync": True, "status": "async_launched", "agentId": agent},
         )
 
@@ -167,7 +182,11 @@ class Claude:
         """The lane's own transcript hands back a lane-return; the root has not been notified."""
         agent, at = self.agents[call], self.at + timedelta(seconds=1)
         base = {"sessionId": self.root, "agentId": agent, "cwd": CWD, "isSidechain": True}
-        block = "Done.\n```lane-return\n" + json.dumps({"v": 3, "lane": lane, "status": "complete"}) + "\n```"
+        block = (
+            "Done.\n```lane-return\n"
+            + json.dumps({"v": 3, "lane": lane, "status": "complete"})
+            + "\n```"
+        )
         records = [
             {
                 **base,
@@ -200,7 +219,15 @@ class Claude:
                 },
             },
         ]
-        write(self.source / "projects" / "synthetic" / self.root / "subagents" / f"agent-{agent}.jsonl", records)
+        write(
+            self.source
+            / "projects"
+            / "synthetic"
+            / self.root
+            / "subagents"
+            / f"agent-{agent}.jsonl",
+            records,
+        )
 
     def save(self) -> None:
         write(self.source / "projects" / "synthetic" / f"{self.root}.jsonl", self.records)
@@ -219,7 +246,8 @@ def test_claude_live_returned_unheadered_and_excluded_loops(conn, tmp_path):
     loop7.dispatch("toolu_w2", header("w2", "ABC-0124", "Returned via notification"))
     loop7.dispatch("toolu_w3", header("w3", "ABC-0125", "Returned in its own transcript"))
     loop7.dispatch(
-        "toolu_s1", "Scout the test layout and report.\nLane: s1 · Task: ABC-0777 (Not a header) · Tier: routine"
+        "toolu_s1",
+        "Scout the test layout and report.\nLane: s1 · Task: ABC-0777 (Not a header) · Tier: routine",
     )
     loop7.dispatch("toolu_r1", header("r1", "ABC-0123", "Fix the widget", "guarded"))
     loop7.dispatch("toolu_w4", header("w4", "ABC-0126", "Second live task"))
@@ -251,7 +279,9 @@ def test_claude_live_returned_unheadered_and_excluded_loops(conn, tmp_path):
     identify(conn, 9, OTHER_REPO)
 
     document = live(conn)
-    launched, observed = conn.execute("SELECT launch_ts, observed_at FROM ah.loops WHERE loop = 'loop7'").fetchone()
+    launched, observed = conn.execute(
+        "SELECT launch_ts, observed_at FROM ah.loops WHERE loop = 'loop7'"
+    ).fetchone()
     conn.commit()
     assert document == {
         "loops": [
@@ -282,7 +312,9 @@ def test_claude_lane_stays_active_until_its_completion_is_recorded(conn, tmp_pat
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [(7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])]
+    assert simple(live(conn)) == [
+        (7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])
+    ]
     loop.notify("toolu_w1")
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -301,7 +333,9 @@ def test_briefs_before_a_relaunch_in_the_same_root_belong_to_the_earlier_run(con
     conn.commit()
     assert statuses == [("finished",), ("running",)]  # the relaunch ended the earlier run
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [(7, "running", 1, [{"id": "ABC-0701", "title": "Dispatched by this run"}])]
+    assert simple(live(conn)) == [
+        (7, "running", 1, [{"id": "ABC-0701", "title": "Dispatched by this run"}])
+    ]
 
 
 def test_an_exactly_linked_relaunch_root_dispatches_for_the_same_run(conn, tmp_path):
@@ -353,12 +387,21 @@ def test_codex_spawn_links_by_dispatch_line_and_activity_completion(conn, tmp_pa
         return [
             rec(
                 "response_item",
-                {"type": "function_call", "call_id": call, "name": "spawn_agent", "arguments": arguments},
+                {
+                    "type": "function_call",
+                    "call_id": call,
+                    "name": "spawn_agent",
+                    "arguments": arguments,
+                },
                 seconds,
             ),
             rec(
                 "response_item",
-                {"type": "function_call_output", "call_id": call, "output": json.dumps({"task_name": task})},
+                {
+                    "type": "function_call_output",
+                    "call_id": call,
+                    "output": json.dumps({"task_name": task}),
+                },
                 seconds,
             ),
         ]
@@ -384,7 +427,9 @@ def test_codex_spawn_links_by_dispatch_line_and_activity_completion(conn, tmp_pa
     write(tmp_path / "sessions" / "2026" / "10" / "19" / f"rollout-{root}.jsonl", records)
     refresh(conn, {"codex-test": tmp_path})
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [(7, "running", 2, [{"id": "ABC-0201", "title": "Live Codex lane"}])]
+    assert simple(live(conn)) == [
+        (7, "running", 2, [{"id": "ABC-0201", "title": "Live Codex lane"}])
+    ]
 
 
 # --- pi --------------------------------------------------------------------------------------------
@@ -408,7 +453,14 @@ def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
                 "type": "message",
                 "message": {
                     "role": "assistant",
-                    "content": [{"type": "toolCall", "id": call_id, "name": "subagent", "arguments": arguments}],
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "id": call_id,
+                            "name": "subagent",
+                            "arguments": arguments,
+                        }
+                    ],
                     "model": "synthetic-model",
                     "responseId": "resp_" + call_id,
                     "stopReason": "toolUse",
@@ -438,9 +490,21 @@ def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
     add({"type": "message", "message": {"role": "user", "content": prompt(7)}}, 1)
     runs = {name: str(uuid.uuid4()) for name in ("pa", "pb")}
     for seconds, name, task in ((2, "pa", "ABC-0301"), (3, "pb", "ABC-0302")):
-        call("call_" + name, {"agent": "worker", "task": header(name, task, "Async " + name), "async": True}, seconds)
-        result("call_" + name, {"mode": "single", "runId": runs[name], "asyncId": runs[name], "results": []}, seconds)
-    call("call_pc", {"agent": "worker", "task": header("pc", "ABC-0303", "Foreground and returned")}, 4)
+        call(
+            "call_" + name,
+            {"agent": "worker", "task": header(name, task, "Async " + name), "async": True},
+            seconds,
+        )
+        result(
+            "call_" + name,
+            {"mode": "single", "runId": runs[name], "asyncId": runs[name], "results": []},
+            seconds,
+        )
+    call(
+        "call_pc",
+        {"agent": "worker", "task": header("pc", "ABC-0303", "Foreground and returned")},
+        4,
+    )
     result("call_pc", {"mode": "single", "results": []}, 5)
     tasks = [
         {"agent": "worker", "task": header("pd", "ABC-0304", "Parallel one")},
@@ -484,7 +548,9 @@ def test_sql_header_grammar_matches_the_reference(conn):
     conn.commit()
 
 
-@pytest.mark.parametrize("repo", [None, "", "owner", "owner/repo/extra", "owner/re po", "owner/repo'--"])
+@pytest.mark.parametrize(
+    "repo", [None, "", "owner", "owner/repo/extra", "owner/re po", "owner/repo'--"]
+)
 def test_repo_must_be_an_owner_repo_slug(conn, repo):
     with pytest.raises(errors.InvalidParameterValue):
         conn.execute("SELECT ah.live_loop_tasks(%s)", (repo,))
@@ -515,13 +581,19 @@ def login(role: str) -> None:
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(sql.SQL("ALTER ROLE {} LOGIN").format(sql.Identifier(role)))
         if password:
-            admin.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(role), sql.Literal(password)))
+            admin.execute(
+                sql.SQL("ALTER ROLE {} PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(password)
+                )
+            )
 
 
 def drop_roles(*roles: str) -> None:
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         if admin.execute("SELECT to_regclass('ah.live_loop_tasks_scope')").fetchone()[0]:
-            admin.execute("DELETE FROM ah.live_loop_tasks_scope WHERE role_name = ANY(%s)", (list(roles),))
+            admin.execute(
+                "DELETE FROM ah.live_loop_tasks_scope WHERE role_name = ANY(%s)", (list(roles),)
+            )
         for role in roles:
             if admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
                 admin.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
@@ -606,7 +678,9 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     ).fetchone() == (False, False, True, True, ["search_path=pg_catalog, pg_temp"])
     conn.commit()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {"loops": []}
+        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {
+            "loops": []
+        }
 
 
 def test_role_script_refuses_a_role_that_can_read_a_column(admin_dsn):
@@ -621,7 +695,9 @@ def test_role_script_refuses_a_role_that_can_read_a_column(admin_dsn):
 
 
 def scope_rows(conn) -> list[tuple]:
-    rows = conn.execute("SELECT role_name::text, repo FROM ah.live_loop_tasks_scope ORDER BY 1, 2").fetchall()
+    rows = conn.execute(
+        "SELECT role_name::text, repo FROM ah.live_loop_tasks_scope ORDER BY 1, 2"
+    ).fetchall()
     conn.commit()
     return rows
 
@@ -652,9 +728,9 @@ def test_scoped_role_gets_only_its_repo_and_readers_are_unscoped(conn, tmp_path,
     identify(conn, 9, OTHER_REPO)
     assert scope_rows(conn) == [("ah_loop_tasks", REPO)]
     with psycopg.connect(role_dsn) as narrow:
-        assert simple(narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO.upper(),)).fetchone()[0]) == [
-            (7, "running", 1, [{"id": "ABC-0700", "title": "Synthetic task"}])
-        ]
+        assert simple(
+            narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO.upper(),)).fetchone()[0]
+        ) == [(7, "running", 1, [{"id": "ABC-0700", "title": "Synthetic task"}])]
         narrow.rollback()
         with pytest.raises(errors.InsufficientPrivilege) as refused:
             narrow.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,))
@@ -662,9 +738,9 @@ def test_scoped_role_gets_only_its_repo_and_readers_are_unscoped(conn, tmp_path,
     reader = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
     if "agent_history_test" in reader:
         with psycopg.connect(reader) as plain:
-            assert simple(plain.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,)).fetchone()[0]) == [
-                (9, "running", 1, [{"id": "ABC-0900", "title": "Synthetic task"}])
-            ]
+            assert simple(
+                plain.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,)).fetchone()[0]
+            ) == [(9, "running", 1, [{"id": "ABC-0900", "title": "Synthetic task"}])]
 
 
 def test_scope_follows_the_login_role_not_set_role(conn, role_dsn, admin_dsn):
@@ -681,7 +757,9 @@ def test_scope_follows_the_login_role_not_set_role(conn, role_dsn, admin_dsn):
                 member.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))
             member.rollback()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {"loops": []}
+        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {
+            "loops": []
+        }
 
 
 def test_opencode_lane_stays_active_until_its_completion_is_recorded(conn, tmp_path):
@@ -691,7 +769,9 @@ def test_opencode_lane_stays_active_until_its_completion_is_recorded(conn, tmp_p
     refresh(conn, {"opencode-toy": tmp_path})
     assert conn.execute("SELECT DISTINCT agent FROM ah.message").fetchall() == [("opencode",)]
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [(7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])]
+    assert simple(live(conn)) == [
+        (7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])
+    ]
     loop.notify("toolu_w1")
     loop.save()
     refresh(conn, {"opencode-toy": tmp_path})
@@ -706,7 +786,9 @@ def test_antigravity_lane_stays_active_until_its_completion_is_recorded(conn, tm
     refresh(conn, {"antigravity-toy": tmp_path})
     assert conn.execute("SELECT DISTINCT agent FROM ah.message").fetchall() == [("antigravity",)]
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [(7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])]
+    assert simple(live(conn)) == [
+        (7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])
+    ]
     loop.notify("toolu_w1")
     loop.save()
     refresh(conn, {"antigravity-toy": tmp_path})

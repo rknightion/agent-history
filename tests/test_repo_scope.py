@@ -52,7 +52,9 @@ def test_exact_github_fork_check_never_enumerates_owner(monkeypatch):
     monkeypatch.setattr(C, "_outbound_run", view)
     assert C.github_forks() == set()
     assert calls == [["gh", "repo", "view", "example-team/widget", "--json", "isFork"]]
-    monkeypatch.setattr(C, "_outbound_run", lambda *args, **kwargs: subprocess.CompletedProcess([], 1, ""))
+    monkeypatch.setattr(
+        C, "_outbound_run", lambda *args, **kwargs: subprocess.CompletedProcess([], 1, "")
+    )
     assert C.github_forks() is None
 
 
@@ -87,7 +89,10 @@ def test_extra_branch_collects_done_and_commits_without_checkout(tmp_path, monke
     _git(repo, "checkout", "-q", "main")
     slug = "git.example.org/example/widget"
     config = parse_config(
-        {"identities": {"git_owners": ["git.example.org/example"]}, "git": {"extra_branches": {slug: ["staging"]}}}
+        {
+            "identities": {"git_owners": ["git.example.org/example"]},
+            "git": {"extra_branches": {slug: ["staging"]}},
+        }
     )
     C.configure(config)
     # Real git fetches, only the transport URL is replaced with a disposable local source.
@@ -110,7 +115,9 @@ def test_extra_branch_collects_done_and_commits_without_checkout(tmp_path, monke
     assert {r["sha"]: r["on_default"] for r in rows} == {base: True, landed: False}
     assert set(info["refs"]) == {"refs/remotes/origin/main", "refs/remotes/origin/staging"}
     assert {r["sha"] for r in C.git_commit_files(info, 180)} == {base, landed}
-    assert [(r["task_key"], r["sha"]) for r in C.backlog_done_events(info, 180, 4)] == [("EX-0001", landed)]
+    assert [(r["task_key"], r["sha"]) for r in C.backlog_done_events(info, 180, 4)] == [
+        ("EX-0001", landed)
+    ]
     prefix, tasks, _ = C.backlog(info)
     assert prefix is not None
     assert prefix["prefix"] == "EX" and tasks[0]["status"] == "Done"

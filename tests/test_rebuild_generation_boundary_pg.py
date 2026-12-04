@@ -87,7 +87,9 @@ def catalogue(clean, tmp_path):  # noqa: F811
 def assert_old_generation_complete(consumer):
     state = consumer.sync()
     assert state, "the old generation must be visible"
-    assert all(fp for fp in state.values()), "a complete generation never projects a blank fingerprint"
+    assert all(fp for fp in state.values()), (
+        "a complete generation never projects a blank fingerprint"
+    )
     # The longest transcript, so a paged read genuinely spans several pages.
     transcripts = {key: consumer.read_all(key) for key in state}
     key = max(transcripts, key=lambda k: len(transcripts[k]))
@@ -103,7 +105,9 @@ def assert_fenced(consumer, key, after):
             consumer.page(selected, cursor)
 
 
-def test_crossing_read_is_fenced_then_resumes_on_identical_completed_generation(catalogue, consumer, monkeypatch):
+def test_crossing_read_is_fenced_then_resumes_on_identical_completed_generation(
+    catalogue, consumer, monkeypatch
+):
     db, hot, cold = catalogue
     old_state, old_transcripts, key = assert_old_generation_complete(consumer)
 
@@ -155,7 +159,9 @@ def test_crossing_read_is_fenced_then_resumes_on_identical_completed_generation(
 
 
 @pytest.mark.parametrize("fault", ["postpass", "lock_held"])
-def test_failed_generation_stays_fenced_until_a_complete_rebuild(catalogue, consumer, monkeypatch, fault):
+def test_failed_generation_stays_fenced_until_a_complete_rebuild(
+    catalogue, consumer, monkeypatch, fault
+):
     db, hot, cold = catalogue
     old_state, old_transcripts, key = assert_old_generation_complete(consumer)
     first = consumer.page(key, 0)

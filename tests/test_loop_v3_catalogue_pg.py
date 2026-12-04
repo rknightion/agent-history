@@ -22,7 +22,9 @@ from test_loop_v3_status_pg import DSN, root, stamp
 from agent_history import loops
 from agent_history.loops import refresh_live
 
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 HAND_BACK = (
     '{prefix}<agent-message from="{agent_id}">\n'
@@ -37,7 +39,14 @@ def summary(db, *columns):
 
 
 def block(**fields):
-    value = {"v": 3, "lane": "ALPHA", "task": "T-1", "status": "complete", "base": "a" * 40, **fields}
+    value = {
+        "v": 3,
+        "lane": "ALPHA",
+        "task": "T-1",
+        "status": "complete",
+        "base": "a" * 40,
+        **fields,
+    }
     return "Done.\n\n```lane-return\n" + json.dumps(value) + "\n```\n"
 
 
@@ -100,11 +109,15 @@ def test_hand_backs_and_agent_messages_are_not_owner_turns(conn, tmp_path):  # n
     inside = at + timedelta(milliseconds=500)
     assert summary(conn, "turns_human") == (1,)  # the launch message
     framed = HAND_BACK.format(prefix="", agent_id="a1", report=indented())
-    add_message(conn, root_id, "hb-queued", "queued_prompt", framed, at=inside, origin="agent_message")
+    add_message(
+        conn, root_id, "hb-queued", "queued_prompt", framed, at=inside, origin="agent_message"
+    )
     add_message(conn, root_id, "hb-unmarked", "queued_prompt", framed, at=inside, origin="typed")
     add_message(conn, root_id, "hb-class", "agent_message", framed, at=inside)
     assert summary(conn, "turns_human") == (1,)
-    add_message(conn, root_id, "owner", "queued_prompt", "Please continue.", at=inside, origin="typed")
+    add_message(
+        conn, root_id, "owner", "queued_prompt", "Please continue.", at=inside, origin="typed"
+    )
     assert summary(conn, "turns_human") == (2,)
 
 
@@ -122,7 +135,8 @@ def wake_records(at, text):
         },
         stamp(message("wake", "user", text), at + timedelta(seconds=2)),
         stamp(
-            assistant("second", [{"type": "text", "text": "Resumed."}], stopReason="stop"), at + timedelta(seconds=3)
+            assistant("second", [{"type": "text", "text": "Resumed."}], stopReason="stop"),
+            at + timedelta(seconds=3),
         ),
     ]
 
@@ -141,9 +155,9 @@ def test_current_pi_wake_notice_is_not_an_owner_turn(conn, tmp_path):  # noqa: F
     refresh(conn, tmp_path)
     assert summary(conn, "turns_human") == (1,)
     assert conn.execute("SELECT turns_human FROM ah.session_rollup").fetchone() == (1,)
-    assert conn.execute("SELECT message_class FROM ah.message WHERE text = %s", (CURRENT_WAKE,)).fetchall() == [
-        ("task_notification_summary",)
-    ]
+    assert conn.execute(
+        "SELECT message_class FROM ah.message WHERE text = %s", (CURRENT_WAKE,)
+    ).fetchall() == [("task_notification_summary",)]
 
 
 # ---- lane identity and every return -----------------------------------------------------------
@@ -156,15 +170,24 @@ def test_claude_lane_is_named_by_its_return_and_keeps_every_return(conn, tmp_pat
     base = conn.execute("SELECT now()").fetchone()[0]
     add_message(conn, lane, "r1", "subagent_report", block(status="blocked"), at=base, offset=1)
     add_message(
-        conn, lane, "r2", "subagent_report", block(status="partial", base="b" * 40), at=base + timedelta(minutes=5)
+        conn,
+        lane,
+        "r2",
+        "subagent_report",
+        block(status="partial", base="b" * 40),
+        at=base + timedelta(minutes=5),
     )
     loops._lane(conn, loop_id, lane, "lineage")
     name, status, current, returns = conn.execute(
-        "SELECT lane_name, return_status, lane_return, returns FROM ah.lane WHERE session_id = %s", (lane,)
+        "SELECT lane_name, return_status, lane_return, returns FROM ah.lane WHERE session_id = %s",
+        (lane,),
     ).fetchone()
     assert name == "ALPHA"
     assert status == "partial" and current["base"] == "b" * 40
-    assert [(r["status"], r["source"]) for r in returns] == [("blocked", "report"), ("partial", "report")]
+    assert [(r["status"], r["source"]) for r in returns] == [
+        ("blocked", "report"),
+        ("partial", "report"),
+    ]
     assert returns[0]["return"]["status"] == "blocked"
 
 
@@ -193,7 +216,11 @@ def test_return_relayed_as_an_agent_message_is_parsed(conn, tmp_path):  # noqa: 
         root_id,
         "hb2",
         "agent_message",
-        HAND_BACK.format(prefix="Another Claude session sent a message:\n", agent_id="a1111111111111111", report=later),
+        HAND_BACK.format(
+            prefix="Another Claude session sent a message:\n",
+            agent_id="a1111111111111111",
+            report=later,
+        ),
         at=base + timedelta(minutes=10, seconds=1),
     )
     add_message(
@@ -217,9 +244,14 @@ def test_return_relayed_as_an_agent_message_is_parsed(conn, tmp_path):  # noqa: 
     returns, status, current = conn.execute(
         "SELECT returns, return_status, lane_return FROM ah.lane WHERE session_id = %s", (lane,)
     ).fetchone()
-    assert [(r["status"], r["source"]) for r in returns] == [("blocked", "report"), ("complete", "hand_back")]
+    assert [(r["status"], r["source"]) for r in returns] == [
+        ("blocked", "report"),
+        ("complete", "hand_back"),
+    ]
     assert status == "complete" and current["base"] == "c" * 40
-    assert conn.execute("SELECT lane_name, return_status FROM ah.lane WHERE session_id = %s", (other,)).fetchone() == (
+    assert conn.execute(
+        "SELECT lane_name, return_status FROM ah.lane WHERE session_id = %s", (other,)
+    ).fetchone() == (
         "BETA",
         "complete",
     )
@@ -232,7 +264,8 @@ def test_lane_without_a_return_keeps_its_spawn_derived_name(conn, tmp_path):  # 
     conn.execute("UPDATE ah.session SET agent_path = 'workers/QUIET' WHERE id = %s", (lane,))
     loops._lane(conn, loop_id, lane, "lineage")
     assert conn.execute(
-        "SELECT lane_name, return_status, lane_return, returns FROM ah.lane WHERE session_id = %s", (lane,)
+        "SELECT lane_name, return_status, lane_return, returns FROM ah.lane WHERE session_id = %s",
+        (lane,),
     ).fetchone() == ("QUIET", None, None, None)
 
 
@@ -240,7 +273,10 @@ def test_pi_lane_is_named_by_its_return_through_the_real_pipeline(conn, tmp_path
     pi_fixture(tmp_path, role="lane-worker-low")
     refresh(conn, tmp_path)
     name, role, returns = conn.execute("SELECT lane_name, role, returns FROM ah.lane").fetchone()
-    assert (name, role) == ("synthetic", "lane-worker-low")  # the agent type is the role, never the lane
+    assert (name, role) == (
+        "synthetic",
+        "lane-worker-low",
+    )  # the agent type is the role, never the lane
     assert [r["status"] for r in returns] == ["complete"]
 
 
@@ -263,6 +299,8 @@ def test_resumed_pi_lane_keeps_each_return(conn, tmp_path):  # noqa: F811
         ],
     )
     refresh(conn, tmp_path)
-    name, status, returns = conn.execute("SELECT lane_name, return_status, returns FROM ah.lane").fetchone()
+    name, status, returns = conn.execute(
+        "SELECT lane_name, return_status, returns FROM ah.lane"
+    ).fetchone()
     assert (name, status) == ("ALPHA", "complete")
     assert [r["status"] for r in returns] == ["blocked", "complete"]

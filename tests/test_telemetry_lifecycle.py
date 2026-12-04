@@ -29,7 +29,12 @@ except ValueError:
 """
         started = time.monotonic()
         result = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=15, check=False
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=15,
+            check=False,
         )
         assert result.returncode == 0
         assert result.stdout == "original-result-preserved\n"
@@ -62,7 +67,9 @@ def test_every_log_record_carries_severity():
     exporter = InMemoryLogRecordExporter()
     provider = LoggerProvider(shutdown_on_exit=False)
     provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
-    telemetry._active = telemetry.Telemetry("agent-history-index", [provider], logger=provider.get_logger("test"))
+    telemetry._active = telemetry.Telemetry(
+        "agent-history-index", [provider], logger=provider.get_logger("test")
+    )
     try:
         with telemetry.pass_span("index.pass"):
             pass

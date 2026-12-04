@@ -39,7 +39,8 @@ def test_archive_availability_updates_without_new_lines(clean, tmp_path, tail): 
     hot, cold, rel, prefix = source_tree(tmp_path, tail)
     refresh(clean, hot, cold)
     before = clean.execute(
-        "SELECT indexed_offset,line_count,indexed_at,parser_state FROM ah.source_file WHERE rel_path=%s", (rel,)
+        "SELECT indexed_offset,line_count,indexed_at,parser_state FROM ah.source_file WHERE rel_path=%s",
+        (rel,),
     ).fetchone()
     messages = clean.execute("SELECT id,text FROM ah.message").fetchall()
     clean.rollback()
@@ -58,7 +59,8 @@ def test_archive_availability_updates_without_new_lines(clean, tmp_path, tail): 
     ).fetchone() == ("cold", False, True)
     assert (
         clean.execute(
-            "SELECT indexed_offset,line_count,indexed_at,parser_state FROM ah.source_file WHERE rel_path=%s", (rel,)
+            "SELECT indexed_offset,line_count,indexed_at,parser_state FROM ah.source_file WHERE rel_path=%s",
+            (rel,),
         ).fetchone()
         == before
     )
@@ -72,9 +74,9 @@ def test_nul_classification_clears_when_tail_changes(clean, tmp_path):  # noqa: 
     assert clean.execute(
         "SELECT indexed_offset,nul_tail_bytes,status FROM ah.source_file WHERE rel_path=%s", (rel,)
     ).fetchone() == (len(prefix), 73, "partial")
-    assert clean.execute("SELECT kind,detail FROM ah.parse_issue WHERE kind='nul_tail'").fetchall() == [
-        ("nul_tail", "bytes=73")
-    ]
+    assert clean.execute(
+        "SELECT kind,detail FROM ah.parse_issue WHERE kind='nul_tail'"
+    ).fetchall() == [("nul_tail", "bytes=73")]
     clean.rollback()
     # Keep the original damaged fixture alongside the replacement to prove source preservation.
     shutil.copy2(hot / rel, tmp_path / "damaged.jsonl")
@@ -85,7 +87,10 @@ def test_nul_classification_clears_when_tail_changes(clean, tmp_path):  # noqa: 
         "SELECT indexed_offset,nul_tail_bytes,status FROM ah.source_file WHERE rel_path=%s", (rel,)
     ).fetchone() == (len(prefix), 0, "partial")
     clean.rollback()
-    complete = prefix + b'{"type":"summary","summary":"Synthetic recovery","leafUuid":"synthetic-message"}\n'
+    complete = (
+        prefix
+        + b'{"type":"summary","summary":"Synthetic recovery","leafUuid":"synthetic-message"}\n'
+    )
     (hot / rel).write_bytes(complete)
     refresh(clean, hot, cold)
     assert clean.execute(
@@ -108,7 +113,12 @@ def test_raw_invalid_and_actionable_lag_are_distinct(clean, tmp_path):  # noqa: 
     values = {
         f.name: f.samples[0].value
         for f in collector.collect()
-        if f.name in {"agent_history_lag_bytes", "agent_history_nul_tail_bytes", "agent_history_actionable_lag_bytes"}
+        if f.name
+        in {
+            "agent_history_lag_bytes",
+            "agent_history_nul_tail_bytes",
+            "agent_history_actionable_lag_bytes",
+        }
     }
     assert values == {
         "agent_history_lag_bytes": 81,
@@ -119,10 +129,16 @@ def test_raw_invalid_and_actionable_lag_are_distinct(clean, tmp_path):  # noqa: 
     assert (hot / rel).read_bytes() == prefix + b"\0" * 73
 
 
-def test_committed_batch_clears_old_nul_classification_before_tail_inspection(clean, tmp_path, monkeypatch):  # noqa: F811
+def test_committed_batch_clears_old_nul_classification_before_tail_inspection(
+    clean,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
     hot, cold, rel, prefix = source_tree(tmp_path, b"\0" * 73)
     refresh(clean, hot, cold)
-    assert clean.execute("SELECT nul_tail_bytes FROM ah.source_file WHERE rel_path=%s", (rel,)).fetchone() == (73,)
+    assert clean.execute(
+        "SELECT nul_tail_bytes FROM ah.source_file WHERE rel_path=%s", (rel,)
+    ).fetchone() == (73,)
     clean.rollback()
     record = b'{"type":"summary","summary":"Synthetic recovery","leafUuid":"synthetic-message"}\n'
     incomplete = b'{"type":'

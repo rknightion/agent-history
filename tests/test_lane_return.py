@@ -32,7 +32,10 @@ def block(value) -> str:
 
 
 def test_v2_block_is_stored_whole_with_its_status():
-    assert parse_lane_return(block(V2)) == (V2, "complete")  # a fence quoted inside the tail does not end it
+    assert parse_lane_return(block(V2)) == (
+        V2,
+        "complete",
+    )  # a fence quoted inside the tail does not end it
 
 
 def test_old_shape_keeps_any_string_status():
@@ -57,7 +60,10 @@ def test_crlf_line_endings_and_a_closing_fence_on_the_json_line():
     same_line = 'Done.\n```lane-return\n{"status": "blocked", "job": "x"}```\n'
     assert parse_lane_return(same_line) == ({"status": "blocked", "job": "x"}, "blocked")
     compact = f"Done.\n```lane-return\n{json.dumps(V2)}```"
-    assert parse_lane_return(compact) == (V2, "complete")  # the fence inside the tail does not end it
+    assert parse_lane_return(compact) == (
+        V2,
+        "complete",
+    )  # the fence inside the tail does not end it
 
 
 @pytest.mark.parametrize("version", ["2", 2.0, True, "3", 3.0, 4])
@@ -93,7 +99,12 @@ def test_v3_final_message_through_pi_parser(tmp_path, status, form):
         value["sha"] = "c" * 40
     final = f"```lane-return\n{json.dumps(value)}\n```\nCandidate ready."
     records = [
-        {"type": "session", "version": 3, "id": "synthetic-lane", "timestamp": "2026-09-01T10:00:00Z"},
+        {
+            "type": "session",
+            "version": 3,
+            "id": "synthetic-lane",
+            "timestamp": "2026-09-01T10:00:00Z",
+        },
         {
             "type": "message",
             "id": "final",
@@ -108,7 +119,9 @@ def test_v3_final_message_through_pi_parser(tmp_path, status, form):
     path = tmp_path / "session.jsonl"
     path.write_text("".join(json.dumps(record) + "\n" for record in records))
     store = MemStore()
-    context = FileContext(str(path), "pi-test/session.jsonl", "pi-test", "pi", "test", None, "subagent")
+    context = FileContext(
+        str(path), "pi-test/session.jsonl", "pi-test", "pi", "test", None, "subagent"
+    )
     run_file(PiParser, context, store)
     reports = [row for row in store.rows("message") if row["message_class"] == "subagent_report"]
     assert len(reports) == 1
@@ -198,18 +211,23 @@ def test_claude_lane_final_message_is_its_last_assistant_text(tmp_path):
         ),
         record("a2", "a1", "assistant", [{"type": "text", "text": final}], "2026-11-23T09:05:00Z"),
     ]
-    path = tmp_path / "projects" / "-tmp-synthetic-project" / session / "subagents" / "agent-a1.jsonl"
+    path = (
+        tmp_path / "projects" / "-tmp-synthetic-project" / session / "subagents" / "agent-a1.jsonl"
+    )
     path.parent.mkdir(parents=True)
     path.write_text("".join(json.dumps(r) + "\n" for r in records))
     store = MemStore()
     rel = path.relative_to(tmp_path).as_posix()
     run_file(
         ClaudeParser,
-        FileContext(str(path), f"claude-test/{rel}", "claude-test", "claude", "test", None, "subagent"),
+        FileContext(
+            str(path), f"claude-test/{rel}", "claude-test", "claude", "test", None, "subagent"
+        ),
         store,
     )
     texts = sorted(
-        (row for row in store.rows("message") if row["message_class"] == "assistant_text"), key=lambda row: row["ts"]
+        (row for row in store.rows("message") if row["message_class"] == "assistant_text"),
+        key=lambda row: row["ts"],
     )
     assert [row["role"] for row in texts] == ["assistant", "assistant"]
     assert texts[-1]["text"] == final

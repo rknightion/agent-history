@@ -12,7 +12,9 @@ from test_loop_links_pg import ROOT, header, write
 from test_loop_run_dialect_pg import stamp
 from test_run_refusal_pg import CODEX_ROOT, index, pi_pair
 
-pytestmark = pytest.mark.skipif(TEST_DB != "agent_history_test", reason="exact disposable catalogue required")
+pytestmark = pytest.mark.skipif(
+    TEST_DB != "agent_history_test", reason="exact disposable catalogue required"
+)
 
 AT = datetime(2026, 1, 1, tzinfo=UTC)
 OLD, NEW = "a" * 40, "b" * 40
@@ -21,7 +23,9 @@ CLAUDE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 
 
 def audit(pr, reason=REASON):
-    return f"review-carry repo=example/sample pr={pr} old={OLD} new={NEW} reason={json.dumps(reason)}"
+    return (
+        f"review-carry repo=example/sample pr={pr} old={OLD} new={NEW} reason={json.dumps(reason)}"
+    )
 
 
 def command(*, json_mode=False):
@@ -40,7 +44,9 @@ def test_review_carry_reads_retained_shell_calls(clean, tmp_path):  # noqa: F811
     claude = tmp_path / "claude"
     codex = tmp_path / "codex"
     records = [stamp(header(ROOT), AT)]
-    records.extend(pi_pair("ordinary", "bash", {"command": command()}, audit(1) + "\r\n", error=False, at=AT))
+    records.extend(
+        pi_pair("ordinary", "bash", {"command": command()}, audit(1) + "\r\n", error=False, at=AT)
+    )
     for uid, pr, tail_lines in (("complete-watch", 2, 2), ("possibly-clipped-watch", 99, 1)):
         records.extend(
             pi_pair(
@@ -50,7 +56,12 @@ def test_review_carry_reads_retained_shell_calls(clean, tmp_path):  # noqa: F811
                 "exit_code=0 deadline_hit=false signal=none\n--- tail ---\n" + audit(pr),
                 error=False,
                 at=AT,
-                details={"exit_code": 0, "deadline_hit": False, "signal": None, "tail": [audit(pr)]},
+                details={
+                    "exit_code": 0,
+                    "deadline_hit": False,
+                    "signal": None,
+                    "tail": [audit(pr)],
+                },
             )
         )
     write(pi / "sessions" / "synthetic" / "root.jsonl", records)
@@ -59,16 +70,24 @@ def test_review_carry_reads_retained_shell_calls(clean, tmp_path):  # noqa: F811
     lines = [
         claude_tool(ts, "carry-call", "carry-tool", "Bash", {"command": command(json_mode=True)}),
         claude_result(
-            ts + 1, "carry-tool", stdout + "\n" + audit(3), toolUseResult={"stdout": stdout, "stderr": audit(3)}
+            ts + 1,
+            "carry-tool",
+            stdout + "\n" + audit(3),
+            toolUseResult={"stdout": stdout, "stderr": audit(3)},
         ),
         claude_tool(ts, "stderr-call", "stderr-tool", "Bash", {"command": command(json_mode=True)}),
-        claude_result(ts + 1, "stderr-tool", stdout, toolUseResult={"stdout": stdout, "stderr": audit(4)}),
+        claude_result(
+            ts + 1, "stderr-tool", stdout, toolUseResult={"stdout": stdout, "stderr": audit(4)}
+        ),
         claude_tool(ts, "stdout-call", "stdout-tool", "Bash", {"command": command()}),
         claude_result(ts + 1, "stdout-tool", "", toolUseResult={"stdout": audit(5)}),
     ]
     write(
         claude / "projects" / "synthetic" / f"{CLAUDE}.jsonl",
-        [json.loads(line) | {"sessionId": CLAUDE, "uuid": f"synthetic-{n}"} for n, line in enumerate(lines)],
+        [
+            json.loads(line) | {"sessionId": CLAUDE, "uuid": f"synthetic-{n}"}
+            for n, line in enumerate(lines)
+        ],
     )
     path = codex / "sessions" / f"rollout-{CODEX_ROOT}.jsonl"
     path.parent.mkdir(parents=True)
@@ -83,7 +102,12 @@ def test_review_carry_reads_retained_shell_calls(clean, tmp_path):  # noqa: F811
         + codex_event(
             ts + 1,
             "event_msg",
-            {"type": "exec_command_end", "call_id": "codex-native-stderr", "exit_code": 0, "stderr": audit(7)},
+            {
+                "type": "exec_command_end",
+                "call_id": "codex-native-stderr",
+                "exit_code": 0,
+                "stderr": audit(7),
+            },
         )
     )
     index(clean, **{"pi-test": pi, "claude-test": claude, "codex-test": codex})
@@ -131,7 +155,9 @@ def test_review_carry_rejects_unattributable_or_malformed_lines(clean, tmp_path)
     ]
     records = [stamp(header(ROOT), AT)]
     for n, (tool, args, output, error) in enumerate(cases):
-        records.extend(pi_pair(f"negative-{n}", tool, {"command": args}, output, error=error, at=AT))
+        records.extend(
+            pi_pair(f"negative-{n}", tool, {"command": args}, output, error=error, at=AT)
+        )
     write(tmp_path / "sessions" / "synthetic" / "root.jsonl", records)
     index(clean, **{"pi-test": tmp_path})
     assert read_view(clean) == []

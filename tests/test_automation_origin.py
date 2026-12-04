@@ -80,14 +80,18 @@ def _stores():
 @pytest.mark.parametrize("agent", ["claude", "codex", "pi"])
 def test_parsers_mark_automation_and_skip_human_time(prefixes, agent):
     plain = _stores()[agent]()
-    prompts = [r for r in plain.rows("message") if r["message_class"] in ("human_prompt", "queued_prompt")]
+    prompts = [
+        r for r in plain.rows("message") if r["message_class"] in ("human_prompt", "queued_prompt")
+    ]
     assert prompts and not any(r["prompt_origin"] == "automation" for r in prompts)
     assert plain.rows("session")[0]["first_human_at"] is not None
     first = prompts[0]["text"].strip()
     prefixes([first[:12]])
     marked = _stores()[agent]()
     origins = [
-        r["prompt_origin"] for r in marked.rows("message") if r["message_class"] in ("human_prompt", "queued_prompt")
+        r["prompt_origin"]
+        for r in marked.rows("message")
+        if r["message_class"] in ("human_prompt", "queued_prompt")
     ]
     assert "automation" in origins
     session = marked.rows("session")[0]
@@ -108,7 +112,9 @@ def test_reader_cli_automation_flag(monkeypatch, tmp_path, capsys, command, mode
     def process(argv, **kwargs):
         seen.append(kwargs["input"])
         return subprocess.CompletedProcess(
-            argv, 0, stdout="agent,namespace,session_uid,agent_id,is_subagent,last_event_at,title,cwd,machine\n"
+            argv,
+            0,
+            stdout="agent,namespace,session_uid,agent_id,is_subagent,last_event_at,title,cwd,machine\n",
         )
 
     monkeypatch.setattr(subprocess, "run", process)

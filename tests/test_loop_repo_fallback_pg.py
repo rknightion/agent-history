@@ -17,7 +17,9 @@ from test_loop_launch_v3_pg import transcript
 from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 CHECKOUT = "/home/user/repos/project"
 REPORT_IN_CHECKOUT = CHECKOUT + "/codex/closeout-synthetic-loop14.md"

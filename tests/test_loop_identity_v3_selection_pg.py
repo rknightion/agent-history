@@ -46,12 +46,17 @@ def history(db, total=130):
                 json.dumps({"path": closeout, "content": HEADER + "\nbody\n"}),
             ),
         )
-    db.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now(session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS")
+    db.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS dirty_now(session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS"
+    )
     db.commit()
     return root
 
 
-def test_historical_cohort_is_128_transactional_and_never_transfers_later_run_bodies(clean, monkeypatch):  # noqa: F811
+def test_historical_cohort_is_128_transactional_and_never_transfers_later_run_bodies(
+    clean,  # noqa: F811
+    monkeypatch,
+):
     history(clean)
     parsed = []
     original = v3.structured_closeout
@@ -77,7 +82,9 @@ def test_historical_cohort_is_128_transactional_and_never_transfers_later_run_bo
     clean.commit()
     assert v3.projections(clean) == {}  # unchanged closed history stays out after catch-up
     clean.commit()
-    clean.execute("UPDATE ah.loops SET status='running',end_ts=NULL WHERE launch_uid='bounded-0129'")
+    clean.execute(
+        "UPDATE ah.loops SET status='running',end_ts=NULL WHERE launch_uid='bounded-0129'"
+    )
     clean.commit()
     assert set(v3.projections(clean)) == {"bounded-0129"}
 
@@ -92,7 +99,12 @@ def test_metadata_changes_and_late_dirty_lane_reselect_closed_owner(clean):  # n
     clean.execute(
         "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin) "
         "VALUES('machine-a',%s,'closeout',%s,%s,%s,'example/project')",
-        (closeout, hashlib.sha256((HEADER + "\nbody\n").encode()).hexdigest(), HEADER, AT + timedelta(seconds=2)),
+        (
+            closeout,
+            hashlib.sha256((HEADER + "\nbody\n").encode()).hexdigest(),
+            HEADER,
+            AT + timedelta(seconds=2),
+        ),
     )
     clean.commit()
     changed = v3.projections(clean)

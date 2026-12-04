@@ -36,9 +36,13 @@ def test_fault_modules_refuse_unsafe_targets_without_connecting(role, fault):
     if fault == "missing":
         dsn = ""
     elif fault == "appname_spoof":
-        dsn = dsn.replace("dbname=agent_history_test", "dbname=ordinary application_name=agent_history_test")
+        dsn = dsn.replace(
+            "dbname=agent_history_test", "dbname=ordinary application_name=agent_history_test"
+        )
     elif fault == "user_spoof":
-        dsn = dsn.replace("dbname=agent_history_test", "dbname=ordinary").replace(ROLES[role], "agent_history_test")
+        dsn = dsn.replace("dbname=agent_history_test", "dbname=ordinary").replace(
+            ROLES[role], "agent_history_test"
+        )
     elif fault == "host":
         dsn = dsn.replace("127.0.0.1", "127.0.0.2")
     elif fault == "hostaddr":
@@ -54,7 +58,9 @@ def test_fault_modules_refuse_unsafe_targets_without_connecting(role, fault):
     elif fault == "service":
         dsn += " service=untrusted"
     elif fault == "nested_db":
-        dsn = dsn.replace("dbname=agent_history_test", "dbname='host=127.0.0.2 dbname=agent_history_test'")
+        dsn = dsn.replace(
+            "dbname=agent_history_test", "dbname='host=127.0.0.2 dbname=agent_history_test'"
+        )
     else:
         env["PGHOSTADDR"] = "127.0.0.2"
     env[KEYS[role]] = dsn
@@ -87,7 +93,13 @@ assert not calls, "unsafe fixture attempted a database connection"
 print("all fault-module tests refused before connection")
 """
     result = subprocess.run(
-        [sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=False
+        [sys.executable, "-c", probe],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "all fault-module tests refused before connection" in result.stdout

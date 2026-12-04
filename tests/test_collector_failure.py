@@ -13,7 +13,9 @@ from agent_history import collect_git as C
 from agent_history.metrics import checkout as checkout_metrics
 
 
-@pytest.mark.parametrize("slug", [None, "", "local/repo", "example.com/operator", "example.com/operator/repo/extra"])
+@pytest.mark.parametrize(
+    "slug", [None, "", "local/repo", "example.com/operator", "example.com/operator/repo/extra"]
+)
 def test_malformed_slugs_are_not_allowlisted(slug, monkeypatch):
     monkeypatch.setattr(C, "ALLOWED_OWNERS", {("example.com", "operator")})
     assert C.allowlisted(slug) is False
@@ -26,7 +28,12 @@ ENCODED_PASSWORD = "https://" + "user" + ":" + "synth%40etic" + "@github.com/exa
 SSH_FAMILY = ("ssh", "git+ssh", "ssh+git")
 # git percent-decodes an ssh-family or git:// URL before it splits host from path, and takes a
 # leading [...] as the host: each of these userinfo values makes git dial example.net.
-DECODED_ELSEWHERE = ("git%40example.net%2fx", "example.net%2fx", "[example.net]", "[example.net]:22")
+DECODED_ELSEWHERE = (
+    "git%40example.net%2fx",
+    "example.net%2fx",
+    "[example.net]",
+    "[example.net]:22",
+)
 
 
 @pytest.mark.parametrize(
@@ -66,7 +73,8 @@ def test_owner_remote_of_each_url_form_is_accepted(remote, slug, monkeypatch):
         "https://notgithub.com/example-org/widget",
         "ssh://git@github.com.example.net/example-org/widget",
         "git@github.com.example.net:example-org/widget",
-        "git@" + "notgithub.com:example-org/widget",  # assembled: the literal has the shape of an email address
+        "git@"
+        + "notgithub.com:example-org/widget",  # assembled: the literal has the shape of an email address
         "https://github.com./example-org/widget",
         # look-alike path
         "https://example.net/github.com/example-org/widget",
@@ -129,7 +137,14 @@ def test_non_ascii_owner_is_not_folded_onto_an_allowlisted_one(monkeypatch):
 
 def checkout(path, remote):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    identity = ["-c", "user.name=A", "-c", "user.email=owner@example.com", "-c", "commit.gpgsign=false"]
+    identity = [
+        "-c",
+        "user.name=A",
+        "-c",
+        "user.email=owner@example.com",
+        "-c",
+        "commit.gpgsign=false",
+    ]
     path.mkdir()
     for args in (
         ["init", "-q", "-b", "main"],
@@ -217,7 +232,10 @@ def test_repository_probe_timeout_is_skipped_without_stopping_collection(tmp_pat
     monkeypatch.setattr(C.subprocess, "run", timed_out)
     collector = C.Collector(None, True, time.monotonic() + 30)
     collector.repositories()
-    assert collector.skipped == [{"repo": "slow", "reason": "git_error"}, {"repo": "linked", "reason": "worktree"}]
+    assert collector.skipped == [
+        {"repo": "slow", "reason": "git_error"},
+        {"repo": "linked", "reason": "worktree"},
+    ]
     assert collector.repos == 0 and collector.errors == []
 
 
@@ -227,7 +245,9 @@ class Connection:
 
 
 @pytest.mark.parametrize("connection", [Connection(), None])
-def test_actions_failure_is_attributable_and_does_not_stop_other_repositories(monkeypatch, connection):
+def test_actions_failure_is_attributable_and_does_not_stop_other_repositories(
+    monkeypatch, connection
+):
     bad = "github.com/example/missing"
     good = "github.com/example/available"
     writes = []
@@ -235,11 +255,15 @@ def test_actions_failure_is_attributable_and_does_not_stop_other_repositories(mo
     monkeypatch.setattr(C, "git_commits", lambda *a: [])
     monkeypatch.setattr(collector, "_git_commit_files", lambda *a: None)
     monkeypatch.setattr(collector, "_backlog", lambda *a: None)
-    monkeypatch.setattr(collector, "write", lambda table, cols, keys, rows, *a: writes.append((table, rows)))
+    monkeypatch.setattr(
+        collector, "write", lambda table, cols, keys, rows, *a: writes.append((table, rows))
+    )
 
     def run(argv, **kwargs):
         if "example/missing" in argv:
-            return subprocess.CompletedProcess(argv, 1, "", "HTTP 404: Not Found (private request details)")
+            return subprocess.CompletedProcess(
+                argv, 1, "", "HTTP 404: Not Found (private request details)"
+            )
         return subprocess.CompletedProcess(
             argv,
             0,
@@ -252,7 +276,13 @@ def test_actions_failure_is_attributable_and_does_not_stop_other_repositories(mo
     for slug in (bad, good):
         collector.one_repo({"slug": slug}, {})
     assert collector.errors == [
-        {"repo": bad, "step": "ci_run", "error": "CICollectionError", "reason": "http_404", "exit": 1}
+        {
+            "repo": bad,
+            "step": "ci_run",
+            "error": "CICollectionError",
+            "reason": "http_404",
+            "exit": 1,
+        }
     ]
     ci = [rows for table, rows in writes if table == "ci_run"]
     assert len(ci) == 1
@@ -288,9 +318,13 @@ def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_pa
     monkeypatch.setattr(conn, "rollback", rollback)
     monkeypatch.setattr(C, "repo_roots", lambda: roots)
     monkeypatch.setattr(C, "github_forks", set)
-    monkeypatch.setattr(C, "classify_repo", lambda repo, forks: ({"slug": f"github.com/example/{repo.name}"}, None))
+    monkeypatch.setattr(
+        C, "classify_repo", lambda repo, forks: ({"slug": f"github.com/example/{repo.name}"}, None)
+    )
     monkeypatch.setattr(C, "git_commits", lambda info, days: step(info["slug"], "git_commit"))
-    monkeypatch.setattr(collector, "_git_commit_files", lambda info, days: step(info["slug"], "git_commit_file"))
+    monkeypatch.setattr(
+        collector, "_git_commit_files", lambda info, days: step(info["slug"], "git_commit_file")
+    )
     monkeypatch.setattr(C, "ci_runs", lambda slug: step(slug, "ci_run"))
     monkeypatch.setattr(collector, "_backlog", lambda info, prefixes: step(info["slug"], "backlog"))
 
@@ -298,7 +332,9 @@ def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_pa
 
     assert collector.repos == 2
     assert collector.counts == {"git_commit": {"rows": 0}, "ci_run": {"rows": 0}}
-    assert collector.errors == [{"repo": bad, "step": name, "error": "OpaqueCollectorError"} for name in steps]
+    assert collector.errors == [
+        {"repo": bad, "step": name, "error": "OpaqueCollectorError"} for name in steps
+    ]
     assert events == [
         (bad, "git_commit"),
         ("rollback", 0),
@@ -313,7 +349,9 @@ def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_pa
 
 
 def test_opaque_home_errors_skip_failed_snapshot_and_continue(monkeypatch, tmp_path):
-    read_bad, write_bad, good = (tmp_path / name for name in (".claude-read", ".claude-write", ".claude-good"))
+    read_bad, write_bad, good = (
+        tmp_path / name for name in (".claude-read", ".claude-write", ".claude-good")
+    )
     homes = tuple(map(str, (read_bad, write_bad, good)))
     for path in (read_bad, write_bad, good):
         path.mkdir()
@@ -333,7 +371,14 @@ def test_opaque_home_errors_skip_failed_snapshot_and_continue(monkeypatch, tmp_p
         events.append(("snapshot", home))
         if home == str(write_bad):
             fail_opaque()
-        assert rows == [{"name": "synthetic-feature", "machine": "fixture", "home": home, "namespace": "fixture"}]
+        assert rows == [
+            {
+                "name": "synthetic-feature",
+                "machine": "fixture",
+                "home": home,
+                "namespace": "fixture",
+            }
+        ]
 
     def write(table, cols, keys, rows):
         home = rows[0]["home"]
@@ -368,7 +413,9 @@ def test_opaque_home_errors_skip_failed_snapshot_and_continue(monkeypatch, tmp_p
 
 
 @pytest.mark.parametrize("fatal", [False, True])
-def test_opaque_observation_and_run_failures_have_bounded_summaries(monkeypatch, tmp_path, capsys, fatal):
+def test_opaque_observation_and_run_failures_have_bounded_summaries(
+    monkeypatch, tmp_path, capsys, fatal
+):
     closed = []
 
     class RunConnection:
@@ -407,7 +454,10 @@ def test_opaque_observation_and_run_failures_have_bounded_summaries(monkeypatch,
         expected.update(error="OpaqueCollectorError")
     else:
         expected.update(
-            repos=0, tables={}, skipped=[], errors=[{"step": "loop_checkout", "error": "OpaqueCollectorError"}]
+            repos=0,
+            tables={},
+            skipped=[],
+            errors=[{"step": "loop_checkout", "error": "OpaqueCollectorError"}],
         )
     assert summary == expected
     assert closed == [True]

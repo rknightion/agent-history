@@ -13,10 +13,18 @@ from agent_history.memstore import MemStore, run_file
 from agent_history.parse_opencode import OpenCodeHooksParser, OpenCodeParser, tool_outcome
 
 
-def parse(path: Path, parser=OpenCodeParser, batch_lines: int = 5000, store: MemStore | None = None) -> MemStore:
+def parse(
+    path: Path, parser=OpenCodeParser, batch_lines: int = 5000, store: MemStore | None = None
+) -> MemStore:
     entry = next(e for e in load.inventory(path.parents[3], None).values() if e.path == path)
     ctx = load.FileContext(
-        str(path), entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role
+        str(path),
+        entry.rel_path,
+        entry.namespace,
+        entry.agent,
+        entry.profile,
+        entry.machine,
+        entry.role,
     )
     store = store or MemStore()
     run_file(parser, ctx, store, batch_lines=batch_lines)
@@ -32,7 +40,9 @@ def test_roles_and_parsers(tmp_path):
     oc.write(tmp_path, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
     oc.write(tmp_path, oc.ROOT, oc.legacy_records(), ".jsonl")
     entries = load.inventory(tmp_path, None)
-    roles = {rel.rsplit("/", 1)[-1]: (e.role, e.logical_uid, e.superseded) for rel, e in entries.items()}
+    roles = {
+        rel.rsplit("/", 1)[-1]: (e.role, e.logical_uid, e.superseded) for rel, e in entries.items()
+    }
     assert roles == {
         f"{oc.ROOT}.v2.jsonl": ("opencode_v2", oc.ROOT, False),
         f"{oc.ROOT}.hooks.jsonl": ("opencode_hooks", oc.ROOT, False),
@@ -68,14 +78,23 @@ def test_model_calls_count_reasoning_cost_and_provider(tmp_path):
     store = parse(oc.write(tmp_path, oc.ROOT, oc.root_records()))
     calls = by(store, "llm_call", "response_id")
     first = calls["msg_a1"]
-    assert (first["output"], first["reasoning"], first["input_uncached"], first["cache_read"]) == (50, 30, 100, 50)
+    assert (first["output"], first["reasoning"], first["input_uncached"], first["cache_read"]) == (
+        50,
+        30,
+        100,
+        50,
+    )
     assert (first["cache_write_5m"], first["cost_usd"], first["provider"], first["effort"]) == (
         10,
         Decimal("0.0123"),
         "synthprov",
         "high",
     )
-    assert (first["stop_reason"], first["ttft_ms"], first["duration_ms"]) == ("tool-calls", 200, 900)
+    assert (first["stop_reason"], first["ttft_ms"], first["duration_ms"]) == (
+        "tool-calls",
+        200,
+        900,
+    )
     assert calls["msg_c1"]["stop_reason"] == "compaction" and calls["msg_c1"]["output"] == 40
 
 
@@ -92,7 +111,9 @@ def test_tool_outcomes_and_exit_codes(tmp_path):
     assert calls[oc.SHELL_OK]["meta"] == {"cmd_verb": "git"}
     io = by(store, "tool_io", "io_uid")
     assert io["call_timeout"]["output_truncated"] is True
-    assert json.loads(io[oc.EXEC_CALL]["result_json"])["metadata"]["toolCalls"][1]["status"] == "error"
+    assert (
+        json.loads(io[oc.EXEC_CALL]["result_json"])["metadata"]["toolCalls"][1]["status"] == "error"
+    )
 
 
 def test_pending_tool_has_no_outcome():
@@ -122,7 +143,10 @@ def test_messages_turns_and_classes(tmp_path):
     store = parse(oc.write(tmp_path, oc.ROOT, oc.root_records()))
     messages = by(store, "message", "event_uid")
     assert messages["msg_u1"]["message_class"] == "human_prompt"
-    assert messages["msg_u1"]["prompt_origin"] == "typed" and messages["msg_u1"]["raw_record_origin"] == "user"
+    assert (
+        messages["msg_u1"]["prompt_origin"] == "typed"
+        and messages["msg_u1"]["raw_record_origin"] == "user"
+    )
     assert messages["msg_a1:text:1"]["message_class"] == "assistant_text"
     assert messages["msg_a1:reasoning:0"]["text"] == "Thinking about the change."
     opaque = messages["msg_a2:reasoning:0"]
@@ -133,8 +157,12 @@ def test_messages_turns_and_classes(tmp_path):
     systems = [m for m in store.rows("message") if m["message_class"] == "system_prompt"]
     assert [m["detail"]["source"] for m in systems] == ["instructions"]
     turns = store.rows("turn")
-    assert [(t["turn_key"], t["origin"], t["status"]) for t in turns] == [("msg_u1", "human", "completed")]
-    assert {m["turn_key"] for m in store.rows("message") if m["message_class"] != "system_prompt"} == {"msg_u1"}
+    assert [(t["turn_key"], t["origin"], t["status"]) for t in turns] == [
+        ("msg_u1", "human", "completed")
+    ]
+    assert {
+        m["turn_key"] for m in store.rows("message") if m["message_class"] != "system_prompt"
+    } == {"msg_u1"}
     attachments = by(store, "attachment", "attachment_uid")
     assert attachments["msg_u1:att:0"]["text"] == "synthetic note\n"
     assert attachments[f"{oc.ROOT}:blob:{'f' * 64}"]["size_bytes"] == 1234
@@ -169,12 +197,20 @@ def test_session_and_spawn(tmp_path):
     ) == (oc.SPAWN_CALL, oc.CHILD, "explore", "launched", "completed")
     child = parse(oc.write(tmp_path, oc.CHILD, oc.child_records()))
     head = next(s for s in child.rows("session") if s.get("is_subagent"))
-    assert (head["parent_session_uid"], head["spawn_kind"], head["agent_type"]) == (oc.ROOT, "subagent", "explore")
-    assert by(child, "message", "event_uid")[f"msg_{oc.CHILD}_u1"]["message_class"] == "subagent_brief"
+    assert (head["parent_session_uid"], head["spawn_kind"], head["agent_type"]) == (
+        oc.ROOT,
+        "subagent",
+        "explore",
+    )
+    assert (
+        by(child, "message", "event_uid")[f"msg_{oc.CHILD}_u1"]["message_class"] == "subagent_brief"
+    )
 
 
 def test_hooks_nested_calls_and_context(tmp_path):
-    store = parse(oc.write(tmp_path, oc.ROOT, oc.hooks_records(), ".hooks.jsonl"), OpenCodeHooksParser)
+    store = parse(
+        oc.write(tmp_path, oc.ROOT, oc.hooks_records(), ".hooks.jsonl"), OpenCodeHooksParser
+    )
     calls = by(store, "tool_call", "call_uid")
     assert calls[oc.NESTED_READ]["meta"] == {"codemode": True, "nested_in": oc.EXEC_CALL}
     assert (calls[oc.NESTED_SHELL]["outcome"], calls[oc.NESTED_SHELL]["exit_code"]) == ("error", 1)
@@ -201,7 +237,9 @@ def test_rewriting_a_launch_message_keeps_the_workers_completion(tmp_path):
     launch = next(r for r in records if r["record"] == "message" and r["message"]["id"] == "msg_a2")
     store = parse(oc.write(tmp_path, oc.ROOT, [*records, launch]))
     spawn = store.rows("subagent_spawn")
-    assert [(s["completion_status"], s["completed_at"] is not None) for s in spawn] == [("completed", True)]
+    assert [(s["completion_status"], s["completed_at"] is not None) for s in spawn] == [
+        ("completed", True)
+    ]
 
 
 def test_revised_message_replaces_its_rows(tmp_path):
@@ -211,7 +249,9 @@ def test_revised_message_replaces_its_rows(tmp_path):
         oc.T0 + 2000,
         [
             oc.text(0, "partial", oc.T0 + 2000),
-            oc.tool(1, "call_late", "shell", oc.T0 + 2000, status="running", input={"command": "make"}),
+            oc.tool(
+                1, "call_late", "shell", oc.T0 + 2000, status="running", input={"command": "make"}
+            ),
         ],
         finish=None,
         settled=False,
@@ -222,7 +262,15 @@ def test_revised_message_replaces_its_rows(tmp_path):
         oc.T0 + 2000,
         [
             oc.text(0, "final answer", oc.T0 + 2000),
-            oc.tool(1, "call_late", "shell", oc.T0 + 2000, input={"command": "make"}, text="ok", metadata={"exit": 0}),
+            oc.tool(
+                1,
+                "call_late",
+                "shell",
+                oc.T0 + 2000,
+                input={"command": "make"},
+                text="ok",
+                metadata={"exit": 0},
+            ),
         ],
         tokens=oc.tokens(10, 5),
     )
@@ -248,19 +296,33 @@ def test_efficiency_classifies_native_tools():
     assert classify_tool_result("opencode", "subagent", {"agent": "explore"}, {}) == "orchestrate"
     assert classify_tool_result("opencode", "question", {}, {}) == "human"
     assert (
-        classify_tool_result("opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"exit": 0}}) == "event"
+        classify_tool_result(
+            "opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"exit": 0}}
+        )
+        == "event"
     )
     assert (
-        classify_tool_result("opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"timeout": True}})
+        classify_tool_result(
+            "opencode", "shell", {"command": "gh run watch 1"}, {"metadata": {"timeout": True}}
+        )
         == "wait"
     )
-    assert classify_tool_result("opencode", "shell", {"command": "sleep 5", "background": True}, {}) == "work"
+    assert (
+        classify_tool_result("opencode", "shell", {"command": "sleep 5", "background": True}, {})
+        == "work"
+    )
     # Claude names keep their Claude meaning; the native names mean nothing to Claude.
     assert classify_tool_result("claude", "subagent", {}, {}) == "work"
 
 
 def _samples(families, name: str) -> float:
-    return sum(s.value for f in families if f.name == name for s in f.samples if dict(s.labels)["agent"] == "opencode")
+    return sum(
+        s.value
+        for f in families
+        if f.name == name
+        for s in f.samples
+        if dict(s.labels)["agent"] == "opencode"
+    )
 
 
 def test_efficiency_collector_counts_a_native_session_once(tmp_path):
@@ -270,7 +332,9 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
     home = tmp_path / "home"
     oc.write(home, oc.ROOT, oc.root_records())
     oc.write(home, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
-    oc.write(home, oc.ROOT, oc.legacy_records(), ".jsonl")  # superseded: never counted beside the export
+    oc.write(
+        home, oc.ROOT, oc.legacy_records(), ".jsonl"
+    )  # superseded: never counted beside the export
     # a legacy subagent file under the superseded session is superseded with it
     subagents = oc.project_dir(home) / oc.ROOT / "subagents"
     subagents.mkdir(parents=True)
@@ -282,7 +346,9 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
         }
     )
     collector = EfficiencyCollector(config, tmp_path / "state")
-    assert sorted(rel.rsplit("/", 1)[-1] for rel in collector.inventory()) == [f"{oc.ROOT}.v2.jsonl"]
+    assert sorted(rel.rsplit("/", 1)[-1] for rel in collector.inventory()) == [
+        f"{oc.ROOT}.v2.jsonl"
+    ]
     families = collector.collect()
     assert _samples(families, "agent_efficiency_llm_calls_total") == 3
     # failures agree with the catalogue, whichever way OpenCode recorded them (state, exit, error flag, timeout)
@@ -302,8 +368,14 @@ def test_efficiency_session_keys_for_native_files():
     from agent_history.efficiency.parser import efficiency_session_keys
 
     rel = f"{oc.NAMESPACE}/projects/{oc.PROJECT}/{oc.CHILD}.v2.jsonl"
-    assert efficiency_session_keys(rel, {"parent": oc.ROOT}) == (f"opencode\t{oc.CHILD}\t", f"opencode\t{oc.ROOT}\t")
-    assert efficiency_session_keys(rel.replace(oc.CHILD, oc.ROOT), {}) == (f"opencode\t{oc.ROOT}\t", None)
+    assert efficiency_session_keys(rel, {"parent": oc.ROOT}) == (
+        f"opencode\t{oc.CHILD}\t",
+        f"opencode\t{oc.ROOT}\t",
+    )
+    assert efficiency_session_keys(rel.replace(oc.CHILD, oc.ROOT), {}) == (
+        f"opencode\t{oc.ROOT}\t",
+        None,
+    )
 
 
 def test_checkout_reads_native_cwd_and_children():

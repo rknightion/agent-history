@@ -20,7 +20,9 @@ from test_loop_run_dialect_pg import stamp
 
 from agent_history import load
 
-pytestmark = pytest.mark.skipif(TEST_DB != "agent_history_test", reason="exact disposable catalogue required")
+pytestmark = pytest.mark.skipif(
+    TEST_DB != "agent_history_test", reason="exact disposable catalogue required"
+)
 
 T0 = datetime(2026, 12, 2, 17, 13, 57, tzinfo=UTC)
 CLAUDE_ROOT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -51,7 +53,8 @@ def pi_pair(uid, tool, args, out, *, at=T0, error=True, details=None):
     return [
         stamp(assistant(f"{uid}-call", [call], stopReason="toolUse"), at),
         stamp(
-            message(f"{uid}-out", "toolResult", [{"type": "text", "text": out}], **result), at + timedelta(seconds=1)
+            message(f"{uid}-out", "toolResult", [{"type": "text", "text": out}], **result),
+            at + timedelta(seconds=1),
         ),
     ]
 
@@ -85,11 +88,14 @@ def test_pi_combined_first_line_and_null_boundaries(clean, tmp_path):  # noqa: F
 
     # Argument-only correction and I/O deletion both invalidate the derived code.
     clean.execute(
-        "UPDATE ah.tool_io SET input_text=%s WHERE io_uid='first-combined'", (json.dumps({"command": "true"}),)
+        "UPDATE ah.tool_io SET input_text=%s WHERE io_uid='first-combined'",
+        (json.dumps({"command": "true"}),),
     )
     load.post_passes(clean)
     assert codes(clean)["first-combined"] is None
-    clean.execute("UPDATE ah.tool_io SET input_text=%s WHERE io_uid='first-combined'", (stored_args,))
+    clean.execute(
+        "UPDATE ah.tool_io SET input_text=%s WHERE io_uid='first-combined'", (stored_args,)
+    )
     load.post_passes(clean)
     assert codes(clean)["first-combined"] == "lock-held"
     clean.execute("DELETE FROM ah.tool_io WHERE io_uid='first-combined'")
@@ -127,7 +133,9 @@ def test_claude_stderr_and_conflicting_streams(clean, tmp_path):  # noqa: F811
     ):
         lines.extend(
             (
-                claude_tool(timestamp, f"msg-{uid}", uid, "Bash", {"command": "./bin/run-check land"}),
+                claude_tool(
+                    timestamp, f"msg-{uid}", uid, "Bash", {"command": "./bin/run-check land"}
+                ),
                 claude_result(
                     timestamp + 1,
                     uid,

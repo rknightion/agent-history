@@ -27,7 +27,9 @@ def fail(*_args, **_kwargs):
 
 
 @pytest.mark.parametrize("section", ["storage", "archive"])
-def test_archive_keeps_the_other_section(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, section: str) -> None:
+def test_archive_keeps_the_other_section(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, section: str
+) -> None:
     archive = ArchiveCollector(None, None, None, None)
     healthy_tiers = {"hot": {"example.jsonl": (7, 1)}, "cold": {}}
     empty_tiers = {"hot": {}, "cold": {}}
@@ -36,7 +38,9 @@ def test_archive_keeps_the_other_section(monkeypatch: pytest.MonkeyPatch, tmp_pa
         assert by_tier == (empty_tiers if section == "storage" else healthy_tiers)
         return [KEEP]
 
-    monkeypatch.setattr(archive, "_storage", fail if section == "storage" else lambda: ([KEEP], healthy_tiers))
+    monkeypatch.setattr(
+        archive, "_storage", fail if section == "storage" else lambda: ([KEEP], healthy_tiers)
+    )
     monkeypatch.setattr(archive, "_archive", fail if section == "archive" else collect_archive)
     output = Collection([archive, SelfCollector()], State(tmp_path)).metrics()
 
@@ -117,7 +121,9 @@ def test_failed_catalogue_section_yields_then_rolls_back_and_drops_cache(
     conn.failure = failure
     if failure != "reuse":
         collector._tokens = {"loop_health": ((1, 1, 0, 0),)}
-        monkeypatch.setattr(loop_health, "dependencies", fail if failure == "dependencies" else lambda _conn: (1,))
+        monkeypatch.setattr(
+            loop_health, "dependencies", fail if failure == "dependencies" else lambda _conn: (1,)
+        )
     with collector.section(conn, result, "loop_health") as gate:
         # Even pre-body failures yield to the caller with the transaction still open.
         assert conn.active
@@ -167,7 +173,12 @@ class TracerRecorder:
 
     @contextmanager
     def start_as_current_span(
-        self, name: str, *, record_exception: bool, set_status_on_exception: bool, attributes: dict[str, object]
+        self,
+        name: str,
+        *,
+        record_exception: bool,
+        set_status_on_exception: bool,
+        attributes: dict[str, object],
     ) -> Generator[SpanRecorder]:
         assert not record_exception and not set_status_on_exception
         span = SpanRecorder()
@@ -181,7 +192,9 @@ def test_collection_discards_partial_generator_and_keeps_error_opaque(
 ) -> None:
     tracer = TracerRecorder()
     monkeypatch.setattr(telemetry, "tracer", lambda: tracer)
-    output = Collection([BrokenCollector(), HealthyCollector(), SelfCollector()], State(tmp_path)).metrics()
+    output = Collection(
+        [BrokenCollector(), HealthyCollector(), SelfCollector()], State(tmp_path)
+    ).metrics()
     assert "fixture_healthy 7\n" in output
     assert "fixture_partial" not in output
     assert 'agent_sessions_metrics_section_success{section="efficiency"} 0\n' in output

@@ -43,11 +43,14 @@ def test_an_accepted_remote_resolves_to_its_own_host(remote, slug):
     assert reader._repo_slug_from_remote(remote) == slug
 
 
-def test_find_local_checkout_ignores_a_checkout_whose_origin_only_looks_like_the_slug(tmp_path, monkeypatch):
+def test_find_local_checkout_ignores_a_checkout_whose_origin_only_looks_like_the_slug(
+    tmp_path, monkeypatch
+):
     repo = tmp_path / "checkout"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "remote", "add", "origin", "https://github.com#@evil.example/o/n"], check=True
+        ["git", "-C", str(repo), "remote", "add", "origin", "https://github.com#@evil.example/o/n"],
+        check=True,
     )
     config = tmp_path / "config.toml"
     config.write_text(f'[git]\nrepos=["{repo}"]\n')
@@ -56,7 +59,9 @@ def test_find_local_checkout_ignores_a_checkout_whose_origin_only_looks_like_the
     assert reader.find_local_checkout("github.com/o/n") is None
 
 
-def test_find_local_checkout_finds_a_checkout_whose_origin_the_collector_accepts(tmp_path, monkeypatch):
+def test_find_local_checkout_finds_a_checkout_whose_origin_the_collector_accepts(
+    tmp_path, monkeypatch
+):
     repo = tmp_path / "checkout"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     remote = "@".join(("git", "github.com:owner/repo.git"))

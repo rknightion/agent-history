@@ -12,7 +12,8 @@ import pytest
 from test_loader_pg import DSN, clean, conn  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
 from agent_history.collect_git import collect, repo_slug  # noqa: E402
@@ -36,7 +37,9 @@ def git(repo, *args, email=OWNER):
 
 @pytest.fixture
 def repo(tmp_path, clean):  # noqa: F811
-    clean.execute("TRUNCATE ah.git_commit, ah.git_commit_file, ah.collector_mutation_audit")  # survive `clean`
+    clean.execute(
+        "TRUNCATE ah.git_commit, ah.git_commit_file, ah.collector_mutation_audit"
+    )  # survive `clean`
     clean.commit()
     path = tmp_path / "widget"
     path.mkdir()
@@ -44,7 +47,15 @@ def repo(tmp_path, clean):  # noqa: F811
     git(path, "remote", "add", "origin", "git@github.com:example-org/widget.git")
     (path / "a.txt").write_text("one\n")
     git(path, "add", "a.txt")
-    git(path, "commit", "-q", "-m", "add a", "-m", "Task: TASK-1001\nTask: TASK-1001\nTask: TASK-1002.1")
+    git(
+        path,
+        "commit",
+        "-q",
+        "-m",
+        "add a",
+        "-m",
+        "Task: TASK-1001\nTask: TASK-1001\nTask: TASK-1002.1",
+    )
     (path / "a.txt").write_text("one\ntwo\n")
     git(path, "commit", "-q", "-am", "extend a", email="someone@example.net")
     return path
@@ -72,13 +83,17 @@ def test_commits_are_ingested_with_owner_flag_and_no_email(clean, repo):  # noqa
         "WHERE repo_slug = 'github.com/example-org/widget' ORDER BY committed_at, subject"
     ).fetchall()
     assert sorted(rows) == [("add a", True, 1, 1), ("extend a", False, 1, 1)]
-    assert clean.execute("SELECT subject, task_ids FROM ah.git_commit ORDER BY subject").fetchall() == [
+    assert clean.execute(
+        "SELECT subject, task_ids FROM ah.git_commit ORDER BY subject"
+    ).fetchall() == [
         ("add a", ["TASK-1001", "TASK-1002.1"]),
         ("extend a", []),
     ]
     # Simulate a retained pre-migration commit. A rescan enriches it, without deleting history.
     clean.execute("UPDATE ah.git_commit SET task_ids=NULL WHERE subject='add a'")
-    dump = " ".join(str(v) for row in clean.execute("SELECT * FROM ah.git_commit").fetchall() for v in row)
+    dump = " ".join(
+        str(v) for row in clean.execute("SELECT * FROM ah.git_commit").fetchall() for v in row
+    )
     assert "@" not in dump
     assert clean.execute("SELECT count(*) FROM ah.git_commit_file").fetchone()[0] == 2
     assert collect(clean, config)["commits"] == 2  # idempotent upsert
@@ -97,12 +112,16 @@ def test_writer_entrypoint_publishes_aliases_but_hourly_does_not(clean):  # noqa
         clean.execute("DELETE FROM ah.meta WHERE key='git_repo_aliases'")
         clean.commit()
         assert collect(clean, config)["repos"] == 0
-        assert clean.execute("SELECT ah.canonical_repo('example/project')").fetchone() == ("new-team/project",)
+        assert clean.execute("SELECT ah.canonical_repo('example/project')").fetchone() == (
+            "new-team/project",
+        )
         config.git_repo_aliases = {"example/project": "other/project"}
         C.configure(config)
         C.Collector(clean, False, time.monotonic() + 30).repositories()
         # Even a configured hourly pass must not publish or replace the writer-owned map.
-        value = clean.execute("SELECT value FROM ah.meta WHERE key='git_repo_aliases'").fetchone()[0]
+        value = clean.execute("SELECT value FROM ah.meta WHERE key='git_repo_aliases'").fetchone()[
+            0
+        ]
         assert json.loads(value) == {"example/project": "new-team/project"}
     finally:
         clean.rollback()
@@ -111,7 +130,13 @@ def test_writer_entrypoint_publishes_aliases_but_hourly_does_not(clean):  # noqa
 
 
 @pytest.mark.parametrize("include_sibling", [False, True])
-def test_writer_entrypoint_exact_only_admission_and_extra_branch(clean, repo, tmp_path, monkeypatch, include_sibling):  # noqa: F811
+def test_writer_entrypoint_exact_only_admission_and_extra_branch(
+    clean,  # noqa: F811
+    repo,
+    tmp_path,
+    monkeypatch,
+    include_sibling,
+):
     from agent_history import collect_git as C
 
     slug = "github.com/example-org/widget"
@@ -154,15 +179,28 @@ def test_writer_entrypoint_exact_only_admission_and_extra_branch(clean, repo, tm
         "SELECT subject,on_default FROM ah.git_commit WHERE repo_slug=%s ORDER BY subject", (slug,)
     ).fetchall()
     assert rows == [("add a", True), ("extend a", True), ("side commit", False)]
-    assert clean.execute("SELECT path FROM ah.git_commit_file WHERE path='side.txt'").fetchall() == [("side.txt",)]
-    assert clean.execute("SELECT count(*) FROM ah.git_commit WHERE repo_slug<>%s", (slug,)).fetchone() == (0,)
-    assert subprocess.check_output(["git", "-C", str(repo), "branch", "--show-current"], text=True).strip() == "main"
+    assert clean.execute(
+        "SELECT path FROM ah.git_commit_file WHERE path='side.txt'"
+    ).fetchall() == [("side.txt",)]
+    assert clean.execute(
+        "SELECT count(*) FROM ah.git_commit WHERE repo_slug<>%s", (slug,)
+    ).fetchone() == (0,)
+    assert (
+        subprocess.check_output(
+            ["git", "-C", str(repo), "branch", "--show-current"], text=True
+        ).strip()
+        == "main"
+    )
 
 
 def test_owner_allowlist_skips_other_owners(clean, repo):  # noqa: F811
-    config = parse_config({"identities": {"git_owners": ["github.com/someone-else"]}, "git": {"repos": [str(repo)]}})
+    config = parse_config(
+        {"identities": {"git_owners": ["github.com/someone-else"]}, "git": {"repos": [str(repo)]}}
+    )
     result = collect(clean, config)
-    assert result["repos"] == 0 and result["skipped"] == ["widget: owner not in [identities] git_owners"]
+    assert result["repos"] == 0 and result["skipped"] == [
+        "widget: owner not in [identities] git_owners"
+    ]
     clean.rollback()
 
 
@@ -171,8 +209,12 @@ def test_done_events_are_collected_idempotently_and_survive_rescans(clean, repo)
 
     from agent_history.collect_git import Collector
 
-    clean.execute("DELETE FROM ah.backlog_done_event WHERE repo_slug = 'github.com/example-org/widget'")
-    clean.execute("DELETE FROM ah.backlog_done_scan WHERE repo_slug = 'github.com/example-org/widget'")
+    clean.execute(
+        "DELETE FROM ah.backlog_done_event WHERE repo_slug = 'github.com/example-org/widget'"
+    )
+    clean.execute(
+        "DELETE FROM ah.backlog_done_scan WHERE repo_slug = 'github.com/example-org/widget'"
+    )
     clean.commit()
     tasks = repo / "backlog" / "tasks"
     tasks.mkdir(parents=True)
@@ -192,8 +234,12 @@ def test_done_events_are_collected_idempotently_and_survive_rescans(clean, repo)
         assert rows == [("EX-0001", "To Do")]
     finally:
         clean.rollback()
-        clean.execute("DELETE FROM ah.backlog_done_event WHERE repo_slug = 'github.com/example-org/widget'")
-        clean.execute("DELETE FROM ah.backlog_done_scan WHERE repo_slug = 'github.com/example-org/widget'")
+        clean.execute(
+            "DELETE FROM ah.backlog_done_event WHERE repo_slug = 'github.com/example-org/widget'"
+        )
+        clean.execute(
+            "DELETE FROM ah.backlog_done_scan WHERE repo_slug = 'github.com/example-org/widget'"
+        )
         clean.commit()
 
 
@@ -214,12 +260,16 @@ def test_repo_with_no_done_events_is_widened_once(clean, repo, monkeypatch):  # 
     )
     clean.commit()
     windows = []
-    monkeypatch.setattr(collect_git, "backlog_done_events", lambda info, days, pad: windows.append(days) or [])
+    monkeypatch.setattr(
+        collect_git, "backlog_done_events", lambda info, days, pad: windows.append(days) or []
+    )
     info = {"path": repo, "ref": "main", "slug": slug, "fetched": False}
     try:
         for _ in range(2):
             Collector(clean, False, time.monotonic() + 60)._backlog_done(info, 4)
-        assert windows[0] > RESCAN_DAYS and windows[1] == RESCAN_DAYS  # no flips, yet only the first run widens
+        assert (
+            windows[0] > RESCAN_DAYS and windows[1] == RESCAN_DAYS
+        )  # no flips, yet only the first run widens
     finally:
         clean.rollback()
         clean.execute("DELETE FROM ah.backlog_done_scan WHERE repo_slug = %s", (slug,))
@@ -241,7 +291,10 @@ def test_done_events_for_commits_left_off_the_default_branch_are_removed(clean, 
         ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
     ).stdout.strip()
     git(repo, "checkout", "-q", "main")
-    rows = [("EX-0001", side), ("EX-0002", "9" * 40)]  # a commit this clone has but main lacks; an unknown sha
+    rows = [
+        ("EX-0001", side),
+        ("EX-0002", "9" * 40),
+    ]  # a commit this clone has but main lacks; an unknown sha
     clean.execute("DELETE FROM ah.backlog_done_scan WHERE repo_slug = %s", (slug,))
     for task, sha in rows:
         clean.execute(
@@ -253,7 +306,8 @@ def test_done_events_for_commits_left_off_the_default_branch_are_removed(clean, 
     try:
         Collector(clean, False, time.monotonic() + 60)._backlog_done(info, 4)
         kept = clean.execute(
-            "SELECT task_key FROM ah.backlog_done_event WHERE repo_slug = %s ORDER BY task_key", (slug,)
+            "SELECT task_key FROM ah.backlog_done_event WHERE repo_slug = %s ORDER BY task_key",
+            (slug,),
         ).fetchall()
         assert kept == [("EX-0002",)]  # unknown shas are never removed on a guess
     finally:
@@ -289,7 +343,10 @@ def off_default_repo(clean, repo):  # noqa: F811
     git(repo, "update-ref", "refs/remotes/origin/main", "main")
     info.update(ref="origin/main", fetched=True)
     tip = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "origin/main"], capture_output=True, text=True, check=True
+        ["git", "-C", str(repo), "rev-parse", "origin/main"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     unknown = "9" * 40
     clean.execute("DELETE FROM ah.backlog_done_event WHERE repo_slug = %s", (slug,))
@@ -338,7 +395,8 @@ def test_extra_read_branch_protects_done_history_from_off_branch_deletion(clean,
     collector = Collector(clean, False, time.monotonic() + 60)
     collector._reconcile_off_branch(info, "backlog_done_event", 30, [])
     assert clean.execute(
-        "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s", (info["slug"], side)
+        "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s",
+        (info["slug"], side),
     ).fetchone() == (2,)
     assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (0,)
     clean.rollback()
@@ -380,10 +438,12 @@ def test_extra_only_commit_demotion_requires_default_fetch_and_prior_audit(
         "SELECT on_default FROM ah.git_commit WHERE repo_slug=%s AND sha=%s", (info["slug"], side)
     ).fetchone() == (not fetched,)
     assert clean.execute(
-        "SELECT on_default,task_ids FROM ah.git_commit WHERE repo_slug=%s AND sha=%s", (info["slug"], extra)
+        "SELECT on_default,task_ids FROM ah.git_commit WHERE repo_slug=%s AND sha=%s",
+        (info["slug"], extra),
     ).fetchone() == (False, ["EX-0099"])
     assert clean.execute(
-        "SELECT on_default FROM ah.git_commit WHERE repo_slug=%s AND sha=%s", (info["slug"], unknown)
+        "SELECT on_default FROM ah.git_commit WHERE repo_slug=%s AND sha=%s",
+        (info["slug"], unknown),
     ).fetchone() == (True,)
     assert (
         clean.execute(
@@ -393,21 +453,29 @@ def test_extra_only_commit_demotion_requires_default_fetch_and_prior_audit(
         == before_commit
     )
     after_files = clean.execute(
-        "SELECT * FROM ah.git_commit_file WHERE repo_slug=%s AND sha<>%s ORDER BY sha,path", (info["slug"], extra)
+        "SELECT * FROM ah.git_commit_file WHERE repo_slug=%s AND sha<>%s ORDER BY sha,path",
+        (info["slug"], extra),
     ).fetchall()
     assert after_files == before_files
     assert clean.execute(
-        "SELECT path,insertions FROM ah.git_commit_file WHERE repo_slug=%s AND sha=%s", (info["slug"], extra)
+        "SELECT path,insertions FROM ah.git_commit_file WHERE repo_slug=%s AND sha=%s",
+        (info["slug"], extra),
     ).fetchall() == [("extra.txt", 1)]
     audits = clean.execute(
         "SELECT operation,row_key,ref,ref_sha FROM ah.collector_mutation_audit WHERE table_name='git_commit'"
     ).fetchall()
-    expected = [("off_default", {"repo_slug": info["slug"], "sha": side}, info["ref"], tip)] if fetched else []
+    expected = (
+        [("off_default", {"repo_slug": info["slug"], "sha": side}, info["ref"], tip)]
+        if fetched
+        else []
+    )
     assert audits == expected
     clean.commit()
     # Repeated collection neither rewrites the retained true row nor adds duplicate audit rows.
     assert not reconcile_off_default(clean, info, "git_commit").errors
-    assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (len(expected),)
+    assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (
+        len(expected),
+    )
     clean.rollback()
 
 
@@ -451,7 +519,11 @@ def mutation_guard(clean):  # noqa: F811
             sql.SQL(
                 "CREATE TRIGGER require_audit BEFORE {} ON {} FOR EACH ROW "
                 "EXECUTE FUNCTION pg_temp.require_collector_audit({})"
-            ).format(sql.SQL(operation), sql.Identifier("ah", table), sql.Literal("fail" if fail else "pass"))
+            ).format(
+                sql.SQL(operation),
+                sql.Identifier("ah", table),
+                sql.Literal("fail" if fail else "pass"),
+            )
         )
         installed.append(table)
         clean.commit()
@@ -459,11 +531,15 @@ def mutation_guard(clean):  # noqa: F811
     yield install
     clean.rollback()
     for table in installed:
-        clean.execute(sql.SQL("DROP TRIGGER require_audit ON {}").format(sql.Identifier("ah", table)))
+        clean.execute(
+            sql.SQL("DROP TRIGGER require_audit ON {}").format(sql.Identifier("ah", table))
+        )
     clean.commit()
 
 
-@pytest.mark.parametrize("table, operation", [("git_commit", "off_default"), ("backlog_done_event", "delete")])
+@pytest.mark.parametrize(
+    "table, operation", [("git_commit", "off_default"), ("backlog_done_event", "delete")]
+)
 def test_off_branch_mutations_append_attributable_audit_before_mutating(
     clean,  # noqa: F811
     off_default_repo,
@@ -498,27 +574,41 @@ def test_off_branch_mutations_append_attributable_audit_before_mutating(
             "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s", (slug, side)
         ).fetchone() == (False,)
         assert clean.execute(
-            "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s", (slug, unknown)
+            "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s",
+            (slug, unknown),
         ).fetchone() == (True,)
-        assert clean.execute("SELECT count(*) FROM ah.git_commit WHERE repo_slug = %s", (slug,)).fetchone() == (4,)
+        assert clean.execute(
+            "SELECT count(*) FROM ah.git_commit WHERE repo_slug = %s", (slug,)
+        ).fetchone() == (4,)
     else:
         assert clean.execute(
-            "SELECT task_key FROM ah.backlog_done_event WHERE repo_slug = %s ORDER BY task_key", (slug,)
+            "SELECT task_key FROM ah.backlog_done_event WHERE repo_slug = %s ORDER BY task_key",
+            (slug,),
         ).fetchall() == [("EX-0003",), ("EX-0004",)]
     assert (
-        clean.execute("SELECT * FROM ah.git_commit_file WHERE repo_slug = %s ORDER BY sha, path", (slug,)).fetchall()
+        clean.execute(
+            "SELECT * FROM ah.git_commit_file WHERE repo_slug = %s ORDER BY sha, path", (slug,)
+        ).fetchall()
         == before_files
     )
     clean.commit()
     collector = reconcile_off_default(clean, info, table)
     assert not collector.errors
-    assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (len(keys),)
+    assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (
+        len(keys),
+    )
     clean.rollback()
 
 
 @pytest.mark.parametrize("table", ["git_commit", "backlog_done_event"])
 @pytest.mark.parametrize("failure_site", ["audit", "mutation"])
-def test_off_branch_audit_and_mutation_roll_back_together(clean, off_default_repo, mutation_guard, table, failure_site):  # noqa: F811
+def test_off_branch_audit_and_mutation_roll_back_together(
+    clean,  # noqa: F811
+    off_default_repo,
+    mutation_guard,
+    table,
+    failure_site,
+):
     import psycopg
 
     info, side, _, _ = off_default_repo
@@ -538,21 +628,27 @@ def test_off_branch_audit_and_mutation_roll_back_together(clean, off_default_rep
     try:
         if table == "git_commit":
             collector = reconcile_off_default(clean, info, table)
-            assert collector.errors == [{"repo": info["slug"], "step": "git_commit", "error": "RaiseException"}]
+            assert collector.errors == [
+                {"repo": info["slug"], "step": "git_commit", "error": "RaiseException"}
+            ]
             assert "off_default" not in collector.counts.get(table, {})
         else:
             message = (
-                "synthetic audit failure" if failure_site == "audit" else "synthetic mutation failure after prior audit"
+                "synthetic audit failure"
+                if failure_site == "audit"
+                else "synthetic mutation failure after prior audit"
             )
             with pytest.raises(psycopg.errors.RaiseException, match=message):
                 reconcile_off_default(clean, info, table)
         clean.rollback()
         assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (0,)
         assert clean.execute(
-            "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s", (info["slug"], side)
+            "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s",
+            (info["slug"], side),
         ).fetchone() == (True,)
         assert clean.execute(
-            "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s", (info["slug"], side)
+            "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s",
+            (info["slug"], side),
         ).fetchone() == (2,)
     finally:
         clean.rollback()
@@ -563,16 +659,24 @@ def test_off_branch_audit_and_mutation_roll_back_together(clean, off_default_rep
 
 @pytest.mark.parametrize("table", ["git_commit", "backlog_done_event"])
 @pytest.mark.parametrize("dry_run, fetched", [(False, False), (True, True)])
-def test_off_branch_audit_requires_successful_fetch_and_non_dry_run(clean, off_default_repo, table, dry_run, fetched):  # noqa: F811
+def test_off_branch_audit_requires_successful_fetch_and_non_dry_run(
+    clean,  # noqa: F811
+    off_default_repo,
+    table,
+    dry_run,
+    fetched,
+):
     info, side, _, _ = off_default_repo
     info["fetched"] = fetched
     collector = reconcile_off_default(clean, info, table, dry_run=dry_run)
     assert not collector.errors
     assert clean.execute("SELECT count(*) FROM ah.collector_mutation_audit").fetchone() == (0,)
     assert clean.execute(
-        "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s", (info["slug"], side)
+        "SELECT on_default FROM ah.git_commit WHERE repo_slug = %s AND sha = %s",
+        (info["slug"], side),
     ).fetchone() == (True,)
     assert clean.execute(
-        "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s", (info["slug"], side)
+        "SELECT count(*) FROM ah.backlog_done_event WHERE repo_slug = %s AND sha = %s",
+        (info["slug"], side),
     ).fetchone() == (2,)
     clean.rollback()

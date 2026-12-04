@@ -41,7 +41,14 @@ def test_synthetic_records_are_counted_apart_not_as_a_model_row():
     # calls; the block reports them once and keeps them out of calls, unpriced calls and the table.
     rows = [
         {**ROWS[0], "synthetic": "0"},
-        {"role": "root", "model": "<synthetic>", "calls": "0", "cost": "", "unpriced": "0", "synthetic": "7"},
+        {
+            "role": "root",
+            "model": "<synthetic>",
+            "calls": "0",
+            "cost": "",
+            "unpriced": "0",
+            "synthetic": "7",
+        },
         {**ROWS[2], "synthetic": "0"},
     ]
     lines = reader.usage_markdown(SUMMARY, rows, 1).splitlines()
@@ -53,7 +60,10 @@ def test_synthetic_records_are_counted_apart_not_as_a_model_row():
     assert "- Root calls: 1,200" in detail
     assert "| root | $40.50 | 97.0% |" in detail
     # Without synthetic records nothing changes.
-    assert not any(line.startswith("- Synthetic") for line in reader.usage_markdown(SUMMARY, ROWS, 1).splitlines())
+    assert not any(
+        line.startswith("- Synthetic")
+        for line in reader.usage_markdown(SUMMARY, ROWS, 1).splitlines()
+    )
 
 
 def test_usage_markdown_states_shared_closeouts_and_heuristic_links():
@@ -119,7 +129,9 @@ def fake_query(summary=SUMMARY, rows=ROWS, root=ROOT, lanes=LANES, tools=TOOLS, 
     return query
 
 
-def detail_block(summary=SUMMARY, rows=ROWS, root=ROOT, lanes=LANES, tools=TOOLS, ledger=None, runs=1):
+def detail_block(
+    summary=SUMMARY, rows=ROWS, root=ROOT, lanes=LANES, tools=TOOLS, ledger=None, runs=1
+):
     detail = {"root": root, "lanes": lanes, "tools": tools, "ledger": ledger}
     return reader.usage_markdown(summary, rows, runs, detail).splitlines()
 
@@ -128,7 +140,10 @@ def test_loop_usage_resolves_a_closeout_path_to_every_launch(monkeypatch, capsys
     seen = []
     monkeypatch.setattr(reader, "query", fake_query(seen=seen))
 
-    assert reader.main(["loop", "/synthetic/codex/../codex/closeout-synthetic-loop14.md", "--usage"]) == 0
+    assert (
+        reader.main(["loop", "/synthetic/codex/../codex/closeout-synthetic-loop14.md", "--usage"])
+        == 0
+    )
     assert seen[0][1] == {"path": "/synthetic/codex/closeout-synthetic-loop14.md"}
     assert all("ARRAY[4,9]::bigint[]" in sql for sql, _ in seen[1:])
     out = capsys.readouterr().out
@@ -144,7 +159,10 @@ def test_loop_usage_resolves_a_closeout_path_to_every_launch(monkeypatch, capsys
             "agent-history: no loop run has closeout path /synthetic/codex/closeout-missing-loop1.md",
         ),
         ("42", "agent-history: no loop run with id 42"),
-        ("codex/closeout-relative-loop1.md", "agent-history: loop takes a numeric id or an absolute closeout path"),
+        (
+            "codex/closeout-relative-loop1.md",
+            "agent-history: loop takes a numeric id or an absolute closeout path",
+        ),
     ],
 )
 def test_unknown_loop_exits_non_zero_with_one_line(monkeypatch, target, message):
@@ -191,7 +209,9 @@ def test_root_calls_and_calls_per_landed_task():
     assert "- Root calls per landed task: 400.0" in lines
     lines = detail_block({**V4, "landed": "0"})
     assert "- Root calls per landed task: unknown (no landed tasks counted)" in lines
-    assert "- Root calls per landed task: unknown (no landed tasks counted)" in detail_block({**V4, "landed": ""})
+    assert "- Root calls per landed task: unknown (no landed tasks counted)" in detail_block(
+        {**V4, "landed": ""}
+    )
 
 
 def test_peak_root_context():
@@ -219,10 +239,17 @@ def test_question_tools_on_codex_count_and_pi_records_none():
     codex = {**V4, "root_agents": "codex"}
     assert "- Root question-tool calls: 2 (blocked 1.50 hours)" in detail_block(codex)
     pi = {**V4, "root_agents": "pi"}
-    assert "- Root question-tool calls: unknown (no question tool recorded for pi)" in detail_block(pi)
-    assert "- Root question-tool calls: unknown (no question tool recorded)" in detail_block({**V4, "root_agents": ""})
+    assert "- Root question-tool calls: unknown (no question tool recorded for pi)" in detail_block(
+        pi
+    )
+    assert "- Root question-tool calls: unknown (no question tool recorded)" in detail_block(
+        {**V4, "root_agents": ""}
+    )
     both = {**V4, "root_agents": "claude,pi"}
-    assert "- Root question-tool calls: 2 (blocked 1.50 hours, not recorded for pi)" in detail_block(both)
+    assert (
+        "- Root question-tool calls: 2 (blocked 1.50 hours, not recorded for pi)"
+        in detail_block(both)
+    )
 
 
 def test_an_open_question_is_open_not_zero_hours():
@@ -241,11 +268,15 @@ def test_lane_bash_timeouts_count_only_timeout_rows():
 
 def test_timeouts_and_denials_are_not_recorded_for_codex_and_pi_sessions():
     """Only the Claude parser records a timeout or a denial: another harness is unknown, not 0."""
-    codex = [r for r in TOOLS if r["kind"] != "agent"] + agents("root:codex", "lane:codex", "lane:pi")
+    codex = [r for r in TOOLS if r["kind"] != "agent"] + agents(
+        "root:codex", "lane:codex", "lane:pi"
+    )
     lines = detail_block(V4, tools=codex)
     assert "- Lane Bash timeouts: unknown (not recorded for codex, pi lanes)" in lines
     assert "- Denials by class: not recorded for codex, pi" in lines
-    mixed = [r for r in TOOLS if r["kind"] != "agent"] + agents("root:claude", "lane:claude", "lane:pi")
+    mixed = [r for r in TOOLS if r["kind"] != "agent"] + agents(
+        "root:claude", "lane:claude", "lane:pi"
+    )
     lines = detail_block(V4, tools=mixed)
     assert "- Lane Bash timeouts: 4 (not recorded for pi lanes)" in lines
     assert "- Denials by class: recorded for claude sessions only, not for pi" in lines
@@ -267,11 +298,16 @@ def test_spend_share_by_role():
     # priced cost only, so they are not offered as complete.
     at = lines.index("| Role | Cost | Share of priced cost |")
     assert lines[at - 1] == "" and lines[at + 1] == "| --- | ---: | ---: |"
-    assert lines[at + 2 : at + 4] == ["| root | $40.50 | 97.0% |", "| worker | $1.26 (partial) | 3.0% (partial) |"]
+    assert lines[at + 2 : at + 4] == [
+        "| root | $40.50 | 97.0% |",
+        "| worker | $1.26 (partial) | 3.0% (partial) |",
+    ]
     free = [{**ROWS[0], "cost": "", "unpriced": "1200"}]
     lines = detail_block(V4, rows=free)
     assert "| root | unpriced | unpriced |" in lines
-    assert not any(line.startswith("| root |") and ("$0.00" in line or "0.0%" in line) for line in lines)
+    assert not any(
+        line.startswith("| root |") and ("$0.00" in line or "0.0%" in line) for line in lines
+    )
     # Fully priced roles keep plain figures under the plain heading.
     lines = detail_block(V4, rows=[ROWS[0], {**ROWS[2], "unpriced": "0"}])
     assert "| Role | Cost | Share of cost |" in lines
@@ -289,11 +325,28 @@ def test_denials_by_class():
 def test_the_new_numbers_sit_between_the_old_bullets_and_the_model_table():
     lines = detail_block(V4)
     assert lines[2:5] == ["- Wall time: 4h 0m", "- LLM calls: 1,234", "- List-price cost: $41.76"]
-    assert lines.index("- Harness: claude 2.1.4") == 6 and lines.index("| Role | Model | Calls | Cost |") > 15
-    assert lines.index("| Role | Cost | Share of priced cost |") > lines.index("| root | model-a | 1,200 | $40.50 |")
+    assert (
+        lines.index("- Harness: claude 2.1.4") == 6
+        and lines.index("| Role | Model | Calls | Cost |") > 15
+    )
+    assert lines.index("| Role | Cost | Share of priced cost |") > lines.index(
+        "| root | model-a | 1,200 | $40.50 |"
+    )
 
 
-EVENT_KEYS = ("v", "ts", "event", "outcome", "pr", "head", "issues", "merge_sha", "main", "deploy", "fix_forward")
+EVENT_KEYS = (
+    "v",
+    "ts",
+    "event",
+    "outcome",
+    "pr",
+    "head",
+    "issues",
+    "merge_sha",
+    "main",
+    "deploy",
+    "fix_forward",
+)
 
 
 def tool_shape(event):
@@ -314,7 +367,14 @@ def tool_shape(event):
 def ev(event, pr=None, head=None, issues=(), **fields):
     """An event as the tool writes it: the whole schema, with only that event's fields set."""
     row = dict.fromkeys(EVENT_KEYS)
-    row |= {"v": 1, "ts": "2026-11-02T09:00:00Z", "event": event, "pr": pr, "head": head, "issues": list(issues)}
+    row |= {
+        "v": 1,
+        "ts": "2026-11-02T09:00:00Z",
+        "event": event,
+        "pr": pr,
+        "head": head,
+        "issues": list(issues),
+    }
     row |= {"slot_seconds": None, **fields}
     assert not tool_shape(row), tool_shape(row)
     return row
@@ -364,7 +424,9 @@ def test_the_shape_check_rejects_what_the_tool_does_not_write():
         "outcome on merged",
         "fix_forward on merged",
     ]
-    assert tool_shape({"event": "verified", "fix_forward": "reason"})[0] == "fix_forward on verified"
+    assert (
+        tool_shape({"event": "verified", "fix_forward": "reason"})[0] == "fix_forward on verified"
+    )
     assert tool_shape({"event": "ready", "outcome": "go", "fix_forward": "reason"}) == []
     assert tool_shape({"event": "refused", "outcome": "held", "fix_forward": "reason"}) == []
     with pytest.raises(AssertionError):
@@ -398,18 +460,31 @@ def merged_landing(pr, head, issues, **fields):
 
 
 def test_ledger_issues_replace_the_closeout_count():
-    events = [*merged_landing(1, "a", ["X-1", "X-2"]), ev("refused", 2, "b", ["X-3"], outcome="held")]
+    events = [
+        *merged_landing(1, "a", ["X-1", "X-2"]),
+        ev("refused", 2, "b", ["X-3"], outcome="held"),
+    ]
     lines = with_events(*events, summary={**V4, "landed": "9"})
     assert "- Landed: 2 tasks (from the ledger)" in lines
     assert "- Root calls per landed task: 600.0" in lines
     # A ledger with no landing falls back to the closeout's count.
-    assert "- Landed: 9 tasks (from the closeout)" in with_events(events[-1], summary={**V4, "landed": "9"})
+    assert "- Landed: 9 tasks (from the closeout)" in with_events(
+        events[-1], summary={**V4, "landed": "9"}
+    )
 
 
 def test_a_direct_mode_landing_is_keyed_by_its_head():
     events = [
         ev("ready", None, "0123456789abcdef0123", outcome="go"),
-        ev("verified", None, "0123456789abcdef0123", ["X-1"], outcome="landed", main="green", slot_seconds=45),
+        ev(
+            "verified",
+            None,
+            "0123456789abcdef0123",
+            ["X-1"],
+            outcome="landed",
+            main="green",
+            slot_seconds=45,
+        ),
     ]
     lines = with_events(*events)
     assert "- Landing mode: direct (from the ledger)" in lines
@@ -478,7 +553,13 @@ def test_loop_usage_reads_the_ledger_beside_the_closeout_it_resolves(monkeypatch
 def test_queries_carry_every_number_the_block_prints():
     ids = "ARRAY[4]::bigint[]"
     root = reader.USAGE_ROOT_SQL.format(ids=ids)
-    for needle in ("context_tokens", "ah.compaction", "'manual'", "'AskUserQuestion'", "duration_ms"):
+    for needle in (
+        "context_tokens",
+        "ah.compaction",
+        "'manual'",
+        "'AskUserQuestion'",
+        "duration_ms",
+    ):
         assert needle in root
     tools = reader.USAGE_TOOLS_SQL.format(ids=ids)
     for needle in ("timed_out", "denial_kind", "role <> 'root'"):
@@ -546,14 +627,18 @@ def fix_forward_attempt(flag):
 def test_a_fix_forward_landing_is_counted_once_from_its_ready_event():
     lines = with_events(*fix_forward_attempt("main is red"))
     assert "- Fix-forward landings: 1" in lines
-    assert [line for line in lines if line.startswith("| PR ")] == ["| PR 12 (newnewn) | landed | 9s |"]
+    assert [line for line in lines if line.startswith("| PR ")] == [
+        "| PR 12 (newnewn) | landed | 9s |"
+    ]
     assert "- Landings per hour: 0.25 (1 landing in 4h 0m)" in lines
 
 
 def test_the_same_landing_without_the_flag_prints_no_fix_forward_line():
     lines = with_events(*fix_forward_attempt(None))
     assert not any(line.startswith("- Fix-forward") for line in lines)
-    assert [line for line in lines if line.startswith("| PR ")] == ["| PR 12 (newnewn) | landed | 9s |"]
+    assert [line for line in lines if line.startswith("| PR ")] == [
+        "| PR 12 (newnewn) | landed | 9s |"
+    ]
 
 
 def test_an_abandoned_fix_forward_attempt_is_not_counted():
@@ -583,7 +668,9 @@ def test_a_last_event_without_an_outcome_shows_the_event_name():
 def test_a_slot_time_that_is_not_a_finite_number_is_not_shown(tmp_path):
     text = "".join(
         f'{{"event":"verified","outcome":"landed","pr":{n:d},"head":"h{n:d}","issues":[{n:d}],"slot_seconds":{v}}}\n'
-        for n, v in enumerate(["NaN", "Infinity", "-Infinity", '"90"', "true", "null", "1e999", "90"], 1)
+        for n, v in enumerate(
+            ["NaN", "Infinity", "-Infinity", '"90"', "true", "null", "1e999", "90"], 1
+        )
     )
     ledger = reader.read_ledger(ledger_beside_closeout(tmp_path, text=text))
     lines = detail_block(V4, ledger=ledger)
@@ -642,7 +729,11 @@ def test_spend_by_role_table_is_a_closeout_section():
 
 
 def test_spend_by_role_with_no_rows_says_so():
-    assert reader.spend_by_role_markdown([]).splitlines() == ["## Spend by role", "", "No model calls are recorded."]
+    assert reader.spend_by_role_markdown([]).splitlines() == [
+        "## Spend by role",
+        "",
+        "No model calls are recorded.",
+    ]
 
 
 def test_loop_spend_by_role_flag_prints_only_the_section(monkeypatch, capsys):

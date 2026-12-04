@@ -8,7 +8,13 @@ from __future__ import annotations
 import design_spec
 
 from agent_history.metrics import Family, Sample
-from agent_history.metrics.catalogue import EMBED_FAILURE_REASONS, RUN_REASONS, RUN_RESULTS, STATUSES, TABLES
+from agent_history.metrics.catalogue import (
+    EMBED_FAILURE_REASONS,
+    RUN_REASONS,
+    RUN_RESULTS,
+    STATUSES,
+    TABLES,
+)
 
 PARSE_KINDS = (
     "json_error",
@@ -89,7 +95,11 @@ def families(step: int = 0) -> tuple[list[Family], dict[str, set[str]]]:
             continue  # an absent gauge, never a fabricated zero
         combos = _combinations(name, spec.attributes)
         if step == 2 and "loop" in spec.attributes:
-            combos = [c for c in combos if ("loop", "loop2") not in c or name != "agent_efficiency_llm_calls_total"]
+            combos = [
+                c
+                for c in combos
+                if ("loop", "loop2") not in c or name != "agent_efficiency_llm_calls_total"
+            ]
             if name in ("agent_efficiency_active_threads", "agent_efficiency_tool_calls_total"):
                 base = dict(combos[0])
                 combos += [tuple(sorted({**base, "loop": f"wide{n}"}.items())) for n in range(60)]
@@ -97,7 +107,9 @@ def families(step: int = 0) -> tuple[list[Family], dict[str, set[str]]]:
         for index, labels in enumerate(combos):
             value = _value(index, kind)
             if step == 2 and kind == "counter":
-                value /= 2  # a counter reset: the original source dropped below its previous raw value
+                value /= (
+                    2  # a counter reset: the original source dropped below its previous raw value
+                )
             samples.append(Sample(labels, value))
         result.append(Family(name, kind, f"Synthetic {name}.", tuple(samples)))
     for name, spec in sorted(histograms.items()):
@@ -107,7 +119,9 @@ def families(step: int = 0) -> tuple[list[Family], dict[str, set[str]]]:
                 count = (position + 1) * (4 if step != 2 else 2)
                 samples.append(Sample((*labels, ("le", bound)), count, name + "_bucket"))
             samples.append(Sample(labels, 12.5 if step != 2 else 6.25, name + "_sum"))
-            samples.append(Sample(labels, len(spec.bounds) * (4 if step != 2 else 2), name + "_count"))
+            samples.append(
+                Sample(labels, len(spec.bounds) * (4 if step != 2 else 2), name + "_count")
+            )
         samples = [Sample(tuple(sorted(s.labels)), s.value, s.name) for s in samples]
         result.append(Family(name, "histogram", f"Synthetic {name}.", tuple(samples)))
     retired = {"agent_efficiency_llm_calls_total": {"loop2"}} if step == 2 else {}

@@ -16,7 +16,9 @@ from test_loop_links_pg import CWD, ROOT, assistant, header, message, write
 from agent_history import load, loops
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 # A run long past, so its lifecycle reads stale rather than running whenever the suite runs.
 T0 = datetime(2026, 10, 4, 9, tzinfo=UTC)
@@ -26,7 +28,8 @@ CLOSEOUT = f"{CWD}/codex/{RUN}/CLOSEOUT.md"
 AUTHORITY_BODY = f"# Authority: project {RUN}\nprotocol: v5\n\nScope and stop conditions.\n"
 CLOSEOUT_HEADER = f"# Closeout: project {RUN}"
 CLOSEOUT_BODY = (
-    CLOSEOUT_HEADER + "\nprotocol: v5\n\n## Landed\n- #11 First\n- #12 Second\n\n## Parked\n- #13 Waits\n\n"
+    CLOSEOUT_HEADER
+    + "\nprotocol: v5\n\n## Landed\n- #11 First\n- #12 Second\n\n## Parked\n- #13 Waits\n\n"
     "## Decisions needed\n\n## Spend by role\n"
 )
 MARKERS = ("loops_identity_v3_projection_v1", "loops_run_projection_v1", loops.LANE_RETURNS_MARKER)
@@ -41,7 +44,11 @@ def wipe(db):
 
 @pytest.fixture
 def clean(conn):  # noqa: F811
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     wipe(conn)
     yield conn
     conn.rollback()
@@ -89,17 +96,30 @@ def tool_write(uid, at, path, content, *, tool="write", arguments=None):
 
 def run_root(source, *more, authority=AUTHORITY_BODY, tool="write", arguments=None):
     records = [stamp(header(ROOT), T0), stamp(message("ask", "user", "Run the ready queue."), T0)]
-    records += tool_write("authority", T0 + timedelta(seconds=10), AUTHORITY, authority, tool=tool, arguments=arguments)
+    records += tool_write(
+        "authority",
+        T0 + timedelta(seconds=10),
+        AUTHORITY,
+        authority,
+        tool=tool,
+        arguments=arguments,
+    )
     records += [record for group in more for record in group]
     records.append(
-        stamp(assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"), T0 + timedelta(hours=3))
+        stamp(
+            assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"),
+            T0 + timedelta(hours=3),
+        )
     )
     write(source / "sessions" / "synthetic" / "run-root.jsonl", records)
 
 
 def refresh(db, source=None):
     if source is not None:
-        assert load.refresh(db, sources={"pi-test": source}, textfile=None, log=lambda *_: None).errors == 0
+        assert (
+            load.refresh(db, sources={"pi-test": source}, textfile=None, log=lambda *_: None).errors
+            == 0
+        )
     else:
         load.post_passes(db)
     db.commit()
@@ -120,7 +140,14 @@ def counts(db):
 
 
 def collect(
-    db, *, machine="machine-a", body=CLOSEOUT_BODY, line1=CLOSEOUT_HEADER, protocol="v5", when=None, counts=(2, 1)
+    db,
+    *,
+    machine="machine-a",
+    body=CLOSEOUT_BODY,
+    line1=CLOSEOUT_HEADER,
+    protocol="v5",
+    when=None,
+    counts=(2, 1),
 ):
     db.execute(
         "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,landed_count,"
@@ -160,14 +187,33 @@ def test_authority_write_starts_a_v5_run_and_its_lanes_return(clean, tmp_path):
     run_root(tmp_path)
     refresh(clean, tmp_path)
     assert run_row(clean) == [
-        ("run", "v5", "run", AUTHORITY, CLOSEOUT, T0 + timedelta(seconds=10), None, "root_last_event", RUN, "stale")
+        (
+            "run",
+            "v5",
+            "run",
+            AUTHORITY,
+            CLOSEOUT,
+            T0 + timedelta(seconds=10),
+            None,
+            "root_last_event",
+            RUN,
+            "stale",
+        )
     ]
     loop_id, root_id = clean.execute("SELECT id, root_session_id FROM ah.loop_run").fetchone()
-    assert clean.execute("SELECT loop_run_id FROM ah.session WHERE id=%s", (root_id,)).fetchone() == (loop_id,)
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (root_id,)
+    ).fetchone() == (loop_id,)
     # A Claude lane of that root, and its plain or fenced final message.
     plain = claude_lane(clean, root_id, "a1", T0 + timedelta(minutes=5))
     final_text(clean, plain, "p1", "Working on it.", T0 + timedelta(minutes=6))
-    final_text(clean, plain, "p2", "Status: blocked\n\nOutcome: waits for the owner.", T0 + timedelta(minutes=9))
+    final_text(
+        clean,
+        plain,
+        "p2",
+        "Status: blocked\n\nOutcome: waits for the owner.",
+        T0 + timedelta(minutes=9),
+    )
     fenced = claude_lane(clean, root_id, "a2", T0 + timedelta(minutes=5))
     final_text(
         clean,
@@ -190,7 +236,9 @@ def test_authority_write_starts_a_v5_run_and_its_lanes_return(clean, tmp_path):
         (fenced, "L2", "complete", "final_message"),
         (silent, None, None, None),
     ]
-    assert clean.execute("SELECT loop_run_id FROM ah.session WHERE id=%s", (early,)).fetchone() == (None,)
+    assert clean.execute("SELECT loop_run_id FROM ah.session WHERE id=%s", (early,)).fetchone() == (
+        None,
+    )
     assert clean.execute("SELECT lanes_total, lanes_returned FROM ah.loops").fetchone() == (3, 2)
 
 
@@ -202,7 +250,14 @@ def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_p
     collect(clean)
     for _ in range(2):
         refresh(clean)
-        assert counts(clean) == (2, 2, 1, "finished", "closeout", T0 + timedelta(hours=2, seconds=1))
+        assert counts(clean) == (
+            2,
+            2,
+            1,
+            "finished",
+            "closeout",
+            T0 + timedelta(hours=2, seconds=1),
+        )
     assert clean.execute("SELECT repo FROM ah.loops").fetchone() == ("example/project",)
     # A second machine's different bytes revoke the closeout end and its counts.
     collect(clean, machine="machine-b", body=CLOSEOUT_BODY + "More.\n", counts=(5, 0))
@@ -219,7 +274,9 @@ def test_collected_closeout_alone_finishes_the_run(clean, tmp_path):
     assert counts(clean) == (2, 2, 1, "finished", "closeout", T0 + timedelta(hours=2))
 
 
-@pytest.mark.parametrize("line1, protocol", [(None, "v5"), (CLOSEOUT_HEADER, None), (CLOSEOUT_HEADER, "v4")])
+@pytest.mark.parametrize(
+    "line1, protocol", [(None, "v5"), (CLOSEOUT_HEADER, None), (CLOSEOUT_HEADER, "v4")]
+)
 def test_unqualified_collected_closeout_does_not_finish(clean, tmp_path, line1, protocol):
     run_root(tmp_path)
     refresh(clean, tmp_path)
@@ -240,7 +297,9 @@ def test_unqualified_authority_writes_start_no_run(clean, tmp_path, variant):
         "edit": AUTHORITY_BODY,
     }[variant]
     if variant == "edit":
-        run_root(tmp_path, tool="edit", arguments={"path": AUTHORITY, "oldText": "x", "newText": body})
+        run_root(
+            tmp_path, tool="edit", arguments={"path": AUTHORITY, "oldText": "x", "newText": body}
+        )
     else:
         run_root(tmp_path, authority=body)
     refresh(clean, tmp_path)
@@ -250,7 +309,9 @@ def test_unqualified_authority_writes_start_no_run(clean, tmp_path, variant):
 def test_old_dialect_run_is_identified_as_before_and_takes_its_declared_protocol(clean, tmp_path):
     transcript(tmp_path, "claude")
     refresh_sources = {"claude-test": tmp_path}
-    assert load.refresh(clean, sources=refresh_sources, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(clean, sources=refresh_sources, textfile=None, log=lambda *_: None).errors == 0
+    )
     clean.commit()
 
     def observe(kind, path, sha, line1, protocol, machine="machine-a"):
@@ -269,7 +330,16 @@ def test_old_dialect_run_is_identified_as_before_and_takes_its_declared_protocol
 
     observe("closeout", V3_CLOSEOUT, "b" * 64, V3_HEADER, None)
     refresh(clean)
-    expected = ("v3", V3_CLOSEOUT, CHARTER, "example/project", "loop14", DIGEST, "finished", "closeout")
+    expected = (
+        "v3",
+        V3_CLOSEOUT,
+        CHARTER,
+        "example/project",
+        "loop14",
+        DIGEST,
+        "finished",
+        "closeout",
+    )
     assert identity() == [(expected[0], None, *expected[1:])]
     observe("charter", CHARTER, DIGEST, None, "v4")
     refresh(clean)
@@ -338,7 +408,10 @@ def claude_authority(source, session, *, agent_id=None):
     ]
     folder = source / "projects" / "synthetic"
     write(
-        folder / session / "subagents" / f"agent-{agent_id}.jsonl" if agent_id else folder / f"{session}.jsonl", records
+        folder / session / "subagents" / f"agent-{agent_id}.jsonl"
+        if agent_id
+        else folder / f"{session}.jsonl",
+        records,
     )
 
 
@@ -347,11 +420,18 @@ def test_only_a_top_level_session_starts_a_run(clean, tmp_path, subagent):
     # The subagent's parent transcript is never indexed, so its root is unknown when it is tagged.
     session = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     claude_authority(tmp_path, session, agent_id="a0123456789abcdef" if subagent else None)
-    assert load.refresh(clean, sources={"claude-test": tmp_path}, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(
+            clean, sources={"claude-test": tmp_path}, textfile=None, log=lambda *_: None
+        ).errors
+        == 0
+    )
     clean.commit()
     if subagent:
         # The finding's precondition: the writer is a subagent whose root is not yet known.
-        assert clean.execute("SELECT root_session_id IS NULL FROM ah.session WHERE is_subagent").fetchall() == [(True,)]
+        assert clean.execute(
+            "SELECT root_session_id IS NULL FROM ah.session WHERE is_subagent"
+        ).fetchall() == [(True,)]
     expected = [] if subagent else [("run", "v5", AUTHORITY)]
     assert clean.execute("SELECT mode, protocol, goal_path FROM ah.loop_run").fetchall() == expected
 
@@ -360,11 +440,22 @@ def test_only_a_top_level_session_starts_a_run(clean, tmp_path, subagent):
 def test_dialects_do_not_bound_each_others_windows(clean, tmp_path, first):
     from test_loop_launch_v3 import PROMPT
 
-    v3_launch = [stamp(message("launch", "user", PROMPT), T0 + timedelta(minutes=10 if first == "run" else 0))]
-    authority = tool_write("authority", T0 + timedelta(minutes=10 if first == "v3" else 0), AUTHORITY, AUTHORITY_BODY)
-    records = [stamp(header(ROOT), T0)] + (v3_launch + authority if first == "v3" else authority + v3_launch)
+    v3_launch = [
+        stamp(
+            message("launch", "user", PROMPT), T0 + timedelta(minutes=10 if first == "run" else 0)
+        )
+    ]
+    authority = tool_write(
+        "authority", T0 + timedelta(minutes=10 if first == "v3" else 0), AUTHORITY, AUTHORITY_BODY
+    )
+    records = [stamp(header(ROOT), T0)] + (
+        v3_launch + authority if first == "v3" else authority + v3_launch
+    )
     records.append(
-        stamp(assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"), T0 + timedelta(hours=3))
+        stamp(
+            assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"),
+            T0 + timedelta(hours=3),
+        )
     )
     write(tmp_path / "sessions" / "synthetic" / "mixed-root.jsonl", records)
     refresh(clean, tmp_path)
@@ -381,7 +472,9 @@ def test_dialects_do_not_bound_each_others_windows(clean, tmp_path, first):
     else:
         collect(clean, when=when)
     refresh(clean)
-    ended = clean.execute("SELECT mode, end_evidence FROM ah.loop_run WHERE mode=%s", (first,)).fetchone()
+    ended = clean.execute(
+        "SELECT mode, end_evidence FROM ah.loop_run WHERE mode=%s", (first,)
+    ).fetchone()
     assert ended == (first, "closeout")
 
 
@@ -399,7 +492,9 @@ def test_a_late_root_on_the_same_folder_reprojects_the_finished_run(clean, tmp_p
     records += tool_write("late-authority", T0 + timedelta(minutes=30), AUTHORITY, AUTHORITY_BODY)
     write(tmp_path / "sessions" / "synthetic" / "late-root.jsonl", records)
     refresh(clean, tmp_path)
-    rows = clean.execute("SELECT launch_ts, end_evidence FROM ah.loop_run ORDER BY launch_ts").fetchall()
+    rows = clean.execute(
+        "SELECT launch_ts, end_evidence FROM ah.loop_run ORDER BY launch_ts"
+    ).fetchall()
     # The first run's window now ends where the late run starts, before the closeout was saved.
     assert rows[0] == (T0 + timedelta(seconds=10), "next_launch")
     assert rows[1] == (T0 + timedelta(minutes=30), "closeout")

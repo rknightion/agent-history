@@ -15,7 +15,9 @@ from agent_history.metrics.collection import Collection, State
 from agent_history.metrics.self import SelfCollector
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue required")
+pytestmark = pytest.mark.skipif(
+    "agent_history_test" not in DSN, reason="disposable catalogue required"
+)
 
 
 def test_real_catalogue_collection_agrees_and_its_database_calls_are_spans(tmp_path, receiver):  # noqa: F811
@@ -29,24 +31,32 @@ def test_real_catalogue_collection_agrees_and_its_database_calls_are_spans(tmp_p
         ).fetchone()
         assert source is not None
         conn.execute(
-            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')", (source[0],)
+            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')",
+            (source[0],),
         )
         conn.commit()
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
     assert bridge is not None
-    collection = Collection([CatalogueCollector(DSN), SelfCollector()], State(tmp_path), 0, bridge=bridge)
+    collection = Collection(
+        [CatalogueCollector(DSN), SelfCollector()], State(tmp_path), 0, bridge=bridge
+    )
     text = collection.metrics()
     decoded = receiver.flush()
     report = otlp_parity.compare(text, decoded, rejected=bridge.rejected)
     assert report["ok"], {k: v for k, v in report.items() if v}
-    assert {"agent_history_sources", "agent_history_rows", "agent_history_dirty_sessions"} <= set(decoded)
+    assert {"agent_history_sources", "agent_history_rows", "agent_history_dirty_sessions"} <= set(
+        decoded
+    )
     spans = receiver.spans()
     collector = next(
         s
         for s in spans
         if s.name == "metrics.collector"
-        and any(a.key == "agent_history.collector" and a.value.string_value == "catalogue" for a in s.attributes)
+        and any(
+            a.key == "agent_history.collector" and a.value.string_value == "catalogue"
+            for a in s.attributes
+        )
     )
     database = [s for s in spans if s.name.startswith("db.")]
     assert {"db.connect", "db.query"} <= {s.name for s in database}

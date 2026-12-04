@@ -11,7 +11,9 @@ import pytest
 from agent_history import cli
 from agent_history.live_loop_tasks import LANE_HEADER_PATTERN, TITLE_MAX, parse_lane_header
 
-MIGRATION = Path(__file__).resolve().parents[1] / "src/agent_history/sql/migrations/043_live_loop_tasks.sql"
+MIGRATION = (
+    Path(__file__).resolve().parents[1] / "src/agent_history/sql/migrations/043_live_loop_tasks.sql"
+)
 HEADER = "Lane: w1 · Task: ABC-0123 (Fix the widget) · Tier: routine"
 
 # (brief, expected) pairs shared with the database parity test in test_live_loop_tasks_pg.py.
@@ -20,10 +22,19 @@ CASES = [
     (HEADER + "\n\nBody text naming DEF-0456 (another task).", ("ABC-0123", "Fix the widget")),
     (HEADER.replace("routine", "guarded"), ("ABC-0123", "Fix the widget")),
     (HEADER + "\r\nBody", ("ABC-0123", "Fix the widget")),
-    ("Lane: r2 · Task: ABC-0123.2 (Split (part two) of it) · Tier: routine", ("ABC-0123.2", "Split (part two) of it")),
+    (
+        "Lane: r2 · Task: ABC-0123.2 (Split (part two) of it) · Tier: routine",
+        ("ABC-0123.2", "Split (part two) of it"),
+    ),
     ("Lane: w3 · Task: abc-7 (Lower-case prefix) · Tier: guarded", ("abc-7", "Lower-case prefix")),
-    ("Lane: w1 · Task: ABC-0123 (Title with · a dot) · Tier: routine", ("ABC-0123", "Title with · a dot")),
-    ("Lane: w1 · Task: ABC-0123 (" + "x" * TITLE_MAX + ") · Tier: routine", ("ABC-0123", "x" * TITLE_MAX)),
+    (
+        "Lane: w1 · Task: ABC-0123 (Title with · a dot) · Tier: routine",
+        ("ABC-0123", "Title with · a dot"),
+    ),
+    (
+        "Lane: w1 · Task: ABC-0123 (" + "x" * TITLE_MAX + ") · Tier: routine",
+        ("ABC-0123", "x" * TITLE_MAX),
+    ),
     # Not the header: the task is never guessed from other text.
     ("Lane: w1 · Task: ABC-0123 (" + "x" * (TITLE_MAX + 1) + ") · Tier: routine", None),
     ("", None),
@@ -93,7 +104,14 @@ def run_live(monkeypatch, tmp_path, *argv):
 
 def test_loops_live_prints_the_function_document_as_json(monkeypatch, capsys, tmp_path):
     status, observed = run_live(
-        monkeypatch, tmp_path, "--format", "json", "loops", "--live", "--repo", "example-owner/example-repo"
+        monkeypatch,
+        tmp_path,
+        "--format",
+        "json",
+        "loops",
+        "--live",
+        "--repo",
+        "example-owner/example-repo",
     )
     assert status == 0
     assert json.loads(capsys.readouterr().out) == DOCUMENT
@@ -104,15 +122,27 @@ def test_loops_live_prints_the_function_document_as_json(monkeypatch, capsys, tm
 
 
 def test_loops_live_aligned_marks_an_unknown_loop_number(monkeypatch, capsys, tmp_path):
-    loop = {**DOCUMENT["loops"][0], "loop": None, "status": "running", "waiting_until": None, "tasks": []}
+    loop = {
+        **DOCUMENT["loops"][0],
+        "loop": None,
+        "status": "running",
+        "waiting_until": None,
+        "tasks": [],
+    }
     monkeypatch.setitem(DOCUMENT, "loops", [loop])
-    status, _ = run_live(monkeypatch, tmp_path, "loops", "--live", "--repo", "example-owner/example-repo")
+    status, _ = run_live(
+        monkeypatch, tmp_path, "loops", "--live", "--repo", "example-owner/example-repo"
+    )
     assert status == 0
-    assert capsys.readouterr().out == "loop?\trunning\t2026-10-19T09:00:00.000000Z\tactive lanes 2\n"
+    assert (
+        capsys.readouterr().out == "loop?\trunning\t2026-10-19T09:00:00.000000Z\tactive lanes 2\n"
+    )
 
 
 def test_loops_live_aligned_lists_each_loop_and_its_tasks(monkeypatch, capsys, tmp_path):
-    status, _ = run_live(monkeypatch, tmp_path, "loops", "--live", "--repo", "example-owner/example-repo")
+    status, _ = run_live(
+        monkeypatch, tmp_path, "loops", "--live", "--repo", "example-owner/example-repo"
+    )
     assert status == 0
     assert capsys.readouterr().out.splitlines() == [
         "loop7\twaiting\t2026-10-19T09:00:00.000000Z\tactive lanes 2\twaiting until 2026-10-19T12:00:00.000000Z",
@@ -125,7 +155,9 @@ def test_loops_live_aligned_lists_each_loop_and_its_tasks(monkeypatch, capsys, t
 def test_loops_live_needs_an_owner_repo_slug(monkeypatch, tmp_path, argv):
     config = tmp_path / "config.toml"
     config.write_text('reader_dsn="dbname=synthetic"\n')
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("no query without a valid --repo"))
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **k: pytest.fail("no query without a valid --repo")
+    )
     with pytest.raises(SystemExit, match="owner/repo"):
         cli.main(["--config", str(config), *argv])
 
@@ -133,9 +165,7 @@ def test_loops_live_needs_an_owner_repo_slug(monkeypatch, tmp_path, argv):
 ROLE_SCRIPT = Path(__file__).resolve().parents[1] / "src/agent_history/sql/live_loop_tasks_role.sql"
 # psql's part of the role script: -v repo=owner/repo becomes a session setting the plain SQL below
 # reads. test_live_loop_tasks_pg.py runs that SQL with the setting made the same way.
-PSQL_PREAMBLE = (
-    "\\if :{?repo}\nSELECT set_config('ah_loop_tasks.repo', :'repo', false) AS ah_loop_tasks_repo \\gset\n\\endif\n"
-)
+PSQL_PREAMBLE = "\\if :{?repo}\nSELECT set_config('ah_loop_tasks.repo', :'repo', false) AS ah_loop_tasks_repo \\gset\n\\endif\n"
 
 
 def test_role_script_takes_the_repo_only_from_its_psql_preamble():

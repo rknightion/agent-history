@@ -10,7 +10,10 @@ def test_without_a_dsn_nothing_runs(monkeypatch):
     monkeypatch.delenv("AGENT_HISTORY_LITELLM_DSN", raising=False)
     assert litellm_usage.filler(LiteLLM(namespaces=("claude-proxied",))) is None
     assert litellm_usage.filler(parse_config({}).litellm) is None
-    assert litellm_usage.filler(parse_config({"litellm": {"namespaces": ["claude-proxied"]}}).litellm) is None
+    assert (
+        litellm_usage.filler(parse_config({"litellm": {"namespaces": ["claude-proxied"]}}).litellm)
+        is None
+    )
 
 
 def test_the_dsn_comes_from_the_environment_first(monkeypatch, tmp_path):
@@ -27,7 +30,12 @@ def test_the_dsn_comes_from_the_environment_first(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     "section",
-    [{"namespaces": ["codex-proxied"]}, {"namespaces": "claude-proxied"}, {"lookback_days": 0}, {"unknown": 1}],
+    [
+        {"namespaces": ["codex-proxied"]},
+        {"namespaces": "claude-proxied"},
+        {"lookback_days": 0},
+        {"unknown": 1},
+    ],
 )
 def test_bad_sections_are_refused(section):
     with pytest.raises(ConfigError):
@@ -35,7 +43,10 @@ def test_bad_sections_are_refused(section):
 
 
 def test_spend_usage_mapping():
-    usage = {"prompt_tokens_details": {"cached_tokens": 1000}, "completion_tokens_details": {"reasoning_tokens": 3}}
+    usage = {
+        "prompt_tokens_details": {"cached_tokens": 1000},
+        "completion_tokens_details": {"reasoning_tokens": 3},
+    }
     assert litellm_usage.usage_from_spend(1300, 77, usage) == (300, 1000, 0, 77, 3)
     anthropic = {"cache_read_input_tokens": 100, "cache_creation_input_tokens": 50}
     assert litellm_usage.usage_from_spend(200, 1, anthropic) == (50, 100, 50, 1, None)

@@ -22,7 +22,9 @@ from agent_history.metrics.self import SelfCollector
 @pytest.fixture
 def conn(scratch_conn):  # noqa: F811 - imported fixture
     scratch_conn.execute(
-        "TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
     )
     scratch_conn.execute("DELETE FROM ah.meta WHERE key LIKE 'loops_links_projection_v%%'")
     scratch_conn.commit()
@@ -58,7 +60,10 @@ def test_catalogue_section_fault_and_recovery(
         "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, file_role, tier) "
         "VALUES ('synthetic/metrics.jsonl','synthetic','pi','local','main','hot') RETURNING id"
     ).fetchone()[0]
-    conn.execute("INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')", (source,))
+    conn.execute(
+        "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')",
+        (source,),
+    )
     conn.commit()
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
@@ -100,7 +105,9 @@ def test_catalogue_section_fault_and_recovery(
         assert health.errors[f"catalogue_{section}"] == 1
         assert health.collection_failed
         assert "agent_sessions_metrics_collection_success 0" in failed
-        assert f'agent_sessions_metrics_section_success{{section="catalogue_{section}"}} 0' in failed
+        assert (
+            f'agent_sessions_metrics_section_success{{section="catalogue_{section}"}} 0' in failed
+        )
         if table != "refresh_log":
             assert "agent_history_last_success_timestamp_seconds 200" in failed
         if table != "embed_failure":

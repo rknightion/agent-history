@@ -11,9 +11,17 @@ from test_loop_launch_v3_pg import transcript
 from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 SLUG = "github.com/example/project"
-COLLECTOR = ("loop_run_metadata", "loop_receipt", "backlog_done_event", "backlog_done_scan", "git_commit")
+COLLECTOR = (
+    "loop_run_metadata",
+    "loop_receipt",
+    "backlog_done_event",
+    "backlog_done_scan",
+    "git_commit",
+)
 
 
 def wipe(db):
@@ -25,7 +33,11 @@ def wipe(db):
 
 @pytest.fixture
 def clean(conn):  # noqa: F811
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     wipe(conn)
     yield conn
     conn.rollback()
@@ -131,7 +143,9 @@ def test_v2_run_is_untouched_by_closeout_counts(clean, tmp_path):
     assert clean.execute("SELECT mode IS DISTINCT FROM 'v3' FROM ah.loop_run").fetchone() == (True,)
     fallbacks(clean)
     # Even a forged closeout end and metadata counted at the run's exact terminal path change nothing.
-    clean.execute("UPDATE ah.loop_run SET end_evidence='closeout',end_ts=%s", (AT + timedelta(minutes=1),))
+    clean.execute(
+        "UPDATE ah.loop_run SET end_evidence='closeout',end_ts=%s", (AT + timedelta(minutes=1),)
+    )
     clean.commit()
     refresh(clean)
     before = counts(clean)
@@ -169,9 +183,13 @@ def test_collected_closeout_file_counts_reach_the_run(clean, tmp_path):
     digest = hashlib.sha256(charter.read_bytes()).hexdigest()
     prompt = "You are the root. Read codex/charter-synthetic-loop14.md. Write codex/closeout-synthetic-loop14.md."
     activity = assistant("working", [{"type": "text", "text": "Working."}], stopReason="stop")
-    activity["timestamp"] = activity["message"]["timestamp"] = (STARTED + timedelta(minutes=5)).isoformat()
+    activity["timestamp"] = activity["message"]["timestamp"] = (
+        STARTED + timedelta(minutes=5)
+    ).isoformat()
     root = {**header(ROOT), "cwd": str(repo)}
-    write(repo / "sessions/synthetic/root.jsonl", [root, message("launch", "user", prompt), activity])
+    write(
+        repo / "sessions/synthetic/root.jsonl", [root, message("launch", "user", prompt), activity]
+    )
     refresh(clean, {"pi-test": repo})
     closeout = codex / "closeout-synthetic-loop14.md"
     closeout.write_text(

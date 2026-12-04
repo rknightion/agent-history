@@ -10,7 +10,9 @@ from agent_history import loop_live
 
 
 def observed(command, output, successful=True):
-    return loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, output, successful=successful)
+    return loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, output, successful=successful
+    )
 
 
 def shell_output(command):
@@ -87,7 +89,8 @@ def test_unconditional_append_failure_cannot_be_hidden_by_a_receipt_producer(pro
 
 
 @pytest.mark.parametrize(
-    "barrier", ["exit 0", "exec true", "source /tmp/synthetic/opaque", "eval true", "unknown_command"]
+    "barrier",
+    ["exit 0", "exec true", "source /tmp/synthetic/opaque", "eval true", "unknown_command"],
 )
 def test_opaque_or_terminating_prefix_cannot_prove_a_later_append_ran(barrier):
     command = "printf 'seq=1\\n'; " + barrier + "; " + append("land", "task=TASK-1")
@@ -105,9 +108,13 @@ def test_successful_final_and_chain_proves_its_literal_writer_was_reached():
 @pytest.mark.parametrize("matching_call", [True, False])
 def test_only_causally_later_snapshot_resolves_equal_timestamp_uncertainty(matching_call):
     command = "python3 -c 'print(1)'; " + append(
-        "judgement", "'text=Check the candidate.'", target="/tmp/synthetic/codex/state-synthetic-loop1.jsonl"
+        "judgement",
+        "'text=Check the candidate.'",
+        target="/tmp/synthetic/codex/state-synthetic-loop1.jsonl",
     )
-    events = loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, "1\nseq=1\n", call_uid="call-one")
+    events = loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, "1\nseq=1\n", call_uid="call-one"
+    )
     assert any(e["ev"] == "uncertain" for e in events)
     known = next(e for e in events if e["ev"] == "judgement")
     if not matching_call:
@@ -121,7 +128,10 @@ def test_only_causally_later_snapshot_resolves_equal_timestamp_uncertainty(match
     "command,kwargs",
     [
         ("/bin/cat > /tmp/synthetic/codex/state-synthetic-loop1.jsonl", {}),
-        ("/bin/cat /tmp/synthetic/source.py > /tmp/synthetic/codex/state-synthetic-loop1.jsonl", {}),
+        (
+            "/bin/cat /tmp/synthetic/source.py > /tmp/synthetic/codex/state-synthetic-loop1.jsonl",
+            {},
+        ),
         ("/bin/cat $(opaque_writer)", {}),
         ("/bin/cat /tmp/synthetic/source.py; opaque_writer", {}),
         ("env cat /tmp/synthetic/source.py", {}),
@@ -136,8 +146,12 @@ def test_only_causally_later_snapshot_resolves_equal_timestamp_uncertainty(match
     ],
 )
 def test_read_lookalikes_and_incomplete_commands_still_poison_heartbeat_phase(command, kwargs):
-    uncertainties = loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, "synthetic output", **kwargs)
-    state = loop_live.project([event("open"), event("heartbeat", 120)] + uncertainties, event("heartbeat", 121)["at"])
+    uncertainties = loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, "synthetic output", **kwargs
+    )
+    state = loop_live.project(
+        [event("open"), event("heartbeat", 120)] + uncertainties, event("heartbeat", 121)["at"]
+    )
     assert state["live_phase"] is None
     assert state["tasks_admitted"] is None
 
@@ -148,7 +162,9 @@ def test_unproven_state_writer_remains_phase_unknown_with_readers_and_heartbeat(
     command = append(ev, "lane=one") + "; /bin/cat /tmp/synthetic/source.py"
     uncertainties = observed(command, "synthetic output")
     assert any(e.get("for_ev") == ev for e in uncertainties)
-    state = loop_live.project([event("open"), event("heartbeat", 120)] + uncertainties, event("heartbeat", 121)["at"])
+    state = loop_live.project(
+        [event("open"), event("heartbeat", 120)] + uncertainties, event("heartbeat", 121)["at"]
+    )
     assert state["live_phase"] is None
 
 
@@ -160,7 +176,9 @@ def test_real_reader_shell_output_never_becomes_state_writer_proof():
     assert state["tasks_admitted"] is None
 
 
-@pytest.mark.parametrize("command", ["cat", "head", "tail", "wc", "ls", "pwd", "grep", "git rev-parse HEAD"])
+@pytest.mark.parametrize(
+    "command", ["cat", "head", "tail", "wc", "ls", "pwd", "grep", "git rev-parse HEAD"]
+)
 def test_bare_reader_names_do_not_prove_executable_identity(command):
     state = loop_live.project([event("heartbeat")] + observed(command, "synthetic output"), AT)
     assert state["live_phase"] is None
@@ -170,7 +188,10 @@ def test_bare_reader_can_execute_a_shell_override():
     command = "cat() { printf 'synthetic writer ran\\n'; }; cat /dev/null"
     output = shell_output(command)
     assert output == "synthetic writer ran\n"
-    assert loop_live.project([event("heartbeat")] + observed(command, output), AT)["live_phase"] is None
+    assert (
+        loop_live.project([event("heartbeat")] + observed(command, output), AT)["live_phase"]
+        is None
+    )
 
 
 def test_unsourced_uncertainty_never_gets_read_only_phase_trust():

@@ -11,7 +11,8 @@ from agent_history.metrics.efficiency import EfficiencyCollector
 
 
 @pytest.mark.parametrize(
-    "agent,model", [("pi", {"id": "gpt-6.1-sol"}), ("pi", ["gpt-6.1-sol"]), ("claude", "<synthetic>")]
+    "agent,model",
+    [("pi", {"id": "gpt-6.1-sol"}), ("pi", ["gpt-6.1-sol"]), ("claude", "<synthetic>")],
 )
 def test_unsupported_model_has_no_context_window(agent, model):
     relative = f"{agent}-local/sessions/synthetic.jsonl"
@@ -59,7 +60,9 @@ def test_context_fill_public_collector(tmp_path, agent, model, window):
         timestamp = (now - timedelta(seconds=30 - index)).isoformat()
         if agent == "codex":
             if index == 0:
-                records.append({"type": "turn_context", "timestamp": timestamp, "payload": {"model": model}})
+                records.append(
+                    {"type": "turn_context", "timestamp": timestamp, "payload": {"model": model}}
+                )
                 records.append(
                     {
                         "type": "event_msg",
@@ -81,7 +84,12 @@ def test_context_fill_public_collector(tmp_path, agent, model, window):
             record = {
                 "type": "message" if agent == "pi" else "assistant",
                 "timestamp": timestamp,
-                "message": {"id": f"call-{index}", "role": "assistant", "usage": usage, "content": []},
+                "message": {
+                    "id": f"call-{index}",
+                    "role": "assistant",
+                    "usage": usage,
+                    "content": [],
+                },
             }
             if model is not None:
                 record["message"]["model"] = model
@@ -89,10 +97,15 @@ def test_context_fill_public_collector(tmp_path, agent, model, window):
     (directory / "synthetic.jsonl").write_text(
         "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records)
     )
-    config = parse_config({"sources": {f"{agent}-local": str(home)}, "efficiency": {"baseline_ts": 0}})
+    config = parse_config(
+        {"sources": {f"{agent}-local": str(home)}, "efficiency": {"baseline_ts": 0}}
+    )
     families = EfficiencyCollector(config, tmp_path / "state").collect()
     calls = [
-        sample for family in families if family.name == "agent_efficiency_llm_calls_total" for sample in family.samples
+        sample
+        for family in families
+        if family.name == "agent_efficiency_llm_calls_total"
+        for sample in family.samples
     ]
     assert sum(sample.value for sample in calls) == 3
     fill = [family for family in families if family.name == "agent_efficiency_context_fill_ratio"]
@@ -100,10 +113,19 @@ def test_context_fill_public_collector(tmp_path, agent, model, window):
         assert fill == []
     else:
         assert len(fill) == 1
-        assert fill[0].help == "Input tokens over the model context window per model call in the last 10 minutes."
+        assert (
+            fill[0].help
+            == "Input tokens over the model context window per model call in the last 10 minutes."
+        )
         assert [(dict(sample.labels), sample.value) for sample in fill[0].samples] == [
             (
-                {"agent": agent, "namespace": f"{agent}-local", "role": "solo", "quantile": quantile, "loop": "none"},
+                {
+                    "agent": agent,
+                    "namespace": f"{agent}-local",
+                    "role": "solo",
+                    "quantile": quantile,
+                    "loop": "none",
+                },
                 pytest.approx(tokens / window),
             )
             for quantile, tokens in (("0.5", 140000), ("0.9", 210000))

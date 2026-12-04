@@ -56,7 +56,8 @@ def test_force_flush_keeps_shared_budget_and_failure(monkeypatch):
     failing = Mock(side_effect=_fail)
     healthy = Mock(return_value=True)
     instance = telemetry.Telemetry(
-        "agent-history-index", [SimpleNamespace(force_flush=failing), SimpleNamespace(force_flush=healthy)]
+        "agent-history-index",
+        [SimpleNamespace(force_flush=failing), SimpleNamespace(force_flush=healthy)],
     )
     monkeypatch.setattr(telemetry, "_active", instance)
 
@@ -69,7 +70,8 @@ def test_shutdown_continues_after_provider_failure_and_is_idempotent(monkeypatch
     failing = Mock(side_effect=_fail)
     healthy = Mock()
     instance = telemetry.Telemetry(
-        "agent-history-index", [SimpleNamespace(shutdown=failing), SimpleNamespace(shutdown=healthy)]
+        "agent-history-index",
+        [SimpleNamespace(shutdown=failing), SimpleNamespace(shutdown=healthy)],
     )
     monkeypatch.setattr(telemetry, "_active", instance)
 
@@ -93,11 +95,15 @@ def test_setup_cleans_up_partial_provider_and_keeps_noop(monkeypatch, shutdown_w
         "opentelemetry.sdk.resources": SimpleNamespace(Resource=Mock()),
         "opentelemetry.sdk.trace": SimpleNamespace(TracerProvider=Mock(return_value=provider)),
         "opentelemetry.sdk.trace.export": SimpleNamespace(BatchSpanProcessor=Mock()),
-        "opentelemetry.exporter.otlp.proto.http.trace_exporter": SimpleNamespace(OTLPSpanExporter=exporter),
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter": SimpleNamespace(
+            OTLPSpanExporter=exporter
+        ),
     }
     monkeypatch.setattr(telemetry, "importlib", SimpleNamespace(import_module=modules.__getitem__))
     monkeypatch.setattr(
-        telemetry, "logging", SimpleNamespace(getLogger=Mock(return_value=diagnostic), NullHandler=Mock())
+        telemetry,
+        "logging",
+        SimpleNamespace(getLogger=Mock(return_value=diagnostic), NullHandler=Mock()),
     )
     monkeypatch.setattr(telemetry, "version", Mock(return_value="0"))
 
@@ -119,7 +125,9 @@ def test_emit_drops_logger_failure_after_sending_only_safe_fields(monkeypatch):
     monkeypatch.setattr(telemetry, "_active", instance)
     severity = object()
     logs = SimpleNamespace(SeverityNumber=SimpleNamespace(ERROR=severity))
-    monkeypatch.setattr(telemetry, "importlib", SimpleNamespace(import_module=Mock(return_value=logs)))
+    monkeypatch.setattr(
+        telemetry, "importlib", SimpleNamespace(import_module=Mock(return_value=logs))
+    )
 
     telemetry.emit("worker.pass.failed", {"error.type": "io", "untrusted": _MARKER})
 
@@ -145,7 +153,9 @@ def test_bridge_create_is_absent_after_optional_sdk_failure(monkeypatch):
 @pytest.mark.parametrize("boundary", ["index", "registration"])
 def test_bridge_publish_keeps_last_snapshot_and_emits_fixed_event(monkeypatch, boundary):
     register = Mock(side_effect=[object(), _OpaqueFailure(_MARKER)])
-    bridge = otlp.Bridge(SimpleNamespace(create_observable_gauge=register), lambda value, labels: (value, labels))
+    bridge = otlp.Bridge(
+        SimpleNamespace(create_observable_gauge=register), lambda value, labels: (value, labels)
+    )
     emit = Mock()
     monkeypatch.setattr(telemetry, "emit", emit)
 
@@ -163,7 +173,9 @@ def test_bridge_publish_keeps_last_snapshot_and_emits_fixed_event(monkeypatch, b
         bridge.publish(broken_snapshot())
         register.assert_called_once()
     else:
-        sources = Family("agent_history_sources", "gauge", "Sources.", (Sample((("status", "indexed"),), 2),))
+        sources = Family(
+            "agent_history_sources", "gauge", "Sources.", (Sample((("status", "indexed"),), 2),)
+        )
         bridge.publish([lag(2), sources])
         assert register.call_count == 2
         assert register.call_args.args == ("agent_history_sources",)
@@ -177,10 +189,19 @@ def test_bridge_publish_keeps_last_snapshot_and_emits_fixed_event(monkeypatch, b
 @pytest.mark.parametrize("boundary", ["metrics", "cadence"])
 def test_refresher_uses_fallback_wait_then_recovers(monkeypatch, boundary):
     metrics = Mock(side_effect=[_OpaqueFailure(_MARKER), None] if boundary == "metrics" else None)
-    cadence = Mock(side_effect=[_OpaqueFailure(_MARKER), 0.5] if boundary == "cadence" else None, return_value=0.5)
-    refresher = otlp.Refresher(SimpleNamespace(metrics=metrics, seconds_until_refresh=cadence, refresh=2))
+    cadence = Mock(
+        side_effect=[_OpaqueFailure(_MARKER), 0.5] if boundary == "cadence" else None,
+        return_value=0.5,
+    )
+    refresher = otlp.Refresher(
+        SimpleNamespace(metrics=metrics, seconds_until_refresh=cadence, refresh=2)
+    )
     wait = Mock()
-    monkeypatch.setattr(refresher, "_halt", SimpleNamespace(is_set=Mock(side_effect=[False, False, True]), wait=wait))
+    monkeypatch.setattr(
+        refresher,
+        "_halt",
+        SimpleNamespace(is_set=Mock(side_effect=[False, False, True]), wait=wait),
+    )
 
     refresher.run()
 

@@ -17,8 +17,22 @@ pytestmark = helpers.pytestmark
 def ext_state():
     """Extension-written dispatches and returns plus a root judgement and park, as a pi v3 run records."""
     rows = v3_framed(
-        {"ev": "dispatch", "task": "EX-1", "lane": "one", "agent": "worker", "run": "run-one", "base": "base"},
-        {"ev": "dispatch", "task": "EX-2", "lane": "two", "agent": "senior", "run": "run-two", "base": "base"},
+        {
+            "ev": "dispatch",
+            "task": "EX-1",
+            "lane": "one",
+            "agent": "worker",
+            "run": "run-one",
+            "base": "base",
+        },
+        {
+            "ev": "dispatch",
+            "task": "EX-2",
+            "lane": "two",
+            "agent": "senior",
+            "run": "run-two",
+            "base": "base",
+        },
         {"ev": "return", "lane": "one", "run": "run-one", "status": "complete"},
         {"ev": "park", "task": "EX-3", "reason": "decision", "needs": "owner"},
         {"ev": "judgement", "text": "Lane two owns the remaining migration."},
@@ -32,7 +46,9 @@ def live(db):
     # A stale synthetic run is projected by the bounded historical pass, so restart that cursor.
     db.execute("DELETE FROM ah.meta WHERE key = 'loops_live_projection_v1'")
     load.post_passes(db)
-    return db.execute("SELECT live_phase,active_lanes,parks_total,last_judgement,last_park FROM ah.loops").fetchone()
+    return db.execute(
+        "SELECT live_phase,active_lanes,parks_total,last_judgement,last_park FROM ah.loops"
+    ).fetchone()
 
 
 def test_v3_state_log_supplies_live_lanes_judgement_and_parks(clean, tmp_path):
@@ -43,7 +59,9 @@ def test_v3_state_log_supplies_live_lanes_judgement_and_parks(clean, tmp_path):
     load.post_passes(clean)
     phase, lanes, parks, judgement, park = live(clean)
     assert phase is not None
-    assert [(lane["lane"], lane["task"], lane["agent"]) for lane in lanes] == [("two", "EX-2", "senior")]
+    assert [(lane["lane"], lane["task"], lane["agent"]) for lane in lanes] == [
+        ("two", "EX-2", "senior")
+    ]
     assert parks == 1 and park == {"task": "EX-3", "needs": "owner", "reason": "decision"}
     assert judgement == "Lane two owns the remaining migration."
 
@@ -68,7 +86,9 @@ def test_finished_v3_closeout_is_closing(clean, tmp_path):
     collect(clean, tmp_path, encoded(ext_state()))
     load.post_passes(clean)
     assert live(clean)[0] != "closing"
-    clean.execute("UPDATE ah.loop_run SET end_evidence='closeout', end_ts=launch_ts + interval '1 hour'")
+    clean.execute(
+        "UPDATE ah.loop_run SET end_evidence='closeout', end_ts=launch_ts + interval '1 hour'"
+    )
     clean.execute("UPDATE ah.loops SET status='finished', end_ts=launch_ts + interval '1 hour'")
     from agent_history import loop_live
 

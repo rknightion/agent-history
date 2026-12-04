@@ -32,7 +32,12 @@ def _run(repo: Path, *args: str, committed_at: int | None = None) -> str:
     if committed_at is not None:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"@{committed_at} +0000"
     result = subprocess.run(
-        ["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, env=env, timeout=30
+        ["git", "-C", str(repo), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
     )
     if result.returncode != 0:
         raise RuntimeError(f"git {args} failed: {result.stderr}")
@@ -40,7 +45,17 @@ def _run(repo: Path, *args: str, committed_at: int | None = None) -> str:
 
 
 def _commit(repo: Path, message: str, committed_at: int | None = None) -> str:
-    _run(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", message, committed_at=committed_at)
+    _run(
+        repo,
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        message,
+        committed_at=committed_at,
+    )
     return _run(repo, "rev-parse", "HEAD").strip()
 
 
@@ -86,7 +101,10 @@ def test_ref_moving_between_queries_keeps_one_snapshot(tmp_path, monkeypatch):
     rows = C.git_commits(_info(repo), 1)
 
     assert seen["logs"] == 3
-    assert {row["sha"]: row["task_ids"] for row in rows} == {first: ["TASK-1001"], second: ["TASK-1002"]}
+    assert {row["sha"]: row["task_ids"] for row in rows} == {
+        first: ["TASK-1001"],
+        second: ["TASK-1002"],
+    }
 
 
 def test_relative_cutoff_crossing_between_queries_keeps_one_window(tmp_path, monkeypatch):
@@ -104,7 +122,10 @@ def test_relative_cutoff_crossing_between_queries_keeps_one_window(tmp_path, mon
     _after_first_log(monkeypatch, cross)
     rows = C.git_commits(_info(repo), 1)
 
-    assert {row["sha"]: row["task_ids"] for row in rows} == {edge: ["TASK-2001"], fresh: ["TASK-2002"]}
+    assert {row["sha"]: row["task_ids"] for row in rows} == {
+        edge: ["TASK-2001"],
+        fresh: ["TASK-2002"],
+    }
 
 
 @pytest.mark.parametrize("dropped", ["trailers", "numstat"])

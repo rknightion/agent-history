@@ -17,18 +17,23 @@ default:
 setup: hooks
     uv sync --locked --group dev
 
-# Format at 100 columns outside tests, keep the configured width in tests, and format the justfile
+# Keep these exact paths at 120 for the shared container smoke, pinned pi fixture
+# sources, two fixture bindings on one noqa, and the exact scanner guard.
+fmt_120_paths := "./tests/container_writer.py ./tests/fixtures/pi/generate.py ./tests/fixtures/pi/lineage.py ./tests/fixtures/pi/parent_wake.py ./tests/test_loop_health_pg.py ./tests/test_python_floor.py"
+fmt_100_excludes := prepend("--extend-exclude ", fmt_120_paths)
+
+# Format at the default width, with a separate 120-column pass for the retained paths
 [group('dev')]
 fmt:
-    uv run --locked --group dev ruff format --line-length 100 --extend-exclude ./tests .
-    uv run --locked --group dev ruff format tests
+    uv run --locked --group dev ruff format {{ fmt_100_excludes }} .
+    uv run --locked --group dev ruff format --line-length 120 --force-exclude -- {{ fmt_120_paths }}
     just --fmt
 
 # Check the same formatter partition without changing anything
 [group('check')]
 fmt-check:
-    uv run --locked --group dev ruff format --check --line-length 100 --extend-exclude ./tests .
-    uv run --locked --group dev ruff format --check tests
+    uv run --locked --group dev ruff format --check {{ fmt_100_excludes }} .
+    uv run --locked --group dev ruff format --check --line-length 120 --force-exclude -- {{ fmt_120_paths }}
     just --fmt --check
 
 # Lint Python and the justfile

@@ -50,15 +50,30 @@ def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
     ("tool", "raw"),
     [
         # A string replacement cannot show byte zero.
-        ("Edit", json.dumps({"file_path": AUTHORITY, "old_string": "a", "new_string": AUTHORITY_BODY})),
+        (
+            "Edit",
+            json.dumps({"file_path": AUTHORITY, "old_string": "a", "new_string": AUTHORITY_BODY}),
+        ),
         # The header must name this folder's run, and the protocol must be v5 on the next non-empty line.
-        ("Write", write(AUTHORITY, AUTHORITY_BODY.replace(f"project {RUN}", "project run-20261123-2"))),
+        (
+            "Write",
+            write(AUTHORITY, AUTHORITY_BODY.replace(f"project {RUN}", "project run-20261123-2")),
+        ),
         ("Write", write(AUTHORITY, AUTHORITY_BODY.replace("protocol: v5", "protocol: v4"))),
-        ("Write", write(AUTHORITY, AUTHORITY_BODY.replace("\nprotocol: v5", "Preface.\nprotocol: v5"))),
+        (
+            "Write",
+            write(AUTHORITY, AUTHORITY_BODY.replace("\nprotocol: v5", "Preface.\nprotocol: v5")),
+        ),
         ("Write", write(AUTHORITY, AUTHORITY_BODY.replace("# Authority:", "# Closeout:"))),
         ("Write", write(AUTHORITY, " " + AUTHORITY_BODY)),
         # Only a dated run folder directly below codex/ is a run folder.
-        ("Write", write(AUTHORITY.replace(RUN, "run-20261131-1"), AUTHORITY_BODY.replace(RUN, "run-20261131-1"))),
+        (
+            "Write",
+            write(
+                AUTHORITY.replace(RUN, "run-20261131-1"),
+                AUTHORITY_BODY.replace(RUN, "run-20261131-1"),
+            ),
+        ),
         ("Write", write(f"{CWD}/codex/archive/{RUN}/AUTHORITY.md", AUTHORITY_BODY)),
         ("Write", write(f"{CWD}/{RUN}/AUTHORITY.md", AUTHORITY_BODY)),
         ("Write", write(f"{CWD}/codex/{RUN}/../{RUN}/AUTHORITY.md", AUTHORITY_BODY)),
@@ -80,7 +95,9 @@ def test_one_input_creating_two_authorities_starts_no_run():
     assert authority_targets("FileChange", json.dumps(two), CWD) == []
     patch = "*** Begin Patch\n"
     for path, change in two.items():
-        patch += f"*** Add File: {path}\n" + "".join("+" + line + "\n" for line in change["content"].splitlines())
+        patch += f"*** Add File: {path}\n" + "".join(
+            "+" + line + "\n" for line in change["content"].splitlines()
+        )
     assert authority_targets("apply_patch", patch + "*** End Patch", CWD) == []
 
 
@@ -94,7 +111,10 @@ ESCAPED = '/tmp/synthétique "quoted"/codex/' + RUN + "/AUTHORITY.md"
     [
         lambda path: ("Write", json.dumps({"file_path": path, "content": AUTHORITY_BODY})),
         # JSON may escape the solidus and every non-ASCII character.
-        lambda path: ("Write", json.dumps({"file_path": path, "content": AUTHORITY_BODY}).replace("/", "\\/")),
+        lambda path: (
+            "Write",
+            json.dumps({"file_path": path, "content": AUTHORITY_BODY}).replace("/", "\\/"),
+        ),
         lambda path: ("FileChange", json.dumps({path: {"type": "add", "content": AUTHORITY_BODY}})),
         lambda path: (
             "apply_patch",
@@ -230,7 +250,12 @@ def test_transcript_write_alone_ends_the_run():
 )
 def test_unqualified_closeout_write_does_not_end_the_run(body):
     observed = closeout_write(
-        "Write", write(CLOSEOUT, body), CLOSEOUT, CWD, AT + timedelta(hours=1), AT + timedelta(hours=1)
+        "Write",
+        write(CLOSEOUT, body),
+        CLOSEOUT,
+        CWD,
+        AT + timedelta(hours=1),
+        AT + timedelta(hours=1),
     )
     assert observed is not None and not observed.valid
     assert check(writes=[observed]).end is None
@@ -249,12 +274,16 @@ def test_an_edit_needs_a_later_collected_copy():
     assert check(writes=[edit]).end is None
     assert check([collected(file_mtime=AT + timedelta(hours=1))], [edit]).end is None
     # A copy saved in the same whole second as the edit's start stands in for it.
-    assert check([collected(file_mtime=AT + timedelta(hours=2))], [edit]).end == AT + timedelta(hours=2)
+    assert check([collected(file_mtime=AT + timedelta(hours=2))], [edit]).end == AT + timedelta(
+        hours=2
+    )
 
 
 def test_latest_write_must_be_unique_and_other_paths_are_untouched():
     first = CloseoutWrite(AT + timedelta(hours=1), AT + timedelta(hours=2), "d" * 64, True)
-    second = CloseoutWrite(AT + timedelta(hours=1, minutes=1), AT + timedelta(hours=2), "e" * 64, True)
+    second = CloseoutWrite(
+        AT + timedelta(hours=1, minutes=1), AT + timedelta(hours=2), "e" * 64, True
+    )
     assert check(writes=[first, second]).end is None
     assert closeout_write("Write", write(AUTHORITY, CLOSEOUT_BODY), CLOSEOUT, CWD, AT, AT) is None
     assert closeout_write("Write", write(CLOSEOUT, CLOSEOUT_BODY), AUTHORITY, CWD, AT, AT) is None
@@ -277,6 +306,8 @@ def test_migration_queues_roots_of_absolute_and_relative_authority_writes(path, 
 
     import agent_history
 
-    sql = (Path(agent_history.__file__).parent / "sql" / "migrations" / "053_loop_protocol.sql").read_text()
+    sql = (
+        Path(agent_history.__file__).parent / "sql" / "migrations" / "053_loop_protocol.sql"
+    ).read_text()
     (pattern,) = re.findall(r"WHERE f\.path ~ '([^']+)'", sql)
     assert bool(re.search(pattern, path)) is queued

@@ -15,7 +15,9 @@ from agent_history import cli, collect_git, embed, journal_sync, load, telemetry
 from agent_history.config import ConfigError
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue required")
+pytestmark = pytest.mark.skipif(
+    "agent_history_test" not in DSN, reason="disposable catalogue required"
+)
 
 
 @pytest.fixture
@@ -49,9 +51,21 @@ def decode(requests):
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
-    traces = [ExportTraceServiceRequest.FromString(body) for path, body in requests if path == "/v1/traces"]
-    logs = [ExportLogsServiceRequest.FromString(body) for path, body in requests if path == "/v1/logs"]
-    spans = [s for r in traces for resource in r.resource_spans for scope in resource.scope_spans for s in scope.spans]
+    traces = [
+        ExportTraceServiceRequest.FromString(body)
+        for path, body in requests
+        if path == "/v1/traces"
+    ]
+    logs = [
+        ExportLogsServiceRequest.FromString(body) for path, body in requests if path == "/v1/logs"
+    ]
+    spans = [
+        s
+        for r in traces
+        for resource in r.resource_spans
+        for scope in resource.scope_spans
+        for s in scope.spans
+    ]
     records = [
         r
         for request in logs
@@ -81,7 +95,9 @@ def test_real_driver_contract_and_failure(capture):
         conn.rollback()
     telemetry.shutdown()
     spans, records, decoded = decode(capture)
-    assert {"db.connect", "db.query", "db.copy", "db.commit", "db.rollback"} <= {s.name for s in spans}
+    assert {"db.connect", "db.query", "db.copy", "db.commit", "db.rollback"} <= {
+        s.name for s in spans
+    }
     assert marker not in decoded
     assert all(not s.events and not s.status.message for s in spans)
     assert any(r.body.string_value == "outbound.call.failed" for r in records)
@@ -92,7 +108,11 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
     secret = "gh" + "p_" + "Q" * 36
     with load.connect(DSN) as conn:
         load.apply_schema(conn, force=True)
-        conn.execute("TRUNCATE " + ",".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+        conn.execute(
+            "TRUNCATE "
+            + ",".join(f"ah.{t}" for t in load.DATA_TABLES)
+            + " RESTART IDENTITY CASCADE"
+        )
         conn.execute(
             "DELETE FROM ah.meta WHERE key IN ('embedding_model', 'rebuild_in_progress') OR key LIKE 'embed_tokens_%'"
         )
@@ -141,7 +161,10 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
     base = ["--config", str(config)]
     assert cli.main(base + ["index"]) == 0
     with load.connect(DSN) as conn:
-        assert any(marker in row[0] and secret in row[0] for row in conn.execute("SELECT text FROM ah.message"))
+        assert any(
+            marker in row[0] and secret in row[0]
+            for row in conn.execute("SELECT text FROM ah.message")
+        )
     assert cli.main(base + ["postpass"]) == 0
 
     class Provider:
@@ -159,7 +182,9 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
     assert cli.main(base + ["embed"]) == 0
     journal = tmp_path / "journal.sqlite"
     with sqlite3.connect(journal) as db:
-        db.execute(f"CREATE TABLE {journal_sync.VIEW} ({','.join(c + ' TEXT' for c in journal_sync.COLUMNS)})")
+        db.execute(
+            f"CREATE TABLE {journal_sync.VIEW} ({','.join(c + ' TEXT' for c in journal_sync.COLUMNS)})"
+        )
         from test_journal_sync_pg import make_row
 
         row = make_row(
@@ -183,7 +208,13 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
         __import__("signal").alarm(0)
     spans, records, decoded = decode(capture)
     names = [s.name for s in spans]
-    for name in ("index.pass", "embed.pass", "journal_sync.pass", "collect_git.pass", "collect.pass"):
+    for name in (
+        "index.pass",
+        "embed.pass",
+        "journal_sync.pass",
+        "collect_git.pass",
+        "collect.pass",
+    ):
         assert names.count(name) == 1
     assert names.count("postpass.pass") == 2
     index = next(s for s in spans if s.name == "index.pass")
@@ -234,7 +265,11 @@ def test_periodic_real_index_two_passes(capture, tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli,
         "Path",
-        lambda value: tmp_path / "textfiles" if value == "/var/lib/alloy/textfile-agent-history" else Path(value),
+        lambda value: (
+            tmp_path / "textfiles"
+            if value == "/var/lib/alloy/textfile-agent-history"
+            else Path(value)
+        ),
     )
     iterations = []
 
@@ -246,7 +281,17 @@ def test_periodic_real_index_two_passes(capture, tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli.time, "sleep", sleep)
     with pytest.raises(KeyboardInterrupt):
-        cli.main(["--config", str(config), "index", "--archive-root", str(tmp_path / "empty"), "--every", "1"])
+        cli.main(
+            [
+                "--config",
+                str(config),
+                "index",
+                "--archive-root",
+                str(tmp_path / "empty"),
+                "--every",
+                "1",
+            ]
+        )
     assert iterations[0] is iterations[1]
     spans, records, _ = decode(capture)
     passes = [span for span in spans if span.name == "index.pass"]

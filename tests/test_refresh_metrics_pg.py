@@ -15,12 +15,19 @@ pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="scratch
 
 def test_a_pass_with_file_errors_keeps_the_previous_success_time(clean, tmp_path):  # noqa: F811
     at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
-    real = {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    real = {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
     transcript(tmp_path, at, [("msg_synthetic-metrics", "end_turn", real)])
     sources = {"claude-metrics": tmp_path}
     assert load.refresh(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
     # An indexed file under an older parser version is refused, which counts as a file error.
-    clean.execute("UPDATE ah.source_file SET parser_version = 'older' WHERE namespace = 'claude-metrics'")
+    clean.execute(
+        "UPDATE ah.source_file SET parser_version = 'older' WHERE namespace = 'claude-metrics'"
+    )
     clean.commit()
     prom = tmp_path / "metrics.prom"
     prom.write_text("agent_history_last_success_timestamp_seconds 1700000000\n")

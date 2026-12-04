@@ -78,7 +78,10 @@ def test_unique_launch_windows_ties_and_late_lanes():
     assert check([metadata()], lane_starts=[AT + timedelta(seconds=60)]).end is not None
     assert check([metadata(file_mtime=AT - timedelta(seconds=1))]).end is None
     # A lane from the later launch cannot revoke an earlier window's closeout.
-    assert project(RUN, [RUN, next_run], [metadata()], [], lane_starts=[next_run.started]).end is not None
+    assert (
+        project(RUN, [RUN, next_run], [metadata()], [], lane_starts=[next_run.started]).end
+        is not None
+    )
 
 
 def test_launch_manifest_and_explicit_captured_origin_fallback():
@@ -93,7 +96,9 @@ def test_launch_manifest_and_explicit_captured_origin_fallback():
     assert check([metadata()], origins=["example/other"]).fields["repo"] == "example/project"
 
 
-@pytest.mark.parametrize("tool", ["Write", "functions.write", "apply_patch", "functions.apply_patch", "FileChange"])
+@pytest.mark.parametrize(
+    "tool", ["Write", "functions.write", "apply_patch", "functions.apply_patch", "FileChange"]
+)
 def test_complete_exact_structured_write_or_patch(tool):
     if tool.endswith("write") or tool == "Write":
         raw = json.dumps({"file_path": CLOSEOUT, "content": HEADER + "\nPrivate body.\n"})
@@ -109,7 +114,9 @@ def test_complete_exact_structured_write_or_patch(tool):
         )
         body = HEADER + "\nPrivate body.\n"
     observed = structured_closeout(tool, raw, CLOSEOUT, CWD, AT, AT + timedelta(seconds=10))
-    assert observed == Write(AT, AT + timedelta(seconds=10), HEADER, hashlib.sha256(body.encode()).hexdigest())
+    assert observed == Write(
+        AT, AT + timedelta(seconds=10), HEADER, hashlib.sha256(body.encode()).hexdigest()
+    )
     assert check(writes=[observed], origins=["example/project"]).end == observed.ended
     assert not hasattr(observed, "content")
 
@@ -117,8 +124,12 @@ def test_complete_exact_structured_write_or_patch(tool):
 @pytest.mark.parametrize(
     "raw",
     [
-        "*** Begin Patch\n*** Update File: codex/closeout-synthetic-loop14.md\n@@\n+" + HEADER + "\n*** End Patch",
-        "*** Begin Patch\n*** Add File: codex/closeout-other-loop14.md\n+" + HEADER + "\n*** End Patch",
+        "*** Begin Patch\n*** Update File: codex/closeout-synthetic-loop14.md\n@@\n+"
+        + HEADER
+        + "\n*** End Patch",
+        "*** Begin Patch\n*** Add File: codex/closeout-other-loop14.md\n+"
+        + HEADER
+        + "\n*** End Patch",
         "echo '" + HEADER + "' > " + CLOSEOUT,
         "*** Begin Patch\n*** Add File: codex/closeout-synthetic-loop14.md\n+" + HEADER,
     ],
@@ -132,16 +143,26 @@ def test_partial_shell_wrong_path_or_incomplete_patch_is_not_a_closeout(raw):
 def test_latest_complete_write_and_ambiguous_timestamps():
     first = Write(AT, AT + timedelta(seconds=10), HEADER, "b" * 64)
     second = Write(AT, AT + timedelta(seconds=20), HEADER.replace(DIGEST, "c" * 64), "d" * 64)
-    assert check(writes=[first, second], origins=["example/project"]).fields["goal_sha256"] == "c" * 64
+    assert (
+        check(writes=[first, second], origins=["example/project"]).fields["goal_sha256"] == "c" * 64
+    )
     tied = Write(AT, first.ended, second.line1, second.sha256)
     assert check(writes=[first, tied], origins=["example/project"]).end is None
     # A tool dispatched before launch, or finishing outside its window, cannot finish it.
     assert (
-        check(writes=[Write(AT - timedelta(seconds=1), first.ended, HEADER, "b" * 64)], origins=["example/project"]).end
+        check(
+            writes=[Write(AT - timedelta(seconds=1), first.ended, HEADER, "b" * 64)],
+            origins=["example/project"],
+        ).end
         is None
     )
     malformed = structured_closeout(
-        "write", json.dumps({"path": CLOSEOUT, "content": "not a header"}), CLOSEOUT, CWD, AT, second.ended
+        "write",
+        json.dumps({"path": CLOSEOUT, "content": "not a header"}),
+        CLOSEOUT,
+        CWD,
+        AT,
+        second.ended,
     )
     assert check(writes=[first, malformed], origins=["example/project"]).end is None
     partial = structured_closeout(
@@ -175,7 +196,10 @@ def test_collected_copy_after_a_partial_edit_finishes_the_run():
     assert result.end == edited.ended
     # Whole-second mtimes from another machine still count as saved at or after the edit.
     truncated = metadata(file_mtime=edit_at.replace(microsecond=0))
-    assert check([metadata("charter"), truncated], writes=[first, edited]).end == truncated["file_mtime"]
+    assert (
+        check([metadata("charter"), truncated], writes=[first, edited]).end
+        == truncated["file_mtime"]
+    )
 
 
 @pytest.mark.parametrize("case", ["before", "none", "bad_header", "two_copies"])
@@ -186,7 +210,9 @@ def test_partial_edit_without_a_later_valid_copy_does_not_finish(case):
     rows = {
         "before": [metadata()],
         "none": [],
-        "bad_header": [metadata(file_mtime=edit_at + timedelta(seconds=5), line1="# not a closeout")],
+        "bad_header": [
+            metadata(file_mtime=edit_at + timedelta(seconds=5), line1="# not a closeout")
+        ],
         "two_copies": [
             metadata(file_mtime=edit_at + timedelta(seconds=5)),
             metadata(file_mtime=edit_at + timedelta(seconds=6), sha256="e" * 64),

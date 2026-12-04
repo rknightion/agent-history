@@ -23,7 +23,9 @@ pytestmark = pytest.mark.skipif(
 
 SID = "33333333-3333-4333-8333-333333333333"
 KEY = ("claude", SID, "")
-GENUINE = "Please explain permission laundering. I typed Another Claude session sent a message: as words."
+GENUINE = (
+    "Please explain permission laundering. I typed Another Claude session sent a message: as words."
+)
 REPLY = "Synthetic reply."
 
 
@@ -93,7 +95,9 @@ def laundering_prompts(db):
 
 
 def state(db):
-    rows = db.execute("SELECT agent, session_uid, agent_id, content_fingerprint FROM ah.v_session_state").fetchall()
+    rows = db.execute(
+        "SELECT agent, session_uid, agent_id, content_fingerprint FROM ah.v_session_state"
+    ).fetchall()
     db.commit()
     return {(a, s, i): fp for a, s, i, fp in rows}
 
@@ -114,10 +118,14 @@ def historical(clean, tmp_path, monkeypatch, request):  # noqa: F811
     clean.commit()
 
 
-def test_historical_peer_envelope_is_reclassified_and_genuine_prompt_is_not(historical, monkeypatch):
+def test_historical_peer_envelope_is_reclassified_and_genuine_prompt_is_not(
+    historical, monkeypatch
+):
     db, hot, cold, _, mixed = historical
     before = classes(db)
-    assert before["peer-1"][0] == "human_prompt", "the synthetic historical row must start misclassified"
+    assert before["peer-1"][0] == "human_prompt", (
+        "the synthetic historical row must start misclassified"
+    )
     assert before["human-1"] == ("human_prompt", GENUINE)
     assert laundering_prompts(db) == ["human-1", "peer-1"]
     # An ordinary incremental pass leaves the historical row untouched.
@@ -147,7 +155,9 @@ def test_historical_peer_envelope_is_reclassified_and_genuine_prompt_is_not(hist
     if mixed:
         # Lossless split: the envelope becomes its own row; the human remainder keeps the event key.
         assert after["peer-1:injection:0"] == ("agent_message", legacy_peer_envelope())
-        assert after["peer-1"][0] == "human_prompt" and after["peer-1"][1].strip() == FOLLOW_UP.strip()
+        assert (
+            after["peer-1"][0] == "human_prompt" and after["peer-1"][1].strip() == FOLLOW_UP.strip()
+        )
     else:
         assert after["peer-1"] == ("agent_message", legacy_peer_envelope())
     assert after["human-1"] == ("human_prompt", GENUINE)
@@ -166,7 +176,9 @@ def test_historical_peer_envelope_is_reclassified_and_genuine_prompt_is_not(hist
     new_state = state(db)
     assert all(new_state.values()) and set(new_state) == set(old_state)
     assert (new_state[KEY] != old_state[KEY]) == mixed
-    assert {k: v for k, v in new_state.items() if k != KEY} == {k: v for k, v in old_state.items() if k != KEY}
+    assert {k: v for k, v in new_state.items() if k != KEY} == {
+        k: v for k, v in old_state.items() if k != KEY
+    }
     changed = db.execute(
         "SELECT DISTINCT agent, session_uid, agent_id FROM ah.change_log WHERE seq > %s AND kind = 'content'",
         (last_change,),
@@ -214,12 +226,20 @@ def test_dry_run_and_refusals_write_nothing(historical):
     assert classes(db) == before
 
     # A source indexed by another parser version needs a rebuild, not an in-place reparse.
-    db.execute("UPDATE ah.source_file SET parser_version = 'older' WHERE rel_path LIKE %s", ("%" + SID + "%",))
+    db.execute(
+        "UPDATE ah.source_file SET parser_version = 'older' WHERE rel_path LIKE %s",
+        ("%" + SID + "%",),
+    )
     db.commit()
     with pytest.raises(SystemExit, match="changed since indexing"):
         load.reclassify_prompts(db, hot, cold, log=quiet)
     assert classes(db) == before
     current = load.parser_for("claude", "main")[1]
-    db.execute("UPDATE ah.source_file SET parser_version = %s WHERE rel_path LIKE %s", (current, "%" + SID + "%"))
+    db.execute(
+        "UPDATE ah.source_file SET parser_version = %s WHERE rel_path LIKE %s",
+        (current, "%" + SID + "%"),
+    )
     db.commit()
-    assert load.reclassify_prompts(db, hot, cold, log=quiet)["prompt_rows_after"] == (2 if mixed else 1)
+    assert load.reclassify_prompts(db, hot, cold, log=quiet)["prompt_rows_after"] == (
+        2 if mixed else 1
+    )

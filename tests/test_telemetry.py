@@ -31,7 +31,9 @@ def test_no_endpoint_no_import_or_callbacks(monkeypatch):
     instance = telemetry.setup("agent-history-index")
     assert not instance.enabled
     with telemetry.tracer().start_as_current_span("index.pass"):
-        telemetry.meter().create_observable_gauge("unused", callbacks=[lambda _: pytest.fail("callback")])
+        telemetry.meter().create_observable_gauge(
+            "unused", callbacks=[lambda _: pytest.fail("callback")]
+        )
     assert instance.force_flush()
     instance.shutdown()
     instance.shutdown()
@@ -80,10 +82,16 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
         assert instance.enabled
         assert telemetry.setup("agent-history-index") is instance
         # Intentionally unsafe instrumentation proves this check sees real HTTP bodies.
-        with telemetry.tracer().start_as_current_span(marker, record_exception=False, set_status_on_exception=False):
+        with telemetry.tracer().start_as_current_span(
+            marker, record_exception=False, set_status_on_exception=False
+        ):
             pass
         assert instance.force_flush()
-        unsafe_capture = [ExportTraceServiceRequest.FromString(body) for path, body in requests if path == "/v1/traces"]
+        unsafe_capture = [
+            ExportTraceServiceRequest.FromString(body)
+            for path, body in requests
+            if path == "/v1/traces"
+        ]
         with pytest.raises(AssertionError):
             assert marker not in "".join(str(request) for request in unsafe_capture)
         requests.clear()
@@ -94,11 +102,23 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
             raise ValueError(marker + secret)
         assert instance.force_flush()
         instance.shutdown()
-        traces = [ExportTraceServiceRequest.FromString(body) for path, body in requests if path == "/v1/traces"]
-        logs = [ExportLogsServiceRequest.FromString(body) for path, body in requests if path == "/v1/logs"]
+        traces = [
+            ExportTraceServiceRequest.FromString(body)
+            for path, body in requests
+            if path == "/v1/traces"
+        ]
+        logs = [
+            ExportLogsServiceRequest.FromString(body)
+            for path, body in requests
+            if path == "/v1/logs"
+        ]
         assert traces and logs
         spans = [
-            s for r in traces for resource in r.resource_spans for scope in resource.scope_spans for s in scope.spans
+            s
+            for r in traces
+            for resource in r.resource_spans
+            for scope in resource.scope_spans
+            for s in scope.spans
         ]
         records = [
             r
@@ -122,7 +142,9 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
 
 
 @pytest.mark.parametrize("command", ["index", "embed", "journal-sync", "collect-git", "postpass"])
-def test_operator_environment_never_reaches_resource_on_cli_config_failure(monkeypatch, tmp_path, command):
+def test_operator_environment_never_reaches_resource_on_cli_config_failure(
+    monkeypatch, tmp_path, command
+):
     """OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES are operator input, never exported."""
     pytest.importorskip("opentelemetry.sdk")
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest

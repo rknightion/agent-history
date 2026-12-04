@@ -20,7 +20,9 @@ from test_loop_links_pg import (
 from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 LAUNCH = CWD + "/codex/launch-synthetic-loop14.txt"
 
 
@@ -40,8 +42,16 @@ def transcript(source, agent, prompt=PROMPT):
     elif agent == "codex":
         path = source / "sessions" / "2026" / "10" / "04" / f"rollout-{ROOT}.jsonl"
         records = [
-            {"type": "session_meta", "timestamp": AT, "payload": {"id": ROOT, "source": "cli", "cwd": CWD}},
-            {"type": "event_msg", "timestamp": AT, "payload": {"type": "user_message", "message": prompt}},
+            {
+                "type": "session_meta",
+                "timestamp": AT,
+                "payload": {"id": ROOT, "source": "cli", "cwd": CWD},
+            },
+            {
+                "type": "event_msg",
+                "timestamp": AT,
+                "payload": {"type": "user_message", "message": prompt},
+            },
             {
                 "type": "response_item",
                 "timestamp": AT,
@@ -49,7 +59,9 @@ def transcript(source, agent, prompt=PROMPT):
                     "type": "custom_tool_call",
                     "call_id": "closeout",
                     "name": "apply_patch",
-                    "input": "*** Begin Patch\n*** Add File: " + CLOSEOUT + "\n+Synthetic closeout.\n*** End Patch",
+                    "input": "*** Begin Patch\n*** Add File: "
+                    + CLOSEOUT
+                    + "\n+Synthetic closeout.\n*** End Patch",
                 },
             },
             {
@@ -76,7 +88,11 @@ def test_v3_launch_creates_run_linked_to_root_and_v2_rows_stay_unchanged(conn, t
     sources = {agent + "-test": source}
     assert load.refresh(conn, sources=sources, textfile=None, log=lambda *_: None).errors == 0
     v2 = conn.execute("SELECT launch_uid, mode, report_path, goal_path FROM ah.loop_run").fetchone()
-    assert v2[1:] == ("v2", CWD + "/codex/report-synthetic-loop14.md", CWD + "/codex/goal-synthetic-loop14.md")
+    assert v2[1:] == (
+        "v2",
+        CWD + "/codex/report-synthetic-loop14.md",
+        CWD + "/codex/goal-synthetic-loop14.md",
+    )
     conn.commit()
     # A second operator launch is appended, rather than changing the retained first prompt.
     if agent == "claude":
@@ -102,9 +118,9 @@ def test_v3_launch_creates_run_linked_to_root_and_v2_rows_stay_unchanged(conn, t
         stream.write(json.dumps(record) + "\n")
     assert load.refresh(conn, sources=sources, textfile=None, log=lambda *_: None).errors == 0
     assert (
-        conn.execute("SELECT launch_uid, mode, report_path, goal_path FROM ah.loop_run ORDER BY launch_ts").fetchall()[
-            0
-        ]
+        conn.execute(
+            "SELECT launch_uid, mode, report_path, goal_path FROM ah.loop_run ORDER BY launch_ts"
+        ).fetchall()[0]
         == v2
     )
     row = conn.execute(
@@ -115,7 +131,9 @@ def test_v3_launch_creates_run_linked_to_root_and_v2_rows_stay_unchanged(conn, t
     assert row[:5] == ("v3", CLOSEOUT, CHARTER, 14, agent)
     assert conn.execute("SELECT count(*) FROM ah.loop_run").fetchone() == (2,)
     if agent == "codex":
-        assert conn.execute("SELECT path FROM ah.file_touch WHERE op='create'").fetchall() == [(CLOSEOUT,)]
+        assert conn.execute("SELECT path FROM ah.file_touch WHERE op='create'").fetchall() == [
+            (CLOSEOUT,)
+        ]
 
 
 def test_bare_v3_resolves_only_same_stem_captured_target(conn, tmp_path):  # noqa: F811
@@ -124,7 +142,14 @@ def test_bare_v3_resolves_only_same_stem_captured_target(conn, tmp_path):  # noq
     records += [
         assistant(
             "read-call",
-            [{"type": "toolCall", "id": "read-launch", "name": "read", "arguments": {"path": LAUNCH}}],
+            [
+                {
+                    "type": "toolCall",
+                    "id": "read-launch",
+                    "name": "read",
+                    "arguments": {"path": LAUNCH},
+                }
+            ],
             stopReason="toolUse",
         ),
         message(
@@ -167,11 +192,22 @@ def test_v3_relaunch_requires_one_unambiguous_existing_target(conn, tmp_path, ev
         uid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
         write(
             other,
-            [header(uid), message("v2-launch", "user", "You are the root. Write codex/report-synthetic-loop14.md.")],
+            [
+                header(uid),
+                message(
+                    "v2-launch", "user", "You are the root. Write codex/report-synthetic-loop14.md."
+                ),
+            ],
         )
         refresh(conn, tmp_path)
     resume = "ffffffff-ffff-4fff-8fff-ffffffffffff"
-    prompt = CHARTER if evidence in ("charter", "contradictory") else LAUNCH if evidence == "launch" else "Continue."
+    prompt = (
+        CHARTER
+        if evidence in ("charter", "contradictory")
+        else LAUNCH
+        if evidence == "launch"
+        else "Continue."
+    )
     records = [header(resume), message("resume", "user", prompt)]
     if evidence in ("state", "ambiguous", "contradictory"):
         stem = "unrelated" if evidence == "contradictory" else "synthetic"
@@ -190,7 +226,14 @@ def test_v3_relaunch_requires_one_unambiguous_existing_target(conn, tmp_path, ev
                 ],
                 stopReason="toolUse",
             ),
-            message("append-result", "toolResult", [], toolCallId="append", toolName="bash", isError=False),
+            message(
+                "append-result",
+                "toolResult",
+                [],
+                toolCallId="append",
+                toolName="bash",
+                isError=False,
+            ),
         ]
     for record in records:
         record["timestamp"] = "2026-10-04T14:00:00Z"
@@ -198,7 +241,9 @@ def test_v3_relaunch_requires_one_unambiguous_existing_target(conn, tmp_path, ev
             record["message"]["timestamp"] = record["timestamp"]
     write(tmp_path / "sessions" / "synthetic" / "resume.jsonl", records)
     refresh(conn, tmp_path)
-    method = conn.execute("SELECT loop_link_method FROM ah.session WHERE session_uid=%s", (resume,)).fetchone()[0]
+    method = conn.execute(
+        "SELECT loop_link_method FROM ah.session WHERE session_uid=%s", (resume,)
+    ).fetchone()[0]
     assert method == (None if evidence in ("ambiguous", "contradictory") else "relaunch")
     assert conn.execute(
         "SELECT count(*) FROM ah.loop_run WHERE root_session_id=(SELECT id FROM ah.session WHERE session_uid=%s)",
@@ -222,9 +267,7 @@ def test_historical_mixed_v2_backfill_preserves_existing_projection(conn, tmp_pa
         "campaign_slug='synthetic',repo_slug='synthetic-project',naming='loop'",
         (report, goal),
     )
-    projection = (
-        "SELECT launch_uid,mode,report_path,goal_path,loop_number,campaign_slug,repo_slug,naming FROM ah.loop_run"
-    )
+    projection = "SELECT launch_uid,mode,report_path,goal_path,loop_number,campaign_slug,repo_slug,naming FROM ah.loop_run"
     before = conn.execute(projection).fetchall()
     assert len(before) == 1
     assert before[0][1:] == ("v2", report, goal, 14, "synthetic", "synthetic-project", "loop")
@@ -254,5 +297,9 @@ def test_completed_v2_cursor_does_not_prevent_v3_historical_tagging(conn, tmp_pa
     conn.execute("DELETE FROM ah.meta WHERE key='loops_links_projection_v3'")
     conn.commit()
     assert load.post_passes(conn)["dirty_sessions"] == 1
-    assert conn.execute("SELECT mode,report_path,goal_path FROM ah.loop_run").fetchone() == ("v3", CLOSEOUT, CHARTER)
+    assert conn.execute("SELECT mode,report_path,goal_path FROM ah.loop_run").fetchone() == (
+        "v3",
+        CLOSEOUT,
+        CHARTER,
+    )
     assert conn.execute("SELECT text FROM ah.message ORDER BY id").fetchall() == original

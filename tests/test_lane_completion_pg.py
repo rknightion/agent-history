@@ -12,13 +12,17 @@ from test_loop_links_pg import conn, fixture, refresh  # noqa: F401 - real dispo
 from agent_history import reader
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 
 def resumed(conn, count=1):  # noqa: F811
     """Give the lane's spawn a launch time inside the run, then resume the same child `count` more times."""
     conn.execute("UPDATE ah.loop_run SET end_ts = launch_ts + interval '1 hour'")
-    conn.execute("UPDATE ah.subagent_spawn SET spawned_at = (SELECT launch_ts + interval '1 minute' FROM ah.loop_run)")
+    conn.execute(
+        "UPDATE ah.subagent_spawn SET spawned_at = (SELECT launch_ts + interval '1 minute' FROM ah.loop_run)"
+    )
     for n in range(count):
         conn.execute(
             "INSERT INTO ah.subagent_spawn (agent, spawn_uid, parent_session_id, child_session_id, spawned_at, "
@@ -35,29 +39,37 @@ def test_a_spawn_without_status_takes_completion_from_the_lane_return(conn, tmp_
     fixture(tmp_path, direct_child=False)
     refresh(conn, tmp_path)
     assert conn.execute("SELECT completion_status FROM ah.subagent_spawn").fetchall() == [(None,)]
-    assert conn.execute("SELECT completion_status, lane_return_status FROM ah.v_spawn_outcome").fetchall() == [
-        ("completed", "complete")
-    ]
-    assert conn.execute("SELECT return_status, spawn_completion FROM ah.loop_lanes(1)").fetchall() == [
-        ("complete", "completed")
-    ]
+    assert conn.execute(
+        "SELECT completion_status, lane_return_status FROM ah.v_spawn_outcome"
+    ).fetchall() == [("completed", "complete")]
+    assert conn.execute(
+        "SELECT return_status, spawn_completion FROM ah.loop_lanes(1)"
+    ).fetchall() == [("complete", "completed")]
     resumed(conn, count=0)  # dates the spawn so the report's window holds it
-    assert conn.execute("SELECT spawns, completed FROM ah.routing_report(now() - interval '10 years')").fetchall() == [
-        (1, 1)
-    ]
+    assert conn.execute(
+        "SELECT spawns, completed FROM ah.routing_report(now() - interval '10 years')"
+    ).fetchall() == [(1, 1)]
 
 
 @pytest.mark.parametrize("returned", ["complete", "partial", "blocked", "failed"])
-def test_the_recorded_spawn_status_wins_and_other_return_statuses_pass_through(conn, tmp_path, returned):  # noqa: F811
+def test_the_recorded_spawn_status_wins_and_other_return_statuses_pass_through(
+    conn,  # noqa: F811
+    tmp_path,
+    returned,
+):
     fixture(tmp_path, direct_child=False)
     refresh(conn, tmp_path)
     conn.execute("UPDATE ah.lane SET return_status = %s", (returned,))
     conn.commit()
     expected = "completed" if returned == "complete" else returned
-    assert conn.execute("SELECT completion_status FROM ah.v_spawn_outcome").fetchone() == (expected,)
+    assert conn.execute("SELECT completion_status FROM ah.v_spawn_outcome").fetchone() == (
+        expected,
+    )
     conn.execute("UPDATE ah.subagent_spawn SET completion_status = 'failed'")
     conn.commit()
-    assert conn.execute("SELECT completion_status FROM ah.v_spawn_outcome").fetchone() == ("failed",)
+    assert conn.execute("SELECT completion_status FROM ah.v_spawn_outcome").fetchone() == (
+        "failed",
+    )
     assert conn.execute("SELECT spawn_completion FROM ah.loop_lanes(1)").fetchone() == ("failed",)
 
 

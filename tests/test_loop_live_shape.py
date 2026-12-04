@@ -81,8 +81,12 @@ def drain_summary(conn, uid, config, response):
     return captured
 
 
-@pytest.mark.skipif(not scratch_database(DSN), reason="disposable agent_history_test database required")
-def test_historical_high_summary_applies_without_worker_http(clean, transcript, live_config, monkeypatch):
+@pytest.mark.skipif(
+    not scratch_database(DSN), reason="disposable agent_history_test database required"
+)
+def test_historical_high_summary_applies_without_worker_http(
+    clean, transcript, live_config, monkeypatch
+):
     config = replace(live_config, reasoning="high")
     monkeypatch.setattr(loop_live, "load_config", lambda: Config(loop_live=config))
     transcript["state"]("watch", "op=start what=gate 'deadline=2099-01-01T00:00:00Z'")
@@ -92,7 +96,9 @@ def test_historical_high_summary_applies_without_worker_http(clean, transcript, 
     response = summary_fixture("visible")
     drain_summary(clean, uid, config, response)
     refresh(clean, transcript)
-    assert clean.execute("SELECT live_phase,headline,summary,summary_error FROM ah.loops").fetchone() == (
+    assert clean.execute(
+        "SELECT live_phase,headline,summary,summary_error FROM ah.loops"
+    ).fetchone() == (
         "gating",
         "Gate in progress",
         "The root is checking the candidate. The gate result is still pending.",
@@ -101,17 +107,26 @@ def test_historical_high_summary_applies_without_worker_http(clean, transcript, 
     assert clean.execute(
         "SELECT response,error,final_summary FROM ah.loop_live_cache WHERE kind='summary'"
     ).fetchone() == (response, None, False)
-    assert clean.execute("SELECT summary_generated_at IS NOT NULL,summary_model FROM ah.loops").fetchone() == (
+    assert clean.execute(
+        "SELECT summary_generated_at IS NOT NULL,summary_model FROM ah.loops"
+    ).fetchone() == (
         True,
         loop_live.SUMMARY_MODEL,
     )
-    assert clean.execute("SELECT count(*) FROM ah.loop_live_reservation WHERE launch_uid=%s", (uid,)).fetchone()[0] == 2
+    assert (
+        clean.execute(
+            "SELECT count(*) FROM ah.loop_live_reservation WHERE launch_uid=%s", (uid,)
+        ).fetchone()[0]
+        == 2
+    )
     assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == (
         loop_live.reservation("jev") + loop_live.reservation("summary")
     )
 
 
-@pytest.mark.skipif(not scratch_database(DSN), reason="disposable agent_history_test database required")
+@pytest.mark.skipif(
+    not scratch_database(DSN), reason="disposable agent_history_test database required"
+)
 @pytest.mark.parametrize("failure", ["length", "empty-stop", "timeout"])
 def test_historical_summary_failure_preserves_text_and_structural_phase_updates(
     clean, transcript, live_config, monkeypatch, failure
@@ -123,16 +138,20 @@ def test_historical_summary_failure_preserves_text_and_structural_phase_updates(
     clean.commit()
     drain_summary(clean, uid, config, summary_fixture("visible"))
     refresh(clean, transcript)
-    previous = clean.execute("SELECT headline,summary,summary_generated_at FROM ah.loops").fetchone()
+    previous = clean.execute(
+        "SELECT headline,summary,summary_generated_at FROM ah.loops"
+    ).fetchone()
     transcript["state"]("watch", "op=stop what=gate")
     transcript["state"]("dispatch", "lane=review agent=security-reviewer run=review")
     transcript["state"]("gate", "scope=composed sha=synthetic exit=1")
     refresh(clean, transcript)
     clean.commit()
     response = None
-    expected_error = {"length": "incomplete_summary", "empty-stop": "invalid_summary_shape", "timeout": "timeout"}[
-        failure
-    ]
+    expected_error = {
+        "length": "incomplete_summary",
+        "empty-stop": "invalid_summary_shape",
+        "timeout": "timeout",
+    }[failure]
     if failure == "timeout":
 
         def fail(config, kind, state):
@@ -142,7 +161,13 @@ def test_historical_summary_failure_preserves_text_and_structural_phase_updates(
 
         with psycopg.connect(DSN, autocommit=True) as worker:
             assert not loop_live.drain_one(worker, config, fail)
-        historical_cache(clean, uid, config, {"summary": None}, {"summary": "TimeoutError: synthetic summary timeout"})
+        historical_cache(
+            clean,
+            uid,
+            config,
+            {"summary": None},
+            {"summary": "TimeoutError: synthetic summary timeout"},
+        )
     else:
         response = summary_fixture("length" if failure == "length" else "visible")
         if failure == "empty-stop":
@@ -150,21 +175,35 @@ def test_historical_summary_failure_preserves_text_and_structural_phase_updates(
         assert not loop_live.drain_one(clean, config)
         historical_cache(clean, uid, config, {"summary": response}, {"summary": expected_error})
     refresh(clean, transcript)
-    assert clean.execute("SELECT live_phase,summary_error,last_gate->>'exit' FROM ah.loops").fetchone() == (
+    assert clean.execute(
+        "SELECT live_phase,summary_error,last_gate->>'exit' FROM ah.loops"
+    ).fetchone() == (
         "reviewing",
         expected_error,
         "1",
     )
-    assert clean.execute("SELECT headline,summary,summary_generated_at FROM ah.loops").fetchone() == previous
+    assert (
+        clean.execute("SELECT headline,summary,summary_generated_at FROM ah.loops").fetchone()
+        == previous
+    )
     saved_response, saved_error, final_summary = clean.execute(
         "SELECT response,error,final_summary FROM ah.loop_live_cache WHERE kind='summary' AND error IS NOT NULL"
     ).fetchone()
     assert saved_response == response  # Full reasoning/usage survive even on truncation.
     assert loop_live._public_error(saved_error) == expected_error
     assert final_summary is False
-    assert clean.execute("SELECT count(*) FROM ah.loop_live_reservation WHERE launch_uid=%s", (uid,)).fetchone()[0] == 4
+    assert (
+        clean.execute(
+            "SELECT count(*) FROM ah.loop_live_reservation WHERE launch_uid=%s", (uid,)
+        ).fetchone()[0]
+        == 4
+    )
     charged = 2 * (loop_live.reservation("jev") + loop_live.reservation("summary"))
-    assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == charged < Decimal(5)
+    assert (
+        clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0]
+        == charged
+        < Decimal(5)
+    )
     clean.commit()
     with psycopg.connect(DSN, autocommit=True) as worker:
         assert not loop_live.drain_one(worker, config)
@@ -176,22 +215,42 @@ def test_projection_nulls_invalid_members_without_coercion():
     state = loop_live.project(
         [
             event("open"),
-            event("dispatch", run="one", lane=42, task=False, title={"text": "invalid"}, agent=["reviewer"]),
+            event(
+                "dispatch",
+                run="one",
+                lane=42,
+                task=False,
+                title={"text": "invalid"},
+                agent=["reviewer"],
+            ),
             event("gate", sha=["synthetic"], scope=42, exit=True),
         ],
         AT,
     )
     assert state["active_lanes"] == [
-        {"lane": None, "task": None, "title": None, "agent": None, "started_at": "2026-01-01T00:00:00.000000Z"}
+        {
+            "lane": None,
+            "task": None,
+            "title": None,
+            "agent": None,
+            "started_at": "2026-01-01T00:00:00.000000Z",
+        }
     ]
-    assert state["last_gate"] == {"sha": None, "scope": None, "exit": None, "at": "2026-01-01T00:00:00.000000Z"}
+    assert state["last_gate"] == {
+        "sha": None,
+        "scope": None,
+        "exit": None,
+        "at": "2026-01-01T00:00:00.000000Z",
+    }
 
 
 @pytest.mark.parametrize("value", ["x" * 1001, "bad\x00text", "\ud800", 42, True, [], {}, None])
 def test_projection_invalid_lane_text_is_member_null(value):
     fields = {key: value for key in ("lane", "task", "title", "agent")}
     state = loop_live.project([event("dispatch", run="one", **fields)], AT)
-    assert state["active_lanes"] == [{**dict.fromkeys(fields), "started_at": "2026-01-01T00:00:00.000000Z"}]
+    assert state["active_lanes"] == [
+        {**dict.fromkeys(fields), "started_at": "2026-01-01T00:00:00.000000Z"}
+    ]
 
 
 @pytest.mark.parametrize("value", ["", "界" * 1000])
@@ -201,7 +260,9 @@ def test_projection_valid_lane_text_keeps_exact_characters(value):
     assert state["active_lanes"][0] == {**fields, "started_at": "2026-01-01T00:00:00.000000Z"}
 
 
-@pytest.mark.parametrize("exit_code", [None, True, False, "0", 0.0, -2147483649, 2147483648, [], {}])
+@pytest.mark.parametrize(
+    "exit_code", [None, True, False, "0", 0.0, -2147483649, 2147483648, [], {}]
+)
 def test_projection_invalid_gate_exit_is_null(exit_code):
     state = loop_live.project([event("gate", exit=exit_code)], AT)
     assert state["last_gate"]["exit"] is None
@@ -231,14 +292,27 @@ def test_projection_absent_members_and_unobserved_containers_are_null():
     assert opened["active_lanes"] == [] and opened["last_gate"] is None
     observed = loop_live.project([event("dispatch", run="one"), event("gate")], AT)
     assert observed["active_lanes"] == [
-        {"lane": None, "task": None, "title": None, "agent": None, "started_at": "2026-01-01T00:00:00.000000Z"}
+        {
+            "lane": None,
+            "task": None,
+            "title": None,
+            "agent": None,
+            "started_at": "2026-01-01T00:00:00.000000Z",
+        }
     ]
-    assert observed["last_gate"] == {"sha": None, "scope": None, "exit": None, "at": "2026-01-01T00:00:00.000000Z"}
+    assert observed["last_gate"] == {
+        "sha": None,
+        "scope": None,
+        "exit": None,
+        "at": "2026-01-01T00:00:00.000000Z",
+    }
 
 
 @pytest.mark.parametrize("count", [64, 65])
 def test_projection_lane_container_limit_is_not_a_truncated_list(count):
-    events = [event("dispatch", run=str(n), lane=str(n), agent="complex-worker") for n in range(count)]
+    events = [
+        event("dispatch", run=str(n), lane=str(n), agent="complex-worker") for n in range(count)
+    ]
     state = loop_live.project(events, AT)
     assert state["live_phase"] == "working"
     if count == 64:
@@ -256,8 +330,14 @@ def test_projection_unkeyed_dispatch_does_not_claim_known_empty_lanes():
 
 def test_projection_timestamps_are_utc_microseconds_not_local_spelling():
     at = datetime(2026, 1, 1, 2, 0, 0, 123456, timezone(timedelta(hours=2)))
-    state = loop_live.project([{"ev": "dispatch", "run": "one", "at": at}, {"ev": "gate", "at": at}], AT)
-    assert state["active_lanes"][0]["started_at"] == state["last_gate"]["at"] == "2026-01-01T00:00:00.123456Z"
+    state = loop_live.project(
+        [{"ev": "dispatch", "run": "one", "at": at}, {"ev": "gate", "at": at}], AT
+    )
+    assert (
+        state["active_lanes"][0]["started_at"]
+        == state["last_gate"]["at"]
+        == "2026-01-01T00:00:00.123456Z"
+    )
 
 
 @pytest.mark.parametrize("value", [None, "2026-01-01T00:00:00.1234567Z", datetime(2026, 1, 1), 0])

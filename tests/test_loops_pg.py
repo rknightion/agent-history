@@ -13,7 +13,8 @@ import pytest
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
 psycopg = pytest.importorskip("psycopg")
@@ -32,7 +33,11 @@ def conn():
 
 @pytest.fixture
 def clean(conn):
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.loop_receipt")
     conn.execute("DELETE FROM ah.loop_state")
     conn.commit()
@@ -56,7 +61,10 @@ def launched(clean, tmp_path):
                 "sessionId": "synthetic-live-root",
                 "timestamp": at,
                 "cwd": "/tmp/synthetic-project",
-                "message": {"role": "user", "content": "You are the root. Write codex/report-synthetic-loop1.md."},
+                "message": {
+                    "role": "user",
+                    "content": "You are the root. Write codex/report-synthetic-loop1.md.",
+                },
             },
             separators=(",", ":"),
         )
@@ -73,7 +81,16 @@ def launched(clean, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "case", ["heartbeat", "duplicate-copy", "older", "wrong-goal", "wrong-origin", "no-identity", "ambiguous-open"]
+    "case",
+    [
+        "heartbeat",
+        "duplicate-copy",
+        "older",
+        "wrong-goal",
+        "wrong-origin",
+        "no-identity",
+        "ambiguous-open",
+    ],
 )
 def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
     """Index only a pi launch, collect state JSONL, then read the real live projection."""
@@ -105,18 +122,28 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
             "message": {
                 "role": "user",
                 "content": "You are the root. Write codex/report-synthetic-loop1.md."
-                + ("" if case == "no-identity" else "\n# Loop: example/project loop1 · Goal: " + goal),
+                + (
+                    ""
+                    if case == "no-identity"
+                    else "\n# Loop: example/project loop1 · Goal: " + goal
+                ),
             },
         },
     ]
     if case == "ambiguous-open":
         records.append(
-            {**records[1], "id": "second-launch", "timestamp": (started + timedelta(seconds=60)).isoformat()}
+            {
+                **records[1],
+                "id": "second-launch",
+                "timestamp": (started + timedelta(seconds=60)).isoformat(),
+            }
         )
     path.write_text("".join(json.dumps(row) + "\n" for row in records))
     sources = {"pi-test": source}
     assert load.refresh(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-    assert clean.execute("SELECT live_phase FROM ah.loops").fetchall() == [(None,)] * (len(records) - 1)
+    assert clean.execute("SELECT live_phase FROM ah.loops").fetchall() == [(None,)] * (
+        len(records) - 1
+    )
     assert clean.execute("SELECT count(*) FROM ah.tool_call").fetchone() == (0,)
     assert clean.execute("SELECT count(*) FROM ah.subagent_spawn").fetchone() == (0,)
     clean.commit()
@@ -126,13 +153,23 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, timeout=10)
     origin = "other/project" if case == "wrong-origin" else "example/project"
     subprocess.run(
-        ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/" + origin + ".git"],
+        [
+            "git",
+            "-C",
+            str(repo),
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/" + origin + ".git",
+        ],
         check=True,
         timeout=10,
     )
     rows = [
         json.loads(line)
-        for line in heartbeat_log(activity.isoformat().replace("+00:00", "Z"), heartbeat=case != "older").splitlines()
+        for line in heartbeat_log(
+            activity.isoformat().replace("+00:00", "Z"), heartbeat=case != "older"
+        ).splitlines()
     ]
     rows[0]["ts"] = started.strftime("%Y-%m-%dT%H:%M:%SZ")
     if case == "wrong-goal":
@@ -140,17 +177,21 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
     if len(rows) > 1:
         # CLI framing is append time; activity's independent milliseconds must survive.
         rows[1]["ts"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    (repo / "codex/state-synthetic-loop1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-    for machine in ["synthetic-one", "synthetic-two"] if case == "duplicate-copy" else ["synthetic-one"]:
+    (repo / "codex/state-synthetic-loop1.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows)
+    )
+    for machine in (
+        ["synthetic-one", "synthetic-two"] if case == "duplicate-copy" else ["synthetic-one"]
+    ):
         collector = collect_git.Collector(clean, False, time.monotonic() + 60)
         collect_receipts.collect(collector, [repo], machine)
         assert collector.errors == []
     clean.commit()
     assert load.post_passes(clean)["dirty_sessions"] == 0
     expected = "preparing" if case in ("heartbeat", "duplicate-copy") else None
-    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [(expected,)] * (
-        len(records) - 1
-    )
+    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [
+        (expected,)
+    ] * (len(records) - 1)
     target = clean.execute(
         "SELECT id,root_session_id,launch_ts,NULL,report_path FROM ah.loop_run ORDER BY launch_ts LIMIT 1"
     ).fetchone()
@@ -159,7 +200,9 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
         assert [(e["ev"], e["at"]) for e in events] == [("heartbeat", activity)]
         # The valid collected open establishes zero admits, not transcript lane structure
         # or root activity. A heartbeat is not a terminal close.
-        assert clean.execute("SELECT active_lanes,tasks_admitted,status FROM ah.loops").fetchone() == (
+        assert clean.execute(
+            "SELECT active_lanes,tasks_admitted,status FROM ah.loops"
+        ).fetchone() == (
             None,
             0,
             "running",
@@ -169,9 +212,9 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
         assert events == []
     clean.commit()
     assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [(expected,)] * (
-        len(records) - 1
-    )
+    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [
+        (expected,)
+    ] * (len(records) - 1)
 
 
 def test_live_loop_report_write_is_not_terminal_but_next_launch_is(clean, launched):
@@ -183,7 +226,9 @@ def test_live_loop_report_write_is_not_terminal_but_next_launch_is(clean, launch
         "'file', 'write', '/tmp/synthetic-project/codex/report-synthetic-loop1.md', 'tool', 0, 0)",
         (root_id,),
     )
-    clean.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (root_id,))
+    clean.execute(
+        "INSERT INTO ah.dirty_session (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (root_id,)
+    )
     clean.commit()
     load.post_passes(clean)
     row = clean.execute("SELECT status, end_ts FROM ah.loops").fetchone()
@@ -223,7 +268,9 @@ def test_analytics_reapply_and_rebuild_preserve_live_relation_and_grant(clean, l
         assert clean.execute("SELECT launch_uid FROM ah.loops").fetchall() == before
         clean.commit()
         assert load.rebuild(clean, sources=launched, textfile=None, log=lambda *_: None).errors == 0
-        assert clean.execute("SELECT launch_uid, status FROM ah.loops").fetchall() == [(before[0][0], "stale")]
+        assert clean.execute("SELECT launch_uid, status FROM ah.loops").fetchall() == [
+            (before[0][0], "stale")
+        ]
         assert clean.execute(
             "SELECT has_table_privilege('synthetic_loop_reader', 'ah.loops', 'SELECT')"
         ).fetchone() == (True,)
@@ -236,7 +283,15 @@ def test_analytics_reapply_and_rebuild_preserve_live_relation_and_grant(clean, l
 
 @pytest.mark.parametrize(
     "terminal",
-    [None, "completion_receipt", "next_launch", "wrong-goal", "before-launch", "before-open", "wrong-origin"],
+    [
+        None,
+        "completion_receipt",
+        "next_launch",
+        "wrong-goal",
+        "before-launch",
+        "before-open",
+        "wrong-origin",
+    ],
 )
 def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal):
     """Valid collected close finishes the lifecycle; wrong attribution cannot finish it."""
@@ -273,7 +328,10 @@ def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal)
         "message": {"role": "user", "content": "Continue the audit."},
     }
     if terminal == "next_launch":
-        activity["message"] = {"role": "user", "content": "You are the root. Write codex/report-synthetic-loop2.md."}
+        activity["message"] = {
+            "role": "user",
+            "content": "You are the root. Write codex/report-synthetic-loop2.md.",
+        }
     path.write_text(json.dumps(launch) + "\n" + json.dumps(activity) + "\n")
     sources = {"claude-test": source}
     assert load.refresh(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
@@ -281,7 +339,16 @@ def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal)
     (repo / "codex").mkdir(parents=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/example/project.git"], check=True
+        [
+            "git",
+            "-C",
+            str(repo),
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/example/project.git",
+        ],
+        check=True,
     )
     events = [
         {
@@ -316,7 +383,15 @@ def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal)
             event["seq"] = seq
     elif terminal == "wrong-origin":
         subprocess.run(
-            ["git", "-C", str(repo), "remote", "set-url", "origin", "https://example.invalid/example/other.git"],
+            [
+                "git",
+                "-C",
+                str(repo),
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/example/other.git",
+            ],
             check=True,
         )
     state = repo / "codex/state-synthetic-loop1.jsonl"
@@ -343,16 +418,34 @@ def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal)
         "before-open": (last, "root_last_event"),
         "wrong-origin": (last, "root_last_event"),
     }[terminal]
-    assert clean.execute("SELECT end_ts, end_evidence FROM ah.loop_run WHERE loop_number = 1").fetchone() == expected
-    lifecycle = (
-        ("finished", expected[0]) if terminal in (None, "completion_receipt", "next_launch") else ("running", None)
+    assert (
+        clean.execute(
+            "SELECT end_ts, end_evidence FROM ah.loop_run WHERE loop_number = 1"
+        ).fetchone()
+        == expected
     )
-    assert clean.execute("SELECT status, end_ts FROM ah.loops WHERE loop = 'loop1'").fetchone() == lifecycle
+    lifecycle = (
+        ("finished", expected[0])
+        if terminal in (None, "completion_receipt", "next_launch")
+        else ("running", None)
+    )
+    assert (
+        clean.execute("SELECT status, end_ts FROM ah.loops WHERE loop = 'loop1'").fetchone()
+        == lifecycle
+    )
     clean.commit()
     # Retagging/rebuild must reapply the same exactly attributed lifecycle evidence.
     assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-    assert clean.execute("SELECT end_ts, end_evidence FROM ah.loop_run WHERE loop_number = 1").fetchone() == expected
-    assert clean.execute("SELECT status, end_ts FROM ah.loops WHERE loop = 'loop1'").fetchone() == lifecycle
+    assert (
+        clean.execute(
+            "SELECT end_ts, end_evidence FROM ah.loop_run WHERE loop_number = 1"
+        ).fetchone()
+        == expected
+    )
+    assert (
+        clean.execute("SELECT status, end_ts FROM ah.loops WHERE loop = 'loop1'").fetchone()
+        == lifecycle
+    )
 
 
 def test_xreview_does_not_link_a_codex_exec_session_to_a_loop(clean):
@@ -382,13 +475,17 @@ def test_xreview_does_not_link_a_codex_exec_session_to_a_loop(clean):
     )
     try:
         loops._tag_tree(clean, loop_id, root_id, start, end)
-        linked = clean.execute("SELECT loop_run_id FROM ah.session WHERE id = %s", (member_id,)).fetchone()[0]
+        linked = clean.execute(
+            "SELECT loop_run_id FROM ah.session WHERE id = %s", (member_id,)
+        ).fetchone()[0]
         assert linked is None
     finally:
         clean.rollback()
 
 
-@pytest.mark.parametrize("state", ["closed", "empty-closed", "open", "absent", "invalid", "conflicting-close"])
+@pytest.mark.parametrize(
+    "state", ["closed", "empty-closed", "open", "absent", "invalid", "conflicting-close"]
+)
 def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state):
     """Legacy Done flips lose precedence only to a valid attributed closed state log."""
     import subprocess
@@ -425,23 +522,46 @@ def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state)
     repo_slug = "github.com/example/done-precedence"
     clean.execute("DELETE FROM ah.backlog_done_event WHERE repo_slug=%s", (repo_slug,))
     clean.execute("DELETE FROM ah.backlog_done_scan WHERE repo_slug=%s", (repo_slug,))
-    clean.execute("INSERT INTO ah.backlog_done_scan (repo_slug,widened_at) VALUES (%s,now())", (repo_slug,))
+    clean.execute(
+        "INSERT INTO ah.backlog_done_scan (repo_slug,widened_at) VALUES (%s,now())", (repo_slug,)
+    )
     for n, task in enumerate(["TASK-9", "TASK-10", "TASK-11", "TASK-9", "TASK-12"]):
         clean.execute(
             "INSERT INTO ah.backlog_done_event (repo_slug,task_key,sha,done_at,from_status) VALUES (%s,%s,%s,%s,%s)",
-            (repo_slug, task, str(n) * 40, at + timedelta(seconds=-1 if task == "TASK-12" else n + 1), "In Progress"),
+            (
+                repo_slug,
+                task,
+                str(n) * 40,
+                at + timedelta(seconds=-1 if task == "TASK-12" else n + 1),
+                "In Progress",
+            ),
         )
     clean.commit()
     repo = tmp_path / "reconciled"
     (repo / "codex").mkdir(parents=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, timeout=10)
     subprocess.run(
-        ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/example/done-precedence.git"],
+        [
+            "git",
+            "-C",
+            str(repo),
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/example/done-precedence.git",
+        ],
         check=True,
         timeout=10,
     )
     events = [
-        {"ev": "open", "goal_sha256": goal, "tier": "guarded", "root": "llm", "root_model": "synthetic", "envelope": []}
+        {
+            "ev": "open",
+            "goal_sha256": goal,
+            "tier": "guarded",
+            "root": "llm",
+            "root_model": "synthetic",
+            "envelope": [],
+        }
     ]
     if state != "empty-closed":
         for actor, task in [
@@ -453,12 +573,25 @@ def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state)
             ("daemon", "TASK-4"),
         ]:
             events.append(
-                {"ev": "land", "by": actor, "task": task, "sha": "b" * 40, "gate": "green", "mode": "after-green"}
+                {
+                    "ev": "land",
+                    "by": actor,
+                    "task": task,
+                    "sha": "b" * 40,
+                    "gate": "green",
+                    "mode": "after-green",
+                }
             )
     if state != "open":
         events.append({"ev": "close", "reason": "owner-stop"})
     framed = [
-        {"v": 1, "seq": n, "ts": (at + timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%SZ"), "by": "root", **event}
+        {
+            "v": 1,
+            "seq": n,
+            "ts": (at + timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "by": "root",
+            **event,
+        }
         for n, event in enumerate(events, 1)
     ]
     if state == "invalid":
@@ -478,7 +611,10 @@ def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state)
         expected = {"closed": 2, "empty-closed": 0}.get(state, 3)
         for rebuild in (False, True):
             if rebuild:
-                assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
+                assert (
+                    load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors
+                    == 0
+                )
             else:
                 assert load.post_passes(clean)["dirty_sessions"] == 0
             assert clean.execute("SELECT tasks_done FROM ah.loops").fetchone() == (expected,)
@@ -514,7 +650,9 @@ def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state)
         ("overlapping-launches", (None, None)),
     ],
 )
-def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, tmp_path, case, expected):
+def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(
+    clean, tmp_path, case, expected
+):
     """Exercise the real collector/refresh seam, including reconciled paths and optional lanes."""
     import subprocess
     import time
@@ -560,7 +698,16 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
     (repo / "codex").mkdir(parents=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/example/project.git"], check=True
+        [
+            "git",
+            "-C",
+            str(repo),
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/example/project.git",
+        ],
+        check=True,
     )
     events: list[dict[str, str | bool | list[str]]] = [
         {
@@ -574,10 +721,28 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
         {"ev": "accept", "task": "TASK-1", "lane": "one", "accepted": True, "reason": "gate green"},
         {"ev": "accept", "task": "TASK-1", "lane": "one", "accepted": True, "reason": "duplicate"},
         {"ev": "accept", "task": "TASK-2", "lane": "two", "accepted": False, "reason": "gate red"},
-        {"ev": "accept", "task": "TASK-2", "lane": "three", "accepted": True, "reason": "gate green"},
+        {
+            "ev": "accept",
+            "task": "TASK-2",
+            "lane": "three",
+            "accepted": True,
+            "reason": "gate green",
+        },
         {"ev": "accept", "task": "TASK-3", "accepted": True, "reason": "no lane recorded"},
-        {"ev": "accept", "task": "TASK-1", "lane": "one", "accepted": False, "reason": "later rejection"},
-        {"ev": "return", "lane": "four", "run": "synthetic-run", "status": "complete", "landed": True},
+        {
+            "ev": "accept",
+            "task": "TASK-1",
+            "lane": "one",
+            "accepted": False,
+            "reason": "later rejection",
+        },
+        {
+            "ev": "return",
+            "lane": "four",
+            "run": "synthetic-run",
+            "status": "complete",
+            "landed": True,
+        },
         {"ev": "land", "task": "TASK-1", "sha": "b" * 40, "gate": "green", "mode": "after-green"},
         {"ev": "land", "task": "TASK-1", "sha": "c" * 40, "gate": "green", "mode": "after-green"},
         {"ev": "land", "task": "TASK-2", "sha": "d" * 40, "gate": "green", "mode": "after-green"},
@@ -594,10 +759,38 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
                 event["accepted"] = False
 
     dispatches: list[dict[str, str | bool | list[str]]] = [
-        {"ev": "dispatch", "task": "TASK-1", "lane": "one", "agent": "worker", "run": "one", "base": "base"},
-        {"ev": "dispatch", "task": "TASK-1", "lane": "one", "agent": "worker", "run": "one-retry", "base": "base"},
-        {"ev": "dispatch", "task": "TASK-2", "lane": "three", "agent": "worker", "run": "three-2", "base": "base"},
-        {"ev": "dispatch", "task": "TASK-3", "lane": "three", "agent": "worker", "run": "three-3", "base": "base"},
+        {
+            "ev": "dispatch",
+            "task": "TASK-1",
+            "lane": "one",
+            "agent": "worker",
+            "run": "one",
+            "base": "base",
+        },
+        {
+            "ev": "dispatch",
+            "task": "TASK-1",
+            "lane": "one",
+            "agent": "worker",
+            "run": "one-retry",
+            "base": "base",
+        },
+        {
+            "ev": "dispatch",
+            "task": "TASK-2",
+            "lane": "three",
+            "agent": "worker",
+            "run": "three-2",
+            "base": "base",
+        },
+        {
+            "ev": "dispatch",
+            "task": "TASK-3",
+            "lane": "three",
+            "agent": "worker",
+            "run": "three-3",
+            "base": "base",
+        },
     ]
     if case == "future":
         events.append(dispatches.pop())  # a later dispatch cannot identify an earlier accept
@@ -614,11 +807,19 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
                 "base": "base",
             }
         )
-        dispatches.append({"ev": "return", "lane": "reviewer", "run": "review", "status": "complete"})
+        dispatches.append(
+            {"ev": "return", "lane": "reviewer", "run": "review", "status": "complete"}
+        )
     if case != "missing":
         events[1:1] = dispatches
     framed = [
-        {"v": 1, "seq": n, "ts": (at + timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%SZ"), "by": "root", **event}
+        {
+            "v": 1,
+            "seq": n,
+            "ts": (at + timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "by": "root",
+            **event,
+        }
         for n, event in enumerate(events, 1)
     ]
     state = repo / "codex/state-synthetic-loop1.jsonl"
@@ -630,7 +831,9 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
     load.post_passes(clean)
     initial = (None, None) if case == "overlapping-launches" else (0, 0)
     assert (
-        clean.execute("SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts").fetchall()
+        clean.execute(
+            "SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts"
+        ).fetchall()
         == [initial] * copies
     )
     clean.commit()
@@ -640,7 +843,9 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
     unrelated[0]["goal_sha256"] = "e" * 64
     unrelated[1]["lane"] = "unrelated"
     unrelated[-1]["task"] = "TASK-UNRELATED"
-    (repo / "codex/state-unrelated-loop1.jsonl").write_text("".join(json.dumps(event) + "\n" for event in unrelated))
+    (repo / "codex/state-unrelated-loop1.jsonl").write_text(
+        "".join(json.dumps(event) + "\n" for event in unrelated)
+    )
     for machine in ("synthetic-one", "synthetic-two"):
         if case == "conflicting-copy" and machine == "synthetic-two":
             conflicting = [dict(event) for event in framed]
@@ -652,14 +857,18 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
     clean.commit()
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert (
-        clean.execute("SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts").fetchall()
+        clean.execute(
+            "SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts"
+        ).fetchall()
         == [expected] * copies
     )
     clean.commit()
     # Collector evidence must survive a content rebuild, and no duplicate machine inflates it.
     assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
     assert (
-        clean.execute("SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts").fetchall()
+        clean.execute(
+            "SELECT lanes_accepted, tasks_landed FROM ah.loops ORDER BY launch_ts"
+        ).fetchall()
         == [expected] * copies
     )
     clean.execute("DELETE FROM ah.loop_state")

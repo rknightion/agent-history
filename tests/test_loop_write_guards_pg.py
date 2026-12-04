@@ -34,7 +34,9 @@ from test_loop_v3_status_pg import stamp
 
 from agent_history import load
 
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 CURSORS = ("loops_progress_projection_v1", "loops_live_projection_v1")
 WAIT_ROOT = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
@@ -122,17 +124,28 @@ EXPECTED = {
 # Flip-flops the guards deliberately leave alone: two statements assign different values to the same
 # columns of the same row on every pass, and neither can be dropped without restructuring the write order.
 # Each entry is the evidence that puts a row in the class and the columns the class may rewrite.
-STATE_CLOSE = {"status", "end_ts"}  # upsert writes running/stale, the state outcome pass writes finished
+STATE_CLOSE = {
+    "status",
+    "end_ts",
+}  # upsert writes running/stale, the state outcome pass writes finished
 WAITING = {"status"}  # upsert writes running/stale, the v3 status pass writes waiting
 # The delivery counts have one writer per source and the last one wins: the Done-flip count, the state
 # outcome reset, the Task trailer count, the state close and the closeout count.
 COUNT_CHAIN = {"tasks_done", "tasks_landed", "parks_total"}
-UPSERT = {"status", "end_ts", "observed_at"}  # what the lifecycle upsert may change on a no-change pass
+UPSERT = {
+    "status",
+    "end_ts",
+    "observed_at",
+}  # what the lifecycle upsert may change on a no-change pass
 CHAIN_WRITERS = {"closeout": 4}  # writers that disagree for a row of that end evidence
 
 
 def reset(db):
-    db.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    db.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     wipe(db)
     for table in ("loop_state", "loop_live_cache", "loop_live_job"):
         db.execute(f"DELETE FROM ah.{table}")
@@ -161,7 +174,12 @@ def waiting_root(db, source):
             "id": "status",
             "message": {
                 "role": "assistant",
-                "content": [{"type": "text", "text": "Progress.\nWAITING: review until " + until.isoformat()}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Progress.\nWAITING: review until " + until.isoformat(),
+                    }
+                ],
                 "model": "test",
                 "responseId": "status",
                 "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0},
@@ -172,7 +190,10 @@ def waiting_root(db, source):
     path = source / "sessions" / "synthetic-wait" / "root.jsonl"
     path.parent.mkdir(parents=True)
     path.write_text(
-        "".join(json.dumps(stamp(record, at + timedelta(seconds=n))) + "\n" for n, record in enumerate(records))
+        "".join(
+            json.dumps(stamp(record, at + timedelta(seconds=n))) + "\n"
+            for n, record in enumerate(records)
+        )
     )
 
 
@@ -203,7 +224,10 @@ def add_lane(db):
         "RETURNING id",
         (root, loop_id),
     ).fetchone()[0]
-    db.execute("INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')", (loop_id, child))
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')",
+        (loop_id, child),
+    )
     for sid, uid in ((root, "synthetic-root-usage"), (child, "synthetic-child-usage")):
         db.execute(
             "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,input_uncached,cache_read,"
@@ -213,7 +237,10 @@ def add_lane(db):
         )
     db.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s)", (child,))
     # A cached summary for the active loop, so the headline and summary projection has a value to hold.
-    reply = {"headline": "Synthetic progress", "summary": "The loop is working. One lane is attached."}
+    reply = {
+        "headline": "Synthetic progress",
+        "summary": "The loop is working. One lane is attached.",
+    }
     db.execute(
         "INSERT INTO ah.loop_live_cache(launch_uid,digest_sha256,kind,response,model,final_summary,requested_at) "
         "SELECT launch_uid,%s,'summary',%s,'synthetic-model',false,now() FROM ah.loop_run WHERE id=%s",
@@ -272,7 +299,9 @@ def build(db, tmp_path, *, state_loop_agrees=False):
     for _ in range(6):
         load.post_passes(db)
         db.commit()
-        done = db.execute("SELECT key, value FROM ah.meta WHERE key = ANY(%s)", (list(CURSORS),)).fetchall()
+        done = db.execute(
+            "SELECT key, value FROM ah.meta WHERE key = ANY(%s)", (list(CURSORS),)
+        ).fetchall()
         if len(done) == 2 and {value for _, value in done} == {"complete"}:
             break
     else:
@@ -348,7 +377,9 @@ def count_updates(db):
         )
     try:
         assert load.post_passes(db)["dirty_sessions"] == 0
-        rows = db.execute("SELECT tbl, launch_uid, changed FROM ah.guard_update_log ORDER BY n").fetchall()
+        rows = db.execute(
+            "SELECT tbl, launch_uid, changed FROM ah.guard_update_log ORDER BY n"
+        ).fetchall()
     finally:
         db.rollback()  # the triggers, function and table all lived in this transaction
     writes: dict[str, dict[str, list[set[str]]]] = {"loops": {}, "loop_run": {}}
@@ -357,8 +388,12 @@ def count_updates(db):
     return writes["loops"], writes["loop_run"]
 
 
-@pytest.mark.parametrize("state_loop_agrees", [False, True], ids=["done-flips-compete", "done-flips-agree"])
-def test_no_change_refresh_writes_each_loop_only_for_its_named_flip_flops(clean, tmp_path, state_loop_agrees):
+@pytest.mark.parametrize(
+    "state_loop_agrees", [False, True], ids=["done-flips-compete", "done-flips-agree"]
+)
+def test_no_change_refresh_writes_each_loop_only_for_its_named_flip_flops(
+    clean, tmp_path, state_loop_agrees
+):
     build(clean, tmp_path, state_loop_agrees=state_loop_agrees)
     by_uid = names(clean)
     assert sorted(by_uid.values()) == sorted([STATE_NAME, CLOSEOUT_NAME, WAIT_NAME, ACTIVE_NAME])
@@ -404,7 +439,9 @@ def test_no_change_refresh_writes_each_loop_only_for_its_named_flip_flops(clean,
     # State close, completion receipt and closeout rewrite a run's recorded end only when it differs.
     for uid, row in run_writes.items():
         if row:
-            problems.append(f"{by_uid.get(uid, uid)}: an unchanged pass rewrote its loop_run row: {row}")
+            problems.append(
+                f"{by_uid.get(uid, uid)}: an unchanged pass rewrote its loop_run row: {row}"
+            )
     assert not problems, "\n".join(problems)
     # A loop with no flip-flop is written exactly once: the contract's observed_at stamp.
     assert writes[ACTIVE_NAME] == [{"observed_at"}]
@@ -436,7 +473,13 @@ def test_a_changed_input_still_writes_its_projection(clean, tmp_path):
     clean.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s)", (root,))
     clean.execute(
         "UPDATE ah.loop_live_cache SET response=%s, requested_at=now() + interval '1 second' WHERE kind='summary'",
-        (Jsonb(summary_reply({"headline": "Later progress", "summary": "A later summary. Two sentences."})),),
+        (
+            Jsonb(
+                summary_reply(
+                    {"headline": "Later progress", "summary": "A later summary. Two sentences."}
+                )
+            ),
+        ),
     )
     clean.commit()
     load.post_passes(clean)

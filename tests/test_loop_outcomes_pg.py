@@ -63,7 +63,15 @@ def collect(db, tmp_path, content, *, copies=1):
     if not (repo / ".git").exists():
         subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, timeout=10)
         subprocess.run(
-            ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/example/project.git"],
+            [
+                "git",
+                "-C",
+                str(repo),
+                "remote",
+                "add",
+                "origin",
+                "https://example.invalid/example/project.git",
+            ],
             check=True,
             timeout=10,
         )
@@ -81,7 +89,11 @@ def test_complete_outcomes_survive_live_phase_and_idle_refresh(clean, tmp_path):
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert surface(clean) == [("finished", 2, 1, 3, 1)]
     assert clean.execute("SELECT live_phase FROM ah.loops").fetchone() == ("closing",)
-    assert clean.execute("SELECT repo,loop,goal_sha256 FROM ah.loops").fetchone() == ("example/project", "loop1", GOAL)
+    assert clean.execute("SELECT repo,loop,goal_sha256 FROM ah.loops").fetchone() == (
+        "example/project",
+        "loop1",
+        GOAL,
+    )
     clean.commit()
     # A collector-only pass after bounded live backfill completed must retain outcomes.
     assert load.post_passes(clean)["dirty_sessions"] == 0
@@ -93,19 +105,37 @@ def test_complete_outcomes_survive_live_phase_and_idle_refresh(clean, tmp_path):
     assert surface(clean) == [("finished", 2, 1, 3, 1)]
 
 
-@pytest.mark.parametrize("case", ["absent", "open", "torn", "invalid", "wrong-goal", "ambiguous", "worker-land"])
+@pytest.mark.parametrize(
+    "case", ["absent", "open", "torn", "invalid", "wrong-goal", "ambiguous", "worker-land"]
+)
 def test_zero_absent_invalid_and_attribution(clean, tmp_path, case):
     launch(clean, tmp_path, second=case == "ambiguous")
     rows = framed()
     if case == "invalid":
-        rows += [{"v": 1, "seq": 2, "ts": "2026-10-04T12:00:02Z", "by": "root", "ev": "close", "reason": "invalid"}]
+        rows += [
+            {
+                "v": 1,
+                "seq": 2,
+                "ts": "2026-10-04T12:00:02Z",
+                "by": "root",
+                "ev": "close",
+                "reason": "invalid",
+            }
+        ]
     elif case == "wrong-goal":
         rows = outcome_events()
         rows[0]["goal_sha256"] = "f" * 64
     elif case == "worker-land":
         rows = framed(
             {"ev": "return", "lane": "one", "run": "one", "status": "complete", "landed": True},
-            {"ev": "land", "by": "ext", "task": "EX-0001", "sha": "b" * 40, "gate": "green", "mode": "after-green"},
+            {
+                "ev": "land",
+                "by": "ext",
+                "task": "EX-0001",
+                "sha": "b" * 40,
+                "gate": "green",
+                "mode": "after-green",
+            },
         )
     if case != "absent":
         collect(clean, tmp_path, encoded(rows) + ('{"ev":"close"\n' if case == "torn" else ""))
@@ -120,7 +150,8 @@ def test_zero_absent_invalid_and_attribution(clean, tmp_path, case):
 def test_unresolved_accept_and_launch_cutoff(clean, tmp_path):
     launch(clean, tmp_path)
     rows = framed(
-        {"ev": "accept", "task": "EX-0001", "accepted": True, "reason": "green"}, {"ev": "close", "reason": "blocked"}
+        {"ev": "accept", "task": "EX-0001", "accepted": True, "reason": "green"},
+        {"ev": "close", "reason": "blocked"},
     )
     collect(clean, tmp_path, encoded(rows))
     load.post_passes(clean)
@@ -162,7 +193,9 @@ def test_launch_window_excludes_later_close_and_lands(clean, tmp_path):
     assert surface(clean) == [("finished", 0, 0, 0, 0), ("stale", None, None, None, None)]
 
 
-@pytest.mark.parametrize("case", ["close-return", "park-return", "accept-reject", "root-ext-close", "before-launch"])
+@pytest.mark.parametrize(
+    "case", ["close-return", "park-return", "accept-reject", "root-ext-close", "before-launch"]
+)
 @pytest.mark.parametrize("reverse", [False, True])
 def test_complete_copied_event_conflicts_fail_closed_per_field(clean, tmp_path, case, reverse):
     launch(clean, tmp_path)
@@ -176,8 +209,12 @@ def test_complete_copied_event_conflicts_fail_closed_per_field(clean, tmp_path, 
         right = framed(returned)
         expected = ("stale", 0, 0, None, 0)
     elif case == "accept-reject":
-        left = framed({"ev": "accept", "task": "EX-0001", "lane": "one", "accepted": True, "reason": "green"})
-        right = framed({"ev": "accept", "task": "EX-0001", "lane": "one", "accepted": False, "reason": "red"})
+        left = framed(
+            {"ev": "accept", "task": "EX-0001", "lane": "one", "accepted": True, "reason": "green"}
+        )
+        right = framed(
+            {"ev": "accept", "task": "EX-0001", "lane": "one", "accepted": False, "reason": "red"}
+        )
         expected = ("stale", 0, 0, 0, None)
     elif case == "root-ext-close":
         left = framed({"ev": "close", "reason": "owner-stop"})
@@ -211,7 +248,11 @@ def test_complete_copied_event_conflicts_fail_closed_per_field(clean, tmp_path, 
 @pytest.mark.parametrize("case", ["unknown", "invalid-dispatch"])
 def test_invalid_complete_frame_cannot_prove_zero_close_or_acceptance(clean, tmp_path, case):
     launch(clean, tmp_path)
-    invalid = {"ev": "unknown"} if case == "unknown" else {"ev": "dispatch", "task": "EX-0001", "lane": "one"}
+    invalid = (
+        {"ev": "unknown"}
+        if case == "unknown"
+        else {"ev": "dispatch", "task": "EX-0001", "lane": "one"}
+    )
     rows = framed(
         invalid,
         {"ev": "accept", "task": "EX-0001", "accepted": True, "reason": "green"},
