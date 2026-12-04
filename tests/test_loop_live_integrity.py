@@ -3,10 +3,10 @@
 import subprocess
 
 import pytest
-
-from agent_history import loop_live
 from test_loop_live import AT, event
 from test_loop_live_native import REPORT, append
+
+from agent_history import loop_live
 
 
 def observed(command, output, successful=True):
@@ -18,6 +18,7 @@ def shell_output(command):
     result = subprocess.run(
         ["/bin/bash", "--noprofile", "--norc", "-c", command],
         cwd="/tmp",
+        check=False,
         capture_output=True,
         text=True,
         timeout=3,

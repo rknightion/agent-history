@@ -7,20 +7,26 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
-
-from agent_history import load, loop_live
-from agent_history.config import Config
 from test_loop_live_pg import (
     DSN,
-    clean as _clean_fixture,
     fake_infer,
     historical_cache,
-    live_config as _config_fixture,
     psycopg,
     refresh,
     scratch_database,
+)
+from test_loop_live_pg import (
+    clean as _clean_fixture,
+)
+from test_loop_live_pg import (
+    live_config as _config_fixture,
+)
+from test_loop_live_pg import (
     transcript as _transcript_fixture,
 )
+
+from agent_history import load, loop_live
+from agent_history.config import Config
 
 clean = _clean_fixture
 live_config = _config_fixture

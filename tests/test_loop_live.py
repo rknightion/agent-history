@@ -1,7 +1,7 @@
 """Synthetic root evidence, never state files or real transcripts."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,7 +10,7 @@ import pytest
 from agent_history import loop_live
 from agent_history.config import ConfigError, parse_config
 
-AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def event(ev, minutes=0, **fields):
@@ -93,10 +93,12 @@ def test_append_uses_successful_final_simple_command_and_exact_recorded_target()
     assert loop_live.append_event(command + " | true", "/tmp/synthetic", target, AT) is None
     assert loop_live.append_event("cd /tmp/other; " + command, "/tmp/synthetic", target, AT) is None
     absolute = command.replace("codex/state", "/tmp/synthetic/codex/state")
-    assert loop_live.append_event("true; " + absolute, "/tmp/other", target, AT)["ev"] == "judgement"
-    assert loop_live.append_event("true\n" + absolute, "/tmp/other", target, AT)["ev"] == "judgement"
+    for prefix in ("true; ", "true\n"):
+        parsed = loop_live.append_event(prefix + absolute, "/tmp/other", target, AT)
+        assert parsed is not None and parsed["ev"] == "judgement"
     multiline = command.replace("Fix the failing gate", "First line\nSecond line")
-    assert loop_live.append_event(multiline, "/tmp/synthetic", target, AT)["text"] == "First line\nSecond line"
+    parsed = loop_live.append_event(multiline, "/tmp/synthetic", target, AT)
+    assert parsed is not None and parsed["text"] == "First line\nSecond line"
 
 
 def test_digest_is_compact_and_change_driven_without_redaction():
@@ -193,7 +195,7 @@ def test_summary_wire_keeps_effort_and_limits_reasoning_instructions(monkeypatch
             self.end_headers()
             self.wfile.write(reply)
 
-        def log_message(self, *_):
+        def log_message(self, format, *args):
             pass
 
     monkeypatch.setenv("SYNTHETIC_LOOP_TOKEN", "synthetic")
@@ -225,7 +227,7 @@ def test_summary_wire_keeps_effort_and_limits_reasoning_instructions(monkeypatch
     assert "at most 512 tokens for reasoning" in instructions
     assert "remaining 1536 tokens for the visible JSON" in instructions
     assert json.loads(body["messages"][1]["content"]) == state
-    assert loop_live.DAILY_CAP == Decimal("5")
+    assert loop_live.DAILY_CAP == Decimal(5)
     assert loop_live.reservation("summary") == Decimal("0.332881920")
 
 
@@ -240,8 +242,9 @@ def test_destructive_proof_guard_checks_database_not_another_dsn_component():
 
 @pytest.mark.parametrize("shape", ["native", "cf-direct", "cf-run-record"])
 def test_documented_jev_native_envelope_and_authoritative_returned_version(monkeypatch, shape):
-    from agent_history.config import LoopLive
     from test_loop_live_pg import fake_infer
+
+    from agent_history.config import LoopLive
 
     state = loop_live.digest(loop_live.project([event("open")], AT))
     native = fake_infer(None, "jev", state)["result"]
@@ -309,7 +312,7 @@ def test_jev_top_level_body_at_network_edge(monkeypatch):
             self.end_headers()
             self.wfile.write(b"{}")
 
-        def log_message(self, *_):
+        def log_message(self, format, *args):
             pass
 
     monkeypatch.setenv("SYNTHETIC_LOOP_TOKEN", "synthetic")

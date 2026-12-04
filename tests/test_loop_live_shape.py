@@ -9,21 +9,27 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 
 import pytest
-
-from agent_history import loop_live
-from agent_history.config import Config
 from test_loop_live import AT, event, summary_fixture
 from test_loop_live_pg import (
     DSN,
-    clean as _clean_fixture,
     fake_infer,
     historical_cache,
-    live_config as _config_fixture,
     psycopg,
     refresh,
     scratch_database,
+)
+from test_loop_live_pg import (
+    clean as _clean_fixture,
+)
+from test_loop_live_pg import (
+    live_config as _config_fixture,
+)
+from test_loop_live_pg import (
     transcript as _transcript_fixture,
 )
+
+from agent_history import loop_live
+from agent_history.config import Config
 
 clean = _clean_fixture
 live_config = _config_fixture
@@ -47,7 +53,7 @@ def summary_upstream(config, response):
             self.end_headers()
             self.wfile.write(payload)
 
-        def log_message(self, *_):
+        def log_message(self, format, *args):
             pass
 
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
@@ -66,9 +72,11 @@ def summary_upstream(config, response):
 
 
 def drain_summary(conn, uid, config, response):
-    with summary_upstream(config, response) as (local_config, captured):
-        with psycopg.connect(DSN, autocommit=True) as worker:
-            assert not loop_live.drain_one(worker, local_config)
+    with (
+        summary_upstream(config, response) as (local_config, captured),
+        psycopg.connect(DSN, autocommit=True) as worker,
+    ):
+        assert not loop_live.drain_one(worker, local_config)
     historical_cache(conn, uid, config, {"summary": response})
     return captured
 
@@ -156,7 +164,7 @@ def test_historical_summary_failure_preserves_text_and_structural_phase_updates(
     assert final_summary is False
     assert clean.execute("SELECT count(*) FROM ah.loop_live_reservation WHERE launch_uid=%s", (uid,)).fetchone()[0] == 4
     charged = 2 * (loop_live.reservation("jev") + loop_live.reservation("summary"))
-    assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == charged < Decimal("5")
+    assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == charged < Decimal(5)
     clean.commit()
     with psycopg.connect(DSN, autocommit=True) as worker:
         assert not loop_live.drain_one(worker, config)
