@@ -159,7 +159,7 @@ def _receipt(path: Path, kind: str, suffix: str, machine: str, origin: str | Non
     }
 
 
-def receipts(repo: Path, machine: str, errors: list[dict[str, str]] | None = None):
+def receipts(repo: Path, machine: str, errors: list[dict[str, str]] | list[dict[str, str | int]] | None = None):
     """Yield one row per exact receipt of `repo`; a receipt that cannot be read is skipped.
 
     A skipped receipt is retried on the next run and reported in `errors`.
