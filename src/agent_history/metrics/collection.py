@@ -148,7 +148,7 @@ class State:
         except FileNotFoundError:
             self.counters = {}
         if not isinstance(self.counters, dict):
-            raise ValueError("invalid counter state")
+            raise ValueError("invalid counter state")  # noqa: TRY004 - Invalid persisted data, not a caller type error.
 
     @staticmethod
     def key(name: str, labels: tuple[tuple[str, str], ...]) -> str:
@@ -381,7 +381,7 @@ class Collection:
                     retirement_collectors.append(cast(_RetirementCollector, collector))
                 if self_collector:
                     self_collector.record(collector.name, time.monotonic() - start, False)
-            except Exception:
+            except Exception:  # noqa: BLE001 - A collector's opaque failure must not stop healthy collectors.
                 failed = True
                 if self_collector:
                     self_collector.record(collector.name, time.monotonic() - start, True)

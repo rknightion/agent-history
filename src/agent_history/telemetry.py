@@ -155,9 +155,10 @@ class Telemetry:
         success = True
         for provider in self.providers:
             remaining = max(0, int((deadline - time.monotonic()) * 1000))
+            # Report any provider failure as false; give the remaining providers their turn.
             try:
                 success = bool(provider.force_flush(timeout_millis=remaining)) and success
-            except Exception:
+            except Exception:  # noqa: BLE001
                 success = False
         return success
 
@@ -171,9 +172,10 @@ class Telemetry:
         # SDK retry/processor waits; finite HTTP timeouts bound eventual cleanup too.
         def close():
             for provider in self.providers:
+                # A provider failure must not stop cleanup or expose SDK diagnostic text.
                 try:
                     provider.shutdown()
-                except Exception:
+                except Exception:  # noqa: BLE001, S110
                     pass
 
         if self.providers:
@@ -198,6 +200,7 @@ def setup(service_name: str) -> Telemetry:
         if not signals:
             return _active
         providers = []
+        # Optional SDK setup can fail after acquiring providers. Keep the no-op fallback.
         try:
             for signal in signals:
                 protocol = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or os.environ.get(
@@ -253,7 +256,7 @@ def setup(service_name: str) -> Telemetry:
                     )
                     logger = provider.get_logger("agent_history", version("agent-history"))
             _active = Telemetry(service, providers, trace, metric, logger)
-        except Exception:
+        except Exception:  # noqa: BLE001
             Telemetry(service, providers).shutdown()
         return _active
 
@@ -330,6 +333,7 @@ def _severity(event_name, attributes):
 def emit(event_name, attributes=None):
     if event_name not in _EVENTS or _active is None or _active.logger is None or _active.closed:
         return
+    # Best-effort log emission has no safe diagnostic route if the SDK itself fails.
     try:
         safe = _safe(attributes)
         text = _severity(event_name, safe)
@@ -337,7 +341,7 @@ def emit(event_name, attributes=None):
         _active.logger.emit(
             body=event_name, event_name=event_name, attributes=safe, severity_number=number, severity_text=text
         )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110
         pass
 
 

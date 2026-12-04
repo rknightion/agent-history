@@ -340,7 +340,7 @@ def _start_collection(args, runs_directory: Path):
             setting.refresh_interval,
             bridge=bridge,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - Opaque metric setup failures must leave indexing running.
         # Fixed event and line: never the exception text, which could carry a path or DSN.
         telemetry.emit("telemetry.configuration.invalid", {})
         print("agent-history: metric collection disabled (config)", file=sys.stderr)
@@ -422,7 +422,7 @@ def _dispatch(args, parser, argv, reader_commands):
                     raise SystemExit(exc.code if isinstance(exc.code, int) else 1) from None
                 except ConfigError as exc:
                     category = config_category(exc)
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - Retry opaque pass failures with a fixed category.
                     category = failure_category(exc)
                 if category:
                     print(f"agent-history: {args.command} failed ({category}); retrying", file=sys.stderr)

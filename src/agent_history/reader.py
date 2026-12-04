@@ -201,7 +201,7 @@ def load_env() -> dict[str, str]:
         # argv by translating the configured connection options into PG variables.
         try:
             options = pq.Conninfo.parse(dsn.encode())
-        except Exception:
+        except Exception:  # noqa: BLE001 - Never let an opaque DSN parse failure expose connection details.
             sys.exit("agent-history: invalid reader DSN")
         service = os.environ.get("PGSERVICE") or any(option.keyword == b"service" and option.val for option in options)
         if service:
