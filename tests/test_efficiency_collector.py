@@ -2,12 +2,12 @@
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
-
-import pytest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent_history.config import parse_config
+import pytest
+
+from agent_history.config import ConfigError, parse_config
 from agent_history.metrics.efficiency import EfficiencyCollector
 
 
@@ -19,7 +19,7 @@ def value(families, name, **labels):
 def test_mapped_loop_labels_are_not_capacity_limited(tmp_path: Path, monkeypatch, retained_count):
     from agent_history.efficiency import parser as rules
 
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+    now = datetime(2026, 1, 1, tzinfo=UTC).timestamp()
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now)
     source = tmp_path / "pi" / "sessions" / "synthetic"
     source.mkdir(parents=True)
@@ -133,7 +133,7 @@ def test_incremental_restart_and_partial_line(tmp_path: Path):
 def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, deadline_hit, exit_code, result):
     from agent_history.metrics.otlp import _index
 
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now.timestamp() + 100)
     source = tmp_path / "pi" / "sessions" / "synthetic"
     source.mkdir(parents=True)
@@ -203,7 +203,7 @@ def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, 
 @pytest.mark.parametrize("model", [{"unexpected": "model"}, ["unexpected"], 17])
 @pytest.mark.parametrize("record_kind", ["assistant", "model_change"])
 def test_malformed_pi_model_does_not_poison_cache_resume(tmp_path: Path, monkeypatch, model, record_kind):
-    fixed = datetime(2026, 9, 29, 20, tzinfo=timezone.utc)
+    fixed = datetime(2026, 9, 29, 20, tzinfo=UTC)
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: fixed.timestamp())
     source = tmp_path / "pi" / "sessions" / "synthetic"
     source.mkdir(parents=True)
@@ -348,7 +348,7 @@ def test_disappearing_transcript_does_not_block_other_sources(tmp_path: Path, mo
 
 
 def test_new_file_counts_only_events_inside_first_parse_window(tmp_path: Path, monkeypatch):
-    fixed = datetime(2026, 9, 29, 20, tzinfo=timezone.utc)
+    fixed = datetime(2026, 9, 29, 20, tzinfo=UTC)
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: fixed.timestamp())
     source = tmp_path / "pi" / "sessions" / "synthetic"
     source.mkdir(parents=True)
@@ -414,5 +414,5 @@ def test_transcript_sources_match_legacy_plus_opt_in_workflow_agents(tmp_path: P
     # Legacy's set plus the workflow agent transcript: never the journal or the moved Codex copy.
     assert tracked() == 4
     assert tracked(workflow_transcripts=False) == 3
-    with pytest.raises(Exception):
+    with pytest.raises(ConfigError, match="workflow_transcripts must be true or false"):
         parse_config({"efficiency": {"workflow_transcripts": "yes"}})

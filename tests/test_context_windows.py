@@ -1,7 +1,7 @@
 """Synthetic transcripts exercise context fill through the public collector."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -53,7 +53,7 @@ def test_context_fill_public_collector(tmp_path, agent, model, window):
     home = tmp_path / agent
     directory = home / ("projects" if agent == "claude" else "sessions") / "synthetic"
     directory.mkdir(parents=True)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     records = []
     for index, tokens in enumerate((70000, 140000, 210000)):
         timestamp = (now - timedelta(seconds=30 - index)).isoformat()

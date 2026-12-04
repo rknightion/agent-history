@@ -4,9 +4,6 @@ import json
 import time
 
 import pytest
-
-from agent_history.efficiency.parser import efficiency_protocol
-from agent_history.metrics.collection import State, render
 from efficiency_transcripts import (
     Harness,
     claude,
@@ -19,7 +16,17 @@ from efficiency_transcripts import (
     user_item,
     value,
 )
-from test_efficiency_contract import PI_ROOT, PI_ROOT_BASE, pi_call, pi_message, pi_record, pi_result
+from test_efficiency_contract import (
+    PI_ROOT,
+    PI_ROOT_BASE,
+    pi_call,
+    pi_message,
+    pi_record,
+    pi_result,
+)
+
+from agent_history.efficiency.parser import efficiency_protocol
+from agent_history.metrics.collection import State, render
 
 
 def test_protocol_recognition_never_checks_local_launch_files(monkeypatch):

@@ -7,27 +7,39 @@ import os
 import tempfile
 import time
 from collections import defaultdict
+from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Callable
+from typing import Literal
 
 from agent_history import telemetry
 from agent_history.config import Config
 from agent_history.efficiency import parser as rules
 from agent_history.metrics import Family, Sample
-from agent_history.model import claude_family
 from agent_history.metrics.archive import scan_jsonl
+from agent_history.model import claude_family
+
+type _MetricKind = Literal["counter", "gauge", "histogram"]
 
 
 class _Series:
     def __init__(self) -> None:
-        self.values: dict[tuple[str, str, str, str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
+        self.values: dict[tuple[str, str, _MetricKind, str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
 
-    def add(self, name, value, labels=None, help_text="", metric_type="gauge", family=None):
+    def add(
+        self,
+        name: str,
+        value: float,
+        labels: Mapping[str, str] | None = None,
+        help_text: str = "",
+        metric_type: _MetricKind = "gauge",
+        family: str | None = None,
+    ) -> None:
         key = (family or name, name, metric_type, help_text, tuple(sorted((labels or {}).items())))
         self.values[key] += float(value)
 
     def families(self) -> tuple[Family, ...]:
-        collected: dict[tuple[str, str, str], list[Sample]] = defaultdict(list)
+        collected: dict[tuple[str, _MetricKind, str], list[Sample]] = defaultdict(list)
         for (family, name, metric_type, help_text, labels), value in self.values.items():
             collected[family, metric_type, help_text].append(Sample(labels, value, name if name != family else None))
         return tuple(
@@ -139,7 +151,10 @@ class EfficiencyCollector:
         loop_started = time.monotonic()
         loop_failed = True  # Like the legacy optional section, no DSN means no successful fetch.
         if self.config.efficiency.loop_dsn:
-            try:
+            # Isolate ordinary failures of the optional catalogue, including unusable rows.
+            # Leave interrupts (including mixed exception groups) untouched.
+            with ExitStack() as optional_catalogue:
+                optional_catalogue.push(lambda _type, error, _traceback: isinstance(error, Exception))
                 with telemetry.db_connect(
                     self.config.efficiency.loop_dsn,
                     connect_timeout=5,
@@ -149,9 +164,6 @@ class EfficiencyCollector:
                     members = db.execute(rules.LOOP_MEMBERS_SQL).fetchall()
                 fresh_loop_map = rules.build_loop_map(roots, members, now)
                 loop_failed = False
-            except Exception:
-                # The catalogue is optional: stale mapping is bounded by its recorded age.
-                pass
         self.section_health["loops"] = (time.monotonic() - loop_started, loop_failed)
         loop_map = rules.efficiency_select_loop_map(state, fresh_loop_map, now)
         run = rules.EfficiencyRun(state, rules.LoopMap(loop_map))
