@@ -8,10 +8,10 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
-
-from agent_history import load
 import test_loop_identity_pg as identity_helpers
 from test_loop_identity_pg import GOAL, index_launch, record_report
+
+from agent_history import load
 
 clean = identity_helpers.clean
 conn = identity_helpers.conn
@@ -54,7 +54,7 @@ def populated(db, tmp_path):
 
 
 def test_running_finished_and_unknown_returns(clean, tmp_path):
-    root, child = populated(clean, tmp_path)
+    _root, child = populated(clean, tmp_path)
     row = progress(clean)
     assert row[:2] == (1, None)  # a lane without captured returns is not zero returned
     assert row[2] == clean.execute("SELECT last_event_at FROM ah.session WHERE id=%s", (child,)).fetchone()[0]

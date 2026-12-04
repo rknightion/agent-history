@@ -8,16 +8,55 @@ import re
 # Tool-specific producer help is the authority. A new producer code is unknown until admitted here.
 CODES = {
     "run-check": frozenset(
-        "usage tool-error pr-not-open head-mismatch base-mismatch checks-not-ready needs-signed-off "
-        "local-gate-unverified diff-too-large folder-findings close-blocked retention-invalid claim-label-write".split()
+        [
+            "usage",
+            "tool-error",
+            "pr-not-open",
+            "head-mismatch",
+            "base-mismatch",
+            "checks-not-ready",
+            "needs-signed-off",
+            "local-gate-unverified",
+            "diff-too-large",
+            "folder-findings",
+            "close-blocked",
+            "retention-invalid",
+            "claim-label-write",
+        ]
     ),
     "run-drive": frozenset(
-        "usage missing-run invalid-state lock-held unknown-lane invalid-branch lane-conflict head-mismatch "
-        "not-owner not-ready invalid-input tool-error python-floor".split()
+        [
+            "usage",
+            "missing-run",
+            "invalid-state",
+            "lock-held",
+            "unknown-lane",
+            "invalid-branch",
+            "lane-conflict",
+            "head-mismatch",
+            "not-owner",
+            "not-ready",
+            "invalid-input",
+            "tool-error",
+            "python-floor",
+        ]
     ),
     "run-coordinator": frozenset(
-        "closed stopped lease-held no-lease not-attached same-run no-peer not-peer not-owner decision-missing "
-        "decision-replaced decision-limit lock-held".split()
+        [
+            "closed",
+            "stopped",
+            "lease-held",
+            "no-lease",
+            "not-attached",
+            "same-run",
+            "no-peer",
+            "not-peer",
+            "not-owner",
+            "decision-missing",
+            "decision-replaced",
+            "decision-limit",
+            "lock-held",
+        ]
     ),
 }
 

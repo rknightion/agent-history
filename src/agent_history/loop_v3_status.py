@@ -7,7 +7,8 @@ child message, heartbeat or local process lookup supplies a lifecycle marker.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import psycopg
 
@@ -33,7 +34,7 @@ def parse_status(text: str, *, now: datetime) -> tuple[str, datetime | None] | N
     match = WAITING.fullmatch(line)
     if match:
         try:
-            until = datetime.fromisoformat(match[2].replace("Z", "+00:00"))
+            until = datetime.fromisoformat(match[2])
         except ValueError:
             return None
         if until > now:
@@ -52,7 +53,9 @@ def refresh(conn: psycopg.Connection) -> int:
     24-hour running/stale heuristic. Finished evidence always wins and never gains
     a fabricated timestamp. Historical v2 rows are not written.
     """
-    now = conn.execute("SELECT now()").fetchone()[0].astimezone(timezone.utc)
+    # This SELECT always returns one non-null timestamp in the default tuple row.
+    clock = cast("tuple[datetime]", conn.execute("SELECT now()").fetchone())
+    now = clock[0].astimezone(UTC)
     rows = conn.execute("""
         WITH windows AS (
             SELECT l.*, lead(launch_ts) OVER (

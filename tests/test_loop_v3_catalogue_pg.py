@@ -4,21 +4,23 @@ import json
 from datetime import timedelta
 
 import pytest
-
-from agent_history import loops
-from agent_history.loops import refresh_live
 from test_loop_launch_v3 import PROMPT
 from test_loop_links_pg import (
     ROOT,
     assistant,
     conn,  # noqa: F401 - disposable database fixture
-    fixture as pi_fixture,
     header,
     message,
     refresh,
     write,
 )
+from test_loop_links_pg import (
+    fixture as pi_fixture,
+)
 from test_loop_v3_status_pg import DSN, root, stamp
+
+from agent_history import loops
+from agent_history.loops import refresh_live
 
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
 

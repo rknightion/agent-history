@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from agent_history import loops
 
-AT = datetime(2026, 10, 4, 12, tzinfo=timezone.utc)
+AT = datetime(2026, 10, 4, 12, tzinfo=UTC)
 GOAL = "a" * 64
 
 

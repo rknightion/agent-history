@@ -2,12 +2,12 @@
 
 import os
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 
 from agent_history import load, reader
-from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 READER = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
     not (DSN and READER and "agent_history_test" in DSN and shutil.which(reader.PSQL)),
     reason="scratch database, reader DSN or psql not available",
 )
-AT = datetime(2026, 10, 4, 12, tzinfo=timezone.utc)
+AT = datetime(2026, 10, 4, 12, tzinfo=UTC)
 CLOSEOUT = "/synthetic/project/codex/closeout-synthetic-loop14.md"
 PRICED = "synthetic-usage-priced"
 

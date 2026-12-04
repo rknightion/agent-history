@@ -2,11 +2,11 @@
 
 import json
 import shlex
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from efficiency_transcripts import claude_result, claude_tool, codex as codex_event, codex_meta, exec_fn, exited, fn_out
+from efficiency_transcripts import claude_result, claude_tool, codex_meta, exec_fn, exited, fn_out
+from efficiency_transcripts import codex as codex_event
 from test_loop_identity_pg import TEST_DB, clean, conn  # noqa: F401 - disposable catalogue fixtures
 from test_loop_links_pg import ROOT, header, write
 from test_loop_run_dialect_pg import stamp
@@ -14,7 +14,7 @@ from test_run_refusal_pg import CODEX_ROOT, index, pi_pair
 
 pytestmark = pytest.mark.skipif(TEST_DB != "agent_history_test", reason="exact disposable catalogue required")
 
-AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+AT = datetime(2026, 1, 1, tzinfo=UTC)
 OLD, NEW = "a" * 40, "b" * 40
 REASON = 'Only "tests" changed in café\\docs 😀'
 CLAUDE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"

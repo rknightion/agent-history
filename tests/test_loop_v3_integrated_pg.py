@@ -4,12 +4,14 @@ import hashlib
 import json
 import os
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
+from test_loop_identity_v3_pg import clean, conn, pytestmark  # noqa: F401
+from test_loop_links_pg import AT as AT_TEXT
+from test_loop_links_pg import ROOT, assistant, header, message, write
+from test_loop_outcomes import AT, encoded, framed
 
 from agent_history import collect_git, collect_loop_metadata, collect_receipts, load
-from test_loop_identity_v3_pg import clean, conn, pytestmark  # noqa: F401
-from test_loop_links_pg import AT as AT_TEXT, ROOT, assistant, header, message, write
-from test_loop_outcomes import AT, encoded, framed
 
 REPO = "github.com/example/catalogue"
 
@@ -94,7 +96,7 @@ def test_real_v3_collected_state_absence_does_not_hide_independent_trailers(clea
         (repo / "change.py").write_text("VALUE = 1\n")
         git(repo, "add", "--", "change.py")
         git(repo, "commit", "-q", "-m", "Synthetic change", "-m", "Task: TASK-1001", at=AT + timedelta(seconds=3))
-        days = max(1, (datetime.now(timezone.utc) - AT).days + 1)
+        days = max(1, (datetime.now(UTC) - AT).days + 1)
         commits = collect_git.git_commits(
             {"path": repo, "ref": "main", "slug": REPO, "emails": {"export@example.com"}}, days
         )

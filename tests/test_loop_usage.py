@@ -424,6 +424,7 @@ def test_ledger_lines_that_are_not_events_are_counted_and_cells_are_escaped(tmp_
         + ledger_text(ev("closeout-check", outcome="ok", missing=[]))
     )
     ledger = reader.read_ledger(ledger_beside_closeout(tmp_path, text=text))
+    assert ledger is not None
     assert ledger["unreadable"] == 2 and len(ledger["events"]) == 1
     lines = detail_block(V4, ledger=ledger)
     assert "- Landing ledger lines that were not events: 2" in lines
@@ -581,7 +582,7 @@ def test_a_last_event_without_an_outcome_shows_the_event_name():
 
 def test_a_slot_time_that_is_not_a_finite_number_is_not_shown(tmp_path):
     text = "".join(
-        '{"event":"verified","outcome":"landed","pr":%d,"head":"h%d","issues":[%d],"slot_seconds":%s}\n' % (n, n, n, v)
+        f'{{"event":"verified","outcome":"landed","pr":{n:d},"head":"h{n:d}","issues":[{n:d}],"slot_seconds":{v}}}\n'
         for n, v in enumerate(["NaN", "Infinity", "-Infinity", '"90"', "true", "null", "1e999", "90"], 1)
     )
     ledger = reader.read_ledger(ledger_beside_closeout(tmp_path, text=text))

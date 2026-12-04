@@ -7,8 +7,6 @@ from pathlib import Path
 
 import psycopg
 import pytest
-
-from agent_history.loop_v3_status import refresh as refresh_status
 from test_loop_launch_v3 import PROMPT
 from test_loop_links_pg import (
     ROOT,
@@ -19,6 +17,8 @@ from test_loop_links_pg import (
     refresh,
     write,
 )
+
+from agent_history.loop_v3_status import refresh as refresh_status
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
