@@ -6,6 +6,7 @@
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import IO, ClassVar, cast, override
 
 import pytest
 
@@ -30,7 +31,8 @@ class Receiver:
                 self.send_response(200)
                 self.end_headers()
 
-            def log_message(self, *_):
+            @override
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         self.server = ThreadingHTTPServer(("localhost", 0), Handler)
@@ -77,6 +79,7 @@ def receiver(monkeypatch):
 
 def test_hourly_checkout_warning_reaches_otlp(tmp_path, receiver, monkeypatch):
     from test_checkout_observer import _explicit, _git, _source
+
     from agent_history import collect_git
     from agent_history.config import Config
 
@@ -99,7 +102,7 @@ def test_hourly_checkout_warning_reaches_otlp(tmp_path, receiver, monkeypatch):
     config = Config()
     config.sources = {"pi-example": home}
     _explicit(config, tmp_path)
-    config.identities.git_owners = ["github.com/example"]
+    config.identities.git_owners = frozenset({"github.com/example"})
     config.exporter.state_dir = tmp_path / "state"
     config.collector.lock_file = tmp_path / "collect.lock"
     monkeypatch.setattr("agent_history.config.load_config", lambda _: config)
@@ -259,7 +262,7 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
 
     class Odd:
         name = "catalogue"
-        retired_loops = {}
+        retired_loops: ClassVar[dict[str, set[str]]] = {}
 
         def collect(self):
             return [
@@ -290,6 +293,7 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
     bodies = b"".join(body for path, body in receiver.requests)
     assert marker.encode() not in bodies and secret.encode() not in bodies
     decoded = otlp_parity.decode([body for path, body in receiver.requests if path == "/v1/metrics"][-1])
+    assert bridge is not None
     assert set(bridge.rejected) == {
         ("agent_history_parse_issues_total", "label_value"),
         ("agent_history_rows", "label_set"),
@@ -466,6 +470,7 @@ def test_real_collectors_agree_including_a_failed_collector(tmp_path, receiver, 
 
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
+    assert bridge is not None
     collectors = [
         ArchiveCollector(hot, cold, None, None),
         RunCollector(runs),
@@ -517,11 +522,14 @@ def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits
     argv = ["--config", str(config), "index", "--every", "3600"]
     code = f"from agent_history.cli import main; raise SystemExit(main({argv!r}))"
     process = subprocess.Popen([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # PIPE guarantees both binary streams on a successfully started child.
+    stdout = cast("IO[bytes]", process.stdout)
+    stderr_pipe = cast("IO[bytes]", process.stderr)
     try:
         deadline = time.monotonic() + 30
         decoded = {}
         while time.monotonic() < deadline and "agent_sessions_storage_files" not in decoded:
-            assert process.poll() is None, process.stderr.read()
+            assert process.poll() is None, stderr_pipe.read()
             bodies = [b for p, b in receiver.requests if p == "/v1/metrics"]
             decoded = otlp_parity.decode(bodies[-1]) if bodies else {}
             time.sleep(0.05)
@@ -530,7 +538,7 @@ def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits
         assert list(runs.values()) == [1.0], repr(runs)  # exactly one collection in the refresh interval
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == 0  # a drain, not a kill: the worker stops cleanly
-        stderr = process.stderr.read().decode()
+        stderr = stderr_pipe.read().decode()
         assert "index drained" in stderr
         assert "index failed" in stderr  # the pass really failed while metrics published
         assert "metric collection disabled" not in stderr
@@ -538,8 +546,8 @@ def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits
         if process.poll() is None:
             process.kill()
         process.wait()
-        process.stdout.close()
-        process.stderr.close()
+        stdout.close()
+        stderr_pipe.close()
 
 
 def test_periodic_indexer_collects_nothing_without_metric_export(tmp_path, monkeypatch):

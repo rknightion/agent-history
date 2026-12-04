@@ -4,10 +4,12 @@ import json
 import shutil
 
 import pytest
+import test_loader_pg
 from test_loader_pg import clean, conn  # noqa: F401 - guarded disposable database fixtures
-from test_loader_pg import pytestmark as pytestmark
 
 from agent_history import load
+
+pytestmark = test_loader_pg.pytestmark
 
 
 def source_tree(tmp_path, tail):
@@ -94,6 +96,7 @@ def test_nul_classification_clears_when_tail_changes(clean, tmp_path):  # noqa: 
 
 def test_raw_invalid_and_actionable_lag_are_distinct(clean, tmp_path):  # noqa: F811
     import os
+
     from agent_history.metrics.catalogue import CatalogueCollector
 
     hot, cold, rel, prefix = source_tree(tmp_path, b"\0" * 73)

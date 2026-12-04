@@ -2,8 +2,9 @@
 
 from pathlib import Path
 
-from agent_history.metrics.collection import Collection, State
 from synthetic_metrics import Stub
+
+from agent_history.metrics.collection import Collection, State
 
 GOLDEN = Path(__file__).parent / "fixtures" / "metrics" / "exposition-golden.txt"
 

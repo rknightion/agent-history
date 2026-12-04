@@ -26,8 +26,10 @@ def disposable(dsn: str) -> bool:
     try:
         from psycopg.conninfo import conninfo_to_dict
 
-        return "agent_history_test" in (conninfo_to_dict(dsn).get("dbname") or "")
-    except Exception:
+        dbname = conninfo_to_dict(dsn).get("dbname")
+        return isinstance(dbname, str) and "agent_history_test" in dbname
+    # Any driver import or parse failure must deny fixture admission without exposing DSN text.
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -63,7 +65,7 @@ def command(how: str) -> list[str]:
 
 
 def run(argv: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60)
+    return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60, check=False)
 
 
 def assert_absent(result: subprocess.CompletedProcess, *markers: str) -> None:
@@ -200,4 +202,4 @@ def test_single_shot_embed_withholds_provider_body_and_token(db, upstream, tmp_p
 
 
 if DISPOSABLE:
-    from test_embed_pg import db, upstream  # noqa: E402,F401  (fixtures shared with the embedder tests)
+    from test_embed_pg import db, upstream  # noqa: F401  (fixtures shared with the embedder tests)

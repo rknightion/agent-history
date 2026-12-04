@@ -10,8 +10,8 @@ import pytest
 from agent_history.config import parse_config
 from agent_history.metrics import Family, Sample
 from agent_history.metrics.archive import ArchiveCollector
-from agent_history.metrics.efficiency import EfficiencyCollector
 from agent_history.metrics.collection import Collection, State
+from agent_history.metrics.efficiency import EfficiencyCollector
 
 
 def scrape(collectors, directory):
@@ -222,6 +222,7 @@ def test_actual_periodic_cli_malformed_source_exits_without_payload(tmp_path):
         capture_output=True,
         text=True,
         timeout=15,
+        check=False,
     )
     assert result.returncode == 1
     assert result.stdout == ""
