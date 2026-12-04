@@ -14,14 +14,20 @@ from agent_history import collect_git, collect_receipts, loops
 
 
 @pytest.mark.parametrize("state_source", ["regular", "file-link", "directory-link"])
-def test_main_dry_run_retires_receipts_but_collects_metadata_and_state(tmp_path, monkeypatch, capsys, state_source):
+def test_main_dry_run_retires_receipts_but_collects_metadata_and_state(
+    tmp_path, monkeypatch, capsys, state_source
+):
     repo = tmp_path / "checkout"
     (repo / "codex").mkdir(parents=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
     (repo / "codex/report-synthetic-loop1.md.notified").write_text("request req-1\n")
     # Both current and older completion sidecars must be ignored by collection.
-    (repo / "codex/report-synthetic-loop2.md.posted").write_text("sha256:" + "c" * 64 + ' receiver {"id": "r"}\n')
-    (repo / "codex/goal-synthetic-loop1.md.started").write_text("example/repo#loop1#" + "a" * 64 + "\n")
+    (repo / "codex/report-synthetic-loop2.md.posted").write_text(
+        "sha256:" + "c" * 64 + ' receiver {"id": "r"}\n'
+    )
+    (repo / "codex/goal-synthetic-loop1.md.started").write_text(
+        "example/repo#loop1#" + "a" * 64 + "\n"
+    )
     charter = repo / "codex/charter-synthetic-loop1.md"
     charter.write_text("Synthetic charter.\n")
     digest = hashlib.sha256(charter.read_bytes()).hexdigest()
@@ -57,15 +63,21 @@ def test_main_dry_run_retires_receipts_but_collects_metadata_and_state(tmp_path,
         assert len(summary["errors"]) == 2
         assert {error["step"] for error in summary["errors"]} == {"loop_run_metadata", "loop_state"}
     assert "loop_receipt" not in summary["tables"]
-    assert summary["tables"]["loop_run_metadata"] == {"rows": 0 if state_source == "directory-link" else 2}
+    assert summary["tables"]["loop_run_metadata"] == {
+        "rows": 0 if state_source == "directory-link" else 2
+    }
     assert summary["tables"]["loop_state"] == {"rows": 1 if state_source == "regular" else 0}
 
 
-@pytest.mark.parametrize("outcome", ["normal", "locked", "mkdir", "open", "machine", "connect", "close", "interrupt"])
+@pytest.mark.parametrize(
+    "outcome", ["normal", "locked", "mkdir", "open", "machine", "connect", "close", "interrupt"]
+)
 @pytest.mark.parametrize("seconds, interval", [(0.0, 0.0), (120.0, 0.0), (120.0, 60.0)])
 def test_main_restores_callers_alarm(tmp_path, monkeypatch, outcome, seconds, interval):
     config = tmp_path / "config.toml"
-    config.write_text(f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n')
+    config.write_text(
+        f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n'
+    )
     monkeypatch.setattr(collect_git.Collector, "repositories", lambda self: None)
     monkeypatch.setattr(collect_git.Collector, "homes", lambda self, machine, hostname: None)
 
@@ -168,10 +180,16 @@ def test_collector_alarm_delivers_overdue_callers_timer(interval):
 
 def test_collector_cli_dry_run_and_active_hard_deadline(tmp_path):
     config = tmp_path / "config.toml"
-    config.write_text(f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n')
+    config.write_text(
+        f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n'
+    )
     cli = Path(sys.executable).with_name("agent-history-collect")
     result = subprocess.run(
-        [str(cli), "--dry-run", "--config", str(config)], check=False, capture_output=True, text=True, timeout=10
+        [str(cli), "--dry-run", "--config", str(config)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["ok"] is True
@@ -195,7 +213,11 @@ sys.argv = [cli, "--dry-run", "--config", config]
 runpy.run_path(cli, run_name="__main__")
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(cli), str(config)], check=False, capture_output=True, text=True, timeout=10
+        [sys.executable, "-c", script, str(cli), str(config)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     assert result.returncode == 124, result.stderr
     active, expired = map(json.loads, result.stdout.splitlines())
@@ -222,9 +244,9 @@ def test_a_fifo_named_like_a_receipt_or_target_is_skipped_not_waited_on(tmp_path
     os.mkfifo(repo / "codex/report-synthetic-loop2.md")  # a target that is not a regular file
     errors = []
     rows = list(collect_receipts.receipts(repo, "synthetic-mac", errors))
-    assert [(r["path"].rsplit("/", 1)[1], r["target_exists"], r["target_sha256"]) for r in rows] == [
-        ("report-synthetic-loop2.md", True, None)
-    ]
+    assert [
+        (r["path"].rsplit("/", 1)[1], r["target_exists"], r["target_sha256"]) for r in rows
+    ] == [("report-synthetic-loop2.md", True, None)]
     assert [e["error"] for e in errors] == ["OSError"]
 
 
@@ -251,7 +273,11 @@ def test_state_collection_preserves_complete_bytes_and_only_exact_names(tmp_path
     (repo / "codex").mkdir(parents=True)
     content = state_log({"ev": "judgement", "text": "Keep the recorded judgement verbatim."})
     (repo / "codex/state-synthetic-loop1.jsonl").write_text(content)
-    for name in ("state-synthetic-wave1.jsonl", "state-synthetic-loop1.jsonl.tmp", "state-synthetic-loopx.jsonl"):
+    for name in (
+        "state-synthetic-wave1.jsonl",
+        "state-synthetic-loop1.jsonl.tmp",
+        "state-synthetic-loopx.jsonl",
+    ):
         (repo / "codex" / name).write_text(content)
     monkeypatch.setattr(collect_receipts, "_origin", lambda _: "example/project")
     rows = list(collect_receipts.states(repo, "synthetic-mac"))
@@ -292,10 +318,21 @@ def test_state_parser_preserves_known_empty_and_skips_torn_non_events():
     assert loops.state_progress("") is None
     assert loops.state_progress(state_log().replace('"v": 1', '"v": true')) is None
     assert loops.state_progress(state_log().replace('"seq": 1', '"seq": 2')) is None
-    assert loops.state_progress(state_log().replace('"ts": "2026-10-04T12:00:00Z"', '"ts": "invalid"')) is None
+    assert (
+        loops.state_progress(state_log().replace('"ts": "2026-10-04T12:00:00Z"', '"ts": "invalid"'))
+        is None
+    )
     assert (
         loops.state_progress(
-            state_log({"ev": "accept", "task": "TASK-1", "lane": "one", "accepted": "true", "reason": "not a boolean"})
+            state_log(
+                {
+                    "ev": "accept",
+                    "task": "TASK-1",
+                    "lane": "one",
+                    "accepted": "true",
+                    "reason": "not a boolean",
+                }
+            )
         )
         is None
     )

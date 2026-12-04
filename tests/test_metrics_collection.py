@@ -60,7 +60,9 @@ GEMINI_MODELS = {
 
 
 def test_the_seed_names_the_models_it_prices():
-    assert {"claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol"} | GEMINI_MODELS <= set(PRICED_MODELS)
+    assert {"claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol"} | GEMINI_MODELS <= set(
+        PRICED_MODELS
+    )
 
 
 @pytest.mark.parametrize("model", PRICED_MODELS)
@@ -70,7 +72,8 @@ def test_known_models_keep_their_public_label(model):
 
 
 @pytest.mark.parametrize(
-    "section", [None, {}, [], "bad", {"models": "bad"}, {"models": ["example-model", 1]}, {"unexpected": []}]
+    "section",
+    [None, {}, [], "bad", {"models": "bad"}, {"models": ["example-model", 1]}, {"unexpected": []}],
 )
 def test_absent_empty_malformed_labels_keep_current_output(tmp_path, section):
     data = {} if section is None else {"metrics_labels": section}
@@ -85,9 +88,14 @@ def test_absent_empty_malformed_labels_keep_current_output(tmp_path, section):
 
 def test_allowlisted_archive_machine_and_configured_zero_namespaces(tmp_path):
     config = parse_config(
-        {"sources": {"pi-standalone-worker-a": str(tmp_path / "absent")}, "metrics_labels": {"machines": ["worker-a"]}}
+        {
+            "sources": {"pi-standalone-worker-a": str(tmp_path / "absent")},
+            "metrics_labels": {"machines": ["worker-a"]},
+        }
     )
-    collector = ArchiveCollector(None, None, None, None, namespaces=config.sources, labels=config.metrics_labels)
+    collector = ArchiveCollector(
+        None, None, None, None, namespaces=config.sources, labels=config.metrics_labels
+    )
     text = exposition(list(collector.collect()), State(tmp_path / "state", config.metrics_labels))
     labels = 'agent="pi",machine="worker-a",namespace="pi-standalone-worker-a",profile="standalone"'
     for tier in ("hot", "cold"):
@@ -112,11 +120,19 @@ def test_loop_map_failure_is_visible_but_optional_over_http(tmp_path, monkeypatc
     (rollouts / "rollout-a.jsonl").write_text(
         json.dumps({"timestamp": stamp, "type": "session_meta", "payload": {"id": "thread-a"}})
         + "\n"
-        + json.dumps({"timestamp": stamp, "type": "token_usage_record", "payload": {"usage": {"input_tokens": 5}}})
+        + json.dumps(
+            {
+                "timestamp": stamp,
+                "type": "token_usage_record",
+                "payload": {"usage": {"input_tokens": 5}},
+            }
+        )
         + "\n"
     )
     dsn = "postgresql://reader-dsn-secret@127.0.0.1:1/synthetic"
-    config = parse_config({"sources": {"codex-local": str(tmp_path / "codex")}, "efficiency": {"loop_dsn": dsn}})
+    config = parse_config(
+        {"sources": {"codex-local": str(tmp_path / "codex")}, "efficiency": {"loop_dsn": dsn}}
+    )
     health = SelfCollector()
     health.record("loops", 0.01, False)
     last = health.last_success["loops"]
@@ -138,7 +154,9 @@ def test_loop_map_failure_is_visible_but_optional_over_http(tmp_path, monkeypatc
 
 
 def test_storage_and_archive_are_distinct_kept_health_sections(tmp_path):
-    text = Collection([ArchiveCollector(None, None, None, None), SelfCollector()], State(tmp_path)).metrics()
+    text = Collection(
+        [ArchiveCollector(None, None, None, None), SelfCollector()], State(tmp_path)
+    ).metrics()
     for name in ("storage", "archive"):
         assert f'agent_sessions_metrics_section_success{{section="{name}"}} 1' in text
 

@@ -19,7 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build_rules():
     # The fixed .py suffix selects Python's source loader; an import failure still fails the test.
-    spec = cast(ModuleSpec, importlib.util.spec_from_file_location("build_rules", ROOT / "grafana" / "build_rules.py"))
+    spec = cast(
+        ModuleSpec,
+        importlib.util.spec_from_file_location("build_rules", ROOT / "grafana" / "build_rules.py"),
+    )
     module = importlib.util.module_from_spec(spec)
     cast(Loader, spec.loader).exec_module(module)
     return module
@@ -36,7 +39,9 @@ def build_rules():
 def test_fixture_snapshot_matches_collection_exposition(tmp_path, snapshot):
     lines = snapshot(build_rules())
     (tmp_path / "agent-history-embed.prom").write_text("\n".join(lines) + "\n")
-    output = exposition(list(RunCollector(tmp_path).collect()), State(tmp_path / "collection-state"))
+    output = exposition(
+        list(RunCollector(tmp_path).collect()), State(tmp_path / "collection-state")
+    )
     exposed = [line for line in output.splitlines() if line and not line.startswith("#")]
     assert sorted(exposed) == sorted(lines)
 

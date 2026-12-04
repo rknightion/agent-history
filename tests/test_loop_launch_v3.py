@@ -19,7 +19,9 @@ def test_v3_recognition_is_shape_based_and_freezes_compatibility_paths(at):
     hit = loops._launch(PROMPT + "\nTime budget: 2h", CWD, at)
     assert hit is not None
     assert (hit["report"], hit["loop"], hit["mode"], hit["budget"]) == (CLOSEOUT, 14, "v3", 7200)
-    assert hit["launch_sha256"] == hashlib.sha256((PROMPT + "\nTime budget: 2h").encode()).hexdigest()
+    assert (
+        hit["launch_sha256"] == hashlib.sha256((PROMPT + "\nTime budget: 2h").encode()).hexdigest()
+    )
     assert loops._report_meta(hit["report"]) == {
         "naming": "loop",
         "repo_slug": "synthetic-project",
@@ -52,7 +54,10 @@ def test_v3_tokens_share_resolution_boundaries_and_ambiguity_rules():
     assert hit is not None and hit["report"] == CLOSEOUT and hit["mode"] == "v3"
     assert report_target(text, CWD + "/subdirectory", "v3") == {"report": CLOSEOUT, "loop": 14}
     assert parse_launch(PROMPT + " And codex/closeout-other-loop14.md", CWD, AT, None) is None
-    assert parse_launch("You are the root. codex/closeout-synthetic-loop14.md.backup", CWD, AT, None) is None
+    assert (
+        parse_launch("You are the root. codex/closeout-synthetic-loop14.md.backup", CWD, AT, None)
+        is None
+    )
     assert parse_launch("Please review codex/closeout-synthetic-loop14.md", CWD, AT, None) is None
     assert report_target("codex/report-synthetic-loop14.md", CWD, "v3") is None
     assert report_target("codex/report-synthetic-loop14.md", CWD, "v2")["loop"] == 14
@@ -66,9 +71,15 @@ def test_v3_tokens_share_resolution_boundaries_and_ambiguity_rules():
         (["synthetic-loop14", "second-loop15"], ["notes-loop1"]),
     ],
 )
-def test_report_tokens_keep_v2_recognition_and_ambiguity_with_incidental_closeouts(reports, closeouts):
+def test_report_tokens_keep_v2_recognition_and_ambiguity_with_incidental_closeouts(
+    reports, closeouts
+):
     text = "You are the root. Write " + " or ".join(f"codex/report-{name}.md" for name in reports)
-    text += ". Background notes: " + " and ".join(f"codex/closeout-{name}.md" for name in closeouts) + "."
+    text += (
+        ". Background notes: "
+        + " and ".join(f"codex/closeout-{name}.md" for name in closeouts)
+        + "."
+    )
     parsed = parse_launch(text, CWD, AT, "1970-01-01T00:00:00Z")
     catalogue = loops._launch(text, CWD, AT)
     if len(reports) > 1:
@@ -76,9 +87,16 @@ def test_report_tokens_keep_v2_recognition_and_ambiguity_with_incidental_closeou
     else:
         for hit in (parsed, catalogue):
             assert hit is not None
-            assert (hit["mode"], hit["report"], hit["loop"]) == ("v2", CWD + "/codex/report-synthetic-loop14.md", 14)
+            assert (hit["mode"], hit["report"], hit["loop"]) == (
+                "v2",
+                CWD + "/codex/report-synthetic-loop14.md",
+                14,
+            )
         assert catalogue is not None
-        assert loops._report_meta(catalogue["report"])["goal_path"] == CWD + "/codex/goal-synthetic-loop14.md"
+        assert (
+            loops._report_meta(catalogue["report"])["goal_path"]
+            == CWD + "/codex/goal-synthetic-loop14.md"
+        )
 
 
 def test_file_backed_parser_accepts_both_shapes_without_a_date_cutover(tmp_path):
@@ -120,7 +138,9 @@ def test_v3_recognition_through_real_transcript_parsers(tmp_path, agent):
     hit = loops._launch(prompt["text"], CWD, AT)
     assert hit is not None and (hit["mode"], hit["report"]) == ("v3", CLOSEOUT)
     if agent == "codex":
-        assert any(row["path"] == CLOSEOUT and row["op"] == "create" for row in store.rows("file_touch"))
+        assert any(
+            row["path"] == CLOSEOUT and row["op"] == "create" for row in store.rows("file_touch")
+        )
 
 
 def test_legacy_wave_grammar_is_preserved():

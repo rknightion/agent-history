@@ -58,7 +58,10 @@ def http_error(status, body="{}"):
 
 
 def good(texts, model=MODEL, tokens=7, vector=(0.25, 0.5)):
-    out = {"data": [{"index": i, "embedding": list(vector)} for i in range(len(texts))], "model": model}
+    out = {
+        "data": [{"index": i, "embedding": list(vector)} for i in range(len(texts))],
+        "model": model,
+    }
     if tokens is not None:
         out["usage"] = {"prompt_tokens": tokens, "total_tokens": tokens}
     return out
@@ -83,7 +86,12 @@ def script(monkeypatch, *outcomes):
 def provider(token=""):
     # The embedding model is not in the public list: the operator trusts it via [metrics_labels] models.
     return embed.Provider(
-        "fake-http", MODEL, token, "http://provider.invalid/v1", dimensions=2, trusted_models=frozenset({MODEL})
+        "fake-http",
+        MODEL,
+        token,
+        "http://provider.invalid/v1",
+        dimensions=2,
+        trusted_models=frozenset({MODEL}),
     )
 
 
@@ -151,7 +159,9 @@ class Capture:
 
     def every_text(self):
         """Every decoded request as text plus the raw bodies: nothing may carry content."""
-        return "".join(str(r) for _, r in self.decode()) + "".join(repr(body) for _, body in self.requests)
+        return "".join(str(r) for _, r in self.decode()) + "".join(
+            repr(body) for _, body in self.requests
+        )
 
 
 @pytest.fixture
@@ -161,7 +171,9 @@ def otlp(monkeypatch):
 
     class Receiver(BaseHTTPRequestHandler):
         def do_POST(self):
-            capture.requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+            capture.requests.append(
+                (self.path, self.rfile.read(int(self.headers["Content-Length"])))
+            )
             self.send_response(200)
             self.end_headers()
 
@@ -372,9 +384,15 @@ def test_echoed_secret_shaped_model_never_reaches_any_signal(monkeypatch, otlp):
     """Provider-supplied and configured model names pass the public model allowlist or are not exported."""
     secret = "gh" + "p_" + "R" * 36
     # The gateway echoes a secret-shaped value as the response model; a misconfigured request model is one too.
-    script(monkeypatch, good(["alpha"], model=secret), good(["alpha"], model=secret), http_error(401))
-    embed.Provider("fake-http", MODEL, "", "http://provider.invalid/v1", dimensions=2).embed(["alpha"])
-    embed.Provider("fake-http", secret, "", "http://provider.invalid/v1", dimensions=2).embed(["alpha"])
+    script(
+        monkeypatch, good(["alpha"], model=secret), good(["alpha"], model=secret), http_error(401)
+    )
+    embed.Provider("fake-http", MODEL, "", "http://provider.invalid/v1", dimensions=2).embed(
+        ["alpha"]
+    )
+    embed.Provider("fake-http", secret, "", "http://provider.invalid/v1", dimensions=2).embed(
+        ["alpha"]
+    )
     with pytest.raises(embed.ProviderError):
         embed.Provider("fake-http", secret, "", "http://provider.invalid/v1").embed(["alpha"])
     capture = otlp.finish()
@@ -383,7 +401,9 @@ def test_echoed_secret_shaped_model_never_reaches_any_signal(monkeypatch, otlp):
     for span in capture.spans():
         assert not {"gen_ai.response.model"} & set(attrs(span.attributes))
         assert attrs(span.attributes).get("gen_ai.request.model", "other") == "other"
-    assert {s.name for s in capture.spans() if s.name != "embedding.http_attempt"} == {"embeddings other"}
+    assert {s.name for s in capture.spans() if s.name != "embedding.http_attempt"} == {
+        "embeddings other"
+    }
 
 
 def test_model_names_outside_the_allowlist_export_as_other(monkeypatch, otlp):
@@ -429,7 +449,10 @@ def test_no_input_text_vector_or_body_reaches_any_signal(monkeypatch, otlp):
         urllib.error.URLError(prompt),
         urllib.error.URLError(prompt),
         urllib.error.URLError(prompt),
-        {"data": [{"index": 0, "embedding": [1.0]}, {"index": 1, "embedding": [1.0]}], "usage": {"prompt_tokens": 3}},
+        {
+            "data": [{"index": 0, "embedding": [1.0]}, {"index": 1, "embedding": [1.0]}],
+            "usage": {"prompt_tokens": 3},
+        },
     )
     p = embed.Provider("fake-http", MODEL, secret, "http://provider.invalid/v1", dimensions=2)
     p.embed([prompt])

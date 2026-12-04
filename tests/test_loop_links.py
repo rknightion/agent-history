@@ -17,7 +17,9 @@ def test_new_run_directory_lineage_and_inventory():
         "path": f"{root}/{run}",
         "task": run,
     }
-    assert lineage(f"sessions/slug/timestamp_{root}/{run}/session/{nested}/run-0/session.jsonl") == {
+    assert lineage(
+        f"sessions/slug/timestamp_{root}/{run}/session/{nested}/run-0/session.jsonl"
+    ) == {
         "root": root,
         "depth": 2,
         "path": f"{root}/{run}/{nested}/run-0",
@@ -27,7 +29,9 @@ def test_new_run_directory_lineage_and_inventory():
 
 
 def test_path_launch_has_protocol_target_without_local_file_reads():
-    hit = loops._launch("/tmp/synthetic/codex/launch-2026-10-04-loop14.txt", None, "2026-10-04T12:00:00Z")
+    hit = loops._launch(
+        "/tmp/synthetic/codex/launch-2026-10-04-loop14.txt", None, "2026-10-04T12:00:00Z"
+    )
     assert hit is not None
     assert hit["report"] == "/tmp/synthetic/codex/closeout-2026-10-04-loop14.md"
     assert hit["mode"] == "v3"

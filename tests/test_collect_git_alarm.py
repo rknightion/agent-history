@@ -11,9 +11,13 @@ from agent_history import collect_git
 
 @pytest.mark.parametrize("entrypoint", ["main", "run"])
 @pytest.mark.parametrize("seconds, interval", [(0.0, 0.0), (120.0, 0.0), (120.0, 60.0)])
-def test_thread_refusal_does_not_touch_callers_timer(tmp_path, monkeypatch, capsys, entrypoint, seconds, interval):
+def test_thread_refusal_does_not_touch_callers_timer(
+    tmp_path, monkeypatch, capsys, entrypoint, seconds, interval
+):
     config = tmp_path / "config.toml"
-    config.write_text(f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n')
+    config.write_text(
+        f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n'
+    )
     original_handler = signal.getsignal(signal.SIGALRM)
     original_timer = signal.getitimer(signal.ITIMER_REAL)
     timer_calls = []

@@ -12,7 +12,9 @@ from agent_history.metrics.efficiency import EfficiencyCollector
 
 
 def value(families, name, **labels):
-    return sum(s.value for f in families if f.name == name for s in f.samples if dict(s.labels) == labels)
+    return sum(
+        s.value for f in families if f.name == name for s in f.samples if dict(s.labels) == labels
+    )
 
 
 @pytest.mark.parametrize("retained_count", [40, 200])
@@ -59,7 +61,10 @@ def test_mapped_loop_labels_are_not_capacity_limited(tmp_path: Path, monkeypatch
     }
     state_path.write_text(json.dumps(state))
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1000}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
     )
     collector = EfficiencyCollector(config, state_dir)
     families = collector.collect()
@@ -73,7 +78,9 @@ def test_mapped_loop_labels_are_not_capacity_limited(tmp_path: Path, monkeypatch
     assert expired not in saved["loops"]
     assert expired in collector.retired_loops[metric]
     assert expired in saved["retired_loops"][metric]
-    assert value(EfficiencyCollector(config, state_dir).collect(), metric, **labels, loop=label) == 1
+    assert (
+        value(EfficiencyCollector(config, state_dir).collect(), metric, **labels, loop=label) == 1
+    )
 
 
 def test_incremental_restart_and_partial_line(tmp_path: Path):
@@ -86,7 +93,11 @@ def test_incremental_restart_and_partial_line(tmp_path: Path):
 
     header = line({"type": "session", "id": "synthetic", "timestamp": "2026-01-01T00:00:00Z"})
     prompt = line(
-        {"type": "message", "timestamp": "2026-01-01T00:00:01Z", "message": {"role": "user", "content": "hello"}}
+        {
+            "type": "message",
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {"role": "user", "content": "hello"},
+        }
     )
     call = line(
         {
@@ -102,11 +113,20 @@ def test_incremental_restart_and_partial_line(tmp_path: Path):
     )
     transcript.write_text(header + prompt + call[:-1])
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1000}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
     )
     state = tmp_path / "state"
     first = EfficiencyCollector(config, state).collect()
-    labels = {"agent": "pi", "namespace": "pi-local", "role": "solo", "trigger": "user", "loop": "none"}
+    labels = {
+        "agent": "pi",
+        "namespace": "pi-local",
+        "role": "solo",
+        "trigger": "user",
+        "loop": "none",
+    }
     assert value(first, "agent_efficiency_llm_calls_total", **labels) == 0
     with transcript.open("a") as output:
         output.write("\n")
@@ -130,7 +150,9 @@ def test_incremental_restart_and_partial_line(tmp_path: Path):
         (False, None, "timed_out"),
     ],
 )
-def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, deadline_hit, exit_code, result):
+def test_pi_process_watch_wait_counters_reach_otlp(
+    tmp_path: Path, monkeypatch, deadline_hit, exit_code, result
+):
     from agent_history.metrics.otlp import _index
 
     now = datetime(2026, 1, 1, tzinfo=UTC)
@@ -140,7 +162,10 @@ def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, 
     transcript = source / "watch.jsonl"
     records = [{"type": "session", "id": "synthetic", "timestamp": now.isoformat()}]
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1000}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
     )
     state = tmp_path / "state"
     labels = {"agent": "pi", "namespace": "pi-local", "role": "solo", "loop": "none"}
@@ -174,19 +199,43 @@ def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, 
                         "role": "toolResult",
                         "toolCallId": f"watch-{count}",
                         "content": [{"type": "text", "text": "synthetic watcher output"}],
-                        "details": {"exit_code": exit_code, "deadline_hit": deadline_hit, "tail": ""},
+                        "details": {
+                            "exit_code": exit_code,
+                            "deadline_hit": deadline_hit,
+                            "tail": "",
+                        },
                     },
                 },
             ]
         )
         transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
         families = EfficiencyCollector(config, state).collect()
-        assert value(families, "agent_efficiency_wait_requests_total", **labels, tool="watch_process") == count
         assert (
-            value(families, "agent_efficiency_wait_timeout_ms_total", **labels, tool="watch_process") == count * 30000
+            value(families, "agent_efficiency_wait_requests_total", **labels, tool="watch_process")
+            == count
         )
-        assert value(families, "agent_efficiency_poll_calls_total", **labels, target="ci", result=result) == count
-        assert value(families, "agent_efficiency_poll_seconds_total", **labels, target="ci", result=result) == count * 3
+        assert (
+            value(
+                families, "agent_efficiency_wait_timeout_ms_total", **labels, tool="watch_process"
+            )
+            == count * 30000
+        )
+        assert (
+            value(
+                families, "agent_efficiency_poll_calls_total", **labels, target="ci", result=result
+            )
+            == count
+        )
+        assert (
+            value(
+                families,
+                "agent_efficiency_poll_seconds_total",
+                **labels,
+                target="ci",
+                result=result,
+            )
+            == count * 3
+        )
         index = _index(families)
         assert not index.rejected
         for metric, expected in (
@@ -197,12 +246,17 @@ def test_pi_process_watch_wait_counters_reach_otlp(tmp_path: Path, monkeypatch, 
                 (tuple(sorted({**labels, "tool": "watch_process"}.items())), expected),
             )
         restarted = EfficiencyCollector(config, state).collect()
-        assert value(restarted, "agent_efficiency_wait_requests_total", **labels, tool="watch_process") == count
+        assert (
+            value(restarted, "agent_efficiency_wait_requests_total", **labels, tool="watch_process")
+            == count
+        )
 
 
 @pytest.mark.parametrize("model", [{"unexpected": "model"}, ["unexpected"], 17])
 @pytest.mark.parametrize("record_kind", ["assistant", "model_change"])
-def test_malformed_pi_model_does_not_poison_cache_resume(tmp_path: Path, monkeypatch, model, record_kind):
+def test_malformed_pi_model_does_not_poison_cache_resume(
+    tmp_path: Path, monkeypatch, model, record_kind
+):
     fixed = datetime(2026, 9, 29, 20, tzinfo=UTC)
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: fixed.timestamp())
     source = tmp_path / "pi" / "sessions" / "synthetic"
@@ -226,17 +280,29 @@ def test_malformed_pi_model_does_not_poison_cache_resume(tmp_path: Path, monkeyp
             }
         )
 
-    prompt = line({"type": "message", "timestamp": fixed.isoformat(), "message": {"role": "user", "content": "hello"}})
+    prompt = line(
+        {
+            "type": "message",
+            "timestamp": fixed.isoformat(),
+            "message": {"role": "user", "content": "hello"},
+        }
+    )
     malformed = (
         call(model)
         if record_kind == "assistant"
-        else line({"type": "model_change", "timestamp": fixed.isoformat(), "modelId": model}) + call(None)
+        else line({"type": "model_change", "timestamp": fixed.isoformat(), "modelId": model})
+        + call(None)
     )
     transcript.write_text(
-        line({"type": "session", "id": "synthetic", "timestamp": fixed.isoformat()}) + prompt + malformed
+        line({"type": "session", "id": "synthetic", "timestamp": fixed.isoformat()})
+        + prompt
+        + malformed
     )
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1000}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
     )
     state = tmp_path / "state"
     first = EfficiencyCollector(config, state).collect()
@@ -247,7 +313,12 @@ def test_malformed_pi_model_does_not_poison_cache_resume(tmp_path: Path, monkeyp
     third = restarted.collect()
 
     def calls(families):
-        return sum(s.value for f in families if f.name == "agent_efficiency_llm_calls_total" for s in f.samples)
+        return sum(
+            s.value
+            for f in families
+            if f.name == "agent_efficiency_llm_calls_total"
+            for s in f.samples
+        )
 
     counts = [calls(families) for families in (first, second, third)]
     assert counts == [1, 1, 2], f"cold/restart/append-valid counts: {counts}"
@@ -264,10 +335,15 @@ def test_malformed_pi_model_does_not_poison_cache_resume(tmp_path: Path, monkeyp
             )
             == 1
         )
-        assert not any(f.name == "agent_efficiency_context_fill_ratio" and f.samples for f in families)
+        assert not any(
+            f.name == "agent_efficiency_context_fill_ratio" and f.samples for f in families
+        )
     saved = json.loads((state / "efficiency-state.json").read_text())
     assert all(isinstance(item, str) for item in saved["models"])
-    assert all(entry["model"] is None or isinstance(entry["model"], str) for entry in saved["files"].values())
+    assert all(
+        entry["model"] is None or isinstance(entry["model"], str)
+        for entry in saved["files"].values()
+    )
     fourth = EfficiencyCollector(config, state).collect()
     assert calls(fourth) == 2
 
@@ -280,14 +356,23 @@ def test_disappearing_transcript_does_not_block_other_sources(tmp_path: Path, mo
         json.dumps({"type": "session", "id": "synthetic", "timestamp": "2026-09-29T20:00:00Z"})
         + "\n"
         + json.dumps(
-            {"type": "message", "timestamp": "2026-09-29T20:00:01Z", "message": {"role": "user", "content": "hello"}}
+            {
+                "type": "message",
+                "timestamp": "2026-09-29T20:00:01Z",
+                "message": {"role": "user", "content": "hello"},
+            }
         )
         + "\n"
         + json.dumps(
             {
                 "type": "message",
                 "timestamp": "2026-09-29T20:00:02Z",
-                "message": {"role": "assistant", "model": "test", "usage": {"input": 2, "output": 1}, "content": []},
+                "message": {
+                    "role": "assistant",
+                    "model": "test",
+                    "usage": {"input": 2, "output": 1},
+                    "content": [],
+                },
             }
         )
         + "\n"
@@ -338,11 +423,22 @@ def test_disappearing_transcript_does_not_block_other_sources(tmp_path: Path, mo
 
         monkeypatch.setattr(Path, "open", rotating_open)
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1000}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
     )
     state = tmp_path / "state"
     families = EfficiencyCollector(config, state).collect()
-    assert sum(s.value for f in families if f.name == "agent_efficiency_llm_calls_total" for s in f.samples) == 1
+    assert (
+        sum(
+            s.value
+            for f in families
+            if f.name == "agent_efficiency_llm_calls_total"
+            for s in f.samples
+        )
+        == 1
+    )
     assert (state / "efficiency-state.json").exists()
     assert injected, "rotation fault must reach the explicit metadata/open boundary"
 
@@ -383,10 +479,21 @@ def test_new_file_counts_only_events_inside_first_parse_window(tmp_path: Path, m
         + record("assistant", recent, "recent-call")
     )
     config = parse_config(
-        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0, "first_parse_days": 1}}
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1},
+        }
     )
     families = EfficiencyCollector(config, tmp_path / "state").collect()
-    assert sum(s.value for f in families if f.name == "agent_efficiency_llm_calls_total" for s in f.samples) == 1
+    assert (
+        sum(
+            s.value
+            for f in families
+            if f.name == "agent_efficiency_llm_calls_total"
+            for s in f.samples
+        )
+        == 1
+    )
 
 
 def test_transcript_sources_match_legacy_plus_opt_in_workflow_agents(tmp_path: Path):

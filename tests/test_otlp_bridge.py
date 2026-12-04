@@ -27,7 +27,9 @@ class Receiver:
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
-                outer.requests.append((self.path, self.rfile.read(int(self.headers["Content-Length"]))))
+                outer.requests.append(
+                    (self.path, self.rfile.read(int(self.headers["Content-Length"])))
+                )
                 self.send_response(200)
                 self.end_headers()
 
@@ -48,10 +50,22 @@ class Receiver:
         return otlp_parity.decode(bodies[-1])
 
     def spans(self):
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
 
-        requests = [ExportTraceServiceRequest.FromString(body) for path, body in self.requests if path == "/v1/traces"]
-        return [s for r in requests for res in r.resource_spans for scope in res.scope_spans for s in scope.spans]
+        requests = [
+            ExportTraceServiceRequest.FromString(body)
+            for path, body in self.requests
+            if path == "/v1/traces"
+        ]
+        return [
+            s
+            for r in requests
+            for res in r.resource_spans
+            for scope in res.scope_spans
+            for s in scope.spans
+        ]
 
     def close(self):
         self.server.shutdown()
@@ -66,7 +80,9 @@ def receiver(monkeypatch):
         if key.startswith("OTEL_"):
             monkeypatch.delenv(key)
     capture = Receiver()
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://localhost:{capture.server.server_port}")
+    monkeypatch.setenv(
+        "OTEL_EXPORTER_OTLP_ENDPOINT", f"http://localhost:{capture.server.server_port}"
+    )
     # Only an explicit flush exports, so each assertion sees exactly one completed collection.
     monkeypatch.setenv("OTEL_METRIC_EXPORT_INTERVAL", "3600000")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "CUMULATIVE")
@@ -94,7 +110,10 @@ def test_hourly_checkout_warning_reaches_otlp(tmp_path, receiver, monkeypatch):
             {"type": "session", "cwd": str(repo)},
             {
                 "type": "message",
-                "message": {"role": "user", "content": "You are the root. Write codex/closeout-widget-loop1.md"},
+                "message": {
+                    "role": "user",
+                    "content": "You are the root. Write codex/closeout-widget-loop1.md",
+                },
             },
         ],
     )
@@ -180,12 +199,20 @@ def test_one_collection_feeds_both_outputs_for_every_mapped_family(tmp_path, rec
         assert report["ok"], {k: v for k, v in report.items() if v}
         # Every design family, with each histogram compared through its three components.
         assert report["families"] == len(otlp.SPECS) + len(otlp.HISTOGRAMS) - (step == 2)
-        assert report["unvalidated"] == report["missing"] == report["extra"] == report["rejected"] == []
+        assert (
+            report["unvalidated"]
+            == report["missing"]
+            == report["extra"]
+            == report["rejected"]
+            == []
+        )
     # Neither the flushes nor the callbacks collected again.
     assert collector.collections == 3
     by_loop = {dict(p)["loop"] for p in decoded["agent_efficiency_tool_calls_total"]["points"]}
     assert len(by_loop) > 40  # loop labels are deliberately uncapped
-    assert "loop2" not in {dict(p)["loop"] for p in decoded["agent_efficiency_llm_calls_total"]["points"]}
+    assert "loop2" not in {
+        dict(p)["loop"] for p in decoded["agent_efficiency_llm_calls_total"]["points"]
+    }
     assert "agent_history_lag_bytes" not in decoded  # an absent gauge stays absent
 
 
@@ -221,7 +248,9 @@ def test_comparator_distinguishes_every_kind_of_difference(tmp_path, receiver):
     assert otlp_parity.compare(text, decoded, rejected=[])["ok"]
 
     def mutated(change):
-        copy = {name: {**metric, "points": dict(metric["points"])} for name, metric in decoded.items()}
+        copy = {
+            name: {**metric, "points": dict(metric["points"])} for name, metric in decoded.items()
+        }
         change(copy)
         return otlp_parity.compare(text, copy, rejected=[])
 
@@ -247,11 +276,16 @@ def test_comparator_distinguishes_every_kind_of_difference(tmp_path, receiver):
     assert mutated(wrong_value)["mismatched"]
     assert mutated(wrong_kind)["mismatched"]
     assert mutated(wrong_histogram)["mismatched"]
-    assert not otlp_parity.compare(text, decoded, rejected=[("agent_history_sources", "label_value")])["ok"]
+    assert not otlp_parity.compare(
+        text, decoded, rejected=[("agent_history_sources", "label_value")]
+    )["ok"]
     unknown = (
-        text + "# HELP agent_unmapped_total Unmapped.\n# TYPE agent_unmapped_total counter\nagent_unmapped_total 1\n"
+        text
+        + "# HELP agent_unmapped_total Unmapped.\n# TYPE agent_unmapped_total counter\nagent_unmapped_total 1\n"
     )
-    assert otlp_parity.compare(unknown, decoded, rejected=[])["unvalidated"] == ["agent_unmapped_total"]
+    assert otlp_parity.compare(unknown, decoded, rejected=[])["unvalidated"] == [
+        "agent_unmapped_total"
+    ]
 
 
 def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
@@ -278,7 +312,12 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
                     ),
                 ),
                 # A label the design does not declare for this family.
-                Family("agent_history_rows", "gauge", "Rows.", (Sample((("extra", secret), ("table", "session")), 3),)),
+                Family(
+                    "agent_history_rows",
+                    "gauge",
+                    "Rows.",
+                    (Sample((("extra", secret), ("table", "session")), 3),),
+                ),
                 # The wrong Prometheus type for a mapped name.
                 Family("agent_history_lag_bytes", "counter", "Lag.", (Sample((), 4),)),
                 Family("agent_history_not_in_design", "gauge", "Unmapped.", (Sample((), 5),)),
@@ -292,7 +331,9 @@ def test_out_of_contract_labels_are_refused_and_visible(tmp_path, receiver):
     assert telemetry.force_flush()
     bodies = b"".join(body for path, body in receiver.requests)
     assert marker.encode() not in bodies and secret.encode() not in bodies
-    decoded = otlp_parity.decode([body for path, body in receiver.requests if path == "/v1/metrics"][-1])
+    decoded = otlp_parity.decode(
+        [body for path, body in receiver.requests if path == "/v1/metrics"][-1]
+    )
     assert bridge is not None
     assert set(bridge.rejected) == {
         ("agent_history_parse_issues_total", "label_value"),
@@ -349,7 +390,9 @@ def test_missing_extra_leaves_the_exporter_as_before(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("preference", ["DELTA", "LOWMEMORY", "bogus"])
-def test_non_cumulative_temporality_disables_the_bridge(tmp_path, receiver, monkeypatch, preference):
+def test_non_cumulative_temporality_disables_the_bridge(
+    tmp_path, receiver, monkeypatch, preference
+):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", preference)
     telemetry.setup("agent-history-index")
     assert otlp.Bridge.create() is None
@@ -443,7 +486,9 @@ def test_real_collectors_agree_including_a_failed_collector(tmp_path, receiver, 
     (hot / "pi-personal").mkdir(parents=True)
     (hot / "pi-personal" / "one.jsonl").write_bytes(b"abc")
     (cold / ".archive-receipts").mkdir(parents=True)
-    (cold / ".archive-receipts" / "20260929T000000.000Z.json").write_text('{"jsonl_files": 1, "jsonl_bytes": 3}')
+    (cold / ".archive-receipts" / "20260929T000000.000Z.json").write_text(
+        '{"jsonl_files": 1, "jsonl_bytes": 3}'
+    )
     runs.mkdir()
     (runs / "agent-history.prom").write_text(
         'agent_history_run_success 1\nagent_history_run_files{result="parsed"} 2\nagent_history_run_rows 41.5\n'
@@ -460,7 +505,9 @@ def test_real_collectors_agree_including_a_failed_collector(tmp_path, receiver, 
         ' "model": "test-model", "usage": {"input": 10, "output": 3}, "content": []}}\n'
     )
     monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: 1767225605.0)
-    config = parse_config({"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0}})
+    config = parse_config(
+        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"baseline_ts": 0}}
+    )
 
     class Failed:
         name = "catalogue"
@@ -487,7 +534,9 @@ def test_real_collectors_agree_including_a_failed_collector(tmp_path, receiver, 
     assert report["families"] > 30
 
 
-def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits_on_term(tmp_path, receiver):
+def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits_on_term(
+    tmp_path, receiver
+):
     """The CLI path end to end: `index --every` hosts the collection on its own thread.
 
     The index pass cannot reach its database and fails on every iteration; metrics still publish,
@@ -521,7 +570,9 @@ def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits
     env["OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"] = "CUMULATIVE"
     argv = ["--config", str(config), "index", "--every", "3600"]
     code = f"from agent_history.cli import main; raise SystemExit(main({argv!r}))"
-    process = subprocess.Popen([sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
+        [sys.executable, "-c", code], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     # PIPE guarantees both binary streams on a successfully started child.
     stdout = cast("IO[bytes]", process.stdout)
     stderr_pipe = cast("IO[bytes]", process.stderr)
@@ -535,7 +586,9 @@ def test_periodic_indexer_publishes_metrics_while_its_index_pass_fails_and_exits
             time.sleep(0.05)
         assert "agent_sessions_storage_files" in decoded, "the collection published nothing"
         runs = decoded["agent_sessions_metrics_collection_runs_total"]["points"]
-        assert list(runs.values()) == [1.0], repr(runs)  # exactly one collection in the refresh interval
+        assert list(runs.values()) == [1.0], repr(
+            runs
+        )  # exactly one collection in the refresh interval
         process.send_signal(signal.SIGTERM)
         assert process.wait(timeout=30) == 0  # a drain, not a kill: the worker stops cleanly
         stderr = stderr_pipe.read().decode()
@@ -562,7 +615,12 @@ def test_periodic_indexer_collects_nothing_without_metric_export(tmp_path, monke
             monkeypatch.delenv(key)
     telemetry.setup("agent-history-index")
     try:
-        assert cli._start_collection(SimpleNamespace(config=tmp_path / "absent.toml", dsn=None), tmp_path) is None
+        assert (
+            cli._start_collection(
+                SimpleNamespace(config=tmp_path / "absent.toml", dsn=None), tmp_path
+            )
+            is None
+        )
     finally:
         telemetry.shutdown()
     assert list(tmp_path.iterdir()) == []

@@ -41,7 +41,9 @@ def calls(monkeypatch):
     monkeypatch.setattr(reader, "run", run)
     monkeypatch.setattr(reader, "query", query)
     monkeypatch.setattr(reader, "namespaces", lambda args: ["claude-local"])
-    monkeypatch.setattr(reader, "narrow_rule_similarity", lambda *args: seen["similar"].append(args))
+    monkeypatch.setattr(
+        reader, "narrow_rule_similarity", lambda *args: seen["similar"].append(args)
+    )
     return seen
 
 

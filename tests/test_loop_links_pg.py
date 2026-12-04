@@ -10,14 +10,18 @@ import pytest
 from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 
 @pytest.fixture
 def conn():
     conn = load.connect(DSN)
     load.apply_schema(conn, force=True)
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.meta WHERE key LIKE 'loops_links_projection_v%%'")
     conn.commit()
     yield conn
@@ -74,7 +78,14 @@ def fixture(source, *, bare=True, role="lane-worker-low", direct_child=True):
             message("launch", "user", LAUNCH if bare else PROMPT),
             assistant(
                 "read-call",
-                [{"type": "toolCall", "id": "read-launch", "name": "read", "arguments": {"path": LAUNCH}}],
+                [
+                    {
+                        "type": "toolCall",
+                        "id": "read-launch",
+                        "name": "read",
+                        "arguments": {"path": LAUNCH},
+                    }
+                ],
                 stopReason="toolUse",
             ),
             message(
@@ -98,7 +109,12 @@ def fixture(source, *, bare=True, role="lane-worker-low", direct_child=True):
             message("brief", "user", "Lane: synthetic"),
             assistant(
                 "child-response",
-                [{"type": "text", "text": '```lane-return\n{"v":2,"lane":"synthetic","status":"complete"}\n```'}],
+                [
+                    {
+                        "type": "text",
+                        "text": '```lane-return\n{"v":2,"lane":"synthetic","status":"complete"}\n```',
+                    }
+                ],
                 stopReason="stop",
             ),
         ],
@@ -121,10 +137,12 @@ def refresh(conn, source):
 def test_bare_launch_resolves_and_lane_role_counts_reproduce_from_sql(conn, tmp_path, direct_child):
     fixture(tmp_path, direct_child=direct_child, role="security-reviewer")
     refresh(conn, tmp_path)
-    assert conn.execute("SELECT status, report_path, loop_number, mode, goal_path FROM ah.loop_run").fetchall() == [
-        ("resolved", REPORT, 14, "v2", CWD + "/codex/goal-2026-10-04-loop14.md")
+    assert conn.execute(
+        "SELECT status, report_path, loop_number, mode, goal_path FROM ah.loop_run"
+    ).fetchall() == [("resolved", REPORT, 14, "v2", CWD + "/codex/goal-2026-10-04-loop14.md")]
+    assert conn.execute("SELECT role, count(*) FROM ah.lane GROUP BY role").fetchall() == [
+        ("security-reviewer", 1)
     ]
-    assert conn.execute("SELECT role, count(*) FROM ah.lane GROUP BY role").fetchall() == [("security-reviewer", 1)]
     assert conn.execute("SELECT lanes_total, lanes_returned FROM ah.loops").fetchone() == (1, 1)
 
 
@@ -138,7 +156,14 @@ def test_low_role_and_nested_lanes_link_via_real_refresh(conn, tmp_path):
     )
     write(
         base / "subagent-artifacts" / f"{nested_run}_custom-reviewer_transcript.jsonl",
-        [{"version": 1, "runId": nested_run, "agent": "custom-reviewer", "message": {"responseId": "nested-response"}}],
+        [
+            {
+                "version": 1,
+                "runId": nested_run,
+                "agent": "custom-reviewer",
+                "message": {"responseId": "nested-response"},
+            }
+        ],
     )
     refresh(conn, tmp_path)
     assert conn.execute("SELECT role FROM ah.lane ORDER BY role").fetchall() == [
@@ -154,7 +179,11 @@ def test_low_role_and_nested_lanes_link_via_real_refresh(conn, tmp_path):
 
 @pytest.mark.parametrize(
     "prompt,append",
-    [(LAUNCH, False), (CWD + "/codex/goal-2026-10-04-loop14.md", False), ("Continue the interrupted root.", True)],
+    [
+        (LAUNCH, False),
+        (CWD + "/codex/goal-2026-10-04-loop14.md", False),
+        ("Continue the interrupted root.", True),
+    ],
 )
 def test_relaunched_root_links_same_run_not_a_lane(conn, tmp_path, prompt, append):
     base, _ = fixture(tmp_path, bare=False)
@@ -179,7 +208,14 @@ def test_relaunched_root_links_same_run_not_a_lane(conn, tmp_path, prompt, appen
                 ],
                 stopReason="toolUse",
             ),
-            message("append-result", "toolResult", [], toolCallId="append", toolName="bash", isError=False),
+            message(
+                "append-result",
+                "toolResult",
+                [],
+                toolCallId="append",
+                toolName="bash",
+                isError=False,
+            ),
         ]
     records.append(assistant("resume-done", [], stopReason="stop"))
     # Relaunch is later, independently of source inventory ordering.
@@ -260,7 +296,10 @@ def test_captured_relative_report_uses_launch_file_base_not_session_cwd(conn, tm
             msg["content"][0]["text"] = "You are the root. Write codex/report-2026-10-04-loop14.md."
     write(root_path, records)
     refresh(conn, tmp_path)
-    assert conn.execute("SELECT status, report_path FROM ah.loop_run").fetchone() == ("resolved", REPORT)
+    assert conn.execute("SELECT status, report_path FROM ah.loop_run").fetchone() == (
+        "resolved",
+        REPORT,
+    )
 
 
 def test_artifact_upgrade_repairs_retained_low_roles_without_content_rebuild(conn, tmp_path):
@@ -318,8 +357,13 @@ def test_source_truncated_launch_read_is_rejected_and_retained_evidence_cannot_r
                 msg["details"] = details
     write(path, records)
     refresh(conn, tmp_path)
-    assert conn.execute("SELECT output_truncated FROM ah.tool_io WHERE tool_name='read'").fetchone() == (True,)
-    assert conn.execute("SELECT status, launch_sha256 FROM ah.loop_run").fetchone() == ("unresolved_path", None)
+    assert conn.execute(
+        "SELECT output_truncated FROM ah.tool_io WHERE tool_name='read'"
+    ).fetchone() == (True,)
+    assert conn.execute("SELECT status, launch_sha256 FROM ah.loop_run").fetchone() == (
+        "unresolved_path",
+        None,
+    )
     # Retained pre-fix rows have the structured result/notice but no projected flag. The new
     # bounded projection must repair them even after the earlier cursor finished, without replay.
     conn.execute("UPDATE ah.tool_io SET output_truncated=NULL")
@@ -333,7 +377,10 @@ def test_source_truncated_launch_read_is_rejected_and_retained_evidence_cannot_r
     before = conn.execute("SELECT text FROM ah.message ORDER BY id").fetchall()
     conn.commit()
     assert load.post_passes(conn)["dirty_sessions"] == 2
-    assert conn.execute("SELECT status, launch_sha256 FROM ah.loop_run").fetchone() == ("unresolved_path", None)
+    assert conn.execute("SELECT status, launch_sha256 FROM ah.loop_run").fetchone() == (
+        "unresolved_path",
+        None,
+    )
     assert conn.execute("SELECT text FROM ah.message ORDER BY id").fetchall() == before
     # Even a false destination flag cannot override retained explicit incompleteness evidence.
     conn.execute("UPDATE ah.tool_io SET output_truncated=false")
@@ -345,7 +392,9 @@ def test_source_truncated_launch_read_is_rejected_and_retained_evidence_cannot_r
 
 
 @pytest.mark.parametrize("absolute", [False, True])
-def test_changed_directory_append_requires_absolute_path_and_retracts_retained_false_link(conn, tmp_path, absolute):
+def test_changed_directory_append_requires_absolute_path_and_retracts_retained_false_link(
+    conn, tmp_path, absolute
+):
     base, _ = fixture(tmp_path, bare=False)
     refresh(conn, tmp_path)
     resume_uid = "ffffffff-ffff-4fff-8fff-ffffffffffff"
@@ -361,13 +410,17 @@ def test_changed_directory_append_requires_absolute_path_and_retracts_retained_f
                     "id": "append",
                     "name": "bash",
                     "arguments": {
-                        "command": "cd /tmp/other-project; loop-state append " + state + " judgement text=continue"
+                        "command": "cd /tmp/other-project; loop-state append "
+                        + state
+                        + " judgement text=continue"
                     },
                 }
             ],
             stopReason="toolUse",
         ),
-        message("append-result", "toolResult", [], toolCallId="append", toolName="bash", isError=False),
+        message(
+            "append-result", "toolResult", [], toolCallId="append", toolName="bash", isError=False
+        ),
     ]
     for r in records:
         r["timestamp"] = "2026-10-04T13:00:00Z"
@@ -377,7 +430,10 @@ def test_changed_directory_append_requires_absolute_path_and_retracts_retained_f
     write(base / (resume_base + ".jsonl"), records)
     resumed_child_uid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     resumed_run = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-    child_records = [header(resumed_child_uid), assistant("resumed-child-response", [], stopReason="stop")]
+    child_records = [
+        header(resumed_child_uid),
+        assistant("resumed-child-response", [], stopReason="stop"),
+    ]
     for record in child_records:
         record["timestamp"] = "2026-10-04T13:00:00Z"
         if "message" in record:
@@ -423,7 +479,8 @@ def test_changed_directory_append_requires_absolute_path_and_retracts_retained_f
     conn.commit()
     load.post_passes(conn)
     assert conn.execute(
-        "SELECT loop_run_id, loop_link_method, root_session_id=id FROM ah.session WHERE session_uid=%s", (resume_uid,)
+        "SELECT loop_run_id, loop_link_method, root_session_id=id FROM ah.session WHERE session_uid=%s",
+        (resume_uid,),
     ).fetchone() == (None, None, True)
     assert conn.execute(
         "SELECT c.loop_run_id, c.agent_type, r.session_uid FROM ah.session c "
@@ -434,7 +491,9 @@ def test_changed_directory_append_requires_absolute_path_and_retracts_retained_f
     assert conn.execute("SELECT lanes_total FROM ah.loops").fetchone() == (1,)
     conn.commit()
     load.post_passes(conn)
-    assert conn.execute("SELECT loop_run_id FROM ah.session WHERE session_uid=%s", (resume_uid,)).fetchone() == (None,)
+    assert conn.execute(
+        "SELECT loop_run_id FROM ah.session WHERE session_uid=%s", (resume_uid,)
+    ).fetchone() == (None,)
 
 
 def test_idle_backfill_is_bounded_and_repairs_retained_roles_and_paths(conn, tmp_path):

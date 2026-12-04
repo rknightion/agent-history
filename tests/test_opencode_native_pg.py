@@ -17,7 +17,8 @@ import pytest
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
 psycopg = pytest.importorskip("psycopg")
@@ -43,7 +44,9 @@ COUNTED = (
 def conn():
     connection = load.connect(DSN)
     load.apply_schema(connection, force=True)
-    truncate = "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    truncate = (
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     connection.execute(truncate)
     connection.commit()
     yield connection
@@ -88,23 +91,33 @@ def test_native_family_fills_the_catalogue(conn, tmp_path):
     ]
     # model calls: output includes reasoning; cost and provider kept
     assert one(
-        conn, "SELECT output, reasoning, cost_usd, provider, effort FROM ah.llm_call WHERE response_id = 'msg_a1'"
+        conn,
+        "SELECT output, reasoning, cost_usd, provider, effort FROM ah.llm_call WHERE response_id = 'msg_a1'",
     ) == (50, 30, Decimal("0.0123"), "synthprov", "high")
     # failed shell and Code Mode calls
-    outcomes = dict(conn.execute("SELECT call_uid, outcome || ':' || COALESCE(exit_code::text, '-') FROM ah.tool_call"))
+    outcomes = dict(
+        conn.execute(
+            "SELECT call_uid, outcome || ':' || COALESCE(exit_code::text, '-') FROM ah.tool_call"
+        )
+    )
     assert outcomes[oc.SHELL_FAIL] == "error:2" and outcomes[oc.SHELL_OK] == "ok:0"
     assert outcomes[oc.EXEC_CALL] == "error:-" and outcomes[oc.NESTED_SHELL] == "error:1"
-    assert one(conn, "SELECT meta->>'nested_in' FROM ah.tool_call WHERE call_uid = %s", oc.NESTED_READ) == (
-        oc.EXEC_CALL,
-    )
+    assert one(
+        conn, "SELECT meta->>'nested_in' FROM ah.tool_call WHERE call_uid = %s", oc.NESTED_READ
+    ) == (oc.EXEC_CALL,)
     # file touches: none from nested calls
-    assert one(conn, "SELECT count(*), count(*) FILTER (WHERE call_uid LIKE 'call_nested%%') FROM ah.file_touch") == (
+    assert one(
+        conn,
+        "SELECT count(*), count(*) FILTER (WHERE call_uid LIKE 'call_nested%%') FROM ah.file_touch",
+    ) == (
         6,
         0,
     )
     # titles, versions, provider
     assert one(
-        conn, "SELECT title, cli_version_first, model_provider, is_stub FROM ah.session WHERE session_uid = %s", oc.ROOT
+        conn,
+        "SELECT title, cli_version_first, model_provider, is_stub FROM ah.session WHERE session_uid = %s",
+        oc.ROOT,
     ) == ("Synthetic title", "2.4.3", "synthprov", False)
     # lineage: child and grandchild, nested depth included
     rows = conn.execute(
@@ -116,7 +129,9 @@ def test_native_family_fills_the_catalogue(conn, tmp_path):
         (oc.CHILD, oc.ROOT, oc.ROOT, 1, "subagent", "explore"),
         (oc.GRANDCHILD, oc.CHILD, oc.ROOT, 2, "subagent", "explore"),
     ]
-    assert one(conn, "SELECT root_session_id = id FROM ah.session WHERE session_uid = %s", oc.ROOT) == (True,)
+    assert one(
+        conn, "SELECT root_session_id = id FROM ah.session WHERE session_uid = %s", oc.ROOT
+    ) == (True,)
     spawn = one(
         conn,
         "SELECT c.session_uid, s.completion_status, c.parent_call_uid FROM ah.subagent_spawn s "
@@ -132,11 +147,14 @@ def test_native_family_fills_the_catalogue(conn, tmp_path):
         oc.ROOT,
     ) == (1, 1)
     # one system prompt per distinct content, across the export and the hooks file
-    assert one(conn, "SELECT count(*) FROM ah.message WHERE message_class = 'system_prompt'") == (2,)
+    assert one(conn, "SELECT count(*) FROM ah.message WHERE message_class = 'system_prompt'") == (
+        2,
+    )
     assert one(conn, "SELECT count(*) FROM ah.git_event WHERE op = 'commit'") == (1,)
     # the efficiency classifier sees the native prompt as a user trigger
     triggers = conn.execute(
-        "SELECT trigger FROM ah.efficiency_calls(ARRAY[%s], %s, '') ORDER BY ts", (oc.NAMESPACE, oc.ROOT)
+        "SELECT trigger FROM ah.efficiency_calls(ARRAY[%s], %s, '') ORDER BY ts",
+        (oc.NAMESPACE, oc.ROOT),
     ).fetchall()
     assert triggers[0] == ("user",)
 
@@ -154,9 +172,13 @@ def test_legacy_then_native_supersedes_without_duplicates(conn, tmp_path):
         "SELECT id, parser_version, status, indexed_offset = size_bytes FROM ah.source_file WHERE file_role = 'main'",
     )
     assert legacy_source[1:] == ("superseded", "indexed", True)
-    assert one(conn, "SELECT count(*) FROM ah.message WHERE source_id = %s", legacy_source[0]) == (0,)
+    assert one(conn, "SELECT count(*) FROM ah.message WHERE source_id = %s", legacy_source[0]) == (
+        0,
+    )
     # supersession is expected behaviour, so it raises no parse issue (they alert)
-    assert one(conn, "SELECT count(*) FROM ah.parse_issue WHERE source_id = %s", legacy_source[0]) == (0,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.parse_issue WHERE source_id = %s", legacy_source[0]
+    ) == (0,)
     assert one(conn, "SELECT count(*) FROM ah.message WHERE text = 'I will commit it.'") == (1,)
     # the legacy file grows (the old plugin still running): still nothing parsed, nothing refused
     with (hot / oc.NAMESPACE / "projects" / oc.PROJECT / f"{oc.ROOT}.jsonl").open("a") as handle:
@@ -168,7 +190,12 @@ def test_legacy_then_native_supersedes_without_duplicates(conn, tmp_path):
     assert after == native
     # a rebuild over the same files reproduces the native rows only
     stats = load.rebuild(
-        conn, None, None, textfile=None, log=lambda *_: None, sources={oc.NAMESPACE: hot / oc.NAMESPACE}
+        conn,
+        None,
+        None,
+        textfile=None,
+        log=lambda *_: None,
+        sources={oc.NAMESPACE: hot / oc.NAMESPACE},
     )
     assert stats.errors == 0
     rebuilt = counts(conn)
@@ -183,13 +210,19 @@ def test_native_on_one_tier_supersedes_legacy_on_the_other(conn, tmp_path):
     (cold / ".archive-receipts").mkdir(parents=True)
     (cold / ".archive-receipts" / "r").write_text("x")
     index(conn, hot, cold)
-    assert one(conn, "SELECT parser_version, tier FROM ah.source_file WHERE file_role = 'main'") == (
+    assert one(
+        conn, "SELECT parser_version, tier FROM ah.source_file WHERE file_role = 'main'"
+    ) == (
         "superseded",
         "cold",
     )
-    assert one(conn, "SELECT count(*) FROM ah.message WHERE text = 'Please make the synthetic change.'") == (1,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.message WHERE text = 'Please make the synthetic change.'"
+    ) == (1,)
     # and the other way round, on a catalogue that had parsed the legacy copy first
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     conn.commit()
     shutil.rmtree(hot)
     shutil.rmtree(cold / oc.NAMESPACE)
@@ -197,8 +230,12 @@ def test_native_on_one_tier_supersedes_legacy_on_the_other(conn, tmp_path):
     index(conn, hot, cold)
     oc.write(cold, oc.ROOT, oc.root_records())
     index(conn, hot, cold)
-    assert one(conn, "SELECT parser_version FROM ah.source_file WHERE file_role = 'main'") == ("superseded",)
-    assert one(conn, "SELECT count(*) FROM ah.message WHERE text = 'Please make the synthetic change.'") == (1,)
+    assert one(conn, "SELECT parser_version FROM ah.source_file WHERE file_role = 'main'") == (
+        "superseded",
+    )
+    assert one(
+        conn, "SELECT count(*) FROM ah.message WHERE text = 'Please make the synthetic change.'"
+    ) == (1,)
 
 
 def test_reclassify_supersedes_rather_than_reparses_a_legacy_file(conn, tmp_path):
@@ -216,7 +253,9 @@ def test_reclassify_supersedes_rather_than_reparses_a_legacy_file(conn, tmp_path
         common.set_automation_prefixes(previous)
     assert report["refused_sources"] == 0
     assert one(conn, "SELECT count(*) FROM ah.message") == (0,)
-    assert one(conn, "SELECT parser_version FROM ah.source_file WHERE file_role = 'main'") == ("superseded",)
+    assert one(conn, "SELECT parser_version FROM ah.source_file WHERE file_role = 'main'") == (
+        "superseded",
+    )
     index(conn, hot)
     assert one(conn, "SELECT count(*) FROM ah.message WHERE text = 'I will commit it.'") == (1,)
 
@@ -230,7 +269,9 @@ def test_revised_message_replaces_its_rows(conn, tmp_path, split):
         oc.T0 + 2000,
         [
             oc.text(0, "partial", oc.T0 + 2000),
-            oc.tool(1, "call_late", "shell", oc.T0 + 2000, status="running", input={"command": "make"}),
+            oc.tool(
+                1, "call_late", "shell", oc.T0 + 2000, status="running", input={"command": "make"}
+            ),
         ],
         finish=None,
         settled=False,
@@ -241,7 +282,15 @@ def test_revised_message_replaces_its_rows(conn, tmp_path, split):
         oc.T0 + 2000,
         [
             oc.text(0, "final answer", oc.T0 + 2000),
-            oc.tool(1, "call_late", "shell", oc.T0 + 2000, input={"command": "make"}, text="ok", metadata={"exit": 0}),
+            oc.tool(
+                1,
+                "call_late",
+                "shell",
+                oc.T0 + 2000,
+                input={"command": "make"},
+                text="ok",
+                metadata={"exit": 0},
+            ),
         ],
         tokens=oc.tokens(10, 5),
     )
@@ -253,9 +302,13 @@ def test_revised_message_replaces_its_rows(conn, tmp_path, split):
         with path.open("a") as handle:
             handle.write(oc.jsonl([late]))
         index(conn, hot)
-    texts = conn.execute("SELECT text FROM ah.message WHERE message_class = 'assistant_text'").fetchall()
+    texts = conn.execute(
+        "SELECT text FROM ah.message WHERE message_class = 'assistant_text'"
+    ).fetchall()
     assert texts == [("final answer",)]
-    assert one(conn, "SELECT outcome, exit_code FROM ah.tool_call WHERE call_uid = 'call_late'") == ("ok", 0)
+    assert one(
+        conn, "SELECT outcome, exit_code FROM ah.tool_call WHERE call_uid = 'call_late'"
+    ) == ("ok", 0)
     assert one(conn, "SELECT count(*), max(output) FROM ah.llm_call") == (1, 5)
     assert one(conn, "SELECT count(*) FROM ah.tool_io WHERE output_text = 'ok'") == (1,)
 
@@ -269,7 +322,9 @@ def test_rewriting_a_launch_message_keeps_the_workers_completion(conn, tmp_path)
     with path.open("a") as handle:
         handle.write(oc.jsonl([launch]))
     index(conn, hot)
-    assert conn.execute("SELECT completion_status FROM ah.subagent_spawn").fetchall() == [("completed",)]
+    assert conn.execute("SELECT completion_status FROM ah.subagent_spawn").fetchall() == [
+        ("completed",)
+    ]
 
 
 def test_child_indexed_before_its_parent_links_later(conn, tmp_path):
@@ -282,7 +337,11 @@ def test_child_indexed_before_its_parent_links_later(conn, tmp_path):
         "SELECT parent_session_id IS NOT NULL, root_session_id, spawn_depth FROM ah.session WHERE session_uid = %s",
         oc.GRANDCHILD,
     ) == (True, None, None)
-    assert one(conn, "SELECT parent_session_id, root_session_id FROM ah.session WHERE session_uid = %s", oc.CHILD) == (
+    assert one(
+        conn,
+        "SELECT parent_session_id, root_session_id FROM ah.session WHERE session_uid = %s",
+        oc.CHILD,
+    ) == (
         None,
         None,
     )
@@ -294,22 +353,30 @@ def test_child_indexed_before_its_parent_links_later(conn, tmp_path):
         "WHERE c.is_subagent ORDER BY c.session_uid"
     ).fetchall()
     assert rows == [(oc.CHILD, oc.ROOT, oc.ROOT, 1), (oc.GRANDCHILD, oc.CHILD, oc.ROOT, 2)]
-    assert one(conn, "SELECT count(*) FROM ah.subagent_spawn WHERE child_session_id IS NOT NULL") == (1,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.subagent_spawn WHERE child_session_id IS NOT NULL"
+    ) == (1,)
 
 
 @pytest.mark.parametrize("fraction", [0.2, 0.5, 0.8])
 def test_incremental_append_split_across_two_runs_matches_one_run(conn, tmp_path, fraction):
     whole = oc.jsonl(oc.root_records())
-    cut = whole.index("\n", int(len(whole) * fraction)) + 40  # mid-record: the second run completes the line
+    cut = (
+        whole.index("\n", int(len(whole) * fraction)) + 40
+    )  # mid-record: the second run completes the line
     probe = "SELECT event_uid, message_class, turn_key, text FROM ah.message ORDER BY event_uid"
     once = tmp_path / "once"
     oc.write(once, oc.ROOT, oc.root_records())
     index(conn, once)
     expected = counts(conn)
     expected_rows = conn.execute(probe).fetchall()
-    expected_turns = conn.execute("SELECT turn_key, origin, status FROM ah.turn ORDER BY turn_key").fetchall()
+    expected_turns = conn.execute(
+        "SELECT turn_key, origin, status FROM ah.turn ORDER BY turn_key"
+    ).fetchall()
     assert expected["message"] == 9 and expected_turns == [("msg_u1", "human", "completed")]
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     conn.commit()
     twice = tmp_path / "twice"
     path = oc.project_dir(twice) / f"{oc.ROOT}.v2.jsonl"
@@ -321,7 +388,10 @@ def test_incremental_append_split_across_two_runs_matches_one_run(conn, tmp_path
     index(conn, twice)
     assert counts(conn) == expected
     assert conn.execute(probe).fetchall() == expected_rows
-    assert conn.execute("SELECT turn_key, origin, status FROM ah.turn ORDER BY turn_key").fetchall() == expected_turns
+    assert (
+        conn.execute("SELECT turn_key, origin, status FROM ah.turn ORDER BY turn_key").fetchall()
+        == expected_turns
+    )
 
 
 def test_parser_upgrade_reparses_native_files_instead_of_refusing(conn, tmp_path):

@@ -54,7 +54,9 @@ api_key_file = "{tmp_path / "key"}"
     config = load_config(config_file)
     assert config.dsn == "postgresql://ah_writer@localhost/agent_history"
     assert config.namespaces() == ["claude-home"] and config.namespaces("lab") == ["pi-lab"]
-    assert config.identities.is_owner(" owner@example.com") and not config.identities.is_owner("someone@example.com")
+    assert config.identities.is_owner(" owner@example.com") and not config.identities.is_owner(
+        "someone@example.com"
+    )
     assert config.identities.git_owners == {"github.com/example-org"}
     assert config.embedding.enabled and config.embedding.token() == "not-a-real-key"
 
@@ -95,7 +97,10 @@ def test_invalid_namespace_diagnostics_do_not_echo_configured_value(tmp_path, ca
         diagnostic = captured.out + captured.err
     assert marker not in diagnostic
     assert "sources" in diagnostic and "namespace" in diagnostic
-    assert "must look like claude-<name>, codex-<name>, pi-<name>, opencode-<name> or antigravity-<name>" in diagnostic
+    assert (
+        "must look like claude-<name>, codex-<name>, pi-<name>, opencode-<name> or antigravity-<name>"
+        in diagnostic
+    )
 
 
 def test_unknown_context_is_refused():
@@ -115,10 +120,18 @@ def test_inventory_map_reads_only_parser_subtrees_and_skips_symlinks(tmp_path):
     link.symlink_to(claude / "todos" / "stray.jsonl")
     codex = tmp_path / "codex-home"
     (codex / "sessions" / "2026" / "09" / "01").mkdir(parents=True)
-    shutil.copy(FIXTURES / "codex" / "main_v155.jsonl", codex / "sessions" / "2026" / "09" / "01" / "rollout-a.jsonl")
+    shutil.copy(
+        FIXTURES / "codex" / "main_v155.jsonl",
+        codex / "sessions" / "2026" / "09" / "01" / "rollout-a.jsonl",
+    )
     (codex / "history.jsonl").write_text("{}\n")  # Codex prompt history: not a session
-    entries = load.inventory_map({"claude-home": claude, "codex-home": codex, "pi-none": tmp_path / "absent"})
-    assert all(not e.rel_path.endswith(("stray.jsonl", "linked.jsonl", "history.jsonl")) for e in entries.values())
+    entries = load.inventory_map(
+        {"claude-home": claude, "codex-home": codex, "pi-none": tmp_path / "absent"}
+    )
+    assert all(
+        not e.rel_path.endswith(("stray.jsonl", "linked.jsonl", "history.jsonl"))
+        for e in entries.values()
+    )
     assert {e.namespace for e in entries.values()} == {"claude-home", "codex-home"}
     assert "codex-home/sessions/2026/09/01/rollout-a.jsonl" in entries
     assert {e.role for e in entries.values() if e.agent == "claude"} >= {"main", "subagent"}

@@ -19,7 +19,14 @@ class StubEfficiency:
     name = "efficiency"
 
     def collect(self):
-        return [Family("agent_efficiency_llm_calls_total", "counter", "LLM calls.", (Sample((("agent", "pi"),), 7),))]
+        return [
+            Family(
+                "agent_efficiency_llm_calls_total",
+                "counter",
+                "LLM calls.",
+                (Sample((("agent", "pi"),), 7),),
+            )
+        ]
 
 
 def test_stub_efficiency_collection_restart(tmp_path):
@@ -40,7 +47,11 @@ def test_archive_receipt_and_bounded_tiers(tmp_path):
     families = {family.name: family for family in ArchiveCollector(hot, cold, None, None).collect()}
     assert families["agent_sessions_archive_files"].samples[0] == Sample((("tier", "hot"),), 1)
     assert families["agent_history_cold_tier_available"].samples[0].value == 1
-    assert all("sample" not in str(sample.labels) for family in families.values() for sample in family.samples)
+    assert all(
+        "sample" not in str(sample.labels)
+        for family in families.values()
+        for sample in family.samples
+    )
 
 
 def test_archive_private_family_contract(tmp_path):
@@ -54,15 +65,29 @@ def test_archive_private_family_contract(tmp_path):
     )
     (cold / ".versions" / "snapshot").mkdir(parents=True)
     (cold / ".versions" / "snapshot" / "old.jsonl").write_bytes(b"ab")
-    families = {f.name: f for f in ArchiveCollector(hot, cold, None, None, retention_days=0).collect()}
+    families = {
+        f.name: f for f in ArchiveCollector(hot, cold, None, None, retention_days=0).collect()
+    }
     expected = {
         "agent_sessions_storage_root_available": ("tier",),
         "agent_sessions_filesystem_bytes": ("kind", "tier"),
         "agent_sessions_filesystem_inodes": ("kind", "tier"),
         "agent_sessions_storage_files": ("agent", "machine", "namespace", "profile", "tier"),
         "agent_sessions_storage_bytes": ("agent", "machine", "namespace", "profile", "tier"),
-        "agent_sessions_storage_oldest_mtime_seconds": ("agent", "machine", "namespace", "profile", "tier"),
-        "agent_sessions_storage_newest_mtime_seconds": ("agent", "machine", "namespace", "profile", "tier"),
+        "agent_sessions_storage_oldest_mtime_seconds": (
+            "agent",
+            "machine",
+            "namespace",
+            "profile",
+            "tier",
+        ),
+        "agent_sessions_storage_newest_mtime_seconds": (
+            "agent",
+            "machine",
+            "namespace",
+            "profile",
+            "tier",
+        ),
         "agent_sessions_archive_pending_files": (),
         "agent_sessions_archive_pending_bytes": (),
         "agent_sessions_hot_retention_eligible_files": (),
@@ -78,7 +103,9 @@ def test_archive_private_family_contract(tmp_path):
         "agent_sessions_archive_version_newest_mtime_seconds": (),
     }
     assert set(expected.items()) <= {
-        (name, tuple(k for k, _ in f.samples[0].labels)) for name, f in families.items() if f.samples
+        (name, tuple(k for k, _ in f.samples[0].labels))
+        for name, f in families.items()
+        if f.samples
     }
     assert families["agent_sessions_archive_pending_files"].samples[0].value == 1
     assert families["agent_sessions_archive_receipt_jsonl_bytes"].samples[0].value == 3
@@ -99,7 +126,9 @@ def test_archive_pending_bytes_retention_and_newest_archive_receipt(tmp_path):
     os.utime(hot_file, (old, old))
     receipts = cold / ".archive-receipts"
     receipts.mkdir()
-    (receipts / "20260919T230510.000000001Z.json").write_text('{"jsonl_files":3,"jsonl_bytes":30}\n')
+    (receipts / "20260919T230510.000000001Z.json").write_text(
+        '{"jsonl_files":3,"jsonl_bytes":30}\n'
+    )
     archive = receipts / "20260920T230510.071133649Z.json"
     archive.write_text('{"jsonl_files":7,"jsonl_bytes":70}\n')
     # A one-off audit receipt sorts after the stamp-named archive receipts and is newer, but is not an archive run.
@@ -107,7 +136,9 @@ def test_archive_pending_bytes_retention_and_newest_archive_receipt(tmp_path):
     other.write_text('{"archived_at":"x"}\n')
     os.utime(archive, (2000, 2000))
     os.utime(other, (3000, 3000))
-    families = {f.name: f for f in ArchiveCollector(hot, cold, None, None, retention_days=90).collect()}
+    families = {
+        f.name: f for f in ArchiveCollector(hot, cold, None, None, retention_days=90).collect()
+    }
     gauge = lambda name: families[name].samples[0].value
     assert gauge("agent_sessions_archive_pending_files") == 1
     assert gauge("agent_sessions_archive_pending_bytes") == 3  # only the bytes beyond the cold copy
@@ -118,8 +149,12 @@ def test_archive_pending_bytes_retention_and_newest_archive_receipt(tmp_path):
 
 
 def test_exposition_escapes_label_values(tmp_path):
-    families = [Family("example_metric", "gauge", "Example.", (Sample((("value", 'a"b\\c\nd'),), 1),))]
-    assert 'example_metric{value="a\\"b\\\\c\\nd"} 1' in exposition(families, State(tmp_path / "state"))
+    families = [
+        Family("example_metric", "gauge", "Example.", (Sample((("value", 'a"b\\c\nd'),), 1),))
+    ]
+    assert 'example_metric{value="a\\"b\\\\c\\nd"} 1' in exposition(
+        families, State(tmp_path / "state")
+    )
 
 
 def test_archive_namespace_cardinality_is_bounded(tmp_path):
@@ -168,7 +203,9 @@ def test_periodic_index_writes_worker_snapshot(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopLoop()))
     with __import__("pytest").raises(StopLoop):
         cli.main(["--config", str(tmp_path / "missing.toml"), "index", "--every", "1"])
-    assert recorded == [__import__("pathlib").Path("/var/lib/alloy/textfile-agent-history/agent-history.prom")]
+    assert recorded == [
+        __import__("pathlib").Path("/var/lib/alloy/textfile-agent-history/agent-history.prom")
+    ]
     assert load.refresh is refresh
 
 
@@ -222,15 +259,21 @@ def test_rounded_restored_raw_is_not_a_reset(tmp_path):
     # A raw recorded at 12 significant digits can exceed the lossless source by a rounding step;
     # counting that as a reset doubled every such counter at the loop6 cutover.
     key = State.key("agent_example_seconds_total", (("loop", "a"),))
-    (tmp_path / "counters.json").write_text(json.dumps({key: {"raw": 6462.96199942, "value": 6462.96199942}}))
+    (tmp_path / "counters.json").write_text(
+        json.dumps({key: {"raw": 6462.96199942, "value": 6462.96199942}})
+    )
 
     def render(raw):
-        family = Family("agent_example_seconds_total", "counter", "Example.", (Sample((("loop", "a"),), raw),))
+        family = Family(
+            "agent_example_seconds_total", "counter", "Example.", (Sample((("loop", "a"),), raw),)
+        )
         return exposition([family], State(tmp_path))
 
     assert 'agent_example_seconds_total{loop="a"} 6462.96199942' in render(6462.961999416351)
     assert 'agent_example_seconds_total{loop="a"} 6472.96199942' in render(6472.961999416351)
-    assert 'agent_example_seconds_total{loop="a"} 6475.96199942' in render(3)  # A real reset still counts.
+    assert 'agent_example_seconds_total{loop="a"} 6475.96199942' in render(
+        3
+    )  # A real reset still counts.
 
 
 def test_pruned_loop_leaves_exposition_and_state(tmp_path):
@@ -251,12 +294,17 @@ def test_pruned_loop_leaves_exposition_and_state(tmp_path):
     pruned = exposition([], State(tmp_path), retired_loops={"agent_example_total": {"a"}})
     assert 'loop="a"' not in pruned
     assert "a" not in {
-        dict(json.loads(key)[1]).get("loop") for key in json.loads((tmp_path / "counters.json").read_text())
+        dict(json.loads(key)[1]).get("loop")
+        for key in json.loads((tmp_path / "counters.json").read_text())
     }
     # A source that disappears while its loop is still emitted keeps its counted value.
-    assert 'agent_example_total{loop="b",model="other"} 11' in exposition([family()], State(tmp_path))
+    assert 'agent_example_total{loop="b",model="other"} 11' in exposition(
+        [family()], State(tmp_path)
+    )
     # An empty family is not proof that every loop ended.
-    assert 'agent_example_total{loop="b",model="other"} 11' in exposition([family()], State(tmp_path))
+    assert 'agent_example_total{loop="b",model="other"} 11' in exposition(
+        [family()], State(tmp_path)
+    )
 
 
 def test_counter_never_falls_after_source_resets(tmp_path):
@@ -294,7 +342,11 @@ def test_omitted_loop_preserves_offset(tmp_path):
 
 @pytest.mark.parametrize(
     "raw,lower",
-    [(1000000000, 999999999), (1000000000000000, 999999999999999), (6462.961999416351, 6462.961999416)],
+    [
+        (1000000000, 999999999),
+        (1000000000000000, 999999999999999),
+        (6462.961999416351, 6462.961999416),
+    ],
 )
 def test_near_value_resets_and_current_state_compatibility(tmp_path, raw, lower):
     # Existing live state needs no retirement metadata or migration.
@@ -320,7 +372,9 @@ def test_actual_collector_partial_cache_and_retirement(tmp_path, monkeypatch):
     def cache(**raws):
         state = rules.read_efficiency_state(path, clock[0])
         state["loops"] = {loop: clock[0] for loop in raws}
-        state["totals"] = {metric: {"pi\tpi-local\tsolo\tuser\t" + loop: raw for loop, raw in raws.items()}}
+        state["totals"] = {
+            metric: {"pi\tpi-local\tsolo\tuser\t" + loop: raw for loop, raw in raws.items()}
+        }
         path.write_text(json.dumps(state))
 
     collector = EfficiencyCollector(parse_config({}), directory)
@@ -339,7 +393,9 @@ def test_actual_collector_partial_cache_and_retirement(tmp_path, monkeypatch):
     clock[0] += rules.EFFICIENCY_LOOP_RETAIN_SECONDS + 1
     assert 'loop="a"' not in collection.metrics()
     # Only the unlooped parser-health counter keeps an offset; every loop series is gone.
-    assert {json.loads(key)[0] for key in offsets.counters} <= {"agent_efficiency_malformed_records_total"}
+    assert {json.loads(key)[0] for key in offsets.counters} <= {
+        "agent_efficiency_malformed_records_total"
+    }
 
 
 def test_failed_collector_does_not_apply_stale_retirement(tmp_path):
@@ -378,7 +434,9 @@ def test_retirement_replays_after_collector_restart(tmp_path, monkeypatch):
     EfficiencyCollector(config, directory).collect()
     collection = Collection([EfficiencyCollector(config, directory)], offsets)
     collection.metrics()
-    assert {json.loads(key)[0] for key in offsets.counters} <= {"agent_efficiency_malformed_records_total"}
+    assert {json.loads(key)[0] for key in offsets.counters} <= {
+        "agent_efficiency_malformed_records_total"
+    }
     assert json.loads(path.read_text())["retired_loops"] == {}
 
 

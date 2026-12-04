@@ -11,9 +11,14 @@ from agent_history import load  # noqa: E402
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
-pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue DSN not set")
+pytestmark = pytest.mark.skipif(
+    "agent_history_test" not in DSN, reason="disposable catalogue DSN not set"
+)
 MIGRATION = "049_pi_cost_source.sql"
-EXPECTED = [("cost_estimate_usd", "numeric", "YES", None), ("cost_from_provider", "boolean", "YES", None)]
+EXPECTED = [
+    ("cost_estimate_usd", "numeric", "YES", None),
+    ("cost_from_provider", "boolean", "YES", None),
+]
 
 
 @pytest.fixture
@@ -42,7 +47,9 @@ def reset_schema():
         admin.execute("DROP SCHEMA IF EXISTS ah CASCADE")
         admin.execute("CREATE SCHEMA ah AUTHORIZATION ah_writer")
         admin.execute("GRANT USAGE ON SCHEMA ah TO ah_reader")
-        admin.execute("ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader")
+        admin.execute(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader"
+        )
 
 
 def sql_dir():
@@ -73,12 +80,16 @@ def test_upgrade_from_ledger_before_049_adds_columns_without_defaults(db, tmp_pa
         load.apply_schema(db, force=True)
     # A catalogue whose ledger predates 049 has neither column (the baseline must not carry them).
     assert columns(db) == []
-    assert db.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (0,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+    ).fetchone() == (0,)
     db.commit()
     assert load.apply_schema(db, force=True)
     # Nullable with no default: existing rows stay NULL, never a false or zero backfill.
     assert columns(db) == EXPECTED
-    assert db.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (1,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+    ).fetchone() == (1,)
     # Replaying the DDL is harmless.
     db.execute((source / "migrations" / MIGRATION).read_text())
     assert columns(db) == EXPECTED

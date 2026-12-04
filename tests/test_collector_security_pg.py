@@ -57,7 +57,9 @@ def test_hourly_connect_rejects_admin_writer_and_reader(ingest_dsn):
 
 
 @pytest.mark.parametrize("privilege", ["SUPERUSER", "BYPASSRLS", "CREATEROLE"])
-def test_named_ingest_role_is_not_sufficient(ingest_dsn, privilege: Literal["SUPERUSER", "BYPASSRLS", "CREATEROLE"]):
+def test_named_ingest_role_is_not_sufficient(
+    ingest_dsn, privilege: Literal["SUPERUSER", "BYPASSRLS", "CREATEROLE"]
+):
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(f"ALTER ROLE ah_ingest {privilege}")
         try:
@@ -124,7 +126,9 @@ def test_hourly_entrypoints_refuse_administrative_dsn(ingest_dsn, tmp_path, entr
         str(config),
         *entrypoint[1:],
     ]
-    result = subprocess.run(command, check=False, env=env, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        command, check=False, env=env, capture_output=True, text=True, timeout=30
+    )
     assert result.returncode == 1
     assert '"error":"UnsafeIngestRole"' in result.stdout
     assert ADMIN_DSN not in result.stdout + result.stderr

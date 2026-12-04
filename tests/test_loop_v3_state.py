@@ -30,7 +30,14 @@ def cohort(rows):
 
 def test_v3_open_dispatch_and_return_do_not_invent_outcomes():
     rows = v3_framed(
-        {"ev": "dispatch", "lane": "one", "task": "EX-0001", "agent": "worker", "run": "r", "base": "base"},
+        {
+            "ev": "dispatch",
+            "lane": "one",
+            "task": "EX-0001",
+            "agent": "worker",
+            "run": "r",
+            "base": "base",
+        },
         {"ev": "return", "lane": "one", "run": "r", "status": "complete", "landed": True},
     )
     rows[0]["by"] = "ext"
@@ -46,7 +53,13 @@ def test_v3_open_dispatch_and_return_do_not_invent_outcomes():
 def test_v3_explicit_events_are_independent_and_deduplicated():
     cohorts = cohort(
         v3_framed(
-            {"ev": "admit", "task": "EX-0001", "source": "first-wave", "owned": [], "accept": "proof"},
+            {
+                "ev": "admit",
+                "task": "EX-0001",
+                "source": "first-wave",
+                "owned": [],
+                "accept": "proof",
+            },
             {"ev": "park", "task": "EX-0001", "reason": "decision", "needs": "owner"},
             {"ev": "accept", "task": "EX-0001", "lane": "one", "accepted": False, "reason": "red"},
         )
@@ -56,7 +69,8 @@ def test_v3_explicit_events_are_independent_and_deduplicated():
 
 
 @pytest.mark.parametrize(
-    "case", ["mixed-open", "dispatcher", "envelope-source", "gate", "gate-kind", "unknown", "wire-version"]
+    "case",
+    ["mixed-open", "dispatcher", "envelope-source", "gate", "gate-kind", "unknown", "wire-version"],
 )
 def test_v3_rejects_legacy_only_or_unknown_members(case):
     rows = v3_framed()
@@ -65,9 +79,13 @@ def test_v3_rejects_legacy_only_or_unknown_members(case):
     elif case == "dispatcher":
         rows[0]["by"] = "dispatcher"
     elif case == "envelope-source":
-        rows = v3_framed({"ev": "admit", "task": "EX-1", "source": "envelope", "owned": [], "accept": "proof"})
+        rows = v3_framed(
+            {"ev": "admit", "task": "EX-1", "source": "envelope", "owned": [], "accept": "proof"}
+        )
     elif case == "gate":
-        rows = v3_framed({"ev": "gate", "scope": "composed", "sha": "base", "cmd": "proof", "exit": 0})
+        rows = v3_framed(
+            {"ev": "gate", "scope": "composed", "sha": "base", "cmd": "proof", "exit": 0}
+        )
     elif case == "gate-kind":
         rows = v3_framed(
             {
@@ -117,5 +135,7 @@ def test_v3_conflicting_copies_withhold_only_affected_outcomes():
     cohorts = cohort(left) + cohort(right)
     assert loops.state_outcomes(cohorts) == (None, None, 1)
     assert "land" in loops._state_conflicts(cohorts)
-    mixed = framed(*[{k: v for k, v in row.items() if k not in ("v", "seq", "ts", "by")} for row in left[1:]])
+    mixed = framed(
+        *[{k: v for k, v in row.items() if k not in ("v", "seq", "ts", "by")} for row in left[1:]]
+    )
     assert loops.state_outcomes(cohort(left) + cohort(mixed)) == (None, None, None)

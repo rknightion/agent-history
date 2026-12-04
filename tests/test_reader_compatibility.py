@@ -60,7 +60,12 @@ def test_reader_dsn_uses_libpq_environment_not_process_arguments(monkeypatch):
     monkeypatch.setenv(
         "AGENT_HISTORY_READER_DSN",
         make_conninfo(
-            host="localhost", port="55601", dbname="catalogue", user="reader", password=password, sslmode="disable"
+            host="localhost",
+            port="55601",
+            dbname="catalogue",
+            user="reader",
+            password=password,
+            sslmode="disable",
         ),
     )
     observed = []
@@ -108,7 +113,9 @@ def test_legacy_reader_configuration_forces_real_read_only_connection(monkeypatc
     lines.append("PGOPTIONS=-c default_transaction_read_only=off -c statement_timeout=0")
     env_file.write_text("\n".join(lines) + "\n")
     monkeypatch.setattr(reader, "ENV_FILE", env_file)
-    assert reader.query("SHOW default_transaction_read_only", {}) == [{"default_transaction_read_only": "on"}]
+    assert reader.query("SHOW default_transaction_read_only", {}) == [
+        {"default_transaction_read_only": "on"}
+    ]
     assert reader.query("SHOW statement_timeout", {}) == [{"statement_timeout": "1min"}]
 
 
@@ -138,7 +145,9 @@ def test_reader_explicit_dsn_overrides_service_defaults_in_real_psql(monkeypatch
         (make_conninfo(dsn, service="synthetic-service"), None),
         (
             make_conninfo(
-                dsn, service="synthetic-service", options="-c work_mem=17MB -c default_transaction_read_only=off"
+                dsn,
+                service="synthetic-service",
+                options="-c work_mem=17MB -c default_transaction_read_only=off",
             ),
             "17MB",
         ),
@@ -147,7 +156,9 @@ def test_reader_explicit_dsn_overrides_service_defaults_in_real_psql(monkeypatch
         assert reader.query("SELECT current_database() AS database, current_user AS role", {}) == [
             {"database": "agent_history_test", "role": "ah_writer"}
         ]
-        assert reader.query("SHOW default_transaction_read_only", {}) == [{"default_transaction_read_only": "on"}]
+        assert reader.query("SHOW default_transaction_read_only", {}) == [
+            {"default_transaction_read_only": "on"}
+        ]
         if work_mem is not None:
             assert reader.query("SHOW work_mem", {}) == [{"work_mem": work_mem}]
 
@@ -161,7 +172,10 @@ def test_reader_service_keeps_explicit_default_port_over_inherited_port(monkeypa
 
     monkeypatch.setenv("PGSERVICE", "synthetic-service")
     monkeypatch.setenv("PGPORT", "1")
-    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", "service=synthetic-service port=5432 dbname=synthetic user=reader")
+    monkeypatch.setenv(
+        "AGENT_HISTORY_READER_DSN",
+        "service=synthetic-service port=5432 dbname=synthetic user=reader",
+    )
     # Model the database connection edge: get_parameters omits the compiled default
     # port, whereas pgconn.info retains the effective value chosen by libpq.
     connection = SimpleNamespace(
@@ -196,7 +210,11 @@ def test_reader_has_no_implicit_home_environment_file(tmp_path):
     hidden = tmp_path / ".config" / "agent-history"
     hidden.mkdir(parents=True)
     (hidden / "reader.env").write_text("PGDATABASE=hidden-synthetic-catalogue\n")
-    env = {key: value for key, value in os.environ.items() if not key.startswith(("PG", "AGENT_HISTORY_"))}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PG", "AGENT_HISTORY_"))
+    }
     env.update(HOME=str(tmp_path), AGENT_HISTORY_CONFIG=str(config))
     result = subprocess.run(
         [sys.executable, "-c", "from agent_history.reader import load_env; load_env()"],

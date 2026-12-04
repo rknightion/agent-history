@@ -27,7 +27,9 @@ def scratch_database(dsn):
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
-pytestmark = pytest.mark.skipif(not scratch_database(DSN), reason="disposable agent_history_test database required")
+pytestmark = pytest.mark.skipif(
+    not scratch_database(DSN), reason="disposable agent_history_test database required"
+)
 
 
 @pytest.fixture
@@ -35,8 +37,14 @@ def clean():
     with load.connect(DSN) as conn:
         load.apply_schema(conn, force=True)
         conn.commit()
-        conn.execute("TRUNCATE " + ",".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
-        conn.execute("TRUNCATE ah.loop_live_job,ah.loop_live_cache,ah.loop_live_reservation,ah.loop_live_budget")
+        conn.execute(
+            "TRUNCATE "
+            + ",".join(f"ah.{table}" for table in load.DATA_TABLES)
+            + " RESTART IDENTITY CASCADE"
+        )
+        conn.execute(
+            "TRUNCATE ah.loop_live_job,ah.loop_live_cache,ah.loop_live_reservation,ah.loop_live_budget"
+        )
         conn.execute("DELETE FROM ah.meta WHERE key='loops_live_projection_v1'")
         conn.commit()
         yield conn
@@ -75,7 +83,10 @@ def transcript(tmp_path):
             "type": "message",
             "id": "launch",
             "timestamp": at.isoformat(),
-            "message": {"role": "user", "content": "You are the root. Write codex/report-synthetic-loop1.md."},
+            "message": {
+                "role": "user",
+                "content": "You are the root. Write codex/report-synthetic-loop1.md.",
+            },
         },
     ]
 
@@ -94,7 +105,9 @@ def transcript(tmp_path):
                     "timestamp": ts,
                     "model": "test",
                     "stopReason": "toolUse",
-                    "content": [{"type": "toolCall", "id": call, "name": tool, "arguments": arguments}],
+                    "content": [
+                        {"type": "toolCall", "id": call, "name": tool, "arguments": arguments}
+                    ],
                 },
             }
         )
@@ -142,7 +155,9 @@ def transcript(tmp_path):
 def refresh(conn, transcript):
     stats = load.refresh(conn, sources=transcript["sources"], textfile=None, log=lambda *_: None)
     assert stats.errors == 0
-    return conn.execute("SELECT launch_uid,live_phase,active_lanes,summary_error FROM ah.loops").fetchone()
+    return conn.execute(
+        "SELECT launch_uid,live_phase,active_lanes,summary_error FROM ah.loops"
+    ).fetchone()
 
 
 def fake_infer(config, kind, state):
@@ -156,7 +171,9 @@ def fake_infer(config, kind, state):
                     "phase": {
                         "type": "choice",
                         "choice": "waiting",
-                        "probabilities": {phase: float(phase == "waiting") for phase in loop_live.PHASES},
+                        "probabilities": {
+                            phase: float(phase == "waiting") for phase in loop_live.PHASES
+                        },
                     },
                 },
                 "usage": {"input_tokens": 1000, "output_tokens": 100},
@@ -201,7 +218,13 @@ def historical_cache(conn, uid, config, responses=None, errors=None, final=False
         "VALUES (%s,%s,%s,%s,now(),%s) ON CONFLICT(launch_uid) DO UPDATE SET "
         "digest_sha256=EXCLUDED.digest_sha256,state=EXCLUDED.state,close_requested=EXCLUDED.close_requested,"
         "finished_at=EXCLUDED.finished_at,applied_at=NULL,error=EXCLUDED.error",
-        (uid, key, psycopg.types.json.Jsonb(state), final, next(iter((errors or {}).values()), None)),
+        (
+            uid,
+            key,
+            psycopg.types.json.Jsonb(state),
+            final,
+            next(iter((errors or {}).values()), None),
+        ),
     )
     for kind in ("jev", "summary"):
         response = (responses or {}).get(kind, fake_infer(config, kind, {}))
@@ -236,7 +259,9 @@ def historical_cache(conn, uid, config, responses=None, errors=None, final=False
 
 
 @pytest.mark.parametrize("jev_shape", ["legacy", "cf-direct", "cf-run-record"])
-def test_real_collector_structure_summary_history_and_failed_call(clean, transcript, live_config, jev_shape):
+def test_real_collector_structure_summary_history_and_failed_call(
+    clean, transcript, live_config, jev_shape
+):
     def documented_infer(config, kind, state):
         response = fake_infer(config, kind, state)
         if kind == "jev" and jev_shape != "legacy":
@@ -271,7 +296,10 @@ def test_real_collector_structure_summary_history_and_failed_call(clean, transcr
         assert not loop_live.drain_one(worker, live_config, documented_infer)
     assert clean.execute("SELECT count(*) FROM ah.loop_live_job").fetchone()[0] == 0
     historical_cache(
-        clean, uid, live_config, {kind: documented_infer(live_config, kind, {}) for kind in ("jev", "summary")}
+        clean,
+        uid,
+        live_config,
+        {kind: documented_infer(live_config, kind, {}) for kind in ("jev", "summary")},
     )
     refresh(clean, transcript)
     assert clean.execute(
@@ -333,7 +361,9 @@ def test_real_collector_structure_summary_history_and_failed_call(clean, transcr
         "Work in progress",
         "timeout",
     )
-    assert clean.execute("SELECT error FROM ah.loop_live_cache WHERE error IS NOT NULL").fetchall() == [
+    assert clean.execute(
+        "SELECT error FROM ah.loop_live_cache WHERE error IS NOT NULL"
+    ).fetchall() == [
         ("TimeoutError: synthetic provider timeout",),
         ("TimeoutError: synthetic provider timeout",),
     ]
@@ -343,7 +373,9 @@ def test_real_collector_structure_summary_history_and_failed_call(clean, transcr
     )
 
 
-def test_retired_worker_never_starts_provider_and_close_still_projects(clean, transcript, live_config):
+def test_retired_worker_never_starts_provider_and_close_still_projects(
+    clean, transcript, live_config
+):
     transcript["state"]("dispatch", "lane=one task=TASK-1 agent=complex-worker run=one")
     refresh(clean, transcript)
     clean.commit()
@@ -381,7 +413,10 @@ def test_retired_worker_never_starts_provider_and_close_still_projects(clean, tr
     with psycopg.connect(DSN, autocommit=True) as worker:
         assert not loop_live.drain_one(worker, live_config, fake_infer)
     refresh(clean, transcript)
-    assert clean.execute("SELECT live_phase,final_summary FROM ah.loops").fetchone() == ("closing", None)
+    assert clean.execute("SELECT live_phase,final_summary FROM ah.loops").fetchone() == (
+        "closing",
+        None,
+    )
     assert clean.execute("SELECT count(*) FROM ah.loop_live_job").fetchone()[0] == 0
     clean.commit()
     with psycopg.connect(DSN, autocommit=True) as worker:
@@ -401,7 +436,12 @@ def test_historical_budget_survives_rebuild_and_missing_usage(clean, transcript,
     uid = clean.execute("SELECT launch_uid FROM ah.loops").fetchone()[0]
     with psycopg.connect(DSN, autocommit=True) as worker:
         assert not loop_live.drain_one(worker, live_config, no_usage)
-    historical_cache(clean, uid, live_config, {kind: no_usage(live_config, kind, {}) for kind in ("jev", "summary")})
+    historical_cache(
+        clean,
+        uid,
+        live_config,
+        {kind: no_usage(live_config, kind, {}) for kind in ("jev", "summary")},
+    )
     refresh(clean, transcript)
     initial = clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0]
     assert initial == loop_live.reservation("jev") + loop_live.reservation("summary")
@@ -421,7 +461,12 @@ def test_historical_budget_survives_rebuild_and_missing_usage(clean, transcript,
     before = clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0]
     cache = clean.execute("SELECT count(*) FROM ah.loop_live_cache").fetchone()[0]
     clean.commit()
-    assert load.rebuild(clean, sources=transcript["sources"], textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.rebuild(
+            clean, sources=transcript["sources"], textfile=None, log=lambda *_: None
+        ).errors
+        == 0
+    )
     assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == before
     assert clean.execute("SELECT count(*) FROM ah.loop_live_cache").fetchone()[0] == cache
     assert clean.execute("SELECT headline FROM ah.loops").fetchone()[0] == "Work in progress"
@@ -440,7 +485,9 @@ def test_spawn_and_append_exact_run_dedup_title_and_return(clean, transcript, li
         tool="subagent",
         details={"mode": "async", "runId": "synthetic-review", "results": []},
     )
-    transcript["state"]("dispatch", "lane=review task=TASK-1 agent=security-reviewer run=synthetic-review")
+    transcript["state"](
+        "dispatch", "lane=review task=TASK-1 agent=security-reviewer run=synthetic-review"
+    )
     refresh(clean, transcript)
     row = clean.execute("SELECT live_phase,active_lanes FROM ah.loops").fetchone()
     assert row[0] == "reviewing" and len(row[1]) == 1
@@ -450,7 +497,9 @@ def test_spawn_and_append_exact_run_dedup_title_and_return(clean, transcript, li
     assert clean.execute("SELECT active_lanes FROM ah.loops").fetchone()[0] == []
 
 
-def test_native_batch_watch_and_parser_spawn_rows_at_catalogue_surface(clean, transcript, live_config):
+def test_native_batch_watch_and_parser_spawn_rows_at_catalogue_surface(
+    clean, transcript, live_config
+):
     # Native default-async evidence must cross the real parser/Writer boundary, not a seeded
     # spawn row. The source contract requires matching UUIDs, not an arbitrary run label.
     native_run = "22222222-2222-4222-8222-222222222222"
@@ -463,7 +512,9 @@ def test_native_batch_watch_and_parser_spawn_rows_at_catalogue_surface(clean, tr
     )
     # Preserve the distinction between message generation, entry dispatch and accepted result.
     entry = datetime.fromisoformat(transcript["records"][-2]["timestamp"])
-    transcript["records"][-2]["message"]["timestamp"] = int((entry - timedelta(seconds=6)).timestamp() * 1000)
+    transcript["records"][-2]["message"]["timestamp"] = int(
+        (entry - timedelta(seconds=6)).timestamp() * 1000
+    )
     transcript["records"][-1]["timestamp"] = (entry + timedelta(milliseconds=139)).isoformat()
     transcript["path"].write_text("".join(json.dumps(r) + "\n" for r in transcript["records"]))
     transcript["append"](
@@ -505,7 +556,10 @@ def test_native_batch_watch_and_parser_spawn_rows_at_catalogue_surface(clean, tr
     # A truncated registration is not proof of an active watcher, so the phase stays structural rather than gating.
     clean.execute("UPDATE ah.tool_io SET output_truncated=true WHERE tool_name='watch_start'")
     loop_live.refresh(clean)
-    assert clean.execute("SELECT live_phase,tasks_admitted FROM ah.loops").fetchone() == ("working", None)
+    assert clean.execute("SELECT live_phase,tasks_admitted FROM ah.loops").fetchone() == (
+        "working",
+        None,
+    )
     clean.execute("UPDATE ah.tool_io SET output_truncated=false WHERE tool_name='watch_start'")
     loop_live.refresh(clean)
     assert clean.execute("SELECT live_phase FROM ah.loops").fetchone()[0] == "gating"
@@ -547,14 +601,17 @@ def test_native_batch_watch_and_parser_spawn_rows_at_catalogue_surface(clean, tr
     transcript["path"].write_text("".join(json.dumps(r) + "\n" for r in transcript["records"]))
     assert refresh(clean, transcript)[1] == "working"
     target = clean.execute(
-        "SELECT id,root_session_id,launch_ts,report_path FROM ah.loop_run WHERE launch_uid=%s", (uid,)
+        "SELECT id,root_session_id,launch_ts,report_path FROM ah.loop_run WHERE launch_uid=%s",
+        (uid,),
     ).fetchone()
     events = loop_live._events(clean, target[0], target[1], target[2], None, target[3])
     assert any(e["ev"] == "wake" for e in events)
     assert not any(e["ev"] == "heartbeat" for e in events)
     assert any(e.get("op") == "stop" and e["at"] == at for e in events)
     assert (
-        clean.execute("SELECT detail ? 'details' FROM ah.message WHERE event_uid LIKE '%%:terminal'").fetchone()[0]
+        clean.execute(
+            "SELECT detail ? 'details' FROM ah.message WHERE event_uid LIKE '%%:terminal'"
+        ).fetchone()[0]
         is False
     )
 
@@ -567,7 +624,9 @@ def test_real_collector_nulls_nonconforming_state_values_without_enrichment(
 
     monkeypatch.setattr(loop_live, "request", no_paid_calls)
     monkeypatch.setattr(loop_live, "drain_one", no_paid_calls)
-    transcript["state"]("dispatch", 'lane=one task=TASK-1 agent=complex-worker run=one \'title={"text":"invalid"}\'')
+    transcript["state"](
+        "dispatch", 'lane=one task=TASK-1 agent=complex-worker run=one \'title={"text":"invalid"}\''
+    )
     transcript["state"]("gate", "sha=synthetic scope=composed exit=2147483648")
     uid, phase, lanes, error = refresh(clean, transcript)
     assert phase == "working" and error is None
@@ -589,13 +648,18 @@ def test_native_dispatch_requires_matching_acceptance_at_incremental_boundary(
 ):
     run = "33333333-3333-4333-8333-333333333333"
     transcript["append"](
-        {"agent": "complex-worker", "task": "Lane: BUILD · Task: TASK-1 (Build synthetic candidate)"},
+        {
+            "agent": "complex-worker",
+            "task": "Lane: BUILD · Task: TASK-1 (Build synthetic candidate)",
+        },
         tool="subagent",
         ok=acceptance != "failed",
         details={
             "mode": "single",
             "runId": run,
-            "asyncId": run if acceptance != "conflicting" else "44444444-4444-4444-8444-444444444444",
+            "asyncId": run
+            if acceptance != "conflicting"
+            else "44444444-4444-4444-8444-444444444444",
             "results": [],
         },
     )
@@ -626,7 +690,9 @@ def test_native_dispatch_requires_matching_acceptance_at_incremental_boundary(
     assert clean.execute("SELECT count(*) FROM ah.loop_live_reservation").fetchone()[0] == 0
 
 
-def test_explicit_heartbeat_payload_crosses_real_parser_and_projection(clean, transcript, live_config, monkeypatch):
+def test_explicit_heartbeat_payload_crosses_real_parser_and_projection(
+    clean, transcript, live_config, monkeypatch
+):
     # Historical heartbeats are not inferred. This independently exercises the explicit payload
     # seam on a synthetic root whose timestamps are all recorded.
     monkeypatch.setattr(loop_live, "load_config", lambda: Config(loop_live=LoopLive(enabled=False)))
@@ -645,19 +711,24 @@ def test_explicit_heartbeat_payload_crosses_real_parser_and_projection(clean, tr
     transcript["path"].write_text("".join(json.dumps(r) + "\n" for r in transcript["records"]))
     uid, _, _, _ = refresh(clean, transcript)
     target = clean.execute(
-        "SELECT id,root_session_id,launch_ts,report_path FROM ah.loop_run WHERE launch_uid=%s", (uid,)
+        "SELECT id,root_session_id,launch_ts,report_path FROM ah.loop_run WHERE launch_uid=%s",
+        (uid,),
     ).fetchone()
     events = loop_live._events(clean, *target[:3], None, target[3])
     assert [e for e in events if e["ev"] == "heartbeat"] == [{"ev": "heartbeat", "at": at}]
     assert loop_live.project(events, at + timedelta(minutes=1))["live_phase"] == "working"
     assert (
-        loop_live.project([e for e in events if e["ev"] != "heartbeat"], at + timedelta(minutes=1))["live_phase"]
+        loop_live.project([e for e in events if e["ev"] != "heartbeat"], at + timedelta(minutes=1))[
+            "live_phase"
+        ]
         == "waiting"
     )
     assert clean.execute("SELECT count(*) FROM ah.loop_live_reservation").fetchone()[0] == 0
 
 
-@pytest.mark.skipif(not scratch_database(ADMIN_DSN), reason="disposable admin database DSN required for role proof")
+@pytest.mark.skipif(
+    not scratch_database(ADMIN_DSN), reason="disposable admin database DSN required for role proof"
+)
 def test_grant_preservation_and_finished_summary_application(clean, transcript, live_config):
     refresh(clean, transcript)
     clean.commit()
@@ -677,12 +748,22 @@ def test_grant_preservation_and_finished_summary_application(clean, transcript, 
             assert not loop_live.drain_one(worker, live_config, fake_infer)
         historical_cache(clean, uid, live_config, final=True)
         load.post_passes(clean)
-        assert clean.execute("SELECT status,final_summary FROM ah.loops").fetchone() == ("finished", True)
+        assert clean.execute("SELECT status,final_summary FROM ah.loops").fetchone() == (
+            "finished",
+            True,
+        )
         clean.commit()
         load.apply_schema(clean, force=True)
         clean.commit()
-        assert load.rebuild(clean, sources=transcript["sources"], textfile=None, log=lambda *_: None).errors == 0
-        assert clean.execute("SELECT has_table_privilege('synthetic_phase_reader','ah.loops','SELECT')").fetchone()[0]
+        assert (
+            load.rebuild(
+                clean, sources=transcript["sources"], textfile=None, log=lambda *_: None
+            ).errors
+            == 0
+        )
+        assert clean.execute(
+            "SELECT has_table_privilege('synthetic_phase_reader','ah.loops','SELECT')"
+        ).fetchone()[0]
         assert not clean.execute(
             "SELECT has_table_privilege('synthetic_phase_reader','ah.loop_live_cache','SELECT')"
         ).fetchone()[0]

@@ -14,11 +14,17 @@ from agent_history import litellm_usage, load
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not all("agent_history_test" in dsn for dsn in (DSN, ADMIN_DSN)), reason="scratch databases not set"
+    not all("agent_history_test" in dsn for dsn in (DSN, ADMIN_DSN)),
+    reason="scratch databases not set",
 )
 SCHEMA = "litellm_fixture"
 SID = "33333333-3333-4333-8333-333333333333"
-ZERO = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+ZERO = {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+}
 
 
 @pytest.fixture
@@ -88,11 +94,21 @@ def usage(db, response_id):
 def test_unknown_proxied_usage_is_filled_from_spend_logs(clean, spend_logs, tmp_path):  # noqa: F811
     at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     filled, missing, complete = (f"msg_{uuid.uuid4()}" for _ in range(3))
-    real = {"input_tokens": 4, "output_tokens": 9, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 0}
+    real = {
+        "input_tokens": 4,
+        "output_tokens": 9,
+        "cache_read_input_tokens": 40,
+        "cache_creation_input_tokens": 0,
+    }
     transcript(
         tmp_path,
         at,
-        [(filled, None, None), (filled, None, None), (missing, None, None), (complete, "end_turn", real)],
+        [
+            (filled, None, None),
+            (filled, None, None),
+            (missing, None, None),
+            (complete, "end_turn", real),
+        ],
     )
     spend(spend_logs, filled, 1300, 77, 1000, reasoning=12)
     spend(spend_logs, complete, 999, 999, 0)
@@ -106,7 +122,9 @@ def test_unknown_proxied_usage_is_filled_from_spend_logs(clean, spend_logs, tmp_
     def fill(db):
         return litellm_usage.fill(db, spend_logs, ["claude-proxied"], days=3)
 
-    stats = load.refresh(clean, sources=sources, textfile=None, log=lambda *_: None, usage_fill=fill)
+    stats = load.refresh(
+        clean, sources=sources, textfile=None, log=lambda *_: None, usage_fill=fill
+    )
     assert stats.errors == 0
     assert usage(clean, filled) == (300, 1000, 0, 0, 77, 12)
     assert usage(clean, missing) == (None,) * 6
@@ -123,7 +141,12 @@ def test_zero_rows_indexed_before_the_unknown_rule_are_backfilled(clean, spend_l
     at = datetime.now(UTC).replace(microsecond=0) - timedelta(days=10)
     old = f"msg_{uuid.uuid4()}"
     transcript(tmp_path, at, [(old, None, None)])
-    assert load.refresh(clean, sources={"claude-proxied": tmp_path}, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(
+            clean, sources={"claude-proxied": tmp_path}, textfile=None, log=lambda *_: None
+        ).errors
+        == 0
+    )
     # A catalogue indexed by an earlier release stored these counts as zero.
     clean.execute(
         "UPDATE ah.llm_call SET input_uncached=0, cache_read=0, cache_write_5m=0, cache_write_1h=0, output=0 "
@@ -139,7 +162,9 @@ def test_zero_rows_indexed_before_the_unknown_rule_are_backfilled(clean, spend_l
         "unusable": 0,
     }
     assert litellm_usage.fill(clean, spend_logs, ["claude-other"], days=90)["candidates"] == 0
-    assert litellm_usage.fill(clean, spend_logs, ["claude-proxied"], days=90, batch=1)["filled"] == 1
+    assert (
+        litellm_usage.fill(clean, spend_logs, ["claude-proxied"], days=90, batch=1)["filled"] == 1
+    )
     clean.commit()
     assert usage(clean, old) == (30, 20, 0, 0, 5, None)
 
@@ -170,12 +195,22 @@ def test_an_unavailable_litellm_leaves_usage_unknown_and_the_pass_succeeds(
     fill = litellm_usage.filler(LiteLLM(namespaces=("claude-proxied",), **values))
     logged = []
     stats = load.refresh(
-        clean, sources={"claude-proxied": tmp_path / "home"}, textfile=None, log=logged.append, usage_fill=fill
+        clean,
+        sources={"claude-proxied": tmp_path / "home"},
+        textfile=None,
+        log=logged.append,
+        usage_fill=fill,
     )
     assert stats.errors == 0 and stats.usage_fill_failed == label
     assert usage(clean, unknown) == (None,) * 6
-    assert clean.execute("SELECT ok FROM ah.refresh_log ORDER BY refresh_id DESC LIMIT 1").fetchone() == (True,)
-    assert json.loads(logged[0]) == {"usage_fill": "failed", "source": "litellm", "stage": label.split(".")[1]}
+    assert clean.execute(
+        "SELECT ok FROM ah.refresh_log ORDER BY refresh_id DESC LIMIT 1"
+    ).fetchone() == (True,)
+    assert json.loads(logged[0]) == {
+        "usage_fill": "failed",
+        "source": "litellm",
+        "stage": label.split(".")[1],
+    }
     assert "absent" not in "".join(logged) and "port=1" not in "".join(logged)
 
 
@@ -187,12 +222,21 @@ def test_an_unexpected_fill_error_never_fails_the_pass(clean, tmp_path):  # noqa
         raise RuntimeError("synthetic")
 
     stats = load.refresh(
-        clean, sources={"claude-proxied": tmp_path}, textfile=None, log=lambda *_: None, usage_fill=broken
+        clean,
+        sources={"claude-proxied": tmp_path},
+        textfile=None,
+        log=lambda *_: None,
+        usage_fill=broken,
     )
     assert stats.errors == 0 and stats.usage_fill_failed == "usage_fill.error"
 
 
-def test_the_periodic_index_line_reports_unknown_litellm_usage(clean, tmp_path, monkeypatch, capsys):  # noqa: F811
+def test_the_periodic_index_line_reports_unknown_litellm_usage(
+    clean,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
     from agent_history import cli
 
     monkeypatch.delenv("AGENT_HISTORY_LITELLM_DSN", raising=False)
@@ -207,7 +251,11 @@ def test_the_periodic_index_line_reports_unknown_litellm_usage(clean, tmp_path, 
     monkeypatch.setattr(
         cli,
         "Path",
-        lambda value: tmp_path / "textfiles" if value == "/var/lib/alloy/textfile-agent-history" else Path(value),
+        lambda value: (
+            tmp_path / "textfiles"
+            if value == "/var/lib/alloy/textfile-agent-history"
+            else Path(value)
+        ),
     )
 
     def stop(_):
@@ -216,7 +264,9 @@ def test_the_periodic_index_line_reports_unknown_litellm_usage(clean, tmp_path, 
     monkeypatch.setattr(cli.time, "sleep", stop)
     with pytest.raises(KeyboardInterrupt):
         cli.main(["--config", str(config), "index", "--every", "60"])
-    lines = [line for line in capsys.readouterr().err.splitlines() if line.startswith("agent-history:")]
+    lines = [
+        line for line in capsys.readouterr().err.splitlines() if line.startswith("agent-history:")
+    ]
     assert lines == ["agent-history: index succeeded (usage unknown: litellm.config)"]
 
 

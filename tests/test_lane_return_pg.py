@@ -10,13 +10,19 @@ from test_loop_launch_v3_pg import transcript
 from agent_history import load, loops
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 AT = datetime(2026, 10, 4, 12, tzinfo=UTC)  # the synthetic v3 launch
 
 
 @pytest.fixture
 def clean(conn):  # noqa: F811
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,))
     conn.commit()
     yield conn
@@ -25,7 +31,10 @@ def clean(conn):  # noqa: F811
 
 def launched(db, source):
     transcript(source, "claude")
-    assert load.refresh(db, sources={"claude-test": source}, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(db, sources={"claude-test": source}, textfile=None, log=lambda *_: None).errors
+        == 0
+    )
     db.commit()
     return db.execute("SELECT id, root_session_id FROM ah.loop_run").fetchone()
 
@@ -58,7 +67,13 @@ def test_claude_lane_returns_come_from_its_final_message(clean, tmp_path):
     loop_id, root_id = launched(clean, tmp_path)
     plain = lane(clean, root_id, "a1", AT + timedelta(minutes=5))
     say(clean, plain, "p1", "Working on it.", AT + timedelta(minutes=6))
-    say(clean, plain, "p2", "Status: blocked\n\nOutcome: waits for the owner.", AT + timedelta(minutes=9))
+    say(
+        clean,
+        plain,
+        "p2",
+        "Status: blocked\n\nOutcome: waits for the owner.",
+        AT + timedelta(minutes=9),
+    )
     fenced = lane(clean, root_id, "a2", AT + timedelta(minutes=5))
     block = 'Done.\n```lane-return\n{"v": 3, "lane": "L2", "status": "complete"}\n```'
     say(clean, fenced, "f1", block, AT + timedelta(minutes=8))
@@ -91,9 +106,9 @@ def test_claude_lane_returns_come_from_its_final_message(clean, tmp_path):
         (stale, None, None, None),
         (codex, "failed", "report", 1),
     ]
-    assert clean.execute("SELECT lane_return FROM ah.lane WHERE session_id=%s", (plain,)).fetchone() == (
-        {"status": "blocked", "form": "status_line"},
-    )
+    assert clean.execute(
+        "SELECT lane_return FROM ah.lane WHERE session_id=%s", (plain,)
+    ).fetchone() == ({"status": "blocked", "form": "status_line"},)
 
 
 def test_hand_back_equal_to_the_final_message_is_the_same_return(clean, tmp_path):
@@ -118,17 +133,25 @@ def test_existing_lanes_gain_their_returns_once(clean, tmp_path):
     worker = lane(clean, root_id, "b1", AT + timedelta(minutes=5))
     say(clean, worker, "b1-final", "Status: complete\nOutcome: merged.", AT + timedelta(minutes=9))
     # A lane recorded before these sources existed, without a dirty root to re-tag it.
-    clean.execute("UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s", (loop_id, worker))
     clean.execute(
-        "INSERT INTO ah.lane (loop_run_id, session_id, link_method) VALUES (%s, %s, 'lineage')", (loop_id, worker)
+        "UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s",
+        (loop_id, worker),
+    )
+    clean.execute(
+        "INSERT INTO ah.lane (loop_run_id, session_id, link_method) VALUES (%s, %s, 'lineage')",
+        (loop_id, worker),
     )
     # The catalogue's first pass after the upgrade: the backfill cursor has not run yet.
     clean.execute("DELETE FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,))
     clean.commit()
     loops.refresh_live(clean)
     clean.commit()
-    assert clean.execute("SELECT return_status FROM ah.lane WHERE session_id=%s", (worker,)).fetchone() == ("complete",)
-    marker = clean.execute("SELECT value FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,)).fetchone()
+    assert clean.execute(
+        "SELECT return_status FROM ah.lane WHERE session_id=%s", (worker,)
+    ).fetchone() == ("complete",)
+    marker = clean.execute(
+        "SELECT value FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,)
+    ).fetchone()
     assert marker == ("complete",)
     assert clean.execute("SELECT lanes_returned FROM ah.loops").fetchone() == (1,)
 
@@ -137,7 +160,15 @@ def test_existing_returned_lanes_are_re_read_once(clean, tmp_path):
     loop_id, root_id = launched(clean, tmp_path)
     codex = lane(clean, root_id, "c1", AT + timedelta(minutes=5), agent="codex")
     block = 'Done.\n```lane-return\n{"v": 3, "lane": "C1", "status": "partial"}\n```'
-    say(clean, codex, "c1-early", block, AT + timedelta(minutes=7), agent="codex", cls="subagent_report")
+    say(
+        clean,
+        codex,
+        "c1-early",
+        block,
+        AT + timedelta(minutes=7),
+        agent="codex",
+        cls="subagent_report",
+    )
     say(
         clean,
         codex,
@@ -148,7 +179,10 @@ def test_existing_returned_lanes_are_re_read_once(clean, tmp_path):
         cls="subagent_report",
     )
     # Recorded before the plain return form existed: only the earlier fenced return was read.
-    clean.execute("UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s", (loop_id, codex))
+    clean.execute(
+        "UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s",
+        (loop_id, codex),
+    )
     clean.execute(
         "INSERT INTO ah.lane (loop_run_id, session_id, link_method, return_status) VALUES (%s, %s, 'lineage', 'partial')",
         (loop_id, codex),
@@ -158,9 +192,12 @@ def test_existing_returned_lanes_are_re_read_once(clean, tmp_path):
     loops.refresh_live(clean)
     clean.commit()
     assert clean.execute(
-        "SELECT return_status, jsonb_array_length(returns) FROM ah.lane WHERE session_id=%s", (codex,)
+        "SELECT return_status, jsonb_array_length(returns) FROM ah.lane WHERE session_id=%s",
+        (codex,),
     ).fetchone() == ("complete", 2)
-    marker = clean.execute("SELECT value FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,)).fetchone()
+    marker = clean.execute(
+        "SELECT value FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,)
+    ).fetchone()
     assert marker == ("complete",)
 
 
@@ -168,7 +205,14 @@ def test_opencode_lane_returns_come_from_its_final_message(clean, tmp_path):
     loop_id, root_id = launched(clean, tmp_path)
     worker = lane(clean, root_id, "o1", AT + timedelta(minutes=5), agent="opencode")
     say(clean, worker, "o1-a", "Working on it.", AT + timedelta(minutes=6), agent="opencode")
-    say(clean, worker, "o1-b", "Status: blocked\n\nOutcome: waits.", AT + timedelta(minutes=9), agent="opencode")
+    say(
+        clean,
+        worker,
+        "o1-b",
+        "Status: blocked\n\nOutcome: waits.",
+        AT + timedelta(minutes=9),
+        agent="opencode",
+    )
     fenced = lane(clean, root_id, "o2", AT + timedelta(minutes=5), agent="opencode")
     block = 'Done.\n```lane-return\n{"v": 3, "lane": "L2", "status": "complete"}\n```'
     say(clean, fenced, "o2-a", block, AT + timedelta(minutes=8), agent="opencode")
@@ -188,11 +232,21 @@ def test_hand_back_pairs_an_opencode_lane_only_with_an_opencode_parent(clean, tm
         "The report follows:\n" + block + "\n</agent-message>"
     )
     claude_parent = lane(clean, root_id, "p-claude", AT + timedelta(minutes=2))
-    opencode_parent = lane(clean, root_id, "p-opencode", AT + timedelta(minutes=2), agent="opencode")
+    opencode_parent = lane(
+        clean, root_id, "p-opencode", AT + timedelta(minutes=2), agent="opencode"
+    )
     say(clean, claude_parent, "relay-c", relayed, AT + timedelta(minutes=9), cls="agent_message")
     # A claude parent never supplies the hand-back of an opencode lane.
     assert loops.lane_returns(clean, 0, "opencode", "o6", [claude_parent]) == []
-    say(clean, opencode_parent, "relay-o", relayed, AT + timedelta(minutes=10), agent="opencode", cls="agent_message")
+    say(
+        clean,
+        opencode_parent,
+        "relay-o",
+        relayed,
+        AT + timedelta(minutes=10),
+        agent="opencode",
+        cls="agent_message",
+    )
     found = loops.lane_returns(clean, 0, "opencode", "o6", [claude_parent, opencode_parent])
     assert [(r["source"], r["status"]) for r in found] == [("hand_back", "partial")]
     assert [r["event_uid"] for r in found] == ["relay-o"]
@@ -204,11 +258,22 @@ def test_hand_back_pairs_an_opencode_lane_only_with_an_opencode_parent(clean, tm
 def test_an_upgraded_catalogue_re_reads_existing_opencode_lanes(clean, tmp_path):
     loop_id, root_id = launched(clean, tmp_path)
     worker = lane(clean, root_id, "o9", AT + timedelta(minutes=5), agent="opencode")
-    say(clean, worker, "o9-final", "Status: complete\nOutcome: merged.", AT + timedelta(minutes=9), agent="opencode")
+    say(
+        clean,
+        worker,
+        "o9-final",
+        "Status: complete\nOutcome: merged.",
+        AT + timedelta(minutes=9),
+        agent="opencode",
+    )
     # Indexed before OpenCode returns were read, with no dirty root to re-tag it.
-    clean.execute("UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s", (loop_id, worker))
     clean.execute(
-        "INSERT INTO ah.lane (loop_run_id, session_id, link_method) VALUES (%s, %s, 'lineage')", (loop_id, worker)
+        "UPDATE ah.session SET loop_run_id=%s, loop_link_method='lineage' WHERE id=%s",
+        (loop_id, worker),
+    )
+    clean.execute(
+        "INSERT INTO ah.lane (loop_run_id, session_id, link_method) VALUES (%s, %s, 'lineage')",
+        (loop_id, worker),
     )
     # An upgraded catalogue: the earlier status-line backfill finished, and this pass has not run yet.
     clean.execute("DELETE FROM ah.meta WHERE key=%s", (loops.LANE_RETURNS_MARKER,))
@@ -219,4 +284,6 @@ def test_an_upgraded_catalogue_re_reads_existing_opencode_lanes(clean, tmp_path)
     clean.commit()
     loops.refresh_live(clean)
     clean.commit()
-    assert clean.execute("SELECT return_status FROM ah.lane WHERE session_id=%s", (worker,)).fetchone() == ("complete",)
+    assert clean.execute(
+        "SELECT return_status FROM ah.lane WHERE session_id=%s", (worker,)
+    ).fetchone() == ("complete",)

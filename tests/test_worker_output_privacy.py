@@ -34,7 +34,9 @@ def disposable(dsn: str) -> bool:
 
 
 DISPOSABLE = disposable(DSN)
-needs_db = pytest.mark.skipif(not DISPOSABLE, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set")
+needs_db = pytest.mark.skipif(
+    not DISPOSABLE, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+)
 FAILURE_LINE = re.compile(r"agent-history: [a-z-]+ failed \([a-z]+: [A-Za-z_]+\)")
 
 
@@ -61,11 +63,15 @@ def entry(name: str) -> list[str]:
 
 def command(how: str) -> list[str]:
     # "console" is the installed script that the container ENTRYPOINT and launchd run.
-    return [sys.executable, "-m", "agent_history.cli"] if how == "module" else entry("agent-history")
+    return (
+        [sys.executable, "-m", "agent_history.cli"] if how == "module" else entry("agent-history")
+    )
 
 
 def run(argv: list[str], env: dict[str, str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60, check=False)
+    return subprocess.run(
+        argv, capture_output=True, text=True, env=env, cwd=cwd, timeout=60, check=False
+    )
 
 
 def assert_absent(result: subprocess.CompletedProcess, *markers: str) -> None:
@@ -109,7 +115,17 @@ def test_collector_summary_reports_the_exception_type_only(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text(f'[collector]\nlock_file = "{tmp_path / "collect.lock"}"\n')
     for argv, env in (
-        ([*command("module"), "--config", str(config), "--dsn", malformed_dsn(secret), "collect"], environment()),
+        (
+            [
+                *command("module"),
+                "--config",
+                str(config),
+                "--dsn",
+                malformed_dsn(secret),
+                "collect",
+            ],
+            environment(),
+        ),
         (
             [*entry("agent-history-collect"), "--config", str(config)],
             environment(AGENT_HISTORY_INGEST_DSN=malformed_dsn(secret)),
@@ -169,7 +185,16 @@ def test_single_shot_index_rejects_a_source_without_echoing_it(tmp_path):
     private_dir = marker("path")
     for source in (str(tmp_path / private_dir), f"bad{private_dir}={tmp_path}"):
         result = run(
-            [*command("console"), "--config", str(tmp_path / "absent.toml"), "--dsn", DSN, "index", "--source", source],
+            [
+                *command("console"),
+                "--config",
+                str(tmp_path / "absent.toml"),
+                "--dsn",
+                DSN,
+                "index",
+                "--source",
+                source,
+            ],
             environment(),
             tmp_path,
         )
@@ -192,7 +217,18 @@ def test_single_shot_embed_withholds_provider_body_and_token(db, upstream, tmp_p
         f'base_url = "{provider.base_url}"\nmodel = "{MODEL}"\napi_key_env = "SYNTHETIC_EMBED_KEY"\n'
     )
     result = run(
-        [*command("console"), "--config", str(config), "--dsn", DSN, "embed", "--cap", "0", "--daily-cap", "0"],
+        [
+            *command("console"),
+            "--config",
+            str(config),
+            "--dsn",
+            DSN,
+            "embed",
+            "--cap",
+            "0",
+            "--daily-cap",
+            "0",
+        ],
         environment(SYNTHETIC_EMBED_KEY=token),
         tmp_path,
     )

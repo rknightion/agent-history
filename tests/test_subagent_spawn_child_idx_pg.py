@@ -11,7 +11,9 @@ from agent_history import load  # noqa: E402
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
-pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue DSN not set")
+pytestmark = pytest.mark.skipif(
+    "agent_history_test" not in DSN, reason="disposable catalogue DSN not set"
+)
 MIGRATION = "046_subagent_spawn_child_session_idx.sql"
 INDEX = "subagent_spawn_child_session_idx"
 
@@ -42,7 +44,9 @@ def reset_schema():
         admin.execute("DROP SCHEMA IF EXISTS ah CASCADE")
         admin.execute("CREATE SCHEMA ah AUTHORIZATION ah_writer")
         admin.execute("GRANT USAGE ON SCHEMA ah TO ah_reader")
-        admin.execute("ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader")
+        admin.execute(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader"
+        )
 
 
 def sql_dir():
@@ -82,11 +86,15 @@ def test_upgrade_from_ledger_before_046_adds_index(db, tmp_path, monkeypatch):
         load.apply_schema(db, force=True)
     # A catalogue whose ledger predates 046 has no such index (the baseline must not carry it).
     assert index_columns(db) is None
-    assert db.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (0,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+    ).fetchone() == (0,)
     db.commit()
     assert load.apply_schema(db, force=True)
     assert index_columns(db) == (True, 1, ["child_session_id"])
-    assert db.execute("SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)).fetchone() == (1,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,)
+    ).fetchone() == (1,)
     # Replaying the DDL is harmless.
     db.execute((source / "migrations" / MIGRATION).read_text())
     assert index_columns(db) == (True, 1, ["child_session_id"])

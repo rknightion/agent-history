@@ -17,7 +17,9 @@ class OpaqueFailure(Exception):
 
 def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(otlp.Bridge, "create", object)
-    monkeypatch.setattr(collection, "State", Mock(side_effect=OpaqueFailure("opaque collection payload")))
+    monkeypatch.setattr(
+        collection, "State", Mock(side_effect=OpaqueFailure("opaque collection payload"))
+    )
     emit = Mock()
     monkeypatch.setattr(cli.telemetry, "emit", emit)
 
@@ -33,7 +35,9 @@ def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch
         return attempt
 
     monkeypatch.setattr(cli.load, "connect", connect)
-    monkeypatch.setattr(cli.load, "refresh", Mock(return_value=SimpleNamespace(lock_held=True, errors=0)))
+    monkeypatch.setattr(
+        cli.load, "refresh", Mock(return_value=SimpleNamespace(lock_held=True, errors=0))
+    )
     waits = []
 
     def wait(drain, seconds, sleep):
@@ -42,7 +46,17 @@ def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch
 
     monkeypatch.setattr(cli.Drain, "wait", wait)
     assert (
-        cli.main(["--config", str(tmp_path / "absent.toml"), "index", "--archive-root", str(tmp_path), "--every", "1"])
+        cli.main(
+            [
+                "--config",
+                str(tmp_path / "absent.toml"),
+                "index",
+                "--archive-root",
+                str(tmp_path),
+                "--every",
+                "1",
+            ]
+        )
         == 0
     )
     output = capsys.readouterr()
@@ -54,7 +68,11 @@ def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch
         "agent-history: index drained\n"
     )
     assert waits == [1, 1]
-    assert [call.args for call in emit.call_args_list if call.args[0] == "telemetry.configuration.invalid"] == [
+    assert [
+        call.args
+        for call in emit.call_args_list
+        if call.args[0] == "telemetry.configuration.invalid"
+    ] == [
         ("telemetry.configuration.invalid", {}),
     ]
 

@@ -13,7 +13,9 @@ from agent_history import load
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 psycopg = pytest.importorskip("psycopg")
 TEST_DB = psycopg.conninfo.conninfo_to_dict(DSN).get("dbname") if DSN else None
-pytestmark = pytest.mark.skipif(TEST_DB != "agent_history_test", reason="exact disposable catalogue required")
+pytestmark = pytest.mark.skipif(
+    TEST_DB != "agent_history_test", reason="exact disposable catalogue required"
+)
 GOAL = "a" * 64
 REPORT = "/tmp/synthetic-project/codex/report-synthetic-loop1.md"
 
@@ -29,12 +31,18 @@ def conn():
 
 @pytest.fixture
 def clean(conn):
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.loop_receipt")
     conn.commit()
     yield conn
     conn.rollback()
-    conn.execute("DELETE FROM ah.loop_receipt")  # collector evidence outlives TRUNCATE of the data tables
+    conn.execute(
+        "DELETE FROM ah.loop_receipt"
+    )  # collector evidence outlives TRUNCATE of the data tables
     conn.commit()
 
 
@@ -89,7 +97,9 @@ def record_report(conn, text, *, success=True, report_ts=None):
         "ON CONFLICT (machine, kind, path) DO UPDATE SET receipt_mtime = EXCLUDED.receipt_mtime",
         (REPORT,),
     )
-    conn.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (root,))
+    conn.execute(
+        "INSERT INTO ah.dirty_session (session_id) VALUES (%s) ON CONFLICT DO NOTHING", (root,)
+    )
     conn.commit()
     load.post_passes(conn)
     conn.commit()
@@ -125,7 +135,12 @@ def test_superseding_launch_report_window(clean, tmp_path, case):
     (project / "11111111-1111-4111-8111-111111111111.jsonl").write_text(
         "\n".join(json.dumps(row, separators=(",", ":")) for row in rows) + "\n"
     )
-    assert load.refresh(clean, sources={"claude-test": source}, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(
+            clean, sources={"claude-test": source}, textfile=None, log=lambda *_: None
+        ).errors
+        == 0
+    )
     if case == "missing_launch":
         clean.execute("DELETE FROM ah.message WHERE id = (SELECT min(id) FROM ah.message)")
         clean.commit()
@@ -191,7 +206,11 @@ def test_report_cannot_fabricate_identity(clean, tmp_path, invalid):
     repo = "project" if invalid == "basename" else "example/project"
     report = f"# Loop: {repo} loop1 · Goal: {GOAL}\n"
     if invalid == "mismatch":
-        report += "\n## Data\n```json\n" + json.dumps({"repo": repo, "loop": "loop2", "goal_sha256": GOAL}) + "\n```\n"
+        report += (
+            "\n## Data\n```json\n"
+            + json.dumps({"repo": repo, "loop": "loop2", "goal_sha256": GOAL})
+            + "\n```\n"
+        )
     record_report(clean, report, success=invalid != "failed_write")
     expected = (None, "loop1", GOAL) if invalid == "basename" else (None, "loop1", None)
     assert identity(clean) == expected
@@ -244,14 +263,22 @@ def test_identity_rows_and_foreign_grant_survive_reapply_and_rebuild(clean, tmp_
     try:
         clean.execute("GRANT SELECT ON ah.loops TO synthetic_identity_reader")
         clean.commit()
-        before = clean.execute("SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops").fetchall()
+        before = clean.execute(
+            "SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops"
+        ).fetchall()
         clean.commit()
         load.apply_schema(clean, force=True)
         clean.commit()
-        assert clean.execute("SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops").fetchall() == before
+        assert (
+            clean.execute("SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops").fetchall()
+            == before
+        )
         clean.commit()
         assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-        assert clean.execute("SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops").fetchall() == before
+        assert (
+            clean.execute("SELECT launch_uid, repo, loop, goal_sha256 FROM ah.loops").fetchall()
+            == before
+        )
         assert clean.execute(
             "SELECT has_table_privilege('synthetic_identity_reader','ah.loops','SELECT')"
         ).fetchone() == (True,)
@@ -280,7 +307,10 @@ def test_report_data_lanes_give_accepted_and_reported_counts(clean, tmp_path):
             {"id": "D"},
         ],
     }
-    record_report(clean, f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n")
+    record_report(
+        clean,
+        f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n",
+    )
     # Report lanes still establish reported count, never the state-only accepted outcome.
     assert lane_counts(clean) == (None, 4)
 
@@ -288,12 +318,23 @@ def test_report_data_lanes_give_accepted_and_reported_counts(clean, tmp_path):
 def test_report_data_without_lanes_leaves_counts_unknown(clean, tmp_path):
     index_launch(clean, tmp_path, "")
     data = {"repo": "example/project", "loop": "loop1", "goal_sha256": GOAL}
-    record_report(clean, f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n")
+    record_report(
+        clean,
+        f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n",
+    )
     assert lane_counts(clean) == (None, None)
 
 
 def test_lane_counts_need_matching_data_identity(clean, tmp_path):
     index_launch(clean, tmp_path, "")
-    data = {"repo": "example/project", "loop": "loop2", "goal_sha256": GOAL, "lanes": [{"status": "accepted"}]}
-    record_report(clean, f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n")
+    data = {
+        "repo": "example/project",
+        "loop": "loop2",
+        "goal_sha256": GOAL,
+        "lanes": [{"status": "accepted"}],
+    }
+    record_report(
+        clean,
+        f"# Loop: example/project loop1 · Goal: {GOAL}\n\n## Data\n```json\n{json.dumps(data)}\n```\n",
+    )
     assert lane_counts(clean) == (None, None)

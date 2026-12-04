@@ -44,7 +44,10 @@ def populated(db, tmp_path):
         "now() + interval '1 minute') RETURNING id",
         (root, loop_id),
     ).fetchone()[0]
-    db.execute("INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')", (loop_id, child))
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')",
+        (loop_id, child),
+    )
     add_usage(db, root, "synthetic-root-usage")
     add_usage(db, child, "synthetic-child-usage")
     db.commit()
@@ -57,7 +60,10 @@ def test_running_finished_and_unknown_returns(clean, tmp_path):
     _root, child = populated(clean, tmp_path)
     row = progress(clean)
     assert row[:2] == (1, None)  # a lane without captured returns is not zero returned
-    assert row[2] == clean.execute("SELECT last_event_at FROM ah.session WHERE id=%s", (child,)).fetchone()[0]
+    assert (
+        row[2]
+        == clean.execute("SELECT last_event_at FROM ah.session WHERE id=%s", (child,)).fetchone()[0]
+    )
     assert row[3:9] == (2, 22, 24, 54, 30, None)  # unpriced never becomes zero
     assert row[9:] == (None, 0, None, None, "claude")
     clean.execute('UPDATE ah.lane SET lane_return = \'{"status":"complete"}\'')
@@ -75,13 +81,17 @@ def test_synthetic_records_are_not_model_calls(clean, tmp_path):
     root, child = populated(clean, tmp_path)
     for uid, sid in (("synthetic-root-marker", root), ("synthetic-child-marker", child)):
         add_usage(clean, sid, uid, model="<synthetic>")
-    clean.execute("UPDATE ah.llm_call SET is_api_error=true WHERE response_id='synthetic-root-marker'")
+    clean.execute(
+        "UPDATE ah.llm_call SET is_api_error=true WHERE response_id='synthetic-root-marker'"
+    )
     clean.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s), (%s)", (root, child))
     clean.commit()
     load.post_passes(clean)
     row = progress(clean)
     rows = clean.execute("SELECT count(*) FROM ah.llm_call").fetchone()[0]
-    synthetic = clean.execute("SELECT count(*) FROM ah.llm_call WHERE model='<synthetic>'").fetchone()[0]
+    synthetic = clean.execute(
+        "SELECT count(*) FROM ah.llm_call WHERE model='<synthetic>'"
+    ).fetchone()[0]
     # llm_calls + the synthetic records is every call row; api_errors keeps the synthetic API error.
     assert row[3] == 2 and row[3] + synthetic == rows == 4
     assert row[10] == 1
@@ -180,7 +190,10 @@ def test_finished_heuristic_lane_dirty_refresh(clean, tmp_path):
     _, child = populated(clean, tmp_path)
     record_report(clean, f"# Loop: example/project loop1 · Goal: {GOAL}")
     assert progress(clean)[3] == 2
-    clean.execute("UPDATE ah.session SET root_session_id=NULL,loop_link_method='heuristic' WHERE id=%s", (child,))
+    clean.execute(
+        "UPDATE ah.session SET root_session_id=NULL,loop_link_method='heuristic' WHERE id=%s",
+        (child,),
+    )
     add_usage(clean, child, "synthetic-late-child-usage")
     clean.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s)", (child,))
     clean.commit()
@@ -202,10 +215,14 @@ def test_backfill_is_bounded_and_finishes_without_rebuild(clean, tmp_path):
     )
     clean.commit()
     load.post_passes(clean)
-    assert clean.execute("SELECT count(*) FROM ah.loops WHERE root_agent IS NOT NULL").fetchone() == (128,)
+    assert clean.execute(
+        "SELECT count(*) FROM ah.loops WHERE root_agent IS NOT NULL"
+    ).fetchone() == (128,)
     clean.commit()
     load.post_passes(clean)
-    assert clean.execute("SELECT count(*) FROM ah.loops WHERE root_agent IS NOT NULL").fetchone() == (129,)
+    assert clean.execute(
+        "SELECT count(*) FROM ah.loops WHERE root_agent IS NOT NULL"
+    ).fetchone() == (129,)
 
 
 def test_root_window_lane_whole_and_recorded_actions(clean, tmp_path):
@@ -284,7 +301,9 @@ def test_progress_selection_reads_running_set_not_history(clean):
         clean.execute(f"ANALYZE ah.{table}")
 
     def prove(query, params=None, expected=3):
-        plan = clean.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchone()[0][0]
+        plan = clean.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchone()[
+            0
+        ][0]
         print(json.dumps(plan, indent=2))
         nodes = []
 
@@ -295,7 +314,8 @@ def test_progress_selection_reads_running_set_not_history(clean):
 
         visit(plan["Plan"])
         reads = sum(
-            (node.get("Actual Rows", 0) + node.get("Rows Removed by Filter", 0)) * node.get("Actual Loops", 0)
+            (node.get("Actual Rows", 0) + node.get("Rows Removed by Filter", 0))
+            * node.get("Actual Loops", 0)
             for node in nodes
             if node.get("Relation Name") in ("loops", "loop_run", "session")
         )
@@ -304,7 +324,10 @@ def test_progress_selection_reads_running_set_not_history(clean):
         assert len(clean.execute(query, params).fetchall()) == expected
 
     prove(PROGRESS_SELECTION_SQL)
-    prove("SELECT launch_uid FROM ah.loops WHERE repo = %s AND status = 'running'", ("example/project",))
+    prove(
+        "SELECT launch_uid FROM ah.loops WHERE repo = %s AND status = 'running'",
+        ("example/project",),
+    )
     # A dirty finished root also resolves through the ownership index, not all historical loops.
     clean.execute("INSERT INTO dirty_now VALUES (1)")
     prove(PROGRESS_SELECTION_SQL, expected=4)
@@ -321,7 +344,9 @@ def add_done(db, registry, repo_slug, task, sha, done_at):
 
 def add_scan(db, registry, repo_slug):
     registry["scan"].append(repo_slug)
-    db.execute("INSERT INTO ah.backlog_done_scan (repo_slug, widened_at) VALUES (%s, now())", (repo_slug,))
+    db.execute(
+        "INSERT INTO ah.backlog_done_scan (repo_slug, widened_at) VALUES (%s, now())", (repo_slug,)
+    )
     db.commit()
 
 
@@ -343,11 +368,15 @@ def collector_rows(clean):
             (repo_slug, task, sha),
         )
     for repo_slug, task in inserted["task"]:
-        clean.execute("DELETE FROM ah.backlog_task WHERE repo_slug = %s AND task_key = %s", (repo_slug, task))
+        clean.execute(
+            "DELETE FROM ah.backlog_task WHERE repo_slug = %s AND task_key = %s", (repo_slug, task)
+        )
     clean.commit()
 
 
-def test_tasks_done_counts_flips_in_the_loop_window_whatever_the_session(clean, collector_rows, tmp_path):
+def test_tasks_done_counts_flips_in_the_loop_window_whatever_the_session(
+    clean, collector_rows, tmp_path
+):
     populated(clean, tmp_path)
     collector_rows["task"].append(("github.com/example/project", "EX-0001"))
     assert tasks_done(clean) is None  # the collector has not read this repo's tracker
@@ -363,29 +392,61 @@ def test_tasks_done_counts_flips_in_the_loop_window_whatever_the_session(clean, 
     assert tasks_done(clean) == 0  # a scanned repo with no flips is zero
     launch = clean.execute("SELECT launch_ts FROM ah.loops").fetchone()[0]
     day = launch.replace(microsecond=0)
-    add_done(clean, collector_rows, "github.com/example/project", "EX-0001", "a" * 40, day + timedelta(hours=1))
     add_done(
-        clean, collector_rows, "github.com/Example/Project", "EX-0001", "b" * 40, day + timedelta(hours=2)
+        clean,
+        collector_rows,
+        "github.com/example/project",
+        "EX-0001",
+        "a" * 40,
+        day + timedelta(hours=1),
+    )
+    add_done(
+        clean,
+        collector_rows,
+        "github.com/Example/Project",
+        "EX-0001",
+        "b" * 40,
+        day + timedelta(hours=2),
     )  # reopened, again
-    add_done(clean, collector_rows, "github.com/example/project", "EX-0002", "c" * 40, day + timedelta(hours=3))
     add_done(
-        clean, collector_rows, "github.com/example/project", "EX-0003", "d" * 40, day - timedelta(days=1)
+        clean,
+        collector_rows,
+        "github.com/example/project",
+        "EX-0002",
+        "c" * 40,
+        day + timedelta(hours=3),
+    )
+    add_done(
+        clean,
+        collector_rows,
+        "github.com/example/project",
+        "EX-0003",
+        "d" * 40,
+        day - timedelta(days=1),
     )  # before launch
     add_done(
-        clean, collector_rows, "github.com/example/other", "EX-0004", "e" * 40, day + timedelta(hours=1)
+        clean,
+        collector_rows,
+        "github.com/example/other",
+        "EX-0004",
+        "e" * 40,
+        day + timedelta(hours=1),
     )  # another repo
     load.post_passes(clean)
     assert tasks_done(clean) == 2  # distinct tasks; no session involved
     # a finished loop only counts flips before its end; late collector rows still reach it
     clean.execute(
-        "UPDATE ah.loop_run SET end_evidence='next_launch', end_ts=%s", (day + timedelta(hours=2, minutes=30),)
+        "UPDATE ah.loop_run SET end_evidence='next_launch', end_ts=%s",
+        (day + timedelta(hours=2, minutes=30),),
     )
     clean.commit()
     load.post_passes(clean)
     assert tasks_done(clean) == 1
 
 
-def test_tasks_done_window_of_a_stale_loop_ends_at_its_last_activity(clean, collector_rows, tmp_path):
+def test_tasks_done_window_of_a_stale_loop_ends_at_its_last_activity(
+    clean, collector_rows, tmp_path
+):
     root, _ = populated(clean, tmp_path)
     add_scan(clean, collector_rows, "github.com/example/project")
     launch = clean.execute("SELECT launch_ts FROM ah.loops").fetchone()[0] - timedelta(days=5)
@@ -395,10 +456,27 @@ def test_tasks_done_window_of_a_stale_loop_ends_at_its_last_activity(clean, coll
         (launch + timedelta(hours=4), root, root),
     )
     clean.commit()
-    add_done(clean, collector_rows, "github.com/example/project", "EX-0001", "a" * 40, launch + timedelta(hours=1))
-    add_done(clean, collector_rows, "github.com/example/project", "EX-0002", "b" * 40, launch + timedelta(days=2))
+    add_done(
+        clean,
+        collector_rows,
+        "github.com/example/project",
+        "EX-0001",
+        "a" * 40,
+        launch + timedelta(hours=1),
+    )
+    add_done(
+        clean,
+        collector_rows,
+        "github.com/example/project",
+        "EX-0002",
+        "b" * 40,
+        launch + timedelta(days=2),
+    )
     load.post_passes(clean)
-    assert clean.execute("SELECT status, end_ts FROM ah.loops").fetchone() == ("stale", launch + timedelta(hours=4))
+    assert clean.execute("SELECT status, end_ts FROM ah.loops").fetchone() == (
+        "stale",
+        launch + timedelta(hours=4),
+    )
     assert tasks_done(clean) == 1  # the flip two days after the root fell silent is not this loop's
 
 
@@ -429,7 +507,9 @@ def test_lane_return_v2_fills_return_status_and_lane_return(clean, tmp_path):
     )
     loops._lane(clean, loop_id, child, "lineage")
     clean.commit()
-    assert clean.execute("SELECT return_status, lane_return FROM ah.lane WHERE session_id=%s", (child,)).fetchone() == (
+    assert clean.execute(
+        "SELECT return_status, lane_return FROM ah.lane WHERE session_id=%s", (child,)
+    ).fetchone() == (
         "partial",
         v2,
     )

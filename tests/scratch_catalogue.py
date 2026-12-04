@@ -13,8 +13,27 @@ from agent_history import load
 
 KEYS = ("AGENT_HISTORY_TEST_DSN", "AGENT_HISTORY_TEST_READER_DSN", "AGENT_HISTORY_TEST_ADMIN_DSN")
 ROLES = ("ah_writer", "ah_reader", "postgres")
-TARGET_ENV = ("PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS", "PGUSER")
-OPTIONS = {"host", "hostaddr", "port", "dbname", "user", "password", "application_name", "connect_timeout", "sslmode"}
+TARGET_ENV = (
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGDATABASE",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGOPTIONS",
+    "PGUSER",
+)
+OPTIONS = {
+    "host",
+    "hostaddr",
+    "port",
+    "dbname",
+    "user",
+    "password",
+    "application_name",
+    "connect_timeout",
+    "sslmode",
+}
 
 
 @dataclass(frozen=True)
@@ -51,7 +70,9 @@ def bind_scratch_catalogue(environ):
             or not port.isdecimal()
             or not 1 <= int(port) <= 65535
         ):
-            raise ValueError("an explicit loopback disposable catalogue and dedicated roles are required")
+            raise ValueError(
+                "an explicit loopback disposable catalogue and dedicated roles are required"
+            )
         targets.append((host, hostaddr, int(port), options["dbname"]))
     if len(set(targets)) != 1:
         raise ValueError("writer, reader and admin must name the same scratch target")
@@ -118,7 +139,9 @@ def table_fault(target, table, fault):
             # Refuse an unexpected grantor, grant option or absent grant rather than manufacture
             # privileges on recovery. Revoke and restore as the original owner/grantor.
             assert owner == writer
-            assert [row for row in before if row[1:3] == (reader, "SELECT")] == [(owner, reader, "SELECT", False)]
+            assert [row for row in before if row[1:3] == (reader, "SELECT")] == [
+                (owner, reader, "SELECT", False)
+            ]
             admin.execute("SET ROLE ah_writer")
             try:
                 admin.execute(sql.SQL("REVOKE SELECT ON {} FROM ah_reader").format(relation))

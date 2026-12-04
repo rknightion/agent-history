@@ -39,13 +39,21 @@ def iso(ts: float) -> str:
 
 def codex(ts: float, kind: str, payload: dict, ordinal: int = 0) -> str:
     return (
-        json.dumps({"timestamp": iso(ts), "ordinal": ordinal, "type": kind, "payload": payload}, separators=(",", ":"))
+        json.dumps(
+            {"timestamp": iso(ts), "ordinal": ordinal, "type": kind, "payload": payload},
+            separators=(",", ":"),
+        )
         + "\n"
     )
 
 
 def claude(ts: float, kind: str, message: dict | None = None, **extra: object) -> str:
-    record: dict[str, object] = {"parentUuid": None, "isSidechain": False, "cwd": "/synthetic/cwd", "type": kind}
+    record: dict[str, object] = {
+        "parentUuid": None,
+        "isSidechain": False,
+        "cwd": "/synthetic/cwd",
+        "type": kind,
+    }
     if message is not None:
         record["message"] = message
     record.update(extra)
@@ -64,7 +72,9 @@ def usage(total: int, cached: int, output: int) -> dict:
     }
 
 
-def codex_meta(ts: float, thread: str, *, parent: str | None = None, cwd: str = "/synthetic/cwd") -> str:
+def codex_meta(
+    ts: float, thread: str, *, parent: str | None = None, cwd: str = "/synthetic/cwd"
+) -> str:
     payload: dict[str, object] = {
         "id": thread,
         "session_id": thread,
@@ -79,7 +89,9 @@ def codex_meta(ts: float, thread: str, *, parent: str | None = None, cwd: str = 
     return codex(ts, "session_meta", payload)
 
 
-def record(ts: float, thread: str | None = None, total: int = 100, cached: int = 0, output: int = 1) -> str:
+def record(
+    ts: float, thread: str | None = None, total: int = 100, cached: int = 0, output: int = 1
+) -> str:
     """A Codex token_usage_record: one model call."""
     payload: dict[str, object] = {"usage": usage(total, cached, output)}
     if thread:
@@ -93,7 +105,12 @@ def exec_fn(ts: float, call_id: str, cmd: str) -> str:
     return codex(
         ts,
         "response_item",
-        {"type": "function_call", "name": "exec_command", "call_id": call_id, "arguments": arguments},
+        {
+            "type": "function_call",
+            "name": "exec_command",
+            "call_id": call_id,
+            "arguments": arguments,
+        },
     )
 
 
@@ -103,12 +120,19 @@ def stdin_fn(ts: float, call_id: str, session: int) -> str:
     return codex(
         ts,
         "response_item",
-        {"type": "function_call", "name": "write_stdin", "call_id": call_id, "arguments": arguments},
+        {
+            "type": "function_call",
+            "name": "write_stdin",
+            "call_id": call_id,
+            "arguments": arguments,
+        },
     )
 
 
 def fn_out(ts: float, call_id: str, text: str) -> str:
-    return codex(ts, "response_item", {"type": "function_call_output", "call_id": call_id, "output": text})
+    return codex(
+        ts, "response_item", {"type": "function_call_output", "call_id": call_id, "output": text}
+    )
 
 
 def exited(code: int, body: str = "") -> str:
@@ -121,7 +145,11 @@ def running(session: int, body: str = "") -> str:
 
 def exec_js(ts: float, call_id: str, js: str) -> str:
     """A Codex code-mode exec cell."""
-    return codex(ts, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": call_id, "input": js})
+    return codex(
+        ts,
+        "response_item",
+        {"type": "custom_tool_call", "name": "exec", "call_id": call_id, "input": js},
+    )
 
 
 def js_out(ts: float, call_id: str, result: object, status: str = "Script completed") -> str:
@@ -130,20 +158,28 @@ def js_out(ts: float, call_id: str, result: object, status: str = "Script comple
         {"type": "input_text", "text": f"{status}\nWall time 1.0 seconds\nOutput:\n"},
         {"type": "input_text", "text": text},
     ]
-    return codex(ts, "response_item", {"type": "custom_tool_call_output", "call_id": call_id, "output": output})
+    return codex(
+        ts,
+        "response_item",
+        {"type": "custom_tool_call_output", "call_id": call_id, "output": output},
+    )
 
 
 def spawn_fn(ts: float, call_id: str, **arguments: object) -> str:
     payload = json.dumps({"task_name": "t", "message": "m", **arguments})
     return codex(
-        ts, "response_item", {"type": "function_call", "name": "spawn_agent", "call_id": call_id, "arguments": payload}
+        ts,
+        "response_item",
+        {"type": "function_call", "name": "spawn_agent", "call_id": call_id, "arguments": payload},
     )
 
 
 def wait_agent(ts: float, call_id: str, timeout_ms: int = 1000) -> str:
     arguments = json.dumps({"timeout_ms": timeout_ms})
     return codex(
-        ts, "response_item", {"type": "function_call", "name": "wait_agent", "arguments": arguments, "call_id": call_id}
+        ts,
+        "response_item",
+        {"type": "function_call", "name": "wait_agent", "arguments": arguments, "call_id": call_id},
     )
 
 
@@ -156,7 +192,11 @@ def user_item(ts: float, *texts: str, image: bool = False) -> str:
     content: list[dict] = [{"type": "input_text", "text": text} for text in texts]
     if image:
         content.append({"type": "input_image", "image_url": "data:image/png;base64,AAAA"})
-    return codex(ts, "response_item", {"type": "message", "id": f"msg_{ts:.3f}", "role": "user", "content": content})
+    return codex(
+        ts,
+        "response_item",
+        {"type": "message", "id": f"msg_{ts:.3f}", "role": "user", "content": content},
+    )
 
 
 def cr_line(kind: str, **fields: object) -> str:
@@ -164,14 +204,22 @@ def cr_line(kind: str, **fields: object) -> str:
 
 
 def claude_tool(
-    ts: float, mid: str, tool_id: str, name: str, arguments: dict, model: str = "claude-test", **message: object
+    ts: float,
+    mid: str,
+    tool_id: str,
+    name: str,
+    arguments: dict,
+    model: str = "claude-test",
+    **message: object,
 ) -> str:
     body = {"id": mid, "model": model, "usage": {"input_tokens": 1, "output_tokens": 1}, **message}
     body["content"] = [{"type": "tool_use", "id": tool_id, "name": name, "input": arguments}]
     return claude(ts, "assistant", body)
 
 
-def claude_result(ts: float, tool_id: str, content: str, *, is_error: bool = False, **extra: object) -> str:
+def claude_result(
+    ts: float, tool_id: str, content: str, *, is_error: bool = False, **extra: object
+) -> str:
     block: dict[str, object] = {"type": "tool_result", "tool_use_id": tool_id, "content": content}
     if is_error:
         block["is_error"] = True
@@ -202,7 +250,9 @@ def select(samples: dict, name: str, **fixed: str) -> dict[frozenset, float]:
 
 def total(samples: dict, name: str, **labels: str) -> float:
     return sum(
-        number for (sample, key), number in samples.items() if sample == name and labels.items() <= dict(key).items()
+        number
+        for (sample, key), number in samples.items()
+        if sample == name and labels.items() <= dict(key).items()
     )
 
 
@@ -273,7 +323,9 @@ class Harness:
                 assert loop_rows is not None
                 yield _Connection(*loop_rows)
 
-            self.monkeypatch.setattr("agent_history.metrics.efficiency.telemetry.db_connect", connect)
+            self.monkeypatch.setattr(
+                "agent_history.metrics.efficiency.telemetry.db_connect", connect
+            )
         collector = EfficiencyCollector(self.config(dsn), self.state_dir, **budget)
         families = collector.collect()
         self.last_collector = collector

@@ -52,8 +52,12 @@ def test_queued_work_cannot_be_claimed_or_paid(monkeypatch):
         raise TimeoutError("synthetic provider edge")
 
     # This fake provides only the connection operations the retired worker used to call.
-    drained = loop_live.drain_one(cast(loop_live.psycopg.Connection, QueuedConnection()), config, infer)
-    assert drained is False, f"retired work was admitted: {len(mutations)} mutations, {len(providers)} provider calls"
+    drained = loop_live.drain_one(
+        cast(loop_live.psycopg.Connection, QueuedConnection()), config, infer
+    )
+    assert drained is False, (
+        f"retired work was admitted: {len(mutations)} mutations, {len(providers)} provider calls"
+    )
     assert mutations == []
     assert providers == []
 

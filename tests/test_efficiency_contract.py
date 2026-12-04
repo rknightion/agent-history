@@ -85,7 +85,8 @@ def wait_results(samples: dict) -> dict:
         "calls": {
             dict(labels)["trigger"]: v
             for (name, labels), v in samples.items()
-            if name == "agent_efficiency_llm_calls_total" and dict(labels)["trigger"] in ("wait", "event")
+            if name == "agent_efficiency_llm_calls_total"
+            and dict(labels)["trigger"] in ("wait", "event")
         },
         "polls": {
             (dict(labels)["target"], dict(labels)["result"]): v
@@ -117,14 +118,25 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
             codex(b, "turn_context", {"model": "gpt-test"}),
             codex(b + 1, "event_msg", {"type": "task_started"}),
             codex(b + 1, "event_msg", {"type": "user_message", "message": "go"}),
-            codex(b + 1.5, "response_item", {"type": "message", "role": "assistant", "content": []}),
+            codex(
+                b + 1.5, "response_item", {"type": "message", "role": "assistant", "content": []}
+            ),
             record(b + 2, "root-thread", 1000, 800, 50),
             codex(
                 b + 3,
                 "response_item",
-                {"type": "function_call", "name": "spawn_agent", "arguments": "{}", "call_id": "c1"},
+                {
+                    "type": "function_call",
+                    "name": "spawn_agent",
+                    "arguments": "{}",
+                    "call_id": "c1",
+                },
             ),
-            codex(b + 4, "response_item", {"type": "function_call_output", "call_id": "c1", "output": "ok"}),
+            codex(
+                b + 4,
+                "response_item",
+                {"type": "function_call_output", "call_id": "c1", "output": "ok"},
+            ),
             record(b + 6, "root-thread", 2000, 1500, 20),
             exec_js(
                 b + 7,
@@ -137,7 +149,9 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
                 {
                     "type": "custom_tool_call_output",
                     "call_id": "c2",
-                    "output": [{"type": "input_text", "text": '{"session_id":7,"output":"running"}'}],
+                    "output": [
+                        {"type": "input_text", "text": '{"session_id":7,"output":"running"}'}
+                    ],
                 },
             ),
             record(b + 18, "root-thread", 3000, 2900, 5),
@@ -152,7 +166,12 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
                 {
                     "type": "custom_tool_call_output",
                     "call_id": "c3",
-                    "output": [{"type": "input_text", "text": "Wall time 30.0 seconds\nProcess exited with code 0"}],
+                    "output": [
+                        {
+                            "type": "input_text",
+                            "text": "Wall time 30.0 seconds\nProcess exited with code 0",
+                        }
+                    ],
                 },
             ),
             record(b + 50, "root-thread", 4000, 3900, 5),
@@ -185,21 +204,38 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
     assert v("agent_efficiency_llm_calls_total", role="root", trigger="event") == 1
     assert v("agent_efficiency_llm_calls_total", role="worker", trigger="user") == 1
     assert v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="hit") == 800
-    assert v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="miss") == 200
-    assert v("agent_efficiency_input_tokens_total", role="root", trigger="wait", cache="hit") == 7800
-    assert v("agent_efficiency_input_tokens_total", role="root", trigger="wait", cache="miss") == 200
-    assert v("agent_efficiency_input_tokens_total", role="root", trigger="event", cache="hit") == 3900
-    assert v("agent_efficiency_input_tokens_total", role="root", trigger="event", cache="miss") == 100
+    assert (
+        v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="miss") == 200
+    )
+    assert (
+        v("agent_efficiency_input_tokens_total", role="root", trigger="wait", cache="hit") == 7800
+    )
+    assert (
+        v("agent_efficiency_input_tokens_total", role="root", trigger="wait", cache="miss") == 200
+    )
+    assert (
+        v("agent_efficiency_input_tokens_total", role="root", trigger="event", cache="hit") == 3900
+    )
+    assert (
+        v("agent_efficiency_input_tokens_total", role="root", trigger="event", cache="miss") == 100
+    )
     assert v("agent_efficiency_output_tokens_total", role="root") == 35
     assert v("agent_efficiency_model_calls_total", role="root", model="gpt-test") == 4
     assert v("agent_efficiency_tool_calls_total", role="root", **{"class": "orchestrate"}) == 1
     assert v("agent_efficiency_tool_calls_total", role="root", **{"class": "wait"}) == 3
     assert v("agent_efficiency_poll_calls_total", role="root", target="ci", result="timed_out") == 1
-    assert v("agent_efficiency_poll_seconds_total", role="root", target="ci", result="timed_out") == 10
+    assert (
+        v("agent_efficiency_poll_seconds_total", role="root", target="ci", result="timed_out") == 10
+    )
     assert v("agent_efficiency_poll_calls_total", role="root", target="ci", result="event") == 1
     assert v("agent_efficiency_poll_seconds_total", role="root", target="ci", result="event") == 30
-    assert v("agent_efficiency_poll_calls_total", role="root", target="agent", result="timed_out") == 1
-    assert v("agent_efficiency_poll_seconds_total", role="root", target="agent", result="timed_out") == 60
+    assert (
+        v("agent_efficiency_poll_calls_total", role="root", target="agent", result="timed_out") == 1
+    )
+    assert (
+        v("agent_efficiency_poll_seconds_total", role="root", target="agent", result="timed_out")
+        == 60
+    )
     assert v("agent_efficiency_wait_requests_total", role="root", tool="write_stdin") == 1
     assert v("agent_efficiency_wait_timeout_ms_total", role="root", tool="write_stdin") == 30000
     assert v("agent_efficiency_wait_requests_total", role="root", tool="wait_agent") == 1
@@ -211,16 +247,31 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
     assert v("agent_efficiency_context_tokens", role="root", quantile="0.5") == 3000
     assert v("agent_efficiency_context_tokens", role="root", quantile="0.9") == 5000
     assert value(samples, "agent_efficiency_tracked_files") == 2
-    assert value(samples, "agent_efficiency_baseline_timestamp_seconds") == pytest.approx(eff.baseline, abs=0.01)
+    assert value(samples, "agent_efficiency_baseline_timestamp_seconds") == pytest.approx(
+        eff.baseline, abs=0.01
+    )
 
 
 def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
     b = eff.baseline + 500
-    use = {"input_tokens": 10, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 90, "output_tokens": 30}
+    use = {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 900,
+        "cache_creation_input_tokens": 90,
+        "output_tokens": 30,
+    }
 
     def assistant(ts: float, mid: str, content: list) -> str:
         return claude(
-            ts, "assistant", {"id": mid, "model": "claude-test", "role": "assistant", "usage": use, "content": content}
+            ts,
+            "assistant",
+            {
+                "id": mid,
+                "model": "claude-test",
+                "role": "assistant",
+                "usage": use,
+                "content": content,
+            },
         )
 
     def result(ts: float, tool_id: str, *, is_error: bool = False, **extra: object) -> str:
@@ -245,13 +296,29 @@ def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
             result(b + 3, "tu1", toolUseResult={"agentId": "a1", "isAsync": True}),
             assistant(b + 5, "m2", [{"type": "text", "text": "t"}]),
             assistant(
-                b + 5, "m2", [{"type": "tool_use", "id": "tu2", "name": "Bash", "input": {"command": "sleep 30"}}]
+                b + 5,
+                "m2",
+                [
+                    {
+                        "type": "tool_use",
+                        "id": "tu2",
+                        "name": "Bash",
+                        "input": {"command": "sleep 30"},
+                    }
+                ],
             ),
             result(b + 35, "tu2"),
             assistant(
                 b + 36,
                 "m3",
-                [{"type": "tool_use", "id": "tu3", "name": "TaskOutput", "input": {"task_id": "a1", "block": True}}],
+                [
+                    {
+                        "type": "tool_use",
+                        "id": "tu3",
+                        "name": "TaskOutput",
+                        "input": {"task_id": "a1", "block": True},
+                    }
+                ],
             ),
             result(b + 96, "tu3"),
             assistant(b + 97, "m4", [{"type": "text", "text": "done"}]),
@@ -266,7 +333,16 @@ def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
             [
                 claude(b + 10, "user", {"role": "user", "content": "task"}),
                 assistant(
-                    b + 12, "m9", [{"type": "tool_use", "id": "tu9", "name": "Bash", "input": {"command": "ls -la"}}]
+                    b + 12,
+                    "m9",
+                    [
+                        {
+                            "type": "tool_use",
+                            "id": "tu9",
+                            "name": "Bash",
+                            "input": {"command": "ls -la"},
+                        }
+                    ],
                 ),
                 result(b + 13, "tu9"),
             ]
@@ -280,19 +356,33 @@ def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
     assert v("agent_efficiency_llm_calls_total", role="root", trigger="wait") == 2
     assert v("agent_efficiency_llm_calls_total", role="worker", trigger="user") == 1
     assert v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="hit") == 900
-    assert v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="miss") == 100
+    assert (
+        v("agent_efficiency_input_tokens_total", role="solo", trigger="user", cache="miss") == 100
+    )
     assert v("agent_efficiency_tool_calls_total", role="root", **{"class": "orchestrate"}) == 1
     assert v("agent_efficiency_tool_calls_total", role="root", **{"class": "wait"}) == 2
     assert v("agent_efficiency_tool_calls_total", role="worker", **{"class": "work"}) == 1
-    assert v("agent_efficiency_poll_calls_total", role="root", target="sleep", result="timed_out") == 1
-    assert v("agent_efficiency_poll_seconds_total", role="root", target="sleep", result="timed_out") == 30
-    assert v("agent_efficiency_poll_calls_total", role="root", target="agent", result="timed_out") == 1
-    assert v("agent_efficiency_poll_seconds_total", role="root", target="agent", result="timed_out") == 60
+    assert (
+        v("agent_efficiency_poll_calls_total", role="root", target="sleep", result="timed_out") == 1
+    )
+    assert (
+        v("agent_efficiency_poll_seconds_total", role="root", target="sleep", result="timed_out")
+        == 30
+    )
+    assert (
+        v("agent_efficiency_poll_calls_total", role="root", target="agent", result="timed_out") == 1
+    )
+    assert (
+        v("agent_efficiency_poll_seconds_total", role="root", target="agent", result="timed_out")
+        == 60
+    )
     assert v("agent_efficiency_time_seconds_total", role="root", state="tool_wait") == 90
     assert v("agent_efficiency_spawns_total") == 1
     assert v("agent_efficiency_compactions_total", role="root") == 1
     model_calls = v("agent_efficiency_model_calls_total", role="root", model="claude-test")
-    assert model_calls + v("agent_efficiency_model_calls_total", role="solo", model="claude-test") == 4
+    assert (
+        model_calls + v("agent_efficiency_model_calls_total", role="solo", model="claude-test") == 4
+    )
 
 
 def test_wait_agent_result_follows_timed_out_flag(eff: Harness):
@@ -318,13 +408,20 @@ def test_cell_wait_and_empty_write_stdin_result_follows_process_exit(eff: Harnes
     rec = lambda ts: record(ts, None, 100, 90, 1)
     text = lambda body: [{"type": "input_text", "text": body}]
     cell_out = lambda ts, cid, body: codex(
-        ts, "response_item", {"type": "custom_tool_call_output", "call_id": cid, "output": text(body)}
+        ts,
+        "response_item",
+        {"type": "custom_tool_call_output", "call_id": cid, "output": text(body)},
     )
     stdin = 'const r = await tools.write_stdin({session_id:9,chars:"",yield_time_ms:1000,max_output_tokens:100}); text(JSON.stringify(r));'
     cell_wait = lambda ts, cid: codex(
         ts,
         "response_item",
-        {"type": "function_call", "name": "wait", "call_id": cid, "arguments": '{"cell_id":"3","yield_time_ms":5000}'},
+        {
+            "type": "function_call",
+            "name": "wait",
+            "call_id": cid,
+            "arguments": '{"cell_id":"3","yield_time_ms":5000}',
+        },
     )
     eff.codex_file(
         "rollout-cell.jsonl",
@@ -371,7 +468,9 @@ def test_claude_monitor_task_output_and_notification_results(eff: Harness):
     b = eff.baseline + 500
     use = {"input_tokens": 1, "cache_read_input_tokens": 9, "output_tokens": 1}
     assistant = lambda ts, mid, tool=None: claude(
-        ts, "assistant", {"id": mid, "model": "claude-test", "usage": use, "content": [tool] if tool else []}
+        ts,
+        "assistant",
+        {"id": mid, "model": "claude-test", "usage": use, "content": [tool] if tool else []},
     )
     result = lambda ts, tid, extra: claude_result(ts, tid, "x", toolUseResult=extra)
     task = lambda status: {
@@ -404,7 +503,11 @@ def test_claude_monitor_task_output_and_notification_results(eff: Harness):
             assistant(b + 14, "n3", output("t3")),
             result(b + 20, "t3", task("completed")),
             assistant(b + 21, "n4"),
-            claude(b + 30, "user", {"role": "user", "content": "<task-notification>\nfinished</task-notification>"}),
+            claude(
+                b + 30,
+                "user",
+                {"role": "user", "content": "<task-notification>\nfinished</task-notification>"},
+            ),
             assistant(b + 31, "n5"),
         ],
     )
@@ -452,7 +555,12 @@ def test_claude_time_between_turns_is_idle(eff: Harness):
     )
     samples = eff.collect(eff.now)
     v = lambda state: value(
-        samples, "agent_efficiency_time_seconds_total", agent="claude", namespace=CLAUDE, role="solo", state=state
+        samples,
+        "agent_efficiency_time_seconds_total",
+        agent="claude",
+        namespace=CLAUDE,
+        role="solo",
+        state=state,
     )
     assert v("idle") == pytest.approx(600 + 600, abs=0.01)
     assert v("model") == pytest.approx(5 + 4 + 2 + 2 + 1 + 4, abs=0.01)
@@ -466,7 +574,10 @@ def test_codex_token_count_not_counted_beside_usage_record_in_same_turn(eff: Har
         "event_msg",
         {
             "type": "token_count",
-            "info": {"total_token_usage": {"total_tokens": total}, "last_token_usage": usage(tokens, 0, 1)},
+            "info": {
+                "total_token_usage": {"total_tokens": total},
+                "last_token_usage": usage(tokens, 0, 1),
+            },
         },
     )
     start = lambda ts: [
@@ -496,12 +607,19 @@ def test_codex_token_count_not_counted_beside_usage_record_in_same_turn(eff: Har
     )
     samples = eff.collect(eff.now)
     # rollout-dup: one call reacting to the user; rollout-counts-only: two distinct token_count totals.
-    assert select(samples, "agent_efficiency_llm_calls_total", agent="codex", namespace=CODEX, role="solo") == {
+    assert select(
+        samples, "agent_efficiency_llm_calls_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {
         key(trigger="user"): 2,
         key(trigger="model"): 1,
     }
     tokens = select(
-        samples, "agent_efficiency_input_tokens_total", agent="codex", namespace=CODEX, role="solo", cache="miss"
+        samples,
+        "agent_efficiency_input_tokens_total",
+        agent="codex",
+        namespace=CODEX,
+        role="solo",
+        cache="miss",
     )
     assert tokens == {key(trigger="user"): 1500, key(trigger="model"): 600}
 
@@ -518,20 +636,32 @@ def test_events_before_baseline_rebuild_state_but_are_not_counted(eff: Harness):
             codex(
                 now - 420,
                 "response_item",
-                {"type": "function_call", "name": "spawn_agent", "arguments": "{}", "call_id": "s1"},
+                {
+                    "type": "function_call",
+                    "name": "spawn_agent",
+                    "arguments": "{}",
+                    "call_id": "s1",
+                },
             ),
-            codex(now - 410, "response_item", {"type": "function_call_output", "call_id": "s1", "output": "ok"}),
+            codex(
+                now - 410,
+                "response_item",
+                {"type": "function_call_output", "call_id": "s1", "output": "ok"},
+            ),
             record(now - 400),
         ],
     )
     stale = eff.codex_file(
-        "rollout-stale.jsonl", [codex_meta(now - 5 * 86400, "stale"), record(now - 5 * 86400, None, 1, 0, 1)]
+        "rollout-stale.jsonl",
+        [codex_meta(now - 5 * 86400, "stale"), record(now - 5 * 86400, None, 1, 0, 1)],
     )
     import os
 
     os.utime(stale, (now - 4 * 86400, now - 4 * 86400))
     samples = eff.collect(now)
-    assert [k for k in samples if k[0].endswith("_total") and samples[k]] == [], "pre-baseline events were counted"
+    assert [k for k in samples if k[0].endswith("_total") and samples[k]] == [], (
+        "pre-baseline events were counted"
+    )
     assert value(samples, "agent_efficiency_tracked_files") == 1
     with path.open("a", encoding="utf-8") as handle:
         handle.write(record(now - 100))
@@ -542,7 +672,9 @@ def test_events_before_baseline_rebuild_state_but_are_not_counted(eff: Harness):
     assert v("agent_efficiency_llm_calls_total", role="root", trigger="model") == 1
     assert v("agent_efficiency_llm_calls_total", role="solo", trigger="model") == 0
     # Transcript timestamps carry millisecond precision; the baseline does not.
-    assert v("agent_efficiency_time_seconds_total", role="root", state="model") == pytest.approx(5, abs=0.01)
+    assert v("agent_efficiency_time_seconds_total", role="root", state="model") == pytest.approx(
+        5, abs=0.01
+    )
 
 
 def test_context_fill_is_codex_window_only_and_context_tokens_cover_claude(eff: Harness):
@@ -553,21 +685,42 @@ def test_context_fill_is_codex_window_only_and_context_tokens_cover_claude(eff: 
         [
             codex_meta(b, "fill"),
             codex(b + 1, "event_msg", {"type": "task_started", "model_context_window": 100000}),
-            *(record(b + 2, None, 10000, 0, 1), record(b + 3, None, 50000, 0, 1), record(b + 4, None, 90000, 0, 1)),
+            *(
+                record(b + 2, None, 10000, 0, 1),
+                record(b + 3, None, 50000, 0, 1),
+                record(b + 4, None, 90000, 0, 1),
+            ),
         ],
     )
-    use = lambda tokens: {"input_tokens": 10, "cache_read_input_tokens": tokens - 10, "output_tokens": 1}
+    use = lambda tokens: {
+        "input_tokens": 10,
+        "cache_read_input_tokens": tokens - 10,
+        "output_tokens": 1,
+    }
     eff.claude_file(
         "sess-fill.jsonl",
         [
             claude(b, "user", {"role": "user", "content": "go"}),
-            claude(b + 1, "assistant", {"id": "f1", "model": "claude-test[1m]", "usage": use(100000), "content": []}),
-            claude(b + 2, "assistant", {"id": "f2", "model": "claude-test", "usage": use(100000), "content": []}),
+            claude(
+                b + 1,
+                "assistant",
+                {"id": "f1", "model": "claude-test[1m]", "usage": use(100000), "content": []},
+            ),
+            claude(
+                b + 2,
+                "assistant",
+                {"id": "f2", "model": "claude-test", "usage": use(100000), "content": []},
+            ),
         ],
     )
     samples = eff.collect(eff.now)
     v = lambda q: value(
-        samples, "agent_efficiency_context_fill_ratio", agent="codex", namespace=CODEX, role="solo", quantile=q
+        samples,
+        "agent_efficiency_context_fill_ratio",
+        agent="codex",
+        namespace=CODEX,
+        role="solo",
+        quantile=q,
     )
     assert v("0.5") == pytest.approx(0.5)
     assert v("0.9") == pytest.approx(0.9)
@@ -589,17 +742,38 @@ def test_spawns_by_route_and_first_spawn_histogram(eff: Harness):
         "rollout-route.jsonl",
         [
             codex_meta(b, "route-root"),
-            *(spawn_fn(b + 20, "s1", model="gpt-6-sol", reasoning_effort="high", fork_turns="none"), ok(b + 21, "s1")),
+            *(
+                spawn_fn(
+                    b + 20, "s1", model="gpt-6-sol", reasoning_effort="high", fork_turns="none"
+                ),
+                ok(b + 21, "s1"),
+            ),
             *(spawn_fn(b + 22, "s2", agent_type="poller"), ok(b + 23, "s2")),
-            *(spawn_fn(b + 24, "s3", model="gpt-6-luna", reasoning_effort="max", fork_turns="all"), ok(b + 25, "s3")),
-            *(spawn_fn(b + 26, "s4", model="gpt-6-sol", reasoning_effort="minimal", fork_turns="3"), ok(b + 27, "s4")),
+            *(
+                spawn_fn(
+                    b + 24, "s3", model="gpt-6-luna", reasoning_effort="max", fork_turns="all"
+                ),
+                ok(b + 25, "s3"),
+            ),
+            *(
+                spawn_fn(
+                    b + 26, "s4", model="gpt-6-sol", reasoning_effort="minimal", fork_turns="3"
+                ),
+                ok(b + 27, "s4"),
+            ),
         ],
     )
     eff.claude_file(
         "sess-route.jsonl",
         [
             claude(b, "user", {"role": "user", "content": "go"}),
-            claude_tool(b + 400, "r1", "a1", "Agent", {"prompt": "p", "subagent_type": "agent-workflows:reviewer"}),
+            claude_tool(
+                b + 400,
+                "r1",
+                "a1",
+                "Agent",
+                {"prompt": "p", "subagent_type": "agent-workflows:reviewer"},
+            ),
             claude_result(b + 401, "a1", "ok"),
             claude_tool(b + 402, "r2", "a2", "Agent", {"prompt": "p"}),
             claude_result(b + 403, "a2", "ok"),
@@ -618,13 +792,25 @@ def test_spawns_by_route_and_first_spawn_histogram(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_spawns_by_route_total", agent="codex", namespace=CODEX, role="root") == {
+    assert select(
+        samples,
+        "agent_efficiency_spawns_by_route_total",
+        agent="codex",
+        namespace=CODEX,
+        role="root",
+    ) == {
         key(spawn_model="gpt-6-sol", effort="high", agent_type="default", fork="none"): 1,
         key(spawn_model="inherit", effort="inherit", agent_type="poller", fork="none"): 1,
         key(spawn_model="gpt-6-luna", effort="max", agent_type="default", fork="all"): 1,
         key(spawn_model="gpt-6-sol", effort="other", agent_type="default", fork="other"): 1,
     }
-    assert select(samples, "agent_efficiency_spawns_by_route_total", agent="claude", namespace=CLAUDE, role="root") == {
+    assert select(
+        samples,
+        "agent_efficiency_spawns_by_route_total",
+        agent="claude",
+        namespace=CLAUDE,
+        role="root",
+    ) == {
         key(spawn_model="opus", effort="inherit", agent_type="reviewer", fork="none"): 1,
         key(spawn_model="inherit", effort="inherit", agent_type="default", fork="none"): 1,
         key(spawn_model="inherit", effort="inherit", agent_type="other", fork="none"): 1,
@@ -639,8 +825,16 @@ def test_spawns_by_route_and_first_spawn_histogram(eff: Harness):
     }
     assert hist("codex", CODEX) == {"60": 1, "300": 1, "900": 1, "1800": 1, "3600": 1, "+Inf": 1}
     assert hist("claude", CLAUDE) == {"60": 0, "300": 0, "900": 1, "1800": 1, "3600": 1, "+Inf": 1}
-    assert value(samples, "agent_efficiency_first_spawn_seconds_sum", agent="codex", namespace=CODEX) == 20
-    assert value(samples, "agent_efficiency_first_spawn_seconds_count", agent="claude", namespace=CLAUDE) == 1
+    assert (
+        value(samples, "agent_efficiency_first_spawn_seconds_sum", agent="codex", namespace=CODEX)
+        == 20
+    )
+    assert (
+        value(
+            samples, "agent_efficiency_first_spawn_seconds_count", agent="claude", namespace=CLAUDE
+        )
+        == 1
+    )
 
 
 def test_v3_claude_spawn_routes_through_collector(eff: Harness):
@@ -674,8 +868,15 @@ def test_v3_claude_spawn_routes_through_collector(eff: Harness):
         )
     eff.claude_file("sess-v3-routes.jsonl", rows)
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_spawns_by_route_total", agent="claude", namespace=CLAUDE, role="root") == {
-        key(spawn_model=model, effort="inherit", agent_type=name, fork="none"): 1 for name, model in routes.items()
+    assert select(
+        samples,
+        "agent_efficiency_spawns_by_route_total",
+        agent="claude",
+        namespace=CLAUDE,
+        role="root",
+    ) == {
+        key(spawn_model=model, effort="inherit", agent_type=name, fork="none"): 1
+        for name, model in routes.items()
     }
 
 
@@ -692,28 +893,42 @@ def test_spawn_errors_one_per_kind_and_failed_spawns_register_nothing(eff: Harne
     lines = [codex_meta(b, "errs")]
     for index, text in enumerate(outputs.values()):
         lines += [
-            spawn_fn(b + 2 * index + 1, f"e{index}", model="gpt-novel-failed", agent_type="novel-failed-type"),
+            spawn_fn(
+                b + 2 * index + 1,
+                f"e{index}",
+                model="gpt-novel-failed",
+                agent_type="novel-failed-type",
+            ),
             fn_out(b + 2 * index + 2, f"e{index}", text),
         ]
-    lines += [spawn_fn(b + 20, "ok", model="gpt-6-sol"), fn_out(b + 21, "ok", '{"task_name":"/root/fine"}')]
+    lines += [
+        spawn_fn(b + 20, "ok", model="gpt-6-sol"),
+        fn_out(b + 21, "ok", '{"task_name":"/root/fine"}'),
+    ]
     eff.codex_file("rollout-errs.jsonl", lines)
     eff.claude_file(
         "sess-errs.jsonl",
         [
             claude(b, "user", {"role": "user", "content": "go"}),
-            claude_tool(b + 1, "q1", "g1", "Agent", {"prompt": "p", "model": "claude-novel-failed"}),
+            claude_tool(
+                b + 1, "q1", "g1", "Agent", {"prompt": "p", "model": "claude-novel-failed"}
+            ),
             claude_result(b + 2, "g1", "Agent type not found", is_error=True),
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_spawn_errors_total", agent="codex", namespace=CODEX) == {
-        key(kind=k): 1 for k in outputs
-    }
+    assert select(
+        samples, "agent_efficiency_spawn_errors_total", agent="codex", namespace=CODEX
+    ) == {key(kind=k): 1 for k in outputs}
     assert value(samples, "agent_efficiency_spawns_total", agent="codex", namespace=CODEX) == 7
     # Only the successful spawn has a route; failed spawns never take a registry slot.
-    assert select(samples, "agent_efficiency_spawns_by_route_total", agent="codex", namespace=CODEX, role="root") == {
-        key(spawn_model="gpt-6-sol", effort="inherit", agent_type="default", fork="none"): 1
-    }
+    assert select(
+        samples,
+        "agent_efficiency_spawns_by_route_total",
+        agent="codex",
+        namespace=CODEX,
+        role="root",
+    ) == {key(spawn_model="gpt-6-sol", effort="inherit", agent_type="default", fork="none"): 1}
     assert select(samples, "agent_efficiency_spawns_by_route_total", agent="claude") == {}
     state = eff.saved()
     assert "gpt-novel-failed" not in state["models"]
@@ -727,7 +942,10 @@ def test_code_mode_spawns(eff: Harness):
         "rollout-cell-spawn.jsonl",
         [
             codex_meta(b, "cells"),
-            *(exec_js(b + 10, "k0", "text(typeof tools.spawn_agent)"), js_out(b + 11, "k0", "function")),
+            *(
+                exec_js(b + 10, "k0", "text(typeof tools.spawn_agent)"),
+                js_out(b + 11, "k0", "function"),
+            ),
             exec_js(
                 b + 20,
                 "k1",
@@ -740,7 +958,12 @@ def test_code_mode_spawns(eff: Harness):
                 "k2",
                 'const r = await tools.collaboration__spawn_agent({task_name:"b", model:"gpt-novel-cell", agent_type:"novel-cell-type"}); text(r);',
             ),
-            js_out(b + 23, "k2", "Error: collab spawn failed: agent thread limit reached", status="Script failed"),
+            js_out(
+                b + 23,
+                "k2",
+                "Error: collab spawn failed: agent thread limit reached",
+                status="Script failed",
+            ),
             exec_js(
                 b + 24,
                 "k3",
@@ -748,18 +971,27 @@ def test_code_mode_spawns(eff: Harness):
             ),
             js_out(b + 25, "k3", {"task_name": "/root/c"}),
             exec_js(
-                b + 26, "k4", 'await tools.spawn_agent({task_name:"d", model:"gpt-6-luna", message:"m"}); text("ok")'
+                b + 26,
+                "k4",
+                'await tools.spawn_agent({task_name:"d", model:"gpt-6-luna", message:"m"}); text("ok")',
             ),
             js_out(b + 27, "k4", "Error: something else", status="Script failed"),
             # The tool is not exposed in code mode, so nothing was spawned.
-            exec_js(b + 28, "k5", 'const r = await tools.spawn_agent({task_name:"x", model:"gpt-6-sol"}); text(r);'),
+            exec_js(
+                b + 28,
+                "k5",
+                'const r = await tools.spawn_agent({task_name:"x", model:"gpt-6-sol"}); text(r);',
+            ),
             js_out(
                 b + 29,
                 "k5",
                 "Script error: TypeError: tools.spawn_agent is not a function\n    at exec_main.mjs:1:30",
                 status="Script failed",
             ),
-            *(spawn_fn(b + 30, "f1", model="gpt-6-luna"), fn_out(b + 31, "f1", '{"task_name":"/root/e"}')),
+            *(
+                spawn_fn(b + 30, "f1", model="gpt-6-luna"),
+                fn_out(b + 31, "f1", '{"task_name":"/root/e"}'),
+            ),
         ],
     )
     samples = eff.collect(eff.now)
@@ -769,7 +1001,9 @@ def test_code_mode_spawns(eff: Harness):
         key(spawn_model="gpt-6-sol", effort="high", agent_type="default", fork="none"): 1,
         key(spawn_model="gpt-6-luna", effort="inherit", agent_type="default", fork="none"): 1,
     }
-    assert select(samples, "agent_efficiency_spawn_errors_total", **fixed) == {key(kind="thread_limit"): 1}
+    assert select(samples, "agent_efficiency_spawn_errors_total", **fixed) == {
+        key(kind="thread_limit"): 1
+    }
     # A cell's spawns count when its result arrives: meta at b, first cell result at b + 21.
     assert value(samples, "agent_efficiency_first_spawn_seconds_sum", **fixed) == 21
     state = eff.saved()
@@ -808,7 +1042,9 @@ def test_git_push_outcomes_ignore_mentions(eff: Harness):
                 fn_out(b + 6, "p3", exited(0)),
             ),
             *(
-                exec_fn(b + 7, "p4", 'echo "git push origin main" && git commit -m "then; git push"'),
+                exec_fn(
+                    b + 7, "p4", 'echo "git push origin main" && git commit -m "then; git push"'
+                ),
                 fn_out(b + 8, "p4", exited(0)),
             ),
             *(
@@ -827,13 +1063,15 @@ def test_git_push_outcomes_ignore_mentions(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_git_pushes_total", agent="codex", namespace=CODEX, role="solo") == {
+    assert select(
+        samples, "agent_efficiency_git_pushes_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {
         key(outcome="success"): 2,
         key(outcome="failure"): 1,
     }
-    assert select(samples, "agent_efficiency_git_pushes_total", agent="claude", namespace=CLAUDE, role="solo") == {
-        key(outcome="failure"): 1
-    }
+    assert select(
+        samples, "agent_efficiency_git_pushes_total", agent="claude", namespace=CLAUDE, role="solo"
+    ) == {key(outcome="failure"): 1}
 
 
 def test_ci_wait_outcomes(eff: Harness):
@@ -842,9 +1080,18 @@ def test_ci_wait_outcomes(eff: Harness):
         "rollout-ci.jsonl",
         [
             codex_meta(b, "ci"),
-            *(exec_fn(b + 1, "c1", "gh run watch 123 --exit-status"), fn_out(b + 2, "c1", running(7))),
-            *(stdin_fn(b + 30, "c2", 7), fn_out(b + 31, "c2", exited(0, "Run CI (123) completed with 'success'"))),
-            *(exec_fn(b + 32, "c3", "gh pr checks 5 --watch"), fn_out(b + 33, "c3", exited(1, "X build  fail"))),
+            *(
+                exec_fn(b + 1, "c1", "gh run watch 123 --exit-status"),
+                fn_out(b + 2, "c1", running(7)),
+            ),
+            *(
+                stdin_fn(b + 30, "c2", 7),
+                fn_out(b + 31, "c2", exited(0, "Run CI (123) completed with 'success'")),
+            ),
+            *(
+                exec_fn(b + 32, "c3", "gh pr checks 5 --watch"),
+                fn_out(b + 33, "c3", exited(1, "X build  fail")),
+            ),
             *(
                 exec_fn(b + 34, "c4", "timeout 600 gh run watch 9 --exit-status"),
                 fn_out(b + 35, "c4", exited(1, "X Run CI (9) completed with 'cancelled'")),
@@ -853,9 +1100,9 @@ def test_ci_wait_outcomes(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_ci_waits_total", agent="codex", namespace=CODEX, role="solo") == {
-        key(outcome=o): 1 for o in ("success", "failure", "cancelled")
-    }
+    assert select(
+        samples, "agent_efficiency_ci_waits_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {key(outcome=o): 1 for o in ("success", "failure", "cancelled")}
 
 
 def test_gate_run_outcomes(eff: Harness):
@@ -865,7 +1112,10 @@ def test_gate_run_outcomes(eff: Harness):
         [
             codex_meta(b, "gate"),
             *(exec_fn(b + 1, "g1", "just check"), fn_out(b + 2, "g1", exited(0))),
-            *(exec_fn(b + 3, "g2", "cd app && make -C src test"), fn_out(b + 4, "g2", exited(2, "FAIL"))),
+            *(
+                exec_fn(b + 3, "g2", "cd app && make -C src test"),
+                fn_out(b + 4, "g2", exited(2, "FAIL")),
+            ),
             *(exec_fn(b + 5, "g3", "just fmt"), fn_out(b + 6, "g3", exited(0))),
         ],
     )
@@ -878,13 +1128,15 @@ def test_gate_run_outcomes(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_gate_runs_total", agent="codex", namespace=CODEX, role="solo") == {
+    assert select(
+        samples, "agent_efficiency_gate_runs_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {
         key(outcome="success"): 1,
         key(outcome="failure"): 1,
     }
-    assert select(samples, "agent_efficiency_gate_runs_total", agent="claude", namespace=CLAUDE, role="solo") == {
-        key(outcome="success"): 1
-    }
+    assert select(
+        samples, "agent_efficiency_gate_runs_total", agent="claude", namespace=CLAUDE, role="solo"
+    ) == {key(outcome="success"): 1}
 
 
 def test_coderabbit_findings_and_review_outcomes(eff: Harness):
@@ -902,12 +1154,17 @@ def test_coderabbit_findings_and_review_outcomes(eff: Harness):
             cr_line("complete", status="review_completed", findings=3),
         ]
     )
-    limited = cr_line("error", errorType="rate_limit", message="Rate limit exceeded", recoverable=False)
+    limited = cr_line(
+        "error", errorType="rate_limit", message="Rate limit exceeded", recoverable=False
+    )
     eff.codex_file(
         "rollout-cr.jsonl",
         [
             codex_meta(b, "cr"),
-            *(exec_fn(b + 1, "r1", "coderabbit review --agent --base main"), fn_out(b + 2, "r1", running(50, first))),
+            *(
+                exec_fn(b + 1, "r1", "coderabbit review --agent --base main"),
+                fn_out(b + 2, "r1", running(50, first)),
+            ),
             *(stdin_fn(b + 60, "r2", 50), fn_out(b + 61, "r2", exited(0, second))),
             exec_js(
                 b + 62,
@@ -917,11 +1174,21 @@ def test_coderabbit_findings_and_review_outcomes(eff: Harness):
             js_out(
                 b + 63,
                 "r3",
-                {"chunk_id": "d", "wall_time_seconds": 1, "exit_code": 1, "original_token_count": 9, "output": limited},
+                {
+                    "chunk_id": "d",
+                    "wall_time_seconds": 1,
+                    "exit_code": 1,
+                    "original_token_count": 9,
+                    "output": limited,
+                },
             ),
             *(
                 exec_fn(b + 64, "r4", "coderabbit review --agent"),
-                fn_out(b + 65, "r4", exited(1, cr_line("error", errorType="connection", message="socket hang up"))),
+                fn_out(
+                    b + 65,
+                    "r4",
+                    exited(1, cr_line("error", errorType="connection", message="socket hang up")),
+                ),
             ),
             # A cell that prints only the output shows neither an exit nor a process: the review is not judged.
             exec_js(
@@ -949,11 +1216,31 @@ def test_tool_failures(eff: Harness):
         "rollout-fail.jsonl",
         [
             codex_meta(b, "fail"),
-            exec_js(b + 1, "f1", 'const r = await tools.exec_command({cmd: "ls -la /some/where/far/away"}); text(r);'),
+            exec_js(
+                b + 1,
+                "f1",
+                'const r = await tools.exec_command({cmd: "ls -la /some/where/far/away"}); text(r);',
+            ),
             js_out(b + 2, "f1", "Error: boom", status="Script failed"),
-            exec_js(b + 3, "f2", 'const r = await tools.exec_command({cmd: "ls -la /some/where/far/away"}); text(r);'),
-            js_out(b + 4, "f2", {"chunk_id": "e", "exit_code": 0, "output": "exit_code: 1 is printed by the program"}),
-            exec_fn(b + 5, "f3", "gh run list --limit 5 --json status,conclusion,databaseId --repo owner/name"),
+            exec_js(
+                b + 3,
+                "f2",
+                'const r = await tools.exec_command({cmd: "ls -la /some/where/far/away"}); text(r);',
+            ),
+            js_out(
+                b + 4,
+                "f2",
+                {
+                    "chunk_id": "e",
+                    "exit_code": 0,
+                    "output": "exit_code: 1 is printed by the program",
+                },
+            ),
+            exec_fn(
+                b + 5,
+                "f3",
+                "gh run list --limit 5 --json status,conclusion,databaseId --repo owner/name",
+            ),
             fn_out(b + 6, "f3", exited(4)),
         ],
     )
@@ -968,13 +1255,19 @@ def test_tool_failures(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_tool_failures_total", agent="codex", namespace=CODEX, role="solo") == {
+    assert select(
+        samples, "agent_efficiency_tool_failures_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {
         key(**{"class": "work"}): 1,
         key(**{"class": "status"}): 1,
     }
-    assert select(samples, "agent_efficiency_tool_failures_total", agent="claude", namespace=CLAUDE, role="solo") == {
-        key(**{"class": "work"}): 1
-    }
+    assert select(
+        samples,
+        "agent_efficiency_tool_failures_total",
+        agent="claude",
+        namespace=CLAUDE,
+        role="solo",
+    ) == {key(**{"class": "work"}): 1}
 
 
 # -- humans and the loop protocol ------------------------------------------------------------------
@@ -1009,7 +1302,12 @@ def test_interventions(eff: Harness):
             claude(
                 b + 1,
                 "assistant",
-                {"id": "h1", "model": "claude-test", "usage": {"input_tokens": 1, "output_tokens": 1}, "content": []},
+                {
+                    "id": "h1",
+                    "model": "claude-test",
+                    "usage": {"input_tokens": 1, "output_tokens": 1},
+                    "content": [],
+                },
             ),
             claude(
                 b + 2,
@@ -1021,17 +1319,39 @@ def test_interventions(eff: Harness):
             claude(b + 4, "user", {"role": "user", "content": "second"}, origin={"kind": "human"}),
             claude(b + 5, "user", {"role": "user", "content": "legacy third without origin"}),
             claude(
-                b + 6, "user", {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}
+                b + 6,
+                "user",
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "[Request interrupted by user]"}],
+                },
             ),
         ],
     )
     samples = eff.collect(eff.now)
-    assert select(samples, "agent_efficiency_interventions_total", agent="codex", namespace=CODEX, role="solo") == {
+    assert select(
+        samples, "agent_efficiency_interventions_total", agent="codex", namespace=CODEX, role="solo"
+    ) == {
         key(kind="user_message"): 1,
         key(kind="interrupt"): 1,
     }
-    assert select(samples, "agent_efficiency_interventions_total", agent="codex", namespace=CODEX, role="worker") == {}
-    assert select(samples, "agent_efficiency_interventions_total", agent="claude", namespace=CLAUDE, role="solo") == {
+    assert (
+        select(
+            samples,
+            "agent_efficiency_interventions_total",
+            agent="codex",
+            namespace=CODEX,
+            role="worker",
+        )
+        == {}
+    )
+    assert select(
+        samples,
+        "agent_efficiency_interventions_total",
+        agent="claude",
+        namespace=CLAUDE,
+        role="solo",
+    ) == {
         key(kind="user_message"): 2,
         key(kind="interrupt"): 1,
     }
@@ -1055,7 +1375,9 @@ def test_codex_response_item_human_messages(eff: Harness):
             codex(b + 10, "event_msg", {"type": "task_started"}),
             user_item(b + 10, "a follow-up typed by the human"),  # intervention 1
             codex(
-                b + 10, "event_msg", {"type": "user_message", "message": "a follow-up typed by the human"}
+                b + 10,
+                "event_msg",
+                {"type": "user_message", "message": "a follow-up typed by the human"},
             ),  # same message
             record(b + 11),  # trigger user
             user_item(b + 12, "<environment_context>\n  <cwd>/other</cwd>\n</environment_context>"),
@@ -1065,13 +1387,20 @@ def test_codex_response_item_human_messages(eff: Harness):
             user_item(b + 12, "<turn_aborted>\nThe user interrupted.\n</turn_aborted>"),
             user_item(b + 12, "<user_instructions>x</user_instructions>"),
             user_item(b + 12, "<unknown_injected_block>x</unknown_injected_block>"),
-            user_item(b + 12, "Another language model started to solve this problem and produced a summary"),
+            user_item(
+                b + 12,
+                "Another language model started to solve this problem and produced a summary",
+            ),
             record(b + 13),  # trigger model: nothing human since
-            codex(b + 14, "event_msg", {"type": "user_message", "message": "steer"}),  # intervention 2 (event first)
+            codex(
+                b + 14, "event_msg", {"type": "user_message", "message": "steer"}
+            ),  # intervention 2 (event first)
             user_item(b + 14, "steer"),  # same message
             record(b + 15),  # trigger user
             user_item(b + 16, "<image>", "[Image #1] what is this", image=True),  # intervention 3
-            user_item(b + 16.5, "and a second message straight after"),  # intervention 4: a new item, not a duplicate
+            user_item(
+                b + 16.5, "and a second message straight after"
+            ),  # intervention 4: a new item, not a duplicate
             record(b + 17),  # trigger user
             user_item(
                 b + 18, "<send_user_message_question_reply>yes</send_user_message_question_reply>"
@@ -1091,7 +1420,9 @@ def test_codex_response_item_human_messages(eff: Harness):
         ],
     )
     samples = eff.collect(eff.now)
-    v = lambda role: select(samples, "agent_efficiency_interventions_total", agent="codex", namespace=CODEX, role=role)
+    v = lambda role: select(
+        samples, "agent_efficiency_interventions_total", agent="codex", namespace=CODEX, role=role
+    )
     assert v("solo") == {key(kind="user_message"): 5}
     assert v("worker") == {}
     by_role = lambda role: select(
@@ -1117,7 +1448,11 @@ def test_protocol_label_comes_from_the_first_human_prompt_only(eff: Harness):
             *(spawn_fn(b + 3, "s1"), fn_out(b + 4, "s1", '{"task_name":"/root/a"}')),
             record(b + 5),  # poll=false (orchestrate)
             *(wait_agent(b + 6, "w1"), waited(b + 16, "w1", True), record(b + 17)),  # poll=true
-            *(wait_agent(b + 18, "w2"), waited(b + 20, "w2", False), record(b + 21)),  # poll=false: an event wake
+            *(
+                wait_agent(b + 18, "w2"),
+                waited(b + 20, "w2", False),
+                record(b + 21),
+            ),  # poll=false: an event wake
         ],
     )
     eff.codex_file(
@@ -1134,43 +1469,75 @@ def test_protocol_label_comes_from_the_first_human_prompt_only(eff: Harness):
             record(b + 5),
             codex(b + 6, "event_msg", {"type": "task_complete"}),
             codex(b + 7, "event_msg", {"type": "task_started"}),
-            user_item(b + 7, "Now start it. Contract: loop-v2.0"),  # a later prompt never sets the protocol
+            user_item(
+                b + 7, "Now start it. Contract: loop-v2.0"
+            ),  # a later prompt never sets the protocol
             record(b + 8),
         ],
     )
     eff.codex_file(
         "rollout-proto-worker.jsonl",
-        [codex_meta(b, "pw", parent="p21"), user_item(b + 1, "Contract: loop-v2.1 lane"), record(b + 2)],
+        [
+            codex_meta(b, "pw", parent="p21"),
+            user_item(b + 1, "Contract: loop-v2.1 lane"),
+            record(b + 2),
+        ],
     )
     assistant = lambda ts, mid: claude(
         ts,
         "assistant",
-        {"id": mid, "model": "claude-test", "usage": {"input_tokens": 1, "output_tokens": 1}, "content": []},
+        {
+            "id": mid,
+            "model": "claude-test",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+            "content": [],
+        },
     )
     eff.claude_file(
         "sess-proto-20.jsonl",
         [
-            claude(b, "user", {"role": "user", "content": "go\nContract: loop-v2"}, origin={"kind": "human"}),
+            claude(
+                b,
+                "user",
+                {"role": "user", "content": "go\nContract: loop-v2"},
+                origin={"kind": "human"},
+            ),
             assistant(b + 3, "c1"),
         ],
     )
     eff.claude_file(
         "sess-proto-other.jsonl",
-        [claude(b, "user", {"role": "user", "content": "Contract:  loop-v3.1"}), assistant(b + 3, "c2")],
+        [
+            claude(b, "user", {"role": "user", "content": "Contract:  loop-v3.1"}),
+            assistant(b + 3, "c2"),
+        ],
     )
     samples = eff.collect(eff.now)
-    by_protocol = lambda agent: select(samples, "agent_efficiency_root_llm_calls_by_protocol_total", agent=agent)
+    by_protocol = lambda agent: select(
+        samples, "agent_efficiency_root_llm_calls_by_protocol_total", agent=agent
+    )
     proto = lambda namespace, protocol, poll: key(namespace=namespace, protocol=protocol, poll=poll)
     assert by_protocol("codex") == {
         proto(CODEX, "v2.1", "false"): 3,
         proto(CODEX, "v2.1", "true"): 1,
         proto(CODEX, "none", "false"): 3,
     }
-    assert by_protocol("claude") == {proto(CLAUDE, "v2.0", "false"): 1, proto(CLAUDE, "other", "false"): 1}
+    assert by_protocol("claude") == {
+        proto(CLAUDE, "v2.0", "false"): 1,
+        proto(CLAUDE, "other", "false"): 1,
+    }
     time_by = select(
-        samples, "agent_efficiency_root_time_seconds_by_protocol_total", agent="codex", namespace=CODEX, protocol="v2.1"
+        samples,
+        "agent_efficiency_root_time_seconds_by_protocol_total",
+        agent="codex",
+        namespace=CODEX,
+        protocol="v2.1",
     )
-    assert time_by == {key(state="model"): 7, key(state="tool_orchestrate"): 1, key(state="tool_wait"): 12}
+    assert time_by == {
+        key(state="model"): 7,
+        key(state="tool_orchestrate"): 1,
+        key(state="tool_wait"): 12,
+    }
     claude_time = value(
         samples,
         "agent_efficiency_root_time_seconds_by_protocol_total",
@@ -1228,7 +1595,9 @@ def test_stalled_loop_root_without_lanes(eff: Harness):
             record(now - 1800, "idle-root"),
         ],
     )
-    eff.codex_file("rollout-stall-solo.jsonl", [codex_meta(now - 600, "solo"), record(now - 30, "solo")])
+    eff.codex_file(
+        "rollout-stall-solo.jsonl", [codex_meta(now - 600, "solo"), record(now - 30, "solo")]
+    )
     # The same history in a thread with no loop contract (an interactive session) is not a loop root.
     other = eff.hot / "codex-other" / "sessions" / "2026" / "09" / "25"
     other.mkdir(parents=True)
@@ -1239,7 +1608,10 @@ def test_stalled_loop_root_without_lanes(eff: Harness):
                 codex(now - 3590, "event_msg", {"type": "task_started"}),
                 user_item(now - 3590, "Please refactor this module."),
                 record(now - 3580, "plain-root"),
-                *(spawn_fn(now - 3000, "s1"), fn_out(now - 2999, "s1", '{"task_name":"/root/lane"}')),
+                *(
+                    spawn_fn(now - 3000, "s1"),
+                    fn_out(now - 2999, "s1", '{"task_name":"/root/lane"}'),
+                ),
                 record(now - 1600, "plain-root"),
                 record(now - 60, "plain-root"),
             ]
@@ -1262,10 +1634,15 @@ def test_stalled_loop_root_without_lanes(eff: Harness):
     assert v(samples, "agent_efficiency_roots_without_lanes") == 1
     assert v(samples, "agent_efficiency_root_no_lane_seconds") == pytest.approx(1500, abs=0.01)
     plain = lambda name: samples[(name, key(agent="codex", namespace="codex-other", loop="none"))]
-    assert (plain("agent_efficiency_roots_without_lanes"), plain("agent_efficiency_root_no_lane_seconds")) == (0, 0)
+    assert (
+        plain("agent_efficiency_roots_without_lanes"),
+        plain("agent_efficiency_root_no_lane_seconds"),
+    ) == (0, 0)
     # A new spawn resets the clock even before the new lane's file appears.
     with root.open("a", encoding="utf-8") as handle:
-        handle.write(spawn_fn(now + 10, "s2") + fn_out(now + 11, "s2", '{"task_name":"/root/lane2"}'))
+        handle.write(
+            spawn_fn(now + 10, "s2") + fn_out(now + 11, "s2", '{"task_name":"/root/lane2"}')
+        )
     samples = eff.collect(now + 15)
     assert v(samples, "agent_efficiency_roots_without_lanes") == 1
     assert v(samples, "agent_efficiency_root_no_lane_seconds") == pytest.approx(5, abs=0.01)
@@ -1280,7 +1657,10 @@ def test_stalled_loop_root_without_lanes(eff: Harness):
     samples = eff.collect(now + 30)
     assert v(samples, "agent_efficiency_roots_without_lanes") == 0
     assert v(samples, "agent_efficiency_root_no_lane_seconds") == 0
-    assert ("agent_efficiency_roots_without_lanes", key(agent="codex", namespace=CODEX, loop="none")) in samples
+    assert (
+        "agent_efficiency_roots_without_lanes",
+        key(agent="codex", namespace=CODEX, loop="none"),
+    ) in samples
 
 
 def test_stalled_loop_claude_subagents_are_children(eff: Harness):
@@ -1291,9 +1671,15 @@ def test_stalled_loop_claude_subagents_are_children(eff: Harness):
         "sess-stall.jsonl",
         [
             claude(now - 900, "user", {"role": "user", "content": "go\nContract: loop-v2.0"}),
-            claude_tool(now - 600, "r1", "a1", "Agent", {"prompt": "p", "subagent_type": "general-purpose"}),
-            claude_result(now - 599, "a1", "launched", toolUseResult={"agentId": "x1", "isAsync": True}),
-            claude_tool(now - 60, "r2", "a2", "TaskOutput", {"task_id": "x1", "block": True}),  # waiting, in task
+            claude_tool(
+                now - 600, "r1", "a1", "Agent", {"prompt": "p", "subagent_type": "general-purpose"}
+            ),
+            claude_result(
+                now - 599, "a1", "launched", toolUseResult={"agentId": "x1", "isAsync": True}
+            ),
+            claude_tool(
+                now - 60, "r2", "a2", "TaskOutput", {"task_id": "x1", "block": True}
+            ),  # waiting, in task
         ],
     )
     subagents = eff.claude_dir / "sess-stall" / "subagents"
@@ -1301,14 +1687,24 @@ def test_stalled_loop_claude_subagents_are_children(eff: Harness):
     lane = subagents / "agent-x1.jsonl"
     lane.write_text(
         claude(now - 598, "user", {"role": "user", "content": "task"})
-        + claude_tool(now - 100, "w1", "t1", "Bash", {"command": "ls -la /tmp/far/away/dir"}, stop_reason="tool_use"),
+        + claude_tool(
+            now - 100,
+            "w1",
+            "t1",
+            "Bash",
+            {"command": "ls -la /tmp/far/away/dir"},
+            stop_reason="tool_use",
+        ),
         encoding="utf-8",
     )
     samples = eff.collect(now)
     v = lambda name: value(samples, name, agent="claude", namespace=CLAUDE)
     assert v("agent_efficiency_roots_without_lanes") == 0
     assert v("agent_efficiency_root_no_lane_seconds") == 0
-    assert ("agent_efficiency_root_no_lane_seconds", key(agent="claude", namespace=CLAUDE, loop="none")) in samples
+    assert (
+        "agent_efficiency_root_no_lane_seconds",
+        key(agent="claude", namespace=CLAUDE, loop="none"),
+    ) in samples
     # The lane finishes its turn: the live root now has no lane in flight.
     with lane.open("a", encoding="utf-8") as handle:
         handle.write(claude_result(now - 90, "t1", "x"))
@@ -1316,7 +1712,13 @@ def test_stalled_loop_claude_subagents_are_children(eff: Harness):
             claude(
                 now - 80,
                 "assistant",
-                {"id": "w2", "model": "claude-test", "usage": use, "stop_reason": "end_turn", "content": []},
+                {
+                    "id": "w2",
+                    "model": "claude-test",
+                    "usage": use,
+                    "stop_reason": "end_turn",
+                    "content": [],
+                },
             )
         )
     samples = eff.collect(now)
@@ -1332,8 +1734,12 @@ def resumed_root(h: Harness) -> None:
         "sess-resumed.jsonl",
         [
             claude(now - 5000, "user", {"role": "user", "content": "go\nContract: loop-v2.0"}),
-            claude_tool(now - 4900, "r1", "a1", "Agent", {"prompt": "p", "subagent_type": "general-purpose"}),
-            claude_result(now - 4899, "a1", "launched", toolUseResult={"agentId": "x1", "isAsync": True}),
+            claude_tool(
+                now - 4900, "r1", "a1", "Agent", {"prompt": "p", "subagent_type": "general-purpose"}
+            ),
+            claude_result(
+                now - 4899, "a1", "launched", toolUseResult={"agentId": "x1", "isAsync": True}
+            ),
             claude(now - 300, "user", {"role": "user", "content": "what is left to decide?"}),
             claude_tool(now - 60, "r2", "a2", "Bash", {"command": "ls -la /tmp/far/away/dir"}),
         ],
@@ -1345,14 +1751,33 @@ def resumed_root(h: Harness) -> None:
         + claude(
             now - 4000,
             "assistant",
-            {"id": "w1", "model": "claude-test", "usage": use, "stop_reason": "end_turn", "content": []},
+            {
+                "id": "w1",
+                "model": "claude-test",
+                "usage": use,
+                "stop_reason": "end_turn",
+                "content": [],
+            },
         ),
         encoding="utf-8",
     )
 
 
 def resumed_rows(h: Harness, evidence: str, end: float) -> tuple[list, list]:
-    roots = [("claude", "sess-resumed", "", "example-repo", "2026-09-25", "loop", 16, h.now - 5000, end, evidence)]
+    roots = [
+        (
+            "claude",
+            "sess-resumed",
+            "",
+            "example-repo",
+            "2026-09-25",
+            "loop",
+            16,
+            h.now - 5000,
+            end,
+            evidence,
+        )
+    ]
     return roots, []
 
 
@@ -1381,20 +1806,31 @@ def test_lane_seconds_histogram(eff: Harness):
     b = eff.baseline + 100
     rec = lambda ts: record(ts, None, 10, 0, 1)
     eff.codex_file("rollout-lane-root.jsonl", [codex_meta(b, "lane-root"), rec(b + 10)])
-    eff.codex_file("rollout-lane-a.jsonl", [codex_meta(b, "lane-a", parent="lane-root"), rec(b + 500), rec(b + 1000)])
+    eff.codex_file(
+        "rollout-lane-a.jsonl",
+        [codex_meta(b, "lane-a", parent="lane-root"), rec(b + 500), rec(b + 1000)],
+    )
     eff.codex_file(
         "rollout-lane-b.jsonl",
         [
-            *(codex_meta(b + 2000, "lane-b", parent="lane-root"), rec(b + 2100)),  # segment 1: 100 s
+            *(
+                codex_meta(b + 2000, "lane-b", parent="lane-root"),
+                rec(b + 2100),
+            ),  # segment 1: 100 s
             *(rec(b + 4000), rec(b + 4200)),  # quiet 1900 s, then segment 2: 200 s
         ],
     )
-    eff.codex_file("rollout-lane-live.jsonl", [codex_meta(now - 600, "lane-live", parent="lane-root"), rec(now - 60)])
+    eff.codex_file(
+        "rollout-lane-live.jsonl",
+        [codex_meta(now - 600, "lane-live", parent="lane-root"), rec(now - 60)],
+    )
     samples = eff.collect(now)
     lane = lambda name: value(samples, name, agent="codex", namespace=CODEX)
     buckets = {
         dict(labels)["le"]: v
-        for labels, v in select(samples, "agent_efficiency_lane_seconds_bucket", agent="codex", namespace=CODEX).items()
+        for labels, v in select(
+            samples, "agent_efficiency_lane_seconds_bucket", agent="codex", namespace=CODEX
+        ).items()
     }
     assert buckets == {"300": 2, "900": 2, "1800": 3, "3600": 3, "7200": 3, "14400": 3, "+Inf": 3}
     assert lane("agent_efficiency_lane_seconds_sum") == 1300
@@ -1411,16 +1847,25 @@ def test_rate_limit_gauges_newest_event_wins(eff: Harness):
         "primary": {"used_percent": used, "window_minutes": 300, "resets_at": resets},
         "secondary": secondary,
     }
-    count = lambda ts, rl: codex(ts, "event_msg", {"type": "token_count", "info": None, "rate_limits": rl})
+    count = lambda ts, rl: codex(
+        ts, "event_msg", {"type": "token_count", "info": None, "rate_limits": rl}
+    )
     # The newest event sits in the smaller file, which is parsed first.
-    newest = limits(55.0, {"used_percent": 10.0, "window_minutes": 10080, "resets_at": 1790500000}, 1790001000)
+    newest = limits(
+        55.0, {"used_percent": 10.0, "window_minutes": 10080, "resets_at": 1790500000}, 1790001000
+    )
     eff.codex_file("rollout-rl-new.jsonl", [codex_meta(b, "rl-new"), count(b + 20, newest)])
     eff.codex_file(
         "rollout-rl-old.jsonl",
         [
             codex_meta(b, "rl-old-thread-with-a-longer-name"),
             count(b + 5, limits(30.0)),
-            count(b + 10, limits(40.0, {"used_percent": 5.0, "window_minutes": 10080, "resets_at": 1790400000})),
+            count(
+                b + 10,
+                limits(
+                    40.0, {"used_percent": 5.0, "window_minutes": 10080, "resets_at": 1790400000}
+                ),
+            ),
             count(b + 12, limits(41.0)),
         ],
     )
@@ -1488,7 +1933,9 @@ def test_incremental_runs_count_complete_lines_and_reset_on_truncate_or_rewrite(
 
 def test_transiently_missing_file_is_not_recounted(eff: Harness):
     b = eff.baseline
-    path = eff.codex_file("rollout-moved.jsonl", [codex_meta(b + 1, "moved"), record(b + 10, None, 10, 0, 1)])
+    path = eff.codex_file(
+        "rollout-moved.jsonl", [codex_meta(b + 1, "moved"), record(b + 10, None, 10, 0, 1)]
+    )
     assert calls(eff.collect(eff.now)) == 1
     aside = eff.root / "aside.jsonl"
     path.rename(aside)
@@ -1514,14 +1961,30 @@ def test_malformed_record_is_skipped_without_pinning_the_file(eff: Harness, caps
     assert entry["offset"] == path.stat().st_size
     # The skip is counted per namespace, never with record content; a clean namespace reads zero.
     malformed = select(samples, "agent_efficiency_malformed_records_total")
-    assert malformed == {key(agent="codex", namespace=CODEX): 1, key(agent="claude", namespace=CLAUDE): 0}
+    assert malformed == {
+        key(agent="codex", namespace=CODEX): 1,
+        key(agent="claude", namespace=CLAUDE): 0,
+    }
     assert "not-a-number" not in json.dumps(eff.saved().get("malformed"))
     # A consumed record is not counted again, and a later one adds to the persisted total.
-    assert value(eff.collect(eff.now), "agent_efficiency_malformed_records_total", agent="codex", namespace=CODEX) == 1
+    assert (
+        value(
+            eff.collect(eff.now),
+            "agent_efficiency_malformed_records_total",
+            agent="codex",
+            namespace=CODEX,
+        )
+        == 1
+    )
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(codex(b + 30, "token_usage_record", {"usage": {"input_tokens": "not-a-number"}}))
+        handle.write(
+            codex(b + 30, "token_usage_record", {"usage": {"input_tokens": "not-a-number"}})
+        )
     samples = eff.collect(eff.now)
-    assert value(samples, "agent_efficiency_malformed_records_total", agent="codex", namespace=CODEX) == 2
+    assert (
+        value(samples, "agent_efficiency_malformed_records_total", agent="codex", namespace=CODEX)
+        == 2
+    )
     assert calls(samples) == 1
 
 
@@ -1538,7 +2001,9 @@ class _Ticking:
 
 def test_budget_exhaustion_defers_parsing_to_next_run(eff: Harness):
     b = eff.baseline
-    path = eff.codex_file("rollout-budget.jsonl", [codex_meta(b + 1, "t"), record(b + 10, None, 10, 0, 1)])
+    path = eff.codex_file(
+        "rollout-budget.jsonl", [codex_meta(b + 1, "t"), record(b + 10, None, 10, 0, 1)]
+    )
     samples = eff.collect(eff.now, budget=0, monotonic=_Ticking())
     assert calls(samples) == 0
     entry = next(iter(eff.saved()["files"].values()))
@@ -1554,7 +2019,9 @@ def test_budget_stops_mid_file_and_resumes_at_the_next_complete_line(eff: Harnes
         record(b + 10 + n, None, 10, 0, 1) for n in range(2 * EFFICIENCY_BUDGET_CHECK_LINES)
     ]
     path = eff.codex_file("rollout-long.jsonl", lines)
-    small = eff.codex_file("rollout-small.jsonl", [codex_meta(b + 1, "small"), record(b + 20, None, 10, 0, 1)])
+    small = eff.codex_file(
+        "rollout-small.jsonl", [codex_meta(b + 1, "small"), record(b + 20, None, 10, 0, 1)]
+    )
     # Budget 1.5s on a clock ticking once per read: the deadline passes after one file starts. Smaller
     # remaining work goes first, so the short file is consumed and the long one waits.
     samples = eff.collect(eff.now, budget=1.5, monotonic=_Ticking())
@@ -1566,13 +2033,17 @@ def test_budget_stops_mid_file_and_resumes_at_the_next_complete_line(eff: Harnes
     assert calls(samples) == 1
     # Now the long file starts and stops at its first in-file budget check, on a complete line.
     samples = eff.collect(eff.now, budget=1.5, monotonic=_Ticking())
-    long_entry = next(v for k, v in eff.saved()["files"].items() if k.endswith("rollout-long.jsonl"))
+    long_entry = next(
+        v for k, v in eff.saved()["files"].items() if k.endswith("rollout-long.jsonl")
+    )
     consumed = "".join(lines[:EFFICIENCY_BUDGET_CHECK_LINES]).encode()
     assert long_entry["offset"] == len(consumed)
     assert calls(samples) == 1 + EFFICIENCY_BUDGET_CHECK_LINES - 1
     samples = eff.collect(eff.now)
     assert (
-        next(v for k, v in eff.saved()["files"].items() if k.endswith("rollout-long.jsonl"))["offset"]
+        next(v for k, v in eff.saved()["files"].items() if k.endswith("rollout-long.jsonl"))[
+            "offset"
+        ]
         == path.stat().st_size
     )
     assert calls(samples) == 1 + 2 * EFFICIENCY_BUDGET_CHECK_LINES
@@ -1594,7 +2065,9 @@ class _Bridge:
         self.published.append(samples)
 
 
-def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(eff: Harness, capsys):
+def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(
+    eff: Harness, capsys
+):
     from agent_history.metrics.collection import Collection, State
     from agent_history.metrics.efficiency import EfficiencyCollector
 
@@ -1607,7 +2080,11 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
             user_item(b + 0.5, f"{s} Contract: loop-v{s}"),
             codex(b, "turn_context", {"model": "gpt-test", "cwd": s}),
             codex(b + 1, "event_msg", {"type": "user_message", "message": s}),
-            exec_js(b + 2, "p1", f'const r = await tools.exec_command({{cmd: "echo {s}; sleep 5"}}); text(r);'),
+            exec_js(
+                b + 2,
+                "p1",
+                f'const r = await tools.exec_command({{cmd: "echo {s}; sleep 5"}}); text(r);',
+            ),
             codex(
                 b + 7,
                 "response_item",
@@ -1617,7 +2094,11 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
                     "output": [{"type": "input_text", "text": f"{s} session_id: 3"}],
                 },
             ),
-            codex(b + 8, "event_msg", {"type": "task_complete", "error": {"message": s, "codex_error_info": "other"}}),
+            codex(
+                b + 8,
+                "event_msg",
+                {"type": "task_complete", "error": {"message": s, "codex_error_info": "other"}},
+            ),
             # Spawn text, a push that yields and is polled, a CodeRabbit finding, a failed cell.
             codex(b + 9, "event_msg", {"type": "user_message", "message": s}),
             spawn_fn(b + 10, "p2", task_name=s, message=s, agent_type="poller"),
@@ -1635,7 +2116,11 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
                     + cr_line("complete", status="review_completed"),
                 ),
             ),
-            exec_js(b + 18, "p6", f'const r = await tools.exec_command({{cmd: "just check {s}"}}); text(r);'),
+            exec_js(
+                b + 18,
+                "p6",
+                f'const r = await tools.exec_command({{cmd: "just check {s}"}}); text(r);',
+            ),
             js_out(b + 19, "p6", s, status="Script failed"),
             user_item(b + 19.5, f"# AGENTS.md instructions for /work/{s}", f"please also {s}"),
             exec_js(
@@ -1668,7 +2153,12 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
             claude_tool(b + 4, "mq", "tq", "Bash", {"command": f"git push {s}"}),
             claude_result(b + 5, "tq", s, is_error=True),
             claude_tool(b + 6, "mr", "tr", "Agent", {"prompt": s, "subagent_type": s}),
-            claude_result(b + 7, "tr", s, toolUseResult={"agentId": "sentinel-agent", "status": "async_launched"}),
+            claude_result(
+                b + 7,
+                "tr",
+                s,
+                toolUseResult={"agentId": "sentinel-agent", "status": "async_launched"},
+            ),
             claude(b + 8, "system", subtype="turn_duration", durationMs=1),
         ],
     )
@@ -1676,7 +2166,9 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
     eff.monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: eff.now)
     bridge = _Bridge()
     collection = Collection(
-        [EfficiencyCollector(eff.config(), eff.state_dir)], State(eff.root / "counter-state"), bridge=bridge
+        [EfficiencyCollector(eff.config(), eff.state_dir)],
+        State(eff.root / "counter-state"),
+        bridge=bridge,
     )
     rendered = collection.metrics()
     names = {name for name, _ in raw}
@@ -1698,9 +2190,15 @@ def test_message_command_cwd_and_spawn_text_never_reach_output_state_or_stderr(e
         assert series in names, series
         assert series in rendered, series
     streams = capsys.readouterr()
-    persisted = [path.read_text(encoding="utf-8") for path in (eff.root / "state").rglob("*") if path.is_file()]
+    persisted = [
+        path.read_text(encoding="utf-8")
+        for path in (eff.root / "state").rglob("*")
+        if path.is_file()
+    ]
     persisted += [
-        path.read_text(encoding="utf-8") for path in (eff.root / "counter-state").rglob("*") if path.is_file()
+        path.read_text(encoding="utf-8")
+        for path in (eff.root / "counter-state").rglob("*")
+        if path.is_file()
     ]
     assert persisted, "the collector and the counter state must both persist something"
     for surface in (
@@ -1727,23 +2225,37 @@ def test_loop_label_value_scheme_and_fallbacks():
     launch = 1790000000.0  # 2026-09-21T14:13:20Z
     assert loop_label_value("example-repo", "2026-09-25", "loop", 16, launch) == LOOP16
     assert loop_label_value("other-repo", None, "wave", 12, launch) == "other-repo/wave12"
-    assert loop_label_value(None, "2026-09-17-campaign", None, 3, launch) == "2026-09-17-campaign/loop3"
+    assert (
+        loop_label_value(None, "2026-09-17-campaign", None, 3, launch)
+        == "2026-09-17-campaign/loop3"
+    )
     assert loop_label_value(None, None, "loop", 3, launch) == "unknown/loop3"
-    assert loop_label_value("example-kit", None, "loop", None, launch) == "example-kit/loop-20260921T1413"
+    assert (
+        loop_label_value("example-kit", None, "loop", None, launch)
+        == "example-kit/loop-20260921T1413"
+    )
     # The repository name wins over the campaign slug.
-    assert loop_label_value("example-infra", "2026-09-24-campaign", "loop", 11, launch) == "example-infra/loop11"
+    assert (
+        loop_label_value("example-infra", "2026-09-24-campaign", "loop", 11, launch)
+        == "example-infra/loop11"
+    )
     unsafe = loop_label_value('../we ird\nrepo"x' + "y" * 80, None, "bogus", 2, launch)
     assert LOOP_VALUE.fullmatch(unsafe)
     assert unsafe.endswith("/loop2")
 
 
 def test_efficiency_session_keys_match_catalogue_natural_keys():
-    assert efficiency_session_keys(f"{CLAUDE}/projects/-p/sess-1.jsonl", {}) == ("claude\tsess-1\t", None)
+    assert efficiency_session_keys(f"{CLAUDE}/projects/-p/sess-1.jsonl", {}) == (
+        "claude\tsess-1\t",
+        None,
+    )
     assert efficiency_session_keys(f"{CLAUDE}/projects/-p/sess-1/subagents/agent-a1.jsonl", {}) == (
         "claude\tsess-1\ta1",
         "claude\tsess-1\t",
     )
-    assert efficiency_session_keys(f"{CODEX}/sessions/2026/09/25/r.jsonl", {"tid": "t-2", "parent": "t-1"}) == (
+    assert efficiency_session_keys(
+        f"{CODEX}/sessions/2026/09/25/r.jsonl", {"tid": "t-2", "parent": "t-1"}
+    ) == (
         "codex\tt-2\t",
         "codex\tt-1\t",
     )
@@ -1762,9 +2274,42 @@ def loop_rows(h: LoopedHarness) -> tuple[list, list]:
     """Catalogue rows: loop16 ends with its report write; loop17 has no end evidence and its root went quiet."""
     b = h.b
     roots = [
-        ("codex", "root-1", "", "example-repo", "2026-09-25", "loop", 16, b + 100, b + 400, "report_write"),
-        ("codex", "root-1", "", "example-repo", "2026-09-25", "loop", 17, b + 600, b + 700, "root_last_event"),
-        ("claude", "sess-1", "", "example-repo", "2026-09-25", "loop", 16, b + 100, b + 400, "report_write"),
+        (
+            "codex",
+            "root-1",
+            "",
+            "example-repo",
+            "2026-09-25",
+            "loop",
+            16,
+            b + 100,
+            b + 400,
+            "report_write",
+        ),
+        (
+            "codex",
+            "root-1",
+            "",
+            "example-repo",
+            "2026-09-25",
+            "loop",
+            17,
+            b + 600,
+            b + 700,
+            "root_last_event",
+        ),
+        (
+            "claude",
+            "sess-1",
+            "",
+            "example-repo",
+            "2026-09-25",
+            "loop",
+            16,
+            b + 100,
+            b + 400,
+            "report_write",
+        ),
     ]
     members = [
         ("codex", "lane-1", "", "example-repo", "2026-09-25", "loop", 16, b + 100),
@@ -1787,14 +2332,22 @@ def write_loop_threads(h: LoopedHarness) -> None:
             record(b + 2600, "root-1"),  # beyond loop17's last event plus the refresh grace: none
         ],
     )
-    h.codex_file("rollout-lane-1.jsonl", [codex_meta(b + 150, "lane-1", parent="root-1"), record(b + 250, "lane-1")])
+    h.codex_file(
+        "rollout-lane-1.jsonl",
+        [codex_meta(b + 150, "lane-1", parent="root-1"), record(b + 250, "lane-1")],
+    )
     # Not in the catalogue yet: inherits its parent root's loop at the event time.
-    h.codex_file("rollout-lane-2.jsonl", [codex_meta(b + 150, "lane-2", parent="root-1"), record(b + 260, "lane-2")])
+    h.codex_file(
+        "rollout-lane-2.jsonl",
+        [codex_meta(b + 150, "lane-2", parent="root-1"), record(b + 260, "lane-2")],
+    )
     # An unrelated interactive thread at the same time: none.
     h.codex_file("rollout-solo.jsonl", [codex_meta(b + 150, "solo-1"), record(b + 250, "solo-1")])
     use = {"input_tokens": 10, "output_tokens": 1}
     assistant = lambda ts, mid: claude(
-        ts, "assistant", {"id": mid, "model": "claude-test", "role": "assistant", "usage": use, "content": []}
+        ts,
+        "assistant",
+        {"id": mid, "model": "claude-test", "role": "assistant", "usage": use, "content": []},
     )
     h.claude_file("sess-1.jsonl", [assistant(b + 5, "m0"), assistant(b + 200, "m1")])
     subagents = h.claude_dir / "sess-1" / "subagents"
@@ -1815,7 +2368,9 @@ def test_events_are_attributed_to_the_loop_window_lane_or_none(looped: LoopedHar
     write_loop_threads(looped)
     samples = looped.collect(looped.now, loop_rows=loop_rows(looped))
     n = lambda **labels: total(samples, "agent_efficiency_llm_calls_total", **labels)
-    assert n(agent="codex", namespace=CODEX, loop=LOOP16) == 4  # root x2, linked lane, unlinked lane
+    assert (
+        n(agent="codex", namespace=CODEX, loop=LOOP16) == 4
+    )  # root x2, linked lane, unlinked lane
     assert n(agent="codex", namespace=CODEX, loop=LOOP16, role="worker") == 2
     assert n(agent="codex", namespace=CODEX, loop=LOOP17) == 1
     assert n(agent="codex", namespace=CODEX, loop="none") == 4  # root x3, unrelated solo thread
@@ -1840,14 +2395,20 @@ def test_cached_loop_map_bridges_an_outage_then_expires(looped: LoopedHarness):
     lane = looped.codex_dir / "rollout-lane-1.jsonl"
     with lane.open("a", encoding="utf-8") as handle:
         handle.write(record(looped.b + 300, "lane-1"))
-    samples = looped.collect(looped.now + 60, loop_error=OSError("connection refused"))  # catalogue unreachable
-    assert by_loop(samples, "agent_efficiency_llm_calls_total")[LOOP16] == 7  # 6 + the new lane call
+    samples = looped.collect(
+        looped.now + 60, loop_error=OSError("connection refused")
+    )  # catalogue unreachable
+    assert (
+        by_loop(samples, "agent_efficiency_llm_calls_total")[LOOP16] == 7
+    )  # 6 + the new lane call
     assert "loop_map" in looped.saved()
     later = looped.now + LOOP_MAP_MAX_AGE_SECONDS + 120
     with lane.open("a", encoding="utf-8") as handle:
         handle.write(record(looped.b + 350, "lane-1"))
     samples = looped.collect(later, loop_error=OSError("connection refused"))
-    assert by_loop(samples, "agent_efficiency_llm_calls_total")[LOOP16] == 7  # map expired: the new call is none
+    assert (
+        by_loop(samples, "agent_efficiency_llm_calls_total")[LOOP16] == 7
+    )  # map expired: the new call is none
     assert ("agent_efficiency_loop_map_age_seconds", frozenset()) not in samples
     assert samples[("agent_efficiency_loop_map_loops", frozenset())] == 0
     assert "loop_map" not in looped.saved()
@@ -1878,7 +2439,9 @@ def pi_record(ts: float, kind: str, **fields: object) -> str:
 
 
 def pi_message(ts: float, ident: str, role: str, **fields: object) -> str:
-    return pi_record(ts, "message", id=ident, message={"role": role, "timestamp": iso(ts), **fields})
+    return pi_record(
+        ts, "message", id=ident, message={"role": role, "timestamp": iso(ts), **fields}
+    )
 
 
 def pi_call(
@@ -1890,7 +2453,11 @@ def pi_call(
     arguments: dict | None = None,
     **fields,
 ):
-    content = [{"type": "toolCall", "id": tool_id, "name": name, "arguments": arguments or {}}] if tool_id else []
+    content = (
+        [{"type": "toolCall", "id": tool_id, "name": name, "arguments": arguments or {}}]
+        if tool_id
+        else []
+    )
     stop = "toolUse" if tool_id else "stop"
     return pi_message(
         ts,
@@ -1905,9 +2472,18 @@ def pi_call(
     )
 
 
-def pi_result(ts: float, ident: str, tool_id: str, name: str, is_error: bool = False, **fields) -> str:
+def pi_result(
+    ts: float, ident: str, tool_id: str, name: str, is_error: bool = False, **fields
+) -> str:
     return pi_message(
-        ts, ident, "toolResult", toolCallId=tool_id, toolName=name, isError=is_error, content=[], **fields
+        ts,
+        ident,
+        "toolResult",
+        toolCallId=tool_id,
+        toolName=name,
+        isError=is_error,
+        content=[],
+        **fields,
     )
 
 
@@ -1918,18 +2494,32 @@ def test_pi_root_children_wait_status_spawn_and_loop(eff: Harness):
     directory.mkdir(parents=True)
     tasks = {"tasks": [{"agent": "mapper", "task": "one"}, {"agent": "worker", "task": "two"}]}
     results = {
-        "results": [{"agent": "mapper", "index": 0, "exitCode": 0}, {"agent": "worker", "index": 1, "exitCode": 0}]
+        "results": [
+            {"agent": "mapper", "index": 0, "exitCode": 0},
+            {"agent": "worker", "index": 1, "exitCode": 0},
+        ]
     }
     (directory / f"{PI_ROOT_BASE}.jsonl").write_text(
         "".join(
             [
                 pi_record(start - 2, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3),
-                pi_message(start + 1, "u1", "user", content=[{"type": "text", "text": "synthetic loop root"}]),
+                pi_message(
+                    start + 1,
+                    "u1",
+                    "user",
+                    content=[{"type": "text", "text": "synthetic loop root"}],
+                ),
                 pi_call(start + 2, "a1", "r1", "spawn", "subagent", tasks),
                 pi_result(start + 3, "s1", "spawn", "subagent", details=results),
                 pi_call(start + 4, "a2", "r2", "wait", "bash", {"command": "sleep 1"}),
                 pi_result(start + 5, "w1", "wait", "bash"),
-                pi_record(start + 6, "custom_message", id="watch", customType="loop-watch", content="status"),
+                pi_record(
+                    start + 6,
+                    "custom_message",
+                    id="watch",
+                    customType="loop-watch",
+                    content="status",
+                ),
                 pi_call(start + 7, "a3", "r3"),
             ]
         ),
@@ -1940,12 +2530,27 @@ def test_pi_root_children_wait_status_spawn_and_loop(eff: Harness):
         child_dir.mkdir(parents=True)
         (child_dir / "session.jsonl").write_text(
             pi_record(start + 3, "session", id=child, cwd="/synthetic/cwd", version=3)
-            + pi_message(start + 4, "u1", "user", content=[{"type": "text", "text": "synthetic child brief"}])
+            + pi_message(
+                start + 4, "u1", "user", content=[{"type": "text", "text": "synthetic child brief"}]
+            )
             + pi_call(start + 5, "a1", f"child-{index}"),
             encoding="utf-8",
         )
     rows = (
-        [("pi", PI_ROOT, "", "example-repo", None, "loop", 18, start - 1, start + 100, "report_write")],
+        [
+            (
+                "pi",
+                PI_ROOT,
+                "",
+                "example-repo",
+                None,
+                "loop",
+                18,
+                start - 1,
+                start + 100,
+                "report_write",
+            )
+        ],
         [("pi", child, "", "example-repo", None, "loop", 18, start) for child in PI_CHILDREN],
     )
     samples = eff.collect(eff.now, loop_rows=rows)
@@ -1978,16 +2583,27 @@ def test_stalled_loop_pi_lanes_are_children(eff: Harness):
     directory = eff.hot / PI / "sessions" / "-synthetic-"
     directory.mkdir(parents=True)
     tasks = {"tasks": [{"agent": "reviewer", "task": "review"}]}
-    results = {"results": [{"agent": "reviewer", "index": 0, "sessionFile": "/h/s/run-0/session.jsonl"}]}
+    results = {
+        "results": [{"agent": "reviewer", "index": 0, "sessionFile": "/h/s/run-0/session.jsonl"}]
+    }
     (directory / f"{PI_ROOT_BASE}.jsonl").write_text(
         "".join(
             [
                 pi_record(now - 3000, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3),
-                pi_message(now - 2999, "u1", "user", content=[{"type": "text", "text": "go\nContract: loop-v2.1"}]),
+                pi_message(
+                    now - 2999,
+                    "u1",
+                    "user",
+                    content=[{"type": "text", "text": "go\nContract: loop-v2.1"}],
+                ),
                 pi_call(now - 2990, "a1", "r1", "spawn", "subagent", tasks),
                 pi_result(now - 2989, "s1", "spawn", "subagent", details=results),
-                pi_message(now - 2800, "u2", "user", content=[{"type": "text", "text": "carry on"}]),
-                pi_call(now - 60, "a2", "r2", "wait", "subagent", {"action": "wait"}),  # blocked, in task
+                pi_message(
+                    now - 2800, "u2", "user", content=[{"type": "text", "text": "carry on"}]
+                ),
+                pi_call(
+                    now - 60, "a2", "r2", "wait", "subagent", {"action": "wait"}
+                ),  # blocked, in task
             ]
         ),
         encoding="utf-8",
@@ -1997,7 +2613,12 @@ def test_stalled_loop_pi_lanes_are_children(eff: Harness):
     lane = lane_dir / "session.jsonl"
     lane.write_text(
         pi_record(now - 2988, "session", id=PI_CHILDREN[0], cwd="/synthetic/cwd", version=3)
-        + pi_message(now - 2987, "u1", "user", content=[{"type": "text", "text": "synthetic revived lane brief"}])
+        + pi_message(
+            now - 2987,
+            "u1",
+            "user",
+            content=[{"type": "text", "text": "synthetic revived lane brief"}],
+        )
         + pi_call(now - 100, "a1", "c1", "t1", "bash", {"command": "ls -la /tmp/far/away/dir"}),
         encoding="utf-8",
     )
@@ -2030,11 +2651,19 @@ def test_pi_single_async_run_is_counted_from_its_background_task_notify(eff: Har
         "".join(
             [
                 pi_record(start - 2, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3),
-                pi_message(start + 1, "u1", "user", content=[{"type": "text", "text": "synthetic root"}]),
+                pi_message(
+                    start + 1, "u1", "user", content=[{"type": "text", "text": "synthetic root"}]
+                ),
                 pi_call(start + 2, "a1", "r1", "spawn", "subagent", launch),
                 pi_result(start + 3, "s1", "spawn", "subagent", details=details),
                 pi_call(start + 4, "a2", "r2"),
-                pi_record(start + 20, "custom_message", id="n1", customType="subagent-notify", content=notice),
+                pi_record(
+                    start + 20,
+                    "custom_message",
+                    id="n1",
+                    customType="subagent-notify",
+                    content=notice,
+                ),
                 pi_call(start + 21, "a3", "r3"),
             ]
         ),
@@ -2074,14 +2703,20 @@ PI_WORKFLOW_NOTICE = (
                 "mode": "single",
                 "runId": PI_ASYNC_RUN,
                 "asyncId": PI_ASYNC_RUN,
-                "results": [{"agent": "lane-worker", "index": 0, "sessionFile": "/h/s/run-0/session.jsonl"}],
+                "results": [
+                    {"agent": "lane-worker", "index": 0, "sessionFile": "/h/s/run-0/session.jsonl"}
+                ],
             },
             [PI_ASYNC_NOTICE],
             1,
         ),
         # an async workflow: its children count, the workflow run itself does not
         (
-            {"workflowScript": "w.js", "async": True, "tasks": [{"agent": "mapper"}, {"agent": "lane-worker"}]},
+            {
+                "workflowScript": "w.js",
+                "async": True,
+                "tasks": [{"agent": "mapper"}, {"agent": "lane-worker"}],
+            },
             {"mode": "workflow", "runId": PI_ASYNC_RUN, "asyncId": PI_ASYNC_RUN, "results": []},
             [PI_WORKFLOW_NOTICE],
             2,
@@ -2102,7 +2737,13 @@ def test_pi_async_run_is_counted_once(eff: Harness, launch, details, notices, sp
     ]
     for n, notice in enumerate(notices):
         lines.append(
-            pi_record(start + 20 + n, "custom_message", id=f"n{n}", customType="subagent-notify", content=notice)
+            pi_record(
+                start + 20 + n,
+                "custom_message",
+                id=f"n{n}",
+                customType="subagent-notify",
+                content=notice,
+            )
         )
     lines.append(pi_call(start + 30, "a3", "r3"))
     (directory / f"{PI_ROOT_BASE}.jsonl").write_text("".join(lines), encoding="utf-8")
@@ -2120,7 +2761,9 @@ def pi_parse(tmp_path: Path, lines: list[str], skip: float) -> EfficiencyParser:
 
 
 def delta(parser: EfficiencyParser, metric: str, fragment: str = "") -> float:
-    return sum(v for (name, series), v in parser.run.delta.items() if name == metric and fragment in series)
+    return sum(
+        v for (name, series), v in parser.run.delta.items() if name == metric and fragment in series
+    )
 
 
 def test_pi_async_launch_arms_a_wake_without_counting_a_poll_or_spawn(tmp_path: Path):
@@ -2132,8 +2775,17 @@ def test_pi_async_launch_arms_a_wake_without_counting_a_poll_or_spawn(tmp_path: 
             pi_message(start + 1, "u", "user", content=[]),
             pi_call(start + 2, "a1", "r1", "arm", "watch_start"),
             pi_result(start + 3, "arm-result", "arm", "watch_start"),
-            pi_call(start + 4, "a2", "r2", "async", "subagent", {"async": True, "workflowScript": "synthetic"}),
-            pi_result(start + 5, "async-result", "async", "subagent", details={"runId": PI_CHILDREN[0]}),
+            pi_call(
+                start + 4,
+                "a2",
+                "r2",
+                "async",
+                "subagent",
+                {"async": True, "workflowScript": "synthetic"},
+            ),
+            pi_result(
+                start + 5, "async-result", "async", "subagent", details={"runId": PI_CHILDREN[0]}
+            ),
             pi_call(start + 6, "a3", "r3"),
         ],
         start - 10,
@@ -2151,14 +2803,17 @@ def test_pi_failed_launch_does_not_create_a_root_or_spawn(tmp_path: Path):
         tmp_path,
         [
             pi_record(start, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3),
-            pi_call(start + 1, "a", "r", "failed", "subagent", {"action": "run", "agent": "worker"}),
+            pi_call(
+                start + 1, "a", "r", "failed", "subagent", {"action": "run", "agent": "worker"}
+            ),
             pi_result(start + 2, "result", "failed", "subagent", is_error=True, details={}),
         ],
         start - 10,
     )
     assert parser.s["role"] == "solo"
     assert (
-        delta(parser, "agent_efficiency_spawns_total") + delta(parser, "agent_efficiency_first_spawn_seconds_count")
+        delta(parser, "agent_efficiency_spawns_total")
+        + delta(parser, "agent_efficiency_first_spawn_seconds_count")
         == 0
     )
 

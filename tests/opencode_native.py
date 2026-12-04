@@ -32,12 +32,21 @@ SYSTEM_TEXT = "You are a synthetic assistant.\n\nFollow the synthetic rules."
 
 
 def iso(ms: int) -> str:
-    return datetime.fromtimestamp(ms / 1000, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return (
+        datetime.fromtimestamp(ms / 1000, UTC)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
 
 
 def envelope(record: str, sid: str, ms: int, key: str, **payload: Any) -> dict[str, Any]:
     digest = hashlib.sha256(json.dumps([record, key, payload], sort_keys=True).encode()).digest()
-    line = {"format": "opencode.v2", "record": record, "uuid": str(uuid.UUID(bytes=digest[:16])), "timestamp": iso(ms)}
+    line = {
+        "format": "opencode.v2",
+        "record": record,
+        "uuid": str(uuid.UUID(bytes=digest[:16])),
+        "timestamp": iso(ms),
+    }
     return {**line, "sessionId": sid, **payload}
 
 
@@ -95,9 +104,24 @@ def message(
     seq: int = 0,
 ) -> dict[str, Any]:
     data = {**data, "time": {"created": ms, **data.get("time", {})}}
-    body = {"id": mid, "seq": seq, "type": mtype, "time_created": ms, "time_updated": ms, "data": data}
+    body = {
+        "id": mid,
+        "seq": seq,
+        "type": mtype,
+        "time_created": ms,
+        "time_updated": ms,
+        "data": data,
+    }
     return envelope(
-        "message", sid, ms, mid, message=body, parts=parts or [], settled=settled, cwd=CWD, gitBranch="main"
+        "message",
+        sid,
+        ms,
+        mid,
+        message=body,
+        parts=parts or [],
+        settled=settled,
+        cwd=CWD,
+        gitBranch="main",
     )
 
 
@@ -134,7 +158,9 @@ def tool(
     times = {"created": ms, "ran": ms + 10}
     if status in ("completed", "error"):
         times["completed"] = ms + 500
-    return part(ordinal, {"type": "tool", "id": call_id, "name": name, "state": state, "time": times}, ms)
+    return part(
+        ordinal, {"type": "tool", "id": call_id, "name": name, "state": state, "time": times}, ms
+    )
 
 
 def text(ordinal: int, body: str, ms: int) -> dict[str, Any]:
@@ -177,8 +203,15 @@ def assistant(
     return message(sid, mid, "assistant", ms, data, parts=parts, settled=settled)
 
 
-def tokens(input: int, output: int, reasoning: int = 0, read: int = 0, write: int = 0) -> dict[str, Any]:
-    return {"input": input, "output": output, "reasoning": reasoning, "cache": {"read": read, "write": write}}
+def tokens(
+    input: int, output: int, reasoning: int = 0, read: int = 0, write: int = 0
+) -> dict[str, Any]:
+    return {
+        "input": input,
+        "output": output,
+        "reasoning": reasoning,
+        "cache": {"read": read, "write": write},
+    }
 
 
 def user(sid: str, mid: str, ms: int, body: str, files: list | None = None) -> dict[str, Any]:
@@ -214,7 +247,14 @@ def root_records() -> list[dict[str, Any]]:
             "msg_u1",
             t + 1000,
             "Please make the synthetic change.",
-            files=[{"data": note, "mime": "text/plain", "source": {"type": "inline"}, "name": "note.txt"}],
+            files=[
+                {
+                    "data": note,
+                    "mime": "text/plain",
+                    "source": {"type": "inline"},
+                    "name": "note.txt",
+                }
+            ],
         ),
         assistant(
             ROOT,
@@ -261,7 +301,13 @@ def root_records() -> list[dict[str, Any]]:
                     input={"path": CWD + "/a.txt", "old": "x", "new": "y"},
                     metadata={
                         "files": [
-                            {"file": CWD + "/a.txt", "patch": "", "status": "modified", "additions": 3, "deletions": 1}
+                            {
+                                "file": CWD + "/a.txt",
+                                "patch": "",
+                                "status": "modified",
+                                "additions": 3,
+                                "deletions": 1,
+                            }
                         ]
                     },
                 ),
@@ -306,9 +352,19 @@ def root_records() -> list[dict[str, Any]]:
                     input={"code": "await tools.read({path: 'b'})"},
                     text="Error: inner call failed",
                     metadata={
-                        "toolCalls": [{"tool": "read", "status": "completed"}, {"tool": "shell", "status": "error"}],
+                        "toolCalls": [
+                            {"tool": "read", "status": "completed"},
+                            {"tool": "shell", "status": "error"},
+                        ],
                         "error": True,
-                        "files": [{"file": CWD + "/b.txt", "status": "modified", "additions": 2, "deletions": 0}],
+                        "files": [
+                            {
+                                "file": CWD + "/b.txt",
+                                "status": "modified",
+                                "additions": 2,
+                                "deletions": 0,
+                            }
+                        ],
                     },
                 ),
                 tool(
@@ -316,7 +372,11 @@ def root_records() -> list[dict[str, Any]]:
                     SPAWN_CALL,
                     "subagent",
                     t + 4000,
-                    input={"agent": "explore", "description": "Look around", "prompt": "Find the synthetic thing."},
+                    input={
+                        "agent": "explore",
+                        "description": "Look around",
+                        "prompt": "Find the synthetic thing.",
+                    },
                     text="The subagent is working in the background.",
                     metadata={"sessionID": CHILD, "status": "running"},
                 ),
@@ -362,7 +422,12 @@ def root_records() -> list[dict[str, Any]]:
             {
                 "text": '<background-result kind="subagent">\nFound it.\n</background-result>',
                 "description": "Look around",
-                "metadata": {"source": "subagent", "childID": CHILD, "agent": "explore", "state": "completed"},
+                "metadata": {
+                    "source": "subagent",
+                    "childID": CHILD,
+                    "agent": "explore",
+                    "state": "completed",
+                },
             },
         ),
         message(
@@ -427,7 +492,9 @@ def root_records() -> list[dict[str, Any]]:
                 "time_updated": t + 9000,
             },
         ),
-        envelope("removed", ROOT, t + 12003, "removed:msg_gone", messageID="msg_gone", type="assistant"),
+        envelope(
+            "removed", ROOT, t + 12003, "removed:msg_gone", messageID="msg_gone", type="assistant"
+        ),
     ]
 
 
@@ -438,7 +505,14 @@ def hooks_records() -> list[dict[str, Any]]:
         {"type": "text", "text": "Follow the synthetic rules."},
     ]
     tools = {"read": {"description": "Read a file", "input": {"type": "object"}}}
-    context = {"hash": "h1", "agent": "build", "model": MODEL, "kind": "primary", "system": system, "tools": tools}
+    context = {
+        "hash": "h1",
+        "agent": "build",
+        "model": MODEL,
+        "kind": "primary",
+        "system": system,
+        "tools": tools,
+    }
     return [
         envelope("context", ROOT, t + 1500, "h1", **context),
         envelope("context", ROOT, t + 1600, "h2", **{**context, "hash": "h2"}),
@@ -488,9 +562,14 @@ def child_records(sid: str = CHILD, parent: str = ROOT, offset: int = 5000) -> l
     return [
         session(sid, t, parent=parent, title="Child task", agent="explore"),
         user(
-            sid, f"msg_{sid}_u1", t + 100, "You are a subagent spawned by another session.\nFind the synthetic thing."
+            sid,
+            f"msg_{sid}_u1",
+            t + 100,
+            "You are a subagent spawned by another session.\nFind the synthetic thing.",
         ),
-        assistant(sid, f"msg_{sid}_a1", t + 200, [text(0, "Found it.", t + 200)], tokens=tokens(40, 5)),
+        assistant(
+            sid, f"msg_{sid}_a1", t + 200, [text(0, "Found it.", t + 200)], tokens=tokens(40, 5)
+        ),
         idle(sid, f"msg_{sid}_i1", t + 300),
     ]
 
@@ -506,7 +585,11 @@ def project_dir(home: Path, namespace: str = NAMESPACE) -> Path:
 
 
 def write(
-    home: Path, sid: str, records: list[dict[str, Any]], suffix: str = ".v2.jsonl", namespace: str = NAMESPACE
+    home: Path,
+    sid: str,
+    records: list[dict[str, Any]],
+    suffix: str = ".v2.jsonl",
+    namespace: str = NAMESPACE,
 ) -> Path:
     path = project_dir(home, namespace) / f"{sid}{suffix}"
     path.write_text(jsonl(records))
@@ -531,7 +614,12 @@ def legacy_records(sid: str = ROOT) -> list[dict[str, Any]]:
         }
 
     return [
-        base("user", "l-1", iso(T0 + 1000), message={"role": "user", "content": "Please make the synthetic change."}),
+        base(
+            "user",
+            "l-1",
+            iso(T0 + 1000),
+            message={"role": "user", "content": "Please make the synthetic change."},
+        ),
         base(
             "assistant",
             "l-2",

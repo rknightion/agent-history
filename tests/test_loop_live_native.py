@@ -24,7 +24,9 @@ def append(ev, fields="", target=TARGET):
 
 
 def project_command(command, output, **kw):
-    return loop_live.project(loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, output, **kw), AT)
+    return loop_live.project(
+        loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, output, **kw), AT
+    )
 
 
 def test_native_semicolon_appends_quoted_operators_and_seq_correlation():
@@ -41,7 +43,10 @@ def test_native_semicolon_appends_quoted_operators_and_seq_correlation():
 
 
 def test_native_multiple_appends_before_other_command_capture_each_admission():
-    command = "; ".join([append("admit", f"task=TASK-{n}") for n in range(1, 6)]) + "; backlog task list --plain"
+    command = (
+        "; ".join([append("admit", f"task=TASK-{n}") for n in range(1, 6)])
+        + "; backlog task list --plain"
+    )
     state = project_command(command, "seq=15\nseq=16\nseq=17\nseq=18\nseq=19\nTask list\n")
     assert state["tasks_admitted"] == 5
     assert state["tasks_landed"] is None  # no recorded open, never fabricated zero
@@ -69,14 +74,17 @@ def test_native_absolute_final_append_after_chain_and_heredoc_ignores_body():
 
 
 @pytest.mark.parametrize(
-    "prefix", ["cd /tmp/worktree; ", "source /tmp/opaque; ", "opaque_command; ", "eval 'cd /tmp/worktree'; "]
+    "prefix",
+    ["cd /tmp/worktree; ", "source /tmp/opaque; ", "opaque_command; ", "eval 'cd /tmp/worktree'; "],
 )
 def test_unresolved_cwd_never_resolves_relative_append(prefix):
     state = project_command(prefix + append("land", "task=TASK-1"), "seq=3\n")
     assert state["tasks_landed"] is None
     assert not any(
         e["ev"] == "land"
-        for e in loop_live.append_events(prefix + append("land", "task=TASK-1"), "/tmp/synthetic", REPORT, AT, "seq=3")
+        for e in loop_live.append_events(
+            prefix + append("land", "task=TASK-1"), "/tmp/synthetic", REPORT, AT, "seq=3"
+        )
     )
 
 
@@ -96,7 +104,9 @@ def test_unresolved_cwd_never_resolves_relative_append(prefix):
     ],
 )
 def test_missing_ambiguous_opaque_or_expanding_evidence_does_not_count(command, output, kw):
-    events = [event("open")] + loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, output, **kw)
+    events = [event("open")] + loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, output, **kw
+    )
     state = loop_live.project(events, AT)
     assert state["tasks_admitted"] is None
     assert not any(e["ev"] == "admit" for e in events)
@@ -110,19 +120,31 @@ def test_quotes_are_literal_data_not_operators_expansions_or_commands():
         loop_live.project(
             [event("open")]
             + loop_live.append_events(
-                "echo '" + append("admit", "task=TASK-1") + "'", "/tmp/synthetic", REPORT, AT, "seq=1"
+                "echo '" + append("admit", "task=TASK-1") + "'",
+                "/tmp/synthetic",
+                REPORT,
+                AT,
+                "seq=1",
             ),
             AT,
         )["tasks_admitted"]
         == 0
     )
     events = loop_live.append_events(
-        append("judgement", "'text=$literal | && ; > (not a command)'"), "/tmp/synthetic", REPORT, AT, "seq=8"
+        append("judgement", "'text=$literal | && ; > (not a command)'"),
+        "/tmp/synthetic",
+        REPORT,
+        AT,
+        "seq=8",
     )
     assert events[0]["text"] == "$literal | && ; > (not a command)"
     assert (
         loop_live.append_events(
-            append("admit", "task=TASK-1", "/tmp/other/state.jsonl"), "/tmp/synthetic", REPORT, AT, "seq=8"
+            append("admit", "task=TASK-1", "/tmp/other/state.jsonl"),
+            "/tmp/synthetic",
+            REPORT,
+            AT,
+            "seq=8",
         )
         == []
     )
@@ -130,9 +152,16 @@ def test_quotes_are_literal_data_not_operators_expansions_or_commands():
 
 def test_uncertain_expanding_task_cannot_be_resolved_by_a_later_literal_spelling():
     events = [event("open"), event("admit", task="$TASK")]
-    events += loop_live.append_events(append("admit", "task=$TASK"), "/tmp/synthetic", REPORT, AT, "seq=1")
+    events += loop_live.append_events(
+        append("admit", "task=$TASK"), "/tmp/synthetic", REPORT, AT, "seq=1"
+    )
     assert loop_live.project(events, AT)["tasks_admitted"] is None
-    assert loop_live.project([event("judgement", text="Activity alone is not preparation.")], AT)["live_phase"] is None
+    assert (
+        loop_live.project([event("judgement", text="Activity alone is not preparation.")], AT)[
+            "live_phase"
+        ]
+        is None
+    )
 
 
 def test_native_watch_acceptance_and_terminal_receipt_use_exact_id_not_label():
@@ -163,19 +192,23 @@ def test_native_watch_acceptance_and_terminal_receipt_use_exact_id_not_label():
     ]
     events = loop_live.watch_events(records, hooks, AT, None)
     assert [e["op"] for e in events] == ["start", "stop"]
-    assert events[-1]["at"] == AT + timedelta(minutes=6)  # hook observation, not receipt start or wall-clock liveness
+    assert events[-1]["at"] == AT + timedelta(
+        minutes=6
+    )  # hook observation, not receipt start or wall-clock liveness
     assert not loop_live.project(events, AT + timedelta(minutes=7))["phase_input"]["watch_active"]
-    assert not loop_live.project(loop_live.watch_events(records, [], AT, None), AT + timedelta(minutes=16))[
-        "phase_input"
-    ]["watch_active"]
+    assert not loop_live.project(
+        loop_live.watch_events(records, [], AT, None), AT + timedelta(minutes=16)
+    )["phase_input"]["watch_active"]
     mismatch = [(8, *hooks[0][1:])]
-    assert loop_live.project(loop_live.watch_events(records, mismatch, AT, None), AT + timedelta(minutes=7))[
-        "phase_input"
-    ]["watch_active"]
+    assert loop_live.project(
+        loop_live.watch_events(records, mismatch, AT, None), AT + timedelta(minutes=7)
+    )["phase_input"]["watch_active"]
 
 
 def test_native_oversized_receipt_text_fallback_and_wake_is_not_heartbeat():
-    records = [(7, "watch_start", {"deadline_s": 600, "label": "Proof"}, {"id": "watch-two"}, AT, AT)]
+    records = [
+        (7, "watch_start", {"deadline_s": 600, "label": "Proof"}, {"id": "watch-two"}, AT, AT)
+    ]
     hooks = [
         (
             7,
@@ -194,12 +227,19 @@ def test_native_oversized_receipt_text_fallback_and_wake_is_not_heartbeat():
     assert [e["ev"] for e in events] == ["watch", "watch", "wake"]
     assert events[1]["op"] == "stop"
     assert not any(e["ev"] == "heartbeat" for e in events)
-    assert loop_live.watch_events([], hooks[:1], AT, None) == []  # terminal observation never invents a start
+    assert (
+        loop_live.watch_events([], hooks[:1], AT, None) == []
+    )  # terminal observation never invents a start
 
 
 def test_frozen_explicit_heartbeat_at_is_not_a_claim_of_historical_native_heartbeat():
     hooks = [
-        (7, AT + timedelta(seconds=10), "Heartbeat", {"source": "loop-heartbeat", "details": {"at": AT.isoformat()}})
+        (
+            7,
+            AT + timedelta(seconds=10),
+            "Heartbeat",
+            {"source": "loop-heartbeat", "details": {"at": AT.isoformat()}},
+        )
     ]
     assert loop_live.watch_events([], hooks, AT, None) == [event("heartbeat")]
 
@@ -234,13 +274,19 @@ def heartbeat_log(at=AT, heartbeat=True):
     return "".join(json.dumps(row) + "\n" for row in rows)
 
 
-@pytest.mark.parametrize("agent,phase", [(None, "preparing"), ("complex-worker", "working"), ("reviewer", "reviewing")])
+@pytest.mark.parametrize(
+    "agent,phase", [(None, "preparing"), ("complex-worker", "working"), ("reviewer", "reviewing")]
+)
 def test_root_read_only_uncertainty_does_not_erase_heartbeat_phase(agent, phase):
     # Mixed root commands retain unscoped structural uncertainty, even long after the call.
     # Collected heartbeats are explicit activity, not a reason to trust an opaque writer.
     command = "/usr/bin/git rev-parse HEAD; /bin/cat /tmp/synthetic/candidate.patch; /usr/bin/grep -n phase /tmp/synthetic/source.py"
-    uncertainties = loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, "synthetic output")
-    assert uncertainties and all(e["ev"] == "uncertain" and "for_ev" not in e for e in uncertainties)
+    uncertainties = loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, "synthetic output"
+    )
+    assert uncertainties and all(
+        e["ev"] == "uncertain" and "for_ev" not in e for e in uncertainties
+    )
     recorded = AT + timedelta(hours=2)
     parsed = loops.state_progress(heartbeat_log(recorded.isoformat().replace("+00:00", "Z")))
     assert parsed is not None
@@ -269,12 +315,16 @@ def test_root_read_only_uncertainty_does_not_erase_heartbeat_phase(agent, phase)
     ],
 )
 def test_literal_system_readers_preserve_public_phase(command):
-    uncertainties = loop_live.append_events(command, "/tmp/synthetic", REPORT, AT, "synthetic output")
+    uncertainties = loop_live.append_events(
+        command, "/tmp/synthetic", REPORT, AT, "synthetic output"
+    )
     assert uncertainties and all(e["ev"] == "uncertain" for e in uncertainties)
     assert loop_live.project([event("heartbeat")] + uncertainties, AT)["live_phase"] == "preparing"
 
 
-@pytest.mark.skipif(not scratch_database(DSN), reason="disposable agent_history_test database required")
+@pytest.mark.skipif(
+    not scratch_database(DSN), reason="disposable agent_history_test database required"
+)
 @pytest.mark.parametrize("ambiguous_writer", [False, True])
 def test_root_mixed_readers_and_heartbeat_cross_real_loader_projection(
     clean, transcript, monkeypatch, ambiguous_writer
@@ -301,13 +351,17 @@ def test_root_mixed_readers_and_heartbeat_cross_real_loader_projection(
     _, phase, lanes, _ = refresh(clean, transcript)
     assert phase == (None if ambiguous_writer else "working")
     assert lanes is None  # Read-only phase proof does not repair structural uncertainty.
-    assert clean.execute("SELECT tasks_admitted,tasks_landed,parks_total FROM ah.loops").fetchone() == (
+    assert clean.execute(
+        "SELECT tasks_admitted,tasks_landed,parks_total FROM ah.loops"
+    ).fetchone() == (
         None,
         None,
         None,
     )
     # A valid retained classifier response must not repair missing writer evidence.
-    target = clean.execute("SELECT id,root_session_id,launch_ts,NULL,report_path FROM ah.loop_run").fetchone()
+    target = clean.execute(
+        "SELECT id,root_session_id,launch_ts,NULL,report_path FROM ah.loop_run"
+    ).fetchone()
     now = clean.execute("SELECT transaction_timestamp()").fetchone()[0]
     projected = loop_live.project(loop_live._events(clean, *target), now)
     key = loop_live.digest_key(projected)
@@ -345,9 +399,13 @@ def test_state_heartbeat_cannot_prove_phase_after_an_opaque_possible_writer(disp
     parsed = loops.state_progress(heartbeat_log(recorded.isoformat().replace("+00:00", "Z")))
     assert parsed is not None
     beats = [e for e in parsed[2] if e["ev"] == "heartbeat"]
-    uncertain = loop_live.append_events("python3 -c 'print(1)'", "/tmp/synthetic", REPORT, recorded, "1\n")
+    uncertain = loop_live.append_events(
+        "python3 -c 'print(1)'", "/tmp/synthetic", REPORT, recorded, "1\n"
+    )
     assert any(e["ev"] == "uncertain" and e.get("for_ev") is None for e in uncertain)
-    events = ([event("dispatch", lane="one", agent="worker")] if dispatched else []) + beats + uncertain
+    events = (
+        ([event("dispatch", lane="one", agent="worker")] if dispatched else []) + beats + uncertain
+    )
     state = loop_live.project(events, recorded + timedelta(minutes=1))
     # A recent heartbeat establishes activity, not the absence of lane-state mutations.
     assert state["live_phase"] is None
@@ -360,7 +418,9 @@ def test_state_heartbeat_cannot_prove_phase_after_an_opaque_possible_writer(disp
     assert state["tasks_landed"] is None
 
 
-@pytest.mark.parametrize("at", [None, 1, True, "invalid", "2026-01-01T00:00:00", "2026-01-01T00:00:00+00:00"])
+@pytest.mark.parametrize(
+    "at", [None, 1, True, "invalid", "2026-01-01T00:00:00", "2026-01-01T00:00:00+00:00"]
+)
 def test_invalid_state_heartbeat_does_not_supply_activity_or_change_counts(at):
     parsed = loops.state_progress(heartbeat_log(at))
     assert parsed is not None  # Invalid heartbeat alone must not invalidate older count evidence.
@@ -374,7 +434,10 @@ def test_file_binding_requires_sanitised_selector_and_uses_existing_consumer(tmp
     token = tmp_path / "synthetic-token"
     token.write_text("synthetic-file-token\n")
     config = parse_config(
-        {"sources": {}, "loop_live": {"api_key_env": "SYNTHETIC_LOOP_TOKEN", "api_key_file": str(token)}}
+        {
+            "sources": {},
+            "loop_live": {"api_key_env": "SYNTHETIC_LOOP_TOKEN", "api_key_file": str(token)},
+        }
     )
     monkeypatch.setenv("SYNTHETIC_LOOP_TOKEN", "synthetic-env-token")
     assert config.loop_live.token() == "synthetic-env-token"

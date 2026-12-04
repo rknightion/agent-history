@@ -15,7 +15,15 @@ def repo(tmp_path):
     root.mkdir()
     subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
     subprocess.run(
-        ["git", "-C", str(root), "remote", "add", "origin", "https://example.org/sample/project.git"],
+        [
+            "git",
+            "-C",
+            str(root),
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/sample/project.git",
+        ],
         check=True,
     )
     (root / "codex").mkdir()
@@ -214,7 +222,10 @@ HEADER = "# Closeout: sample/project loop12 · Charter: " + "a" * 64
         ("## Landed\nNone. Only one commit changes source: ABC-0290 (repin).\n", (0, None)),
         # A heading inside a fenced block does not open or close a section, and a list item inside
         # one is code, not an entry.
-        ("## Notes\n```\n## Landed\n- ABC-0001\n```\n## Landed\n```\n## Parked\n- ABC-0002\n```\n", (0, None)),
+        (
+            "## Notes\n```\n## Landed\n- ABC-0001\n```\n## Landed\n```\n## Parked\n- ABC-0002\n```\n",
+            (0, None),
+        ),
         ("## Landed\n- ABC-0001\n~~~\n- ABC-0002\n~~~\n- ABC-0003\n", (2, None)),
         # Level 1 and level 3 headings are not section boundaries.
         ("### Landed\nABC-0001\n# Landed\nABC-0002\n", (None, None)),
@@ -255,7 +266,9 @@ def test_closeout_counts_issue_number_rows(body, expected):
 
 
 def test_charter_first_wave_ignores_issue_number_rows():
-    assert cm.charter_task_ids("## First wave\n- #11 (row)\n- APP-0001\n| #12 | x |\n") == ["APP-0001"]
+    assert cm.charter_task_ids("## First wave\n- #11 (row)\n- APP-0001\n| #12 | x |\n") == [
+        "APP-0001"
+    ]
 
 
 def test_collected_issue_number_counts_leave_only_as_integers(repo):
@@ -276,7 +289,9 @@ def test_collected_closeout_counts_only_leave_as_integers(repo):
     # Charters and unqualified closeouts are never counted.
     assert (rows["charter"]["landed_count"], rows["charter"]["parked_count"]) == (None, None)
     assert not any(
-        "confidential" in str(value) or "ABC-" in str(value) for row in rows.values() for value in row.values()
+        "confidential" in str(value) or "ABC-" in str(value)
+        for row in rows.values()
+        for value in row.values()
     )
     write(repo, "closeout-project-loop12.md", f"# Closeout: draft\n{body}".encode())
     row = next(r for r in cm.metadata(repo, "test-machine") if r["kind"] == "closeout")
@@ -374,7 +389,9 @@ def test_charter_task_ids_only_from_first_wave_rows(body, expected):
 
 
 def test_charter_task_ids_are_capped_after_dedupe():
-    rows = "".join(f"- APP-{n} (row)\n- APP-{n} (again)\n" for n in range(1, cm.MAX_CHARTER_TASK_IDS + 50))
+    rows = "".join(
+        f"- APP-{n} (row)\n- APP-{n} (again)\n" for n in range(1, cm.MAX_CHARTER_TASK_IDS + 50)
+    )
     ids = cm.charter_task_ids("## First wave\n" + rows)
     assert len(ids) == cm.MAX_CHARTER_TASK_IDS == 200
     assert ids[:2] == ["APP-1", "APP-2"] and ids[-1] == f"APP-{cm.MAX_CHARTER_TASK_IDS}"
@@ -387,7 +404,9 @@ def test_collected_charter_keeps_only_first_wave_ids(repo):
     assert rows["charter"]["task_ids"] == cm.charter_task_ids(CHARTER)
     assert rows["closeout"]["task_ids"] is None
     # Nothing else from the body leaves the module.
-    assert not any("short title" in str(value) or "Goal" in str(value) for value in rows["charter"].values())
+    assert not any(
+        "short title" in str(value) or "Goal" in str(value) for value in rows["charter"].values()
+    )
     write(repo, "charter-project-loop12.md", b"# Charter\n\nNo first wave.\n")
     assert next(cm.metadata(repo, "test-machine"))["task_ids"] == []
     write(repo, "charter-project-loop12.md", CHARTER.encode() + b"\xff\n")
@@ -438,7 +457,9 @@ def test_declared_protocol_line_is_strict(body, expected):
 
 
 def test_charter_and_closeout_carry_their_declared_protocol(repo):
-    write(repo, "charter-project-loop12.md", b"# Charter\nprotocol: v4\n## First wave\n- ABC-0001\n")
+    write(
+        repo, "charter-project-loop12.md", b"# Charter\nprotocol: v4\n## First wave\n- ABC-0001\n"
+    )
     write(repo, "closeout-project-loop12.md", (HEADER + "\n\n## Landed\n- ABC-0001\n").encode())
     rows = {row["kind"]: row for row in cm.metadata(repo, "test-machine")}
     assert (rows["charter"]["protocol"], rows["charter"]["task_ids"], rows["charter"]["line1"]) == (
@@ -463,11 +484,31 @@ def test_run_folder_documents_are_collected_with_counts_and_protocol(repo):
     errors = []
     rows = sorted(cm.metadata(repo, "test-machine", errors), key=lambda row: row["kind"])
     assert errors == []
-    assert [(r["kind"], r["path"], r["line1"], r["protocol"], r["landed_count"], r["parked_count"]) for r in rows] == [
-        ("authority", str(repo / "codex" / RUN / "AUTHORITY.md"), AUTHORITY_HEADER, "v5", None, None),
-        ("run_closeout", str(repo / "codex" / RUN / "CLOSEOUT.md"), RUN_CLOSEOUT_HEADER, "v5", 2, 1),
+    assert [
+        (r["kind"], r["path"], r["line1"], r["protocol"], r["landed_count"], r["parked_count"])
+        for r in rows
+    ] == [
+        (
+            "authority",
+            str(repo / "codex" / RUN / "AUTHORITY.md"),
+            AUTHORITY_HEADER,
+            "v5",
+            None,
+            None,
+        ),
+        (
+            "run_closeout",
+            str(repo / "codex" / RUN / "CLOSEOUT.md"),
+            RUN_CLOSEOUT_HEADER,
+            "v5",
+            2,
+            1,
+        ),
     ]
-    assert [r["sha256"] for r in rows] == [hashlib.sha256(authority).hexdigest(), hashlib.sha256(closeout).hexdigest()]
+    assert [r["sha256"] for r in rows] == [
+        hashlib.sha256(authority).hexdigest(),
+        hashlib.sha256(closeout).hexdigest(),
+    ]
     assert all(r["repo_origin"] == "sample/project" and r["task_ids"] is None for r in rows)
 
 
@@ -488,14 +529,29 @@ def test_run_folder_header_must_name_its_folder(repo, suffix):
     run_file(repo, RUN, "CLOSEOUT.md", (closeout + "\nprotocol: v5\n## Landed\n- #1 x\n").encode())
     rows = list(cm.metadata(repo, "test-machine"))
     assert len(rows) == 2
-    assert all(r["line1"] is None and r["landed_count"] is None and r["protocol"] == "v5" for r in rows)
+    assert all(
+        r["line1"] is None and r["landed_count"] is None and r["protocol"] == "v5" for r in rows
+    )
 
 
 @pytest.mark.parametrize(
-    "folder", ["run-20261332-1", "run-20261123-0", "run-2026112-1", "run-20261123-01", "run-20261123-1x", "runs"]
+    "folder",
+    [
+        "run-20261332-1",
+        "run-20261123-0",
+        "run-2026112-1",
+        "run-20261123-01",
+        "run-20261123-1x",
+        "runs",
+    ],
 )
 def test_only_dated_run_folders_are_read(repo, folder):
-    run_file(repo, folder, "AUTHORITY.md", (f"# Authority: sample/project {folder}\nprotocol: v5\n").encode())
+    run_file(
+        repo,
+        folder,
+        "AUTHORITY.md",
+        (f"# Authority: sample/project {folder}\nprotocol: v5\n").encode(),
+    )
     errors = []
     assert list(cm.metadata(repo, "test-machine", errors)) == []
     assert errors == []

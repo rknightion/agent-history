@@ -22,7 +22,9 @@ from test_loop_run_dialect_pg import (
 )
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 clean = _clean
 
@@ -39,7 +41,14 @@ def codemode(uid, at, nested, *, name="codemode"):
         stamp(
             assistant(
                 f"{uid}-call",
-                [{"type": "toolCall", "id": uid, "name": name, "arguments": {"code": "await tools.read(...)"}}],
+                [
+                    {
+                        "type": "toolCall",
+                        "id": uid,
+                        "name": name,
+                        "arguments": {"code": "await tools.read(...)"},
+                    }
+                ],
                 stopReason="toolUse",
             ),
             at,
@@ -67,7 +76,10 @@ def lane_file(source, stem, run_id, uid, at):
         [
             stamp(header(uid), at),
             stamp(message("brief", "user", "Lane: synthetic"), at),
-            stamp(assistant("done", [{"type": "text", "text": "Done."}], stopReason="stop"), at + timedelta(minutes=1)),
+            stamp(
+                assistant("done", [{"type": "text", "text": "Done."}], stopReason="stop"),
+                at + timedelta(minutes=1),
+            ),
         ],
     )
 
@@ -78,7 +90,10 @@ def executor(source, *, reads=AUTHORITY, at=T0 + timedelta(minutes=10), lanes=3)
     records = [stamp(header(EXECUTOR), at), stamp(message("ask", "user", "Run the plan."), at)]
     records += codemode("rd", at + timedelta(seconds=5), [("read", {"path": p}) for p in paths])
     records.append(
-        stamp(assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"), at + timedelta(hours=2))
+        stamp(
+            assistant("idle", [{"type": "text", "text": "Waiting."}], stopReason="stop"),
+            at + timedelta(hours=2),
+        )
     )
     write(source / "sessions" / "synthetic" / (stem + ".jsonl"), records)
     for n in range(lanes):
@@ -108,13 +123,23 @@ def test_pi_root_that_runs_a_planned_run_takes_the_run_and_its_lanes(clean, tmp_
     ((run_id, pi, launch_uid, protocol),) = run_state(clean)
     assert pi == session_id(clean, EXECUTOR) and protocol == "v5"
     planner = session_id(clean, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
-    methods = dict(clean.execute("SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,)))
-    lanes = [r[0] for r in clean.execute("SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,))]
+    methods = dict(
+        clean.execute(
+            "SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,)
+        )
+    )
+    lanes = [
+        r[0]
+        for r in clean.execute(
+            "SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,)
+        )
+    ]
     assert len(lanes) == 3
     assert methods[planner] == "plan" and methods[pi] == "launch"
     assert {methods[lane] for lane in lanes} == {"lineage"}
     assert sorted(
-        r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,))
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,))
     ) == sorted(lanes)
     assert clean.execute("SELECT lanes_total FROM ah.loops").fetchone() == (3,)
     # a further pass, including one that revisits the planner, changes nothing
@@ -122,7 +147,12 @@ def test_pi_root_that_runs_a_planned_run_takes_the_run_and_its_lanes(clean, tmp_
     refresh(clean)
     assert run_state(clean) == [(run_id, pi, launch_uid, "v5")]
     assert (
-        dict(clean.execute("SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,))) == methods
+        dict(
+            clean.execute(
+                "SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,)
+            )
+        )
+        == methods
     )
 
 
@@ -164,10 +194,18 @@ def planner_with_subagent(tmp_path, at):
     (tmp_path / "sessions" / "synthetic" / "run-root.jsonl").rename(
         tmp_path / "sessions" / "synthetic" / (stem + ".jsonl")
     )
-    lane_file(tmp_path, stem, "5f000000-0000-4000-8000-0000000000cc", "1a000000-0000-4000-8000-0000000000cc", at)
+    lane_file(
+        tmp_path,
+        stem,
+        "5f000000-0000-4000-8000-0000000000cc",
+        "1a000000-0000-4000-8000-0000000000cc",
+        at,
+    )
 
 
-def test_a_planner_that_only_scouted_after_the_executor_finished_hands_over_its_run(clean, tmp_path):
+def test_a_planner_that_only_scouted_after_the_executor_finished_hands_over_its_run(
+    clean, tmp_path
+):
     # the executor's last event is T0 + 2h10m; the planner dispatches a scout at T0 + 5h
     planner_with_subagent(tmp_path, T0 + timedelta(hours=5))
     executor(tmp_path)
@@ -176,19 +214,32 @@ def test_a_planner_that_only_scouted_after_the_executor_finished_hands_over_its_
     assert pi == session_id(clean, EXECUTOR)
     scout = session_id(clean, "1a000000-0000-4000-8000-0000000000cc")
     lanes = sorted(
-        r[0] for r in clean.execute("SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,))
+        r[0]
+        for r in clean.execute(
+            "SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,)
+        )
     )
     assert len(lanes) == 3
     # the planner's scout is not the run's lane, however many passes run
     refresh(clean)
     clean.execute("INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (scout,))
     refresh(clean)
-    assert clean.execute("SELECT loop_run_id FROM ah.session WHERE id = %s", (scout,)).fetchone() == (None,)
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id = %s", (scout,)
+    ).fetchone() == (None,)
     assert (
-        sorted(r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,))) == lanes
+        sorted(
+            r[0]
+            for r in clean.execute(
+                "SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,)
+            )
+        )
+        == lanes
     )
     assert clean.execute("SELECT lanes_total FROM ah.loops").fetchone() == (3,)
-    members = {r[0] for r in clean.execute("SELECT id FROM ah.session WHERE loop_run_id = %s", (run_id,))}
+    members = {
+        r[0] for r in clean.execute("SELECT id FROM ah.session WHERE loop_run_id = %s", (run_id,))
+    }
     assert scout not in members
 
 
@@ -212,10 +263,14 @@ def test_a_pi_root_that_writes_the_authority_file_in_codemode_starts_the_run(cle
     write(tmp_path / "sessions" / "synthetic" / "executor.jsonl", records)
     refresh(clean, tmp_path)
     pi = session_id(clean, EXECUTOR)
-    rows = clean.execute("SELECT root_session_id, protocol, goal_path, launch_ts FROM ah.loop_run").fetchall()
+    rows = clean.execute(
+        "SELECT root_session_id, protocol, goal_path, launch_ts FROM ah.loop_run"
+    ).fetchall()
     assert rows == [(pi, "v5", AUTHORITY, T0 + timedelta(seconds=10))]
     assert (
-        clean.execute("SELECT loop_run_id, loop_link_method FROM ah.session WHERE id = %s", (pi,)).fetchone()[1]
+        clean.execute(
+            "SELECT loop_run_id, loop_link_method FROM ah.session WHERE id = %s", (pi,)
+        ).fetchone()[1]
         == "launch"
     )
 
@@ -235,12 +290,21 @@ def test_lanes_that_arrive_after_the_handover_join_the_run(clean, tmp_path):
         T0 + timedelta(minutes=40),
     )
     refresh(clean, tmp_path)
-    lanes = [r[0] for r in clean.execute("SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,))]
+    lanes = [
+        r[0]
+        for r in clean.execute(
+            "SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,)
+        )
+    ]
     assert len(lanes) == 2
     assert sorted(
-        r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,))
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id = %s", (run_id,))
     ) == sorted(lanes)
-    assert {r[0] for r in clean.execute("SELECT loop_run_id FROM ah.session WHERE id = ANY(%s)", (lanes,))} == {run_id}
+    assert {
+        r[0]
+        for r in clean.execute("SELECT loop_run_id FROM ah.session WHERE id = ANY(%s)", (lanes,))
+    } == {run_id}
 
 
 def test_one_executor_of_two_runs_splits_its_lanes_by_launch(clean, tmp_path):
@@ -248,17 +312,33 @@ def test_one_executor_of_two_runs_splits_its_lanes_by_launch(clean, tmp_path):
     second = AUTHORITY.replace(RUN, other)
     run_root(
         tmp_path,
-        tool_write("authority-two", T0 + timedelta(minutes=1), second, AUTHORITY_BODY.replace(RUN, other)),
+        tool_write(
+            "authority-two", T0 + timedelta(minutes=1), second, AUTHORITY_BODY.replace(RUN, other)
+        ),
     )
-    executor(tmp_path, reads=[AUTHORITY, second], lanes=3)  # every lane starts after the second launch
+    executor(
+        tmp_path, reads=[AUTHORITY, second], lanes=3
+    )  # every lane starts after the second launch
     refresh(clean, tmp_path)
     pi = session_id(clean, EXECUTOR)
-    owners = dict(clean.execute("SELECT goal_path, root_session_id FROM ah.loop_run WHERE mode = 'run'"))
+    owners = dict(
+        clean.execute("SELECT goal_path, root_session_id FROM ah.loop_run WHERE mode = 'run'")
+    )
     assert owners == {AUTHORITY: pi, second: pi}
-    first_id = clean.execute("SELECT id FROM ah.loop_run WHERE goal_path = %s", (AUTHORITY,)).fetchone()[0]
-    lanes = [r[0] for r in clean.execute("SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,))]
+    first_id = clean.execute(
+        "SELECT id FROM ah.loop_run WHERE goal_path = %s", (AUTHORITY,)
+    ).fetchone()[0]
+    lanes = [
+        r[0]
+        for r in clean.execute(
+            "SELECT id FROM ah.session WHERE is_subagent AND root_session_id = %s", (pi,)
+        )
+    ]
     assert len(lanes) == 3
-    tagged = {r[0] for r in clean.execute("SELECT loop_run_id FROM ah.session WHERE id = ANY(%s)", (lanes,))}
+    tagged = {
+        r[0]
+        for r in clean.execute("SELECT loop_run_id FROM ah.session WHERE id = ANY(%s)", (lanes,))
+    }
     assert tagged and first_id not in tagged
 
 
@@ -276,12 +356,14 @@ def test_a_handed_over_run_does_not_keep_the_planners_next_run_as_its_end(clean,
     executor(tmp_path)
     refresh(clean, tmp_path)
     first = clean.execute(
-        "SELECT root_session_id, end_evidence, end_ts FROM ah.loop_run WHERE goal_path = %s", (AUTHORITY,)
+        "SELECT root_session_id, end_evidence, end_ts FROM ah.loop_run WHERE goal_path = %s",
+        (AUTHORITY,),
     ).fetchone()
     assert first[0] == session_id(clean, EXECUTOR)
     assert first[1] == "root_last_event"
     assert first[2] > T0 + timedelta(minutes=1)
     status = clean.execute(
-        "SELECT l.status FROM ah.loops l JOIN ah.loop_run r USING (launch_uid) WHERE r.goal_path = %s", (AUTHORITY,)
+        "SELECT l.status FROM ah.loops l JOIN ah.loop_run r USING (launch_uid) WHERE r.goal_path = %s",
+        (AUTHORITY,),
     ).fetchone()
     assert status[0] != "finished"

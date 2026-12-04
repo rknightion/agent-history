@@ -38,7 +38,13 @@ NEW_RATES = {
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("0.10"), Decimal("2.50"), None, Decimal("10.00")),
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), None, Decimal("5.00")),
     "gpt-6.2-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
-    "claude-fable-5-2": (Decimal("8.00"), Decimal("0.20"), Decimal("10.00"), Decimal("16.00"), Decimal("40.00")),
+    "claude-fable-5-2": (
+        Decimal("8.00"),
+        Decimal("0.20"),
+        Decimal("10.00"),
+        Decimal("16.00"),
+        Decimal("40.00"),
+    ),
 }
 
 
@@ -84,9 +90,7 @@ def priced_session(model):
         conn.execute("DELETE FROM ah.model_pricing")
         if original:
             with conn.cursor() as cur:
-                query = (
-                    f"INSERT INTO ah.model_pricing ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})"
-                )
+                query = f"INSERT INTO ah.model_pricing ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})"
                 # Only the test catalogue's fixed schema supplies column names; row values are bound.
                 cur.executemany(cast(LiteralString, query), original)
         conn.commit()
@@ -159,10 +163,15 @@ def test_explicit_sol_seed_cost_and_operator_override(catalogue):
     conn, session = catalogue
     seed_pricing()
     assert cost(conn, session) == (1, None, Decimal("12.20"), Decimal("12.20"))
-    before = conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall()
+    before = conn.execute(
+        "SELECT * FROM ah.model_pricing ORDER BY model, effective_from"
+    ).fetchall()
     conn.commit()
     seed_pricing()
-    assert conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall() == before
+    assert (
+        conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall()
+        == before
+    )
     conn.execute(
         "UPDATE ah.model_pricing SET input_per_mtok = 7, source = 'operator override' "
         "WHERE model = %s AND effective_from = '2000-01-01'",
@@ -179,7 +188,9 @@ def test_explicit_sol_seed_cost_and_operator_override(catalogue):
 
 def test_schema_without_seed_is_visibly_unpriced(catalogue):
     conn, session = catalogue
-    assert conn.execute("SELECT count(*) FROM ah.model_pricing WHERE model = %s", (MODEL,)).fetchone() == (0,)
+    assert conn.execute(
+        "SELECT count(*) FROM ah.model_pricing WHERE model = %s", (MODEL,)
+    ).fetchone() == (0,)
     assert cost(conn, session) == (1, 1, None, None)
 
 
@@ -197,10 +208,15 @@ def test_explicit_seed_prices_gpt_6_1_sol_and_keeps_operator_row(catalogue_61):
     assert rate_61(conn) == [(*RATE_61, "2000-01-01")]
     # 1M uncached input, 1M cached input and 1M output: 2.00 + 0.10 + 10.00.
     assert cost(conn, session) == (1, None, Decimal("12.10"), Decimal("12.10"))
-    before = conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall()
+    before = conn.execute(
+        "SELECT * FROM ah.model_pricing ORDER BY model, effective_from"
+    ).fetchall()
     conn.commit()
     seed_pricing()
-    assert conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall() == before
+    assert (
+        conn.execute("SELECT * FROM ah.model_pricing ORDER BY model, effective_from").fetchall()
+        == before
+    )
     conn.execute(
         "UPDATE ah.model_pricing SET cached_input_per_mtok = 0.50, source = 'operator override' "
         "WHERE model = %s AND effective_from = '2000-01-01'",
@@ -240,7 +256,9 @@ def test_unseeded_gpt_6_1_sol_session_is_unpriced_not_zero(catalogue_61):
     assert cost(conn, session) == (1, 1, None, None)
 
 
-@pytest.mark.skipif("agent_history_test" not in ADMIN_DSN, reason="AGENT_HISTORY_TEST_ADMIN_DSN not set")
+@pytest.mark.skipif(
+    "agent_history_test" not in ADMIN_DSN, reason="AGENT_HISTORY_TEST_ADMIN_DSN not set"
+)
 def test_init_alone_on_a_fresh_database_leaves_gpt_6_1_sol_unpriced(fresh_database):
     run_cli("init", "applied", fresh_database)
     with psycopg.connect(writer_dsn(fresh_database)) as conn:
@@ -257,7 +275,9 @@ def test_init_alone_on_a_fresh_database_leaves_gpt_6_1_sol_unpriced(fresh_databa
 
 def test_existing_catalogue_init_does_not_replay_recorded_migrations(catalogue_61):
     conn, session = catalogue_61
-    before = conn.execute("SELECT key, value FROM ah.meta WHERE key LIKE 'migration:%%' ORDER BY key").fetchall()
+    before = conn.execute(
+        "SELECT key, value FROM ah.meta WHERE key LIKE 'migration:%%' ORDER BY key"
+    ).fetchall()
     assert [key for key, _ in before] == [
         f"migration:{path.name}" for path in sorted((load.SQL_DIR / "migrations").glob("*.sql"))
     ]
@@ -268,7 +288,10 @@ def test_existing_catalogue_init_does_not_replay_recorded_migrations(catalogue_6
     conn.commit()
     run_cli("init", "applied")
     assert (
-        conn.execute("SELECT key, value FROM ah.meta WHERE key LIKE 'migration:%%' ORDER BY key").fetchall() == before
+        conn.execute(
+            "SELECT key, value FROM ah.meta WHERE key LIKE 'migration:%%' ORDER BY key"
+        ).fetchall()
+        == before
     )
     assert rate_61(conn) == []
     assert cost(conn, session) == (1, 1, None, None)
@@ -286,19 +309,32 @@ def test_namespace_adjustment_priority_tier_and_recorded_fallback(catalogue):
         "('synthetic-work', '2026-10-01', 3, 'test')"
     )
     try:
-        list_cost = "SELECT priced_cost_usd, list_cost_usd FROM ah.v_session_cost WHERE session_id = %s"
+        list_cost = (
+            "SELECT priced_cost_usd, list_cost_usd FROM ah.v_session_cost WHERE session_id = %s"
+        )
         # The 2026-09-26 call takes the September row: not the earlier August one, not the later October one.
         assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("6.10"), Decimal("12.20"))
         assert conn.execute(
             "SELECT sum(priced_cost_usd), sum(list_cost_usd) FROM ah.v_daily_usage WHERE namespace = 'synthetic-work'"
         ).fetchone() == (Decimal("6.10"), Decimal("12.20"))
-        conn.execute("UPDATE ah.llm_call SET service_tier = 'priority' WHERE session_id = %s", (session,))
-        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("12.20"), Decimal("12.20"))
-        # Another namespace pays list price.
-        conn.execute("UPDATE ah.session SET namespace = 'synthetic-personal' WHERE id = %s", (session,))
-        assert conn.execute(list_cost, (session,)).fetchone() == (Decimal("24.40"), Decimal("12.20"))
         conn.execute(
-            "UPDATE ah.llm_call SET model = 'synthetic-unpriced', cost_usd = 0.75 WHERE session_id = %s", (session,)
+            "UPDATE ah.llm_call SET service_tier = 'priority' WHERE session_id = %s", (session,)
+        )
+        assert conn.execute(list_cost, (session,)).fetchone() == (
+            Decimal("12.20"),
+            Decimal("12.20"),
+        )
+        # Another namespace pays list price.
+        conn.execute(
+            "UPDATE ah.session SET namespace = 'synthetic-personal' WHERE id = %s", (session,)
+        )
+        assert conn.execute(list_cost, (session,)).fetchone() == (
+            Decimal("24.40"),
+            Decimal("12.20"),
+        )
+        conn.execute(
+            "UPDATE ah.llm_call SET model = 'synthetic-unpriced', cost_usd = 0.75 WHERE session_id = %s",
+            (session,),
         )
         assert conn.execute(
             "SELECT priced_cost_usd, list_cost_usd, unpriced_calls FROM ah.v_session_cost WHERE session_id = %s",

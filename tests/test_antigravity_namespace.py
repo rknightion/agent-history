@@ -42,7 +42,14 @@ def base(kind: str, uuid: str, ts: str, **extra) -> dict:
 
 TRANSCRIPT = "".join(
     [
-        line(base("user", "o-1", "2026-10-01T10:00:00.000Z", message={"role": "user", "content": "hello synthetic"})),
+        line(
+            base(
+                "user",
+                "o-1",
+                "2026-10-01T10:00:00.000Z",
+                message={"role": "user", "content": "hello synthetic"},
+            )
+        ),
         line(
             base(
                 "assistant",
@@ -53,7 +60,14 @@ TRANSCRIPT = "".join(
                     "id": "msg_o2",
                     "role": "assistant",
                     "model": "synthetic-model",
-                    "content": [{"type": "tool_use", "id": "call_1", "name": "bash", "input": {"command": "ls"}}],
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "call_1",
+                            "name": "bash",
+                            "input": {"command": "ls"},
+                        }
+                    ],
                     "usage": {"input_tokens": 10, "output_tokens": 3},
                 },
             )
@@ -65,11 +79,21 @@ TRANSCRIPT = "".join(
                 "2026-10-01T10:00:03.000Z",
                 message={
                     "role": "user",
-                    "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "file.txt"}],
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "call_1", "content": "file.txt"}
+                    ],
                 },
             )
         ),
-        line(base("system", "o-4", "2026-10-01T10:00:04.000Z", subtype="turn_duration", durationMs=4000)),
+        line(
+            base(
+                "system",
+                "o-4",
+                "2026-10-01T10:00:04.000Z",
+                subtype="turn_duration",
+                durationMs=4000,
+            )
+        ),
     ]
 )
 
@@ -97,14 +121,25 @@ def test_inventory_and_listing_accept_antigravity(tmp_path):
         entries = load.inventory(tmp_path / "hot", None, strict=strict)
         ((rel, entry),) = entries.items()
         assert rel == f"antigravity-personal/projects/{PROJECT}/{SID}.jsonl"
-        assert (entry.agent, entry.role, entry.profile, entry.path) == ("antigravity", "main", "personal", path)
+        assert (entry.agent, entry.role, entry.profile, entry.path) == (
+            "antigravity",
+            "main",
+            "personal",
+            path,
+        )
 
 
 def test_parser_rows_carry_the_antigravity_label(tmp_path):
     path = spool(tmp_path)
     entry = next(iter(load.inventory(tmp_path, None).values()))
     ctx = load.FileContext(
-        str(path), entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role
+        str(path),
+        entry.rel_path,
+        entry.namespace,
+        entry.agent,
+        entry.profile,
+        entry.machine,
+        entry.role,
     )
     store = MemStore()
     run_file(ClaudeParser, ctx, store, batch_lines=5000)
@@ -113,7 +148,9 @@ def test_parser_rows_carry_the_antigravity_label(tmp_path):
     assert not store.rows("parse_issue")  # the turn_duration marker is a recognised system record
     for table in ("message", "llm_call", "tool_call"):
         rows = store.rows(table)
-        assert rows and {r["session"].agent if "session" in r else r["agent"] for r in rows} == {"antigravity"}, table
+        assert rows and {r["session"].agent if "session" in r else r["agent"] for r in rows} == {
+            "antigravity"
+        }, table
     assert [r["tool_name"] for r in store.rows("tool_call")] == ["bash"]
 
 
@@ -154,8 +191,15 @@ def test_efficiency_session_keys_use_the_namespace_agent():
         f"antigravity\t{SID}\ta1",
         f"antigravity\t{SID}\t",
     )
-    assert efficiency_session_keys(f"claude-toy/projects/{PROJECT}/{SID}.jsonl", {})[0] == f"claude\t{SID}\t"
+    assert (
+        efficiency_session_keys(f"claude-toy/projects/{PROJECT}/{SID}.jsonl", {})[0]
+        == f"claude\t{SID}\t"
+    )
     # An antigravity catalogue row resolves a loop label through its transcript key.
-    loops = LoopMap(build_loop_map([("antigravity", SID, "", "r", "c", "n", 1, 100.0, 200.0, "closeout")], [], 1000.0))
+    loops = LoopMap(
+        build_loop_map(
+            [("antigravity", SID, "", "r", "c", "n", 1, 100.0, 200.0, "closeout")], [], 1000.0
+        )
+    )
     key, parent = efficiency_session_keys(f"{base}.jsonl", {})
     assert loops.label(key, parent, 150.0) != "none"

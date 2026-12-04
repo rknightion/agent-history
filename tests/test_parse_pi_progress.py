@@ -8,7 +8,9 @@ from agent_history.parse_pi import PiParser
 SID = "11111111-1111-4111-8111-111111111111"
 REQUEST = "22222222-2222-4222-8222-222222222222"
 BASE_MS = 1_790_000_000_000
-CTX = FileContext("/tmp/toy.jsonl", "pi-toy/sessions/toy/toy.jsonl", "pi-toy", "pi", "toy", None, "main")
+CTX = FileContext(
+    "/tmp/toy.jsonl", "pi-toy/sessions/toy/toy.jsonl", "pi-toy", "pi", "toy", None, "main"
+)
 POS = LinePos(0, 100, 1)
 
 
@@ -60,7 +62,12 @@ def assistant(p=None, **metadata):
     if p is not None:
         message["loopPiProgress"] = p
     message.update(metadata)
-    return {"type": "message", "id": "answer", "timestamp": "2026-09-21T14:13:25Z", "message": message}
+    return {
+        "type": "message",
+        "id": "answer",
+        "timestamp": "2026-09-21T14:13:25Z",
+        "message": message,
+    }
 
 
 def parse(record):
@@ -78,7 +85,13 @@ def test_progress_final_and_recovery_are_independently_recorded():
         state="ended",
         endedAt=BASE_MS + 5000,
         stopReason="stop",
-        reasoning={"started": 1, "deltas": 0, "completed": 1, "firstAt": BASE_MS + 1, "lastAt": BASE_MS + 2},
+        reasoning={
+            "started": 1,
+            "deltas": 0,
+            "completed": 1,
+            "firstAt": BASE_MS + 1,
+            "lastAt": BASE_MS + 2,
+        },
         modelEvents=2,
         firstModelEventAt=BASE_MS + 1,
         lastModelEventAt=BASE_MS + 2,
@@ -129,7 +142,9 @@ def test_invalid_fields_unknown_independently_and_no_content_projection():
     p["reasoning"]["completed"] = 2**53
     p["reasoning"]["text"] = "not telemetry"
     result = table(parse(assistant(p)), "request_progress")[0]
-    assert result.model_events is None and result.provider_events is None and result.keepalives is None
+    assert (
+        result.model_events is None and result.provider_events is None and result.keepalives is None
+    )
     assert result.reasoning_completed is None and result.age_ms is None
     assert result.provider_request_id is None
     assert "not telemetry" not in str(result.columns())
@@ -138,7 +153,10 @@ def test_invalid_fields_unknown_independently_and_no_content_projection():
 
 def test_timestamps_do_not_use_neighbour_or_snapshot_time_as_activity():
     p = progress(
-        lastModelEventAt=BASE_MS + 6000, firstModelEventAt=True, lastKeepaliveAt=BASE_MS - 1, writtenAt=BASE_MS + 5000
+        lastModelEventAt=BASE_MS + 6000,
+        firstModelEventAt=True,
+        lastKeepaliveAt=BASE_MS - 1,
+        writtenAt=BASE_MS + 5000,
     )
     result = table(parse(assistant(p)), "request_progress")[0]
     assert result.last_model_event_at is None and result.first_model_event_at is None
@@ -177,4 +195,8 @@ def test_recovery_allowlists_and_incident_no_inferred_request_join():
     result = table(rows, "request_incident")[0]
     assert result.timeout_source == "request-wall-clock-ceiling"
     assert result.follow_up_count == 2 and result.elapsed_ms == 840001
-    assert result.request_uid is None and result.wall_clock_limit_ms is None and result.follow_up_limit is None
+    assert (
+        result.request_uid is None
+        and result.wall_clock_limit_ms is None
+        and result.follow_up_limit is None
+    )

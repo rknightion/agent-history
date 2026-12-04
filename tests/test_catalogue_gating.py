@@ -56,7 +56,11 @@ class Cursor:
                 "harness": "pi",
                 "repo": "example/project",
                 "completed_timestamp_seconds": 100.0 + self.conn.value,
-                **{name: None for name in loop_health.METRICS if name != "completed_timestamp_seconds"},
+                **{
+                    name: None
+                    for name in loop_health.METRICS
+                    if name != "completed_timestamp_seconds"
+                },
             }
         ]
 
@@ -84,10 +88,16 @@ class FakeDatabase:
         yield Connection(self)
 
     def heavy(self, since=0):
-        return [name for name, text in HEAVY.items() if any(text in sql for sql in self.log[since:])]
+        return [
+            name for name, text in HEAVY.items() if any(text in sql for sql in self.log[since:])
+        ]
 
     def probes(self, since=0):
-        return sorted(sql.split("ah.")[1].split(" ")[0] for sql in self.log[since:] if sql.endswith("WHERE false"))
+        return sorted(
+            sql.split("ah.")[1].split(" ")[0]
+            for sql in self.log[since:]
+            if sql.endswith("WHERE false")
+        )
 
 
 class Connection:
@@ -259,7 +269,9 @@ def test_probe_failure_publishes_nothing_and_drops_the_cache_entry(database):
     clock.advance(20)
     mark = len(database.log)
     recovered = render(collector)
-    assert database.heavy(mark) == ["embed_failures"]  # Recomputed, not served from a dropped entry.
+    assert database.heavy(mark) == [
+        "embed_failures"
+    ]  # Recomputed, not served from a dropped entry.
     assert recovered == first
     assert collector.section_health["catalogue_embed_failures"][1] is False
 

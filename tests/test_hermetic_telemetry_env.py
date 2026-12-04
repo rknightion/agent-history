@@ -21,7 +21,11 @@ def test_tests_start_without_inherited_otel_variables():
 
 def test_default_subprocess_environment_is_free_of_otel_variables():
     result = subprocess.run(
-        [sys.executable, "-c", "import os; print(sorted(k for k in os.environ if k.upper().startswith('OTEL_')))"],
+        [
+            sys.executable,
+            "-c",
+            "import os; print(sorted(k for k in os.environ if k.upper().startswith('OTEL_')))",
+        ],
         capture_output=True,
         text=True,
         timeout=30,
@@ -36,7 +40,9 @@ def test_a_test_may_set_its_own_otel_variables(monkeypatch):
     assert _otel_names(os.environ) == ["OTEL_EXPORTER_OTLP_ENDPOINT"]
 
 
-@pytest.mark.skipif(os.environ.get(INNER) == "1", reason="the inner run is the thing being observed")
+@pytest.mark.skipif(
+    os.environ.get(INNER) == "1", reason="the inner run is the thing being observed"
+)
 def test_a_shell_that_exports_otel_variables_does_not_reach_the_suite():
     env = {**os.environ, INNER: "1"}
     env.update(

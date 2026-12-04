@@ -43,14 +43,18 @@ def test_an_unreadable_litellm_dsn_file_does_not_fail_config_loading(tmp_path):
 
 def test_the_litellm_dsn_is_read_when_used_not_when_loaded(tmp_path):
     file = tmp_path / "reader.dsn"
-    config = parse_config({"litellm": {"dsn_file": str(file), "namespaces": ["claude-proxied"]}}).litellm
+    config = parse_config(
+        {"litellm": {"dsn_file": str(file), "namespaces": ["claude-proxied"]}}
+    ).litellm
     file.write_text("postgresql://example.invalid/late\n")
     assert config.resolve_dsn().endswith("/late")
 
 
 def test_a_config_file_with_an_unreadable_litellm_dsn_loads_for_every_command(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text(f'[litellm]\ndsn_file = "{tmp_path / "absent.dsn"}"\nnamespaces = ["claude-proxied"]\n')
+    path.write_text(
+        f'[litellm]\ndsn_file = "{tmp_path / "absent.dsn"}"\nnamespaces = ["claude-proxied"]\n'
+    )
     assert load_config(path).litellm.enabled
 
 
@@ -83,7 +87,10 @@ def test_an_unlisted_key_is_never_carried():
 )
 def test_the_fill_reports_which_litellm_stage_failed_without_content(tmp_path, config, stage):
     secret, private = marker("cred"), marker("path")
-    values = {key: value.format(missing=str(tmp_path / private), secret=secret) for key, value in config.items()}
+    values = {
+        key: value.format(missing=str(tmp_path / private), secret=secret)
+        for key, value in config.items()
+    }
     run = litellm_usage.filler(LiteLLM(namespaces=("claude-proxied",), **values))
     assert run is not None
     with pytest.raises(litellm_usage.SourceUnavailable) as caught:
@@ -121,7 +128,9 @@ def test_a_spend_log_query_failure_is_the_query_stage(monkeypatch):
             return Rows()
 
     monkeypatch.setattr(litellm_usage, "connect_source", lambda dsn: Broken())
-    run = litellm_usage.filler(LiteLLM(dsn="postgresql://example.invalid/x", namespaces=("claude-proxied",)))
+    run = litellm_usage.filler(
+        LiteLLM(dsn="postgresql://example.invalid/x", namespaces=("claude-proxied",))
+    )
     with pytest.raises(litellm_usage.SourceUnavailable) as caught:
         run(Catalogue())
     assert caught.value.stage == "query"
@@ -134,7 +143,9 @@ def test_a_catalogue_failure_is_not_blamed_on_litellm(monkeypatch):
             raise psycopg.errors.LockNotAvailable("synthetic catalogue lock")
 
     monkeypatch.setattr(litellm_usage, "connect_source", lambda dsn: _Source())
-    run = litellm_usage.filler(LiteLLM(dsn="postgresql://example.invalid/x", namespaces=("claude-proxied",)))
+    run = litellm_usage.filler(
+        LiteLLM(dsn="postgresql://example.invalid/x", namespaces=("claude-proxied",))
+    )
     # It propagates to the index pass, which records it as usage_fill.error, not litellm.query.
     with pytest.raises(psycopg.errors.LockNotAvailable):
         run(Catalogue())
@@ -149,7 +160,9 @@ def periodic(monkeypatch, capsys, argv: list[str]) -> list[str]:
     monkeypatch.setattr(cli.time, "sleep", stop)
     with pytest.raises(KeyboardInterrupt):
         cli.main([*argv, "--every", "60"])
-    return [line for line in capsys.readouterr().err.splitlines() if line.startswith("agent-history:")]
+    return [
+        line for line in capsys.readouterr().err.splitlines() if line.startswith("agent-history:")
+    ]
 
 
 @pytest.mark.parametrize("command", ["embed", "journal-sync", "index"])
@@ -163,7 +176,9 @@ def test_a_periodic_config_failure_names_the_key(monkeypatch, capsys, tmp_path, 
 
 
 @pytest.mark.parametrize("command", ["embed", "journal-sync"])
-def test_a_periodic_worker_does_not_fail_on_an_unreadable_litellm_dsn(monkeypatch, capsys, tmp_path, command):
+def test_a_periodic_worker_does_not_fail_on_an_unreadable_litellm_dsn(
+    monkeypatch, capsys, tmp_path, command
+):
     config = tmp_path / "config.toml"
     config.write_text(
         'dsn = "host=127.0.0.1 port=1 connect_timeout=2"\n'
@@ -206,7 +221,9 @@ def receiver(monkeypatch):
 def records(requests):
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 
-    logs = [ExportLogsServiceRequest.FromString(body) for path, body in requests if path == "/v1/logs"]
+    logs = [
+        ExportLogsServiceRequest.FromString(body) for path, body in requests if path == "/v1/logs"
+    ]
     found = [
         record
         for request in logs
@@ -218,7 +235,9 @@ def records(requests):
 
 
 def attributes(record) -> dict[str, str]:
-    return {item.key: item.value.string_value for item in record.attributes if item.value.string_value}
+    return {
+        item.key: item.value.string_value for item in record.attributes if item.value.string_value
+    }
 
 
 def test_the_failure_event_names_the_config_key(receiver, tmp_path):
@@ -242,7 +261,10 @@ def test_the_fill_failure_event_names_the_litellm_source(receiver, tmp_path):
     secret = marker("cred")
     telemetry.setup("agent-history-index")
     run = litellm_usage.filler(
-        LiteLLM(dsn=f"host=127.0.0.1 port=1 connect_timeout=2 password={secret}", namespaces=("claude-proxied",))
+        LiteLLM(
+            dsn=f"host=127.0.0.1 port=1 connect_timeout=2 password={secret}",
+            namespaces=("claude-proxied",),
+        )
     )
     with pytest.raises(litellm_usage.SourceUnavailable):
         run(None)

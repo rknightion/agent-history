@@ -13,7 +13,9 @@ def _explicit(config, tmp_path):
     config.path = tmp_path / "explicit.toml"
     config.path.write_text(
         "[sources]\n"
-        + "".join(f"{json.dumps(key)} = {json.dumps(str(path))}\n" for key, path in config.sources.items())
+        + "".join(
+            f"{json.dumps(key)} = {json.dumps(str(path))}\n" for key, path in config.sources.items()
+        )
     )
     return config
 
@@ -79,7 +81,9 @@ def test_harnesses_children_non_git_and_inventory_boundary(tmp_path):
     assert config.git_repos == []
     # Removing the roots from the supplied inventory must withdraw their evidence.
     summary = checkout.observe(
-        config, {key: value for key, value in sources.items() if "child" in key or "plain" in key}, state
+        config,
+        {key: value for key, value in sources.items() if "child" in key or "plain" in key},
+        state,
     )
     assert summary["count"] == 0
     assert summary["complete"]
@@ -95,7 +99,10 @@ def test_budget_resumes_and_partial_stays_distinct(tmp_path, monkeypatch):
         {"type": "session", "cwd": str(repo)},
         {
             "type": "message",
-            "message": {"role": "user", "content": "You are the root. Write codex/closeout-widget-loop1.md"},
+            "message": {
+                "role": "user",
+                "content": "You are the root. Write codex/closeout-widget-loop1.md",
+            },
         },
     ]
     source = _source(tmp_path, "root.jsonl", records)

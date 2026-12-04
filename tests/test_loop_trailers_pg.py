@@ -18,16 +18,23 @@ def setup_run(db, tmp_path, mode="v3"):
     if mode == "v3":
         source = tmp_path / "pi"
         activity = assistant("working", [{"type": "text", "text": "Working."}], stopReason="stop")
-        activity["timestamp"] = activity["message"]["timestamp"] = (AT + timedelta(seconds=30)).isoformat()
+        activity["timestamp"] = activity["message"]["timestamp"] = (
+            AT + timedelta(seconds=30)
+        ).isoformat()
         write(
             source / "sessions/synthetic/root.jsonl",
             [
                 {**header(ROOT), "cwd": "/tmp/synthetic"},
-                message("launch", "user", "You are the root. Write codex/closeout-synthetic-loop1.md."),
+                message(
+                    "launch", "user", "You are the root. Write codex/closeout-synthetic-loop1.md."
+                ),
                 activity,
             ],
         )
-        assert load.refresh(db, sources={"pi-test": source}, textfile=None, log=lambda *_: None).errors == 0
+        assert (
+            load.refresh(db, sources={"pi-test": source}, textfile=None, log=lambda *_: None).errors
+            == 0
+        )
         assert db.execute("SELECT mode FROM ah.loop_run").fetchone() == ("v3",)
         # Synthetic input at the metadata boundary. Real file/hash collection is
         # exercised separately by the genuine v3 integrated collector regression.
@@ -76,13 +83,17 @@ def test_observed_repo_set_deduplicates_and_bounds_commit_evidence(clean, tmp_pa
             (f"synthetic-remote-{n}", sid, at + timedelta(seconds=offset), remote),
         )
     commit(clean, "a", at, ["TASK-1001"])
-    commit(clean, "b", at + timedelta(seconds=2), ["TASK-1001", "TASK-1002"], "other/example/secondary")
+    commit(
+        clean, "b", at + timedelta(seconds=2), ["TASK-1001", "TASK-1002"], "other/example/secondary"
+    )
     commit(clean, "c", at + timedelta(seconds=2), ["TASK-9999"], "machine/example/unrelated")
     commit(clean, "d", at - timedelta(seconds=1), ["TASK-9998"])
     commit(clean, "e", at + timedelta(seconds=3), ["TASK-9997"], on_default=False)
     assert landed(clean) == 2
     # A finished boundary is exclusive for commits and remote observations alike.
-    clean.execute("UPDATE ah.loop_run SET end_ts=%s,end_evidence='next_launch'", (at + timedelta(seconds=2),))
+    clean.execute(
+        "UPDATE ah.loop_run SET end_ts=%s,end_evidence='next_launch'", (at + timedelta(seconds=2),)
+    )
     assert landed(clean) == 1
     # A following launch of the same recorded run path also bounds a still-open row.
     clean.execute("UPDATE ah.loop_run SET end_ts=NULL,end_evidence='root_last_event'")
@@ -124,7 +135,9 @@ def test_v3_state_outcomes_keep_precedence_over_positive_trailers(clean, tmp_pat
 
 
 def test_public_alias_trailers_do_not_add_to_the_private_consuming_commit(clean, tmp_path):
-    clean.execute("DELETE FROM ah.loop_state")  # collected state is not a data table; earlier tests leave it
+    clean.execute(
+        "DELETE FROM ah.loop_state"
+    )  # collected state is not a data table; earlier tests leave it
     root, _, at = setup_run(clean, tmp_path)
     clean.execute(
         "INSERT INTO ah.git_event (agent,event_uid,session_id,ts,op,remote_url,evidence,source_id,byte_offset) "

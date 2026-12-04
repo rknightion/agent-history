@@ -27,7 +27,9 @@ def catalogue(clean, tmp_path):  # noqa: F811
 
 
 def marked(connection):
-    return connection.execute("SELECT EXISTS(SELECT 1 FROM ah.meta WHERE key='rebuild_in_progress')").fetchone()[0]
+    return connection.execute(
+        "SELECT EXISTS(SELECT 1 FROM ah.meta WHERE key='rebuild_in_progress')"
+    ).fetchone()[0]
 
 
 def mark(connection):
@@ -46,12 +48,18 @@ def test_marked_projections_and_transcript_pages_fail_closed(catalogue):
     with psycopg.connect(os.environ["AGENT_HISTORY_TEST_READER_DSN"], autocommit=True) as reader:
         assert reader.execute("SELECT count(*) FROM ah.v_session_state").fetchone() == (0,)
         for selected, after in ((key, 0), (key, 1000000), (("pi", "absent", ""), 0)):
-            with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match="catalogue rebuild in progress"):
-                reader.execute("SELECT * FROM ah.session_events(%s,%s,%s,%s,200)", (*selected, after)).fetchall()
+            with pytest.raises(
+                psycopg.errors.ObjectNotInPrerequisiteState, match="catalogue rebuild in progress"
+            ):
+                reader.execute(
+                    "SELECT * FROM ah.session_events(%s,%s,%s,%s,200)", (*selected, after)
+                ).fetchall()
         assert marked(reader)
 
 
-@pytest.mark.parametrize("fault", ["exception", "errors", "lock_held", "postpass", "relink", "indexes"])
+@pytest.mark.parametrize(
+    "fault", ["exception", "errors", "lock_held", "postpass", "relink", "indexes"]
+)
 def test_failed_rebuild_retains_committed_marker(catalogue, monkeypatch, fault):
     db, hot, cold = catalogue
     refresh = load.refresh
@@ -81,7 +89,9 @@ def test_failed_rebuild_retains_committed_marker(catalogue, monkeypatch, fault):
             "IF OLD.session_id IS NULL AND NEW.session_id IS NOT NULL THEN RAISE EXCEPTION 'synthetic relink failure'; END IF; "
             "RETURN NEW; END $$"
         )
-        key = db.execute("SELECT id,agent,session_uid,agent_id FROM ah.session WHERE NOT is_stub LIMIT 1").fetchone()
+        key = db.execute(
+            "SELECT id,agent,session_uid,agent_id FROM ah.session WHERE NOT is_stub LIMIT 1"
+        ).fetchone()
         db.execute(
             "INSERT INTO ah.session_summary(session_id,agent,session_uid,agent_id,journal_conversation_id,journal_revision_id,namespace,"
             "analysed_at) VALUES(%s,%s,%s,%s,'synthetic','r1','claude-local',now())",
@@ -116,7 +126,9 @@ def test_failed_rebuild_retains_committed_marker(catalogue, monkeypatch, fault):
     finally:
         db.rollback()
         if fault == "relink":
-            db.execute("DROP TRIGGER reject_relink ON ah.session_summary; DROP FUNCTION ah.reject_relink()")
+            db.execute(
+                "DROP TRIGGER reject_relink ON ah.session_summary; DROP FUNCTION ah.reject_relink()"
+            )
             db.execute("DELETE FROM ah.session_summary WHERE journal_conversation_id='synthetic'")
         db.commit()
         monkeypatch.setattr(load, "refresh", refresh)
@@ -152,7 +164,9 @@ def test_success_reopens_only_after_all_work_and_holds_writer_lock(catalogue, mo
     assert load.rebuild(db, hot, cold, textfile=None, log=lambda *_: None).errors == 0
     assert observed == ["load", "after-postpass", "indexes", "after-indexes"]
     assert not marked(db)
-    assert db.execute("SELECT count(*) FROM ah.v_session_state WHERE content_fingerprint IS NULL").fetchone() == (0,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.v_session_state WHERE content_fingerprint IS NULL"
+    ).fetchone() == (0,)
     assert db.execute("SELECT count(*) FROM ah.v_session_state").fetchone()[0] > 0
     db.commit()
     with load.connect(DSN) as other:
@@ -177,7 +191,9 @@ def test_rebuild_installs_reader_guard_before_destructive_commit(catalogue, monk
     original = load.refresh
 
     def refresh(connection, *args, **kwargs):
-        with psycopg.connect(os.environ["AGENT_HISTORY_TEST_READER_DSN"], autocommit=True) as reader:
+        with psycopg.connect(
+            os.environ["AGENT_HISTORY_TEST_READER_DSN"], autocommit=True
+        ) as reader:
             assert marked(reader)
             with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
                 reader.execute("SELECT * FROM ah.session_events('pi','absent','',0,200)").fetchall()
@@ -207,7 +223,9 @@ def test_inventoried_transcript_disappearing_keeps_fence(catalogue, monkeypatch)
 
 
 @pytest.mark.parametrize("layout", ["map", "archive"])
-def test_unreadable_source_tree_refuses_without_destroying_old_generation(catalogue, monkeypatch, layout):
+def test_unreadable_source_tree_refuses_without_destroying_old_generation(
+    catalogue, monkeypatch, layout
+):
     db, hot, cold = catalogue
     before = db.execute("SELECT count(*) FROM ah.session").fetchone()[0]
     db.commit()

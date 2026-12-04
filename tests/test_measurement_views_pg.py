@@ -11,7 +11,9 @@ from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable cata
 from agent_history import load
 from agent_history.metrics.loop_health import QUERY as HEALTH_QUERY
 
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not available")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not available"
+)
 
 AT = datetime(2031, 3, 3, 9, tzinfo=UTC)
 SYN = "<synthetic>"
@@ -23,7 +25,11 @@ REPORT = "/synthetic/measure/codex/run-20310303-1/CLOSEOUT.md"
 @pytest.fixture
 def clean(conn):  # noqa: F811
     def wipe():
-        conn.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+        conn.execute(
+            "TRUNCATE "
+            + ", ".join(f"ah.{t}" for t in load.DATA_TABLES)
+            + " RESTART IDENTITY CASCADE"
+        )
         conn.execute("DELETE FROM ah.git_commit WHERE lower(repo_slug) = %s", (REPO,))
         conn.execute("DELETE FROM ah.loop_run_metadata WHERE path = %s", (REPORT,))
         conn.execute("DELETE FROM ah.model_pricing WHERE model = %s", (PRICED,))
@@ -55,7 +61,16 @@ def call(db, sid, uid, at, model=PRICED, *, api_error=False, stop="end_turn", ou
         "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,input_uncached,cache_read,cache_write_5m,"
         "cache_write_1h,output,is_api_error,stop_reason,source_id,byte_offset) "
         "VALUES ('claude',%s,%s,%s,%s,%s,0,0,0,%s,%s,%s,0,0)",
-        (uid, sid, at, model, 0 if model == SYN else 1000, 0 if model == SYN else output, api_error, stop),
+        (
+            uid,
+            sid,
+            at,
+            model,
+            0 if model == SYN else 1000,
+            0 if model == SYN else output,
+            api_error,
+            stop,
+        ),
     )
 
 
@@ -89,14 +104,26 @@ def test_rollup_counts_synthetic_records_apart_from_model_calls(clean):
     sid = synthetic_session(db)
     rollup(db, sid)
     r = one(db, "SELECT * FROM ah.session_rollup WHERE session_id = %s", (sid,))
-    total = db.execute("SELECT count(*) FROM ah.llm_call WHERE session_id = %s", (sid,)).fetchone()[0]
+    total = db.execute("SELECT count(*) FROM ah.llm_call WHERE session_id = %s", (sid,)).fetchone()[
+        0
+    ]
     # Invariant: llm_calls + synthetic_calls is every llm_call row (the old llm_calls).
-    assert (r["llm_calls"], r["synthetic_calls"]) == (2, 3) and r["llm_calls"] + r["synthetic_calls"] == total
+    assert (r["llm_calls"], r["synthetic_calls"]) == (2, 3) and r["llm_calls"] + r[
+        "synthetic_calls"
+    ] == total
     # api_errors keeps the synthetic API error; snapshot_calls and models never hold a synthetic row.
     assert r["api_errors"] == 1 and r["snapshot_calls"] == 1 and r["models"] == [PRICED]
-    summary = one(db, "SELECT llm_calls, synthetic_calls FROM ah.v_session_summary WHERE session_id = %s", (sid,))
+    summary = one(
+        db,
+        "SELECT llm_calls, synthetic_calls FROM ah.v_session_summary WHERE session_id = %s",
+        (sid,),
+    )
     assert summary == {"llm_calls": 2, "synthetic_calls": 3}
-    tree = one(db, "SELECT llm_calls, synthetic_calls FROM ah.v_session_tree WHERE root_session_id = %s", (sid,))
+    tree = one(
+        db,
+        "SELECT llm_calls, synthetic_calls FROM ah.v_session_tree WHERE root_session_id = %s",
+        (sid,),
+    )
     assert tree == {"llm_calls": 2, "synthetic_calls": 3}
 
 
@@ -116,7 +143,10 @@ def test_cost_usage_and_efficiency_views_do_not_count_synthetic_records(clean):
     }
     # The synthetic model keeps its row, with no model calls.
     assert usage == {PRICED: (2, 0), SYN: (0, 3)}
-    models = [r[0] for r in db.execute("SELECT model FROM ah.efficiency_calls(NULL, 'measure-session', '')")]
+    models = [
+        r[0]
+        for r in db.execute("SELECT model FROM ah.efficiency_calls(NULL, 'measure-session', '')")
+    ]
     assert sorted(models) == [PRICED, PRICED]
 
 
@@ -142,7 +172,10 @@ def test_loop_summary_protocol_counters_and_synthetic_calls(clean):
     call(db, root, "root-a", AT + timedelta(minutes=1))
     call(db, root, "root-syn", AT + timedelta(minutes=2), SYN)
     lane = session(db, "measure-lane", loop_id=run)
-    db.execute("INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')", (run, lane))
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,link_method) VALUES (%s,%s,'lineage')",
+        (run, lane),
+    )
     call(db, lane, "lane-a", AT + timedelta(minutes=3))
     call(db, lane, "lane-syn", AT + timedelta(minutes=4), SYN)
     rollup(db, lane)
@@ -150,8 +183,15 @@ def test_loop_summary_protocol_counters_and_synthetic_calls(clean):
     s = one(db, "SELECT * FROM ah.v_loop_summary WHERE loop_run_id = %s", (run,))
     assert (s["mode"], s["protocol"]) == ("run", "v5")
     # Root calls inside the window plus the lane whole; the old count was 4.
-    assert (s["llm_calls"], s["synthetic_calls"]) == (2, 2) and s["llm_calls"] + s["synthetic_calls"] == 4
-    assert (s["tasks_admitted"], s["tasks_landed"], s["tasks_done"], s["parks_total"]) == (5, 3, 3, 1)
+    assert (s["llm_calls"], s["synthetic_calls"]) == (2, 2) and s["llm_calls"] + s[
+        "synthetic_calls"
+    ] == 4
+    assert (s["tasks_admitted"], s["tasks_landed"], s["tasks_done"], s["parks_total"]) == (
+        5,
+        3,
+        3,
+        1,
+    )
     lanes = one(db, "SELECT llm_calls, synthetic_calls, model FROM ah.loop_lanes(%s)", (run,))
     assert lanes == {"llm_calls": 1, "synthetic_calls": 1, "model": PRICED}
 
@@ -183,7 +223,14 @@ def test_loop_summary_closeout_time_and_active_time(clean):
     db.execute(
         "INSERT INTO ah.loop_run_metadata (machine,path,kind,sha256,file_mtime) VALUES "
         "('m1',%s,'closeout','a',%s), ('m2',%s,'closeout','a',%s), ('m3',%s,'closeout','b',%s)",
-        (REPORT, AT + timedelta(minutes=95), REPORT, AT + timedelta(minutes=100), REPORT, AT - timedelta(days=1)),
+        (
+            REPORT,
+            AT + timedelta(minutes=95),
+            REPORT,
+            AT + timedelta(minutes=100),
+            REPORT,
+            AT - timedelta(days=1),
+        ),
     )
     db.commit()
     s = one(db, "SELECT * FROM ah.v_loop_summary WHERE loop_run_id = %s", (run,))
@@ -217,9 +264,17 @@ def test_squash_merged_pull_request_resolves_to_the_session(clean):
     # Two branch commits, then PR 42 opened and squash-merged; the branch shas never reach main.
     event("c1", "commit", AT, sha="aaaaaaa1111")
     event("c2", "commit", AT + timedelta(minutes=5), sha="aaaaaaa2222")
-    event("p42", "pr", AT + timedelta(minutes=6), pr=42, url="https://github.com/example-org/measure/pull/42")
+    event(
+        "p42",
+        "pr",
+        AT + timedelta(minutes=6),
+        pr=42,
+        url="https://github.com/example-org/measure/pull/42",
+    )
     commit("f" * 40, AT + timedelta(minutes=30), "Add widget (#42)")
-    commit("e" * 40, AT + timedelta(minutes=20), "Unrelated change (#421)")  # a longer number is not #42
+    commit(
+        "e" * 40, AT + timedelta(minutes=20), "Unrelated change (#421)"
+    )  # a longer number is not #42
     # A later commit, PR 43 closed unmerged: no squash commit, so it stays unresolved.
     event("c3", "commit", AT + timedelta(hours=1), sha="bbbbbbb3333")
     event("p43", "pr", AT + timedelta(hours=1, minutes=1), pr=43, repo="example-org/measure")
@@ -321,7 +376,9 @@ def test_migration_054_requeues_sessions_rolled_up_before_synthetic_calls(clean)
     queued = [r[0] for r in db.execute("SELECT session_id FROM ah.dirty_session ORDER BY 1")]
     assert sid in queued and plain not in queued  # only sessions holding a synthetic record
     rollup(db, sid)
-    r = one(db, "SELECT llm_calls, synthetic_calls FROM ah.session_rollup WHERE session_id = %s", (sid,))
+    r = one(
+        db, "SELECT llm_calls, synthetic_calls FROM ah.session_rollup WHERE session_id = %s", (sid,)
+    )
     assert r == {"llm_calls": 2, "synthetic_calls": 3}
 
 
@@ -332,7 +389,9 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
     call(db, sid, "inner-a", AT + timedelta(minutes=2), SYN, stop="stop_sequence")
     call(db, sid, "inner-b", AT + timedelta(minutes=3), SYN, stop="stop_sequence")
     call(db, sid, "syn-error", AT + timedelta(minutes=4), SYN, api_error=True)
-    call(db, sid, "syn-notice", AT + timedelta(minutes=5), SYN, stop="stop_sequence")  # no tool call: kept
+    call(
+        db, sid, "syn-notice", AT + timedelta(minutes=5), SYN, stop="stop_sequence"
+    )  # no tool call: kept
     for uid, response in (
         ("repl_aaaaaaaa-0000-4000-8000-000000000001", "inner-a"),
         ("repl_aaaaaaaa-0000-4000-8000-000000000002", "inner-b"),
@@ -343,7 +402,9 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
             "byte_offset) VALUES ('claude', %s, %s, %s, 'Read', %s, 0, 0)",
             (uid, sid, response, AT),
         )
-    call(db, sid, "inner-text", AT + timedelta(minutes=6), SYN, stop="stop_sequence")  # real text: kept
+    call(
+        db, sid, "inner-text", AT + timedelta(minutes=6), SYN, stop="stop_sequence"
+    )  # real text: kept
     db.execute(
         "INSERT INTO ah.tool_call (agent, call_uid, session_id, response_id, tool_name, started_at, source_id, "
         "byte_offset) VALUES ('claude', 'repl_aaaaaaaa-0000-4000-8000-000000000003', %s, 'inner-text', 'Read', %s, 0, 0)",
@@ -351,7 +412,8 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
     )
     offset = 77
     db.execute(
-        "UPDATE ah.llm_call SET byte_offset = %s WHERE session_id = %s AND response_id = 'inner-text'", (offset, sid)
+        "UPDATE ah.llm_call SET byte_offset = %s WHERE session_id = %s AND response_id = 'inner-text'",
+        (offset, sid),
     )
     db.execute(
         "INSERT INTO ah.message (agent, event_uid, session_id, namespace, profile, ts, role, message_class, text, "
@@ -364,9 +426,18 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
     db.commit()
     load.apply_schema(db, force=True)
     db.commit()
-    left = [r[0] for r in db.execute("SELECT response_id FROM ah.llm_call WHERE session_id = %s ORDER BY ts", (sid,))]
+    left = [
+        r[0]
+        for r in db.execute(
+            "SELECT response_id FROM ah.llm_call WHERE session_id = %s ORDER BY ts", (sid,)
+        )
+    ]
     assert left == ["real-a", "syn-error", "syn-notice", "inner-text"]
-    kept = dict(db.execute("SELECT call_uid, response_id FROM ah.tool_call WHERE session_id = %s", (sid,)).fetchall())
+    kept = dict(
+        db.execute(
+            "SELECT call_uid, response_id FROM ah.tool_call WHERE session_id = %s", (sid,)
+        ).fetchall()
+    )
     assert kept == {
         "repl_aaaaaaaa-0000-4000-8000-000000000001": None,
         "repl_aaaaaaaa-0000-4000-8000-000000000002": None,
@@ -379,13 +450,18 @@ def test_migration_055_drops_code_mode_model_calls_and_keeps_other_synthetic_rec
     db.commit()
     load.apply_schema(db, force=True)
     db.commit()
-    assert db.execute("SELECT count(*) FROM ah.llm_call WHERE session_id = %s", (sid,)).fetchone()[0] == 4
+    assert (
+        db.execute("SELECT count(*) FROM ah.llm_call WHERE session_id = %s", (sid,)).fetchone()[0]
+        == 4
+    )
 
 
 def test_migration_061_reclassifies_auto_mode_unchecked_refusals(clean):
     db = clean
     sid = session(db, "measure-automode")
-    unchecked = "This code was NOT run. Auto mode could not check it, because it contains a \\uXXXX escape."
+    unchecked = (
+        "This code was NOT run. Auto mode could not check it, because it contains a \\uXXXX escape."
+    )
     rows = (
         ("toolu_unchecked", "REPL", unchecked),
         ("toolu_rule", "Bash", "Permission to use Bash has been denied."),
@@ -410,11 +486,19 @@ def test_migration_061_reclassifies_auto_mode_unchecked_refusals(clean):
     db.commit()
     load.apply_schema(db, force=True)
     db.commit()
-    kinds = dict(db.execute("SELECT call_uid, denial_kind FROM ah.tool_call WHERE session_id = %s", (sid,)).fetchall())
+    kinds = dict(
+        db.execute(
+            "SELECT call_uid, denial_kind FROM ah.tool_call WHERE session_id = %s", (sid,)
+        ).fetchall()
+    )
     assert kinds == {"toolu_unchecked": "automode-unchecked", "toolu_rule": "permission-rule"}
     events = dict(
         db.execute(
-            "SELECT event_uid, value FROM ah.session_event WHERE session_id = %s AND kind = 'denial'", (sid,)
+            "SELECT event_uid, value FROM ah.session_event WHERE session_id = %s AND kind = 'denial'",
+            (sid,),
         ).fetchall()
     )
-    assert events == {"toolu_unchecked:denial": "automode-unchecked", "toolu_rule:denial": "permission-rule"}
+    assert events == {
+        "toolu_unchecked:denial": "automode-unchecked",
+        "toolu_rule:denial": "permission-rule",
+    }

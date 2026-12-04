@@ -10,7 +10,8 @@ from test_opencode_namespace import SID, spool
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
 psycopg = pytest.importorskip("psycopg")
@@ -21,7 +22,9 @@ from agent_history import load  # noqa: E402
 def conn():
     connection = load.connect(DSN)
     load.apply_schema(connection, force=True)
-    connection.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    connection.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     connection.commit()
     yield connection
     connection.close()
@@ -39,8 +42,12 @@ def test_opencode_namespace_loads_with_agent_label(conn, tmp_path: Path):
         ("opencode", "opencode-work", SID)
     ]
     assert conn.execute("SELECT DISTINCT agent FROM ah.message").fetchall() == [("opencode",)]
-    assert conn.execute("SELECT count(*) FROM ah.llm_call WHERE agent = 'opencode'").fetchone() == (1,)
-    assert conn.execute("SELECT count(*) FROM ah.tool_call WHERE agent = 'opencode'").fetchone() == (1,)
+    assert conn.execute("SELECT count(*) FROM ah.llm_call WHERE agent = 'opencode'").fetchone() == (
+        1,
+    )
+    assert conn.execute(
+        "SELECT count(*) FROM ah.tool_call WHERE agent = 'opencode'"
+    ).fetchone() == (1,)
     assert conn.execute("SELECT count(*) FROM ah.parse_issue").fetchone() == (0,)
     again = load.refresh(conn, hot, None, log=lambda *_: None)
     assert again.files_parsed == 0 and again.errors == 0
@@ -68,7 +75,9 @@ def family(home: Path, namespace: str, label: str) -> None:
             "id": "msg_p2",
             "role": "assistant",
             "model": "synthetic-model",
-            "content": [{"type": "tool_use", "id": "call_agent", "name": "Agent", "input": {"prompt": "go"}}],
+            "content": [
+                {"type": "tool_use", "id": "call_agent", "name": "Agent", "input": {"prompt": "go"}}
+            ],
             "usage": {"input_tokens": 10, "output_tokens": 3},
         },
     )
@@ -77,9 +86,14 @@ def family(home: Path, namespace: str, label: str) -> None:
         "p-3",
         "2026-10-01T10:00:09.000Z",
         toolUseResult={"status": "completed", "agentId": CHILD},
-        message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_agent", "content": "ok"}]},
+        message={
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "call_agent", "content": "ok"}],
+        },
     )
-    prompt = base("user", "p-1", "2026-10-01T10:00:00.000Z", message={"role": "user", "content": "hello"})
+    prompt = base(
+        "user", "p-1", "2026-10-01T10:00:00.000Z", message={"role": "user", "content": "hello"}
+    )
     (root / f"{SID}.jsonl").write_text("".join(line(r) for r in (prompt, spawn, done)))
     child = [
         base(
@@ -123,7 +137,10 @@ def test_subagents_link_to_parents_and_spawns_within_the_same_agent(conn, tmp_pa
         "JOIN ah.session p ON p.id = c.parent_session_id JOIN ah.session r ON r.id = c.root_session_id "
         "WHERE c.agent_id <> '' ORDER BY c.agent"
     ).fetchall()
-    assert rows == [("claude", CHILD, "claude", "", "claude", ""), ("opencode", CHILD, "opencode", "", "opencode", "")]
+    assert rows == [
+        ("claude", CHILD, "claude", "", "claude", ""),
+        ("opencode", CHILD, "opencode", "", "opencode", ""),
+    ]
     spawns = conn.execute(
         "SELECT s.agent, c.agent FROM ah.subagent_spawn s JOIN ah.session c ON c.id = s.child_session_id "
         "ORDER BY s.agent"
@@ -145,7 +162,8 @@ def test_sidecar_attaches_to_the_opencode_child_not_a_claude_stub(conn, tmp_path
 def test_efficiency_sql_classifies_opencode_like_claude(conn):
     args = ("TaskOutput", "{}", json.dumps({"task": {"status": "running"}}))
     got = conn.execute(
-        "SELECT ah.eff_result('opencode', %s, %s, %s), ah.eff_result('claude', %s, %s, %s)", (*args, *args)
+        "SELECT ah.eff_result('opencode', %s, %s, %s), ah.eff_result('claude', %s, %s, %s)",
+        (*args, *args),
     ).fetchone()
     assert got == ("wait", "wait")
 
@@ -168,13 +186,20 @@ def test_efficiency_calls_classify_opencode_triggers_like_claude(conn, tmp_path:
 
     records = [
         base("user", "e-1", "2026-10-01T10:00:00.000Z", message={"role": "user", "content": "go"}),
-        call("e-2", "2026-10-01T10:00:02.000Z", [{"type": "tool_use", "id": "t1", "name": "TaskOutput", "input": {}}]),
+        call(
+            "e-2",
+            "2026-10-01T10:00:02.000Z",
+            [{"type": "tool_use", "id": "t1", "name": "TaskOutput", "input": {}}],
+        ),
         base(
             "user",
             "e-3",
             "2026-10-01T10:00:03.000Z",
             toolUseResult={"task": {"status": "running"}},
-            message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "still"}]},
+            message={
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "still"}],
+            },
         ),
         call("e-4", "2026-10-01T10:00:05.000Z", [{"type": "text", "text": "waiting"}]),
     ]
@@ -182,5 +207,7 @@ def test_efficiency_calls_classify_opencode_triggers_like_claude(conn, tmp_path:
     target.mkdir(parents=True)
     (target / f"{SID}.jsonl").write_text("".join(line(r) for r in records))
     load.refresh(conn, tmp_path / "hot", None, log=lambda *_: None)
-    rows = conn.execute("SELECT agent, trigger FROM ah.efficiency_calls(ARRAY['opencode-work']) ORDER BY ts").fetchall()
+    rows = conn.execute(
+        "SELECT agent, trigger FROM ah.efficiency_calls(ARRAY['opencode-work']) ORDER BY ts"
+    ).fetchall()
     assert rows == [("opencode", "user"), ("opencode", "wait")]

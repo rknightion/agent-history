@@ -26,7 +26,9 @@ class Spy(psycopg.Cursor):
 @pytest.fixture
 def conn(scratch_conn):  # noqa: F811 - imported fixture
     scratch_conn.execute(
-        "TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
     )
     scratch_conn.commit()
     yield scratch_conn
@@ -38,7 +40,9 @@ def spy(monkeypatch):
     Spy.log = []
     # Bypass the telemetry wrapper: the spy sees every statement the collector's connection executes.
     monkeypatch.setattr(
-        telemetry, "db_connect", lambda *args, **kwargs: psycopg.connect(*args, cursor_factory=Spy, **kwargs)
+        telemetry,
+        "db_connect",
+        lambda *args, **kwargs: psycopg.connect(*args, cursor_factory=Spy, **kwargs),
     )
     return Spy
 
@@ -57,7 +61,10 @@ def test_unchanged_catalogue_skips_heavy_queries_and_changes_are_seen(conn, scra
         "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, file_role, tier) "
         "VALUES ('synthetic/gating.jsonl','synthetic','pi','local','main','hot') RETURNING id"
     ).fetchone()[0]
-    conn.execute("INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')", (source,))
+    conn.execute(
+        "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')",
+        (source,),
+    )
     flush_stats(conn)
     conn.commit()
     clock = Clock()
@@ -73,11 +80,16 @@ def test_unchanged_catalogue_skips_heavy_queries_and_changes_are_seen(conn, scra
     clock.advance(20)
     assert values(collector) == first
     assert not any(ran(fragment, mark) for fragment in (PARSE_ISSUES, EMBED_FAILURES, SOURCES))
-    assert ran("FROM ah.parse_issue WHERE false", mark) and ran("FROM ah.loop_run WHERE false", mark)
+    assert ran("FROM ah.parse_issue WHERE false", mark) and ran(
+        "FROM ah.loop_run WHERE false", mark
+    )
     assert all(failed is False for _, failed in collector.section_health.values())
 
     # A committed write moves the token; inside the minimum interval the cached value is reused...
-    conn.execute("INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 1, 'json_error')", (source,))
+    conn.execute(
+        "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 1, 'json_error')",
+        (source,),
+    )
     flush_stats(conn)
     conn.commit()
     mark = len(Spy.log)

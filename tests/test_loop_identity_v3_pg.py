@@ -11,12 +11,18 @@ from test_loop_launch_v3_pg import transcript
 from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 
 
 @pytest.fixture
 def clean(conn):  # noqa: F811
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.loop_run_metadata")
     conn.execute("DELETE FROM ah.loop_receipt")
     conn.execute("DELETE FROM ah.meta WHERE key='loops_identity_v3_projection_v1'")
@@ -33,7 +39,14 @@ def observe(db, *, machine="machine-a", origin="example/project", digest=DIGEST,
     db.execute(
         "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin) "
         "VALUES (%s,%s,'closeout',%s,%s,%s,%s)",
-        (machine, CLOSEOUT, "b" * 64, HEADER.replace(DIGEST, digest), when or AT + timedelta(minutes=1), origin),
+        (
+            machine,
+            CLOSEOUT,
+            "b" * 64,
+            HEADER.replace(DIGEST, digest),
+            when or AT + timedelta(minutes=1),
+            origin,
+        ),
     )
     db.commit()
 
@@ -58,7 +71,9 @@ def test_metadata_only_pass_finishes_and_conflicting_copy_revokes(clean, tmp_pat
     refresh(clean, {"claude-test": tmp_path})
     observe(clean)
     refresh(clean)
-    assert result(clean) == [("v3", CLOSEOUT, CHARTER, "example/project", "loop14", DIGEST, "finished", "closeout")]
+    assert result(clean) == [
+        ("v3", CLOSEOUT, CHARTER, "example/project", "loop14", DIGEST, "finished", "closeout")
+    ]
     observe(clean, machine="machine-b", origin="example/other")
     refresh(clean)
     assert result(clean)[0][3:6] == (None, None, None)
@@ -99,13 +114,20 @@ def test_exact_structured_fallback_requires_success_and_origin(clean, tmp_path, 
     captured_fixture(tmp_path, agent)
     refresh(clean, {agent + "-test": tmp_path})
     root = clean.execute("SELECT root_session_id FROM ah.loop_run").fetchone()[0]
-    clean.execute("UPDATE ah.session SET git_remote_url='https://example.org/example/project.git' WHERE id=%s", (root,))
-    clean.execute("INSERT INTO ah.dirty_session(session_id) VALUES(%s) ON CONFLICT DO NOTHING", (root,))
+    clean.execute(
+        "UPDATE ah.session SET git_remote_url='https://example.org/example/project.git' WHERE id=%s",
+        (root,),
+    )
+    clean.execute(
+        "INSERT INTO ah.dirty_session(session_id) VALUES(%s) ON CONFLICT DO NOTHING", (root,)
+    )
     clean.commit()
     refresh(clean)
     assert result(clean)[0][3:] == ("example/project", "loop14", DIGEST, "finished", "closeout")
     clean.execute("UPDATE ah.tool_call SET outcome='error' WHERE call_uid='closeout'")
-    clean.execute("INSERT INTO ah.dirty_session(session_id) VALUES(%s) ON CONFLICT DO NOTHING", (root,))
+    clean.execute(
+        "INSERT INTO ah.dirty_session(session_id) VALUES(%s) ON CONFLICT DO NOTHING", (root,)
+    )
     clean.commit()
     refresh(clean)
     assert result(clean)[0][6] != "finished"
@@ -176,7 +198,12 @@ def test_retained_unicode_body_agrees_with_collected_file_hash(clean, tmp_path):
     clean.execute(
         "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin) "
         "VALUES('machine-a',%s,'closeout',%s,%s,%s,'example/project')",
-        (CLOSEOUT, hashlib.sha256(content.encode()).hexdigest(), HEADER, AT + timedelta(seconds=20)),
+        (
+            CLOSEOUT,
+            hashlib.sha256(content.encode()).hexdigest(),
+            HEADER,
+            AT + timedelta(seconds=20),
+        ),
     )
     clean.commit()
     refresh(clean)

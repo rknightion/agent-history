@@ -25,14 +25,26 @@ def test_frozen_hybrid_rules_and_watch_heartbeat():
     assert loop_live.project([review], AT)["live_phase"] == "reviewing"
     assert loop_live.project([dispatch], AT + timedelta(minutes=61))["live_phase"] == "waiting"
     heartbeat = event("heartbeat", 60)
-    assert loop_live.project([dispatch, heartbeat], AT + timedelta(minutes=61))["live_phase"] == "working"
+    assert (
+        loop_live.project([dispatch, heartbeat], AT + timedelta(minutes=61))["live_phase"]
+        == "working"
+    )
     returned = event("return", 1, run="one")
-    watch = event("watch", 2, op="start", what="CI proof", deadline=(AT + timedelta(minutes=30)).isoformat())
-    assert loop_live.project([dispatch, returned, watch], AT + timedelta(minutes=20))["live_phase"] == "gating"
-    assert loop_live.project([dispatch, returned, watch], AT + timedelta(minutes=31))["live_phase"] == "waiting"
+    watch = event(
+        "watch", 2, op="start", what="CI proof", deadline=(AT + timedelta(minutes=30)).isoformat()
+    )
+    assert (
+        loop_live.project([dispatch, returned, watch], AT + timedelta(minutes=20))["live_phase"]
+        == "gating"
+    )
+    assert (
+        loop_live.project([dispatch, returned, watch], AT + timedelta(minutes=31))["live_phase"]
+        == "waiting"
+    )
     assert (
         loop_live.project(
-            [dispatch, returned, watch, event("watch", 3, op="stop", what="CI proof")], AT + timedelta(minutes=20)
+            [dispatch, returned, watch, event("watch", 3, op="stop", what="CI proof")],
+            AT + timedelta(minutes=20),
         )["live_phase"]
         == "waiting"
     )
@@ -48,7 +60,9 @@ def test_v3_roles_through_live_projection(prefix):
         ("reviewer", "review"),
         ("scout", "scout"),
     ):
-        state = loop_live.project([event("dispatch", lane="one", agent=prefix + name, run="one")], AT)
+        state = loop_live.project(
+            [event("dispatch", lane="one", agent=prefix + name, run="one")], AT
+        )
         assert state["phase_input"]["live_lanes"][0]["role"] == family
         assert state["live_phase"] == ("reviewing" if family == "review" else "working")
 
@@ -59,7 +73,9 @@ def test_qualified_v2_live_roles_keep_their_families():
         ("security-reviewer", "review"),
         ("lane-worker", "implementation"),
     ):
-        state = loop_live.project([event("dispatch", agent="agent-workflows:" + name, run="one")], AT)
+        state = loop_live.project(
+            [event("dispatch", agent="agent-workflows:" + name, run="one")], AT
+        )
         assert state["phase_input"]["live_lanes"][0]["role"] == family
 
 
@@ -84,7 +100,9 @@ def test_unknown_is_not_zero_and_structured_bounds():
 
 def test_append_uses_successful_final_simple_command_and_exact_recorded_target():
     target = "/tmp/synthetic/codex/report-synthetic-loop1.md"
-    command = "loop-state append codex/state-synthetic-loop1.jsonl judgement 'text=Fix the failing gate'"
+    command = (
+        "loop-state append codex/state-synthetic-loop1.jsonl judgement 'text=Fix the failing gate'"
+    )
     parsed = loop_live.append_event(command, "/tmp/synthetic", target, AT)
     assert parsed == event("judgement", text="Fix the failing gate")
     assert loop_live.append_event(command, "/tmp/other", target, AT) is None
@@ -109,23 +127,30 @@ def test_digest_is_compact_and_change_driven_without_redaction():
     body = loop_live.digest(state)
     assert len(json.dumps(body).encode()) <= loop_live.DIGEST_BYTES
     assert "Synthetic sensitive text stays verbatim." in json.dumps(body)
-    assert loop_live.digest_key(state) != loop_live.digest_key(loop_live.project(events, AT + timedelta(minutes=20)))
+    assert loop_live.digest_key(state) != loop_live.digest_key(
+        loop_live.project(events, AT + timedelta(minutes=20))
+    )
 
 
 def test_heartbeat_is_activity_evidence_not_a_paid_change_in_the_same_quiet_bucket():
-    events = [event("open"), event("dispatch", lane="one", task="TASK-1", agent="complex-worker", run="one")]
+    events = [
+        event("open"),
+        event("dispatch", lane="one", task="TASK-1", agent="complex-worker", run="one"),
+    ]
     before = loop_live.project(events, AT + timedelta(minutes=1))
     after = loop_live.project(events + [event("heartbeat", 5)], AT + timedelta(minutes=6))
     assert before["evidence_at"] != after["evidence_at"]
-    assert before["phase_input"]["timing"]["quiet_for"] == after["phase_input"]["timing"]["quiet_for"]
+    assert (
+        before["phase_input"]["timing"]["quiet_for"] == after["phase_input"]["timing"]["quiet_for"]
+    )
     assert loop_live.digest_key(before) == loop_live.digest_key(after)
 
 
 def test_closed_digest_does_not_pay_again_for_elapsed_quiet_buckets():
     closed = [event("open"), event("close", 1)]
-    assert loop_live.digest_key(loop_live.project(closed, AT + timedelta(minutes=2))) == loop_live.digest_key(
-        loop_live.project(closed, AT + timedelta(hours=2))
-    )
+    assert loop_live.digest_key(
+        loop_live.project(closed, AT + timedelta(minutes=2))
+    ) == loop_live.digest_key(loop_live.project(closed, AT + timedelta(hours=2)))
 
 
 def test_json_rejects_nonfinite_constants():
@@ -134,7 +159,10 @@ def test_json_rejects_nonfinite_constants():
 
 
 def test_summary_validation_and_no_special_secret_scrubbing():
-    summary = {"headline": "Synthetic sensitive text", "summary": "The root is working. A gate is still pending."}
+    summary = {
+        "headline": "Synthetic sensitive text",
+        "summary": "The root is working. A gate is still pending.",
+    }
     assert loop_live.validate_summary(summary) == summary
     for invalid in (
         {**summary, "headline": "x" * 121},
@@ -147,7 +175,9 @@ def test_summary_validation_and_no_special_secret_scrubbing():
 
 def summary_fixture(name):
     """Public synthetic provider replies; usage is simulated, not tokenised transcript text."""
-    return json.loads((Path(__file__).parent / "fixtures" / "loop_live" / f"summary_{name}.json").read_text())
+    return json.loads(
+        (Path(__file__).parent / "fixtures" / "loop_live" / f"summary_{name}.json").read_text()
+    )
 
 
 def test_summary_length_is_not_visible_success():
@@ -252,7 +282,12 @@ def test_documented_jev_native_envelope_and_authoritative_returned_version(monke
     if shape == "cf-direct":
         documented = {"success": True, "result": native, "errors": [], "messages": []}
     elif shape == "cf-run-record":
-        documented = {"success": True, "result": {"state": "Completed", "result": native}, "errors": [], "messages": []}
+        documented = {
+            "success": True,
+            "result": {"state": "Completed", "result": native},
+            "errors": [],
+            "messages": [],
+        }
     captured = []
 
     class Response:
@@ -274,7 +309,9 @@ def test_documented_jev_native_envelope_and_authoritative_returned_version(monke
 
     monkeypatch.setenv("SYNTHETIC_LOOP_TOKEN", "synthetic")
     monkeypatch.setattr(loop_live.urllib.request, "build_opener", lambda *_: Opener())
-    config = LoopLive(enabled=True, jev_url="https://example.invalid/jev", api_key_env="SYNTHETIC_LOOP_TOKEN")
+    config = LoopLive(
+        enabled=True, jev_url="https://example.invalid/jev", api_key_env="SYNTHETIC_LOOP_TOKEN"
+    )
     response = loop_live.request(config, "jev", state)
     assert captured == [
         {
@@ -291,7 +328,9 @@ def test_jev_top_level_body_at_network_edge(monkeypatch):
 
     from agent_history.config import LoopLive
 
-    state = loop_live.digest(loop_live.project([event("open"), event("judgement", text="Gate pending.")], AT))
+    state = loop_live.digest(
+        loop_live.project([event("open"), event("judgement", text="Gate pending.")], AT)
+    )
     captured = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -336,7 +375,10 @@ def test_jev_top_level_body_at_network_edge(monkeypatch):
             "path": "/workers-ai/run/typesafe/jev",
             "body": {
                 "state": state["phase_input"],
-                "questions": {**loop_live.HYBRID_QUESTIONS, "phase": loop_live.WHOLE_PHASE_QUESTION},
+                "questions": {
+                    **loop_live.HYBRID_QUESTIONS,
+                    "phase": loop_live.WHOLE_PHASE_QUESTION,
+                },
             },
             "user_agent": "agent-history-loop-live/1.0",
             "auth": "Bearer synthetic",
@@ -348,7 +390,9 @@ def test_jev_top_level_body_at_network_edge(monkeypatch):
 
 @pytest.mark.parametrize("kind", ["jev", "summary"])
 @pytest.mark.parametrize(
-    "text", ["x" * 40000, "\u0001" * 8000, "\U00010348" * 8192], ids=["ascii", "escaped-control", "multibyte"]
+    "text",
+    ["x" * 40000, "\u0001" * 8000, "\U00010348" * 8192],
+    ids=["ascii", "escaped-control", "multibyte"],
 )
 def test_complete_wire_byte_limit_rejects_before_http(monkeypatch, text, kind):
     from agent_history.config import LoopLive
@@ -492,7 +536,9 @@ def test_cf_documented_answer_schema_is_not_replaced_by_loose_numeric_fields(def
 
 
 def test_verified_conservative_reservations_and_disabled_configuration():
-    assert loop_live.reservation("jev") == Decimal(65536) * Decimal("0.042") / Decimal(1000000) * Decimal("1.05")
+    assert loop_live.reservation("jev") == Decimal(65536) * Decimal("0.042") / Decimal(
+        1000000
+    ) * Decimal("1.05")
     assert loop_live.reservation("summary") == (
         Decimal(1048576) * Decimal("0.30") + Decimal(loop_live.OUTPUT_LIMIT) * Decimal("1.20")
     ) / Decimal(1000000) * Decimal("1.05")

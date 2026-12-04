@@ -6,7 +6,8 @@ from agent_history import load
 
 
 @pytest.mark.parametrize(
-    "tail,expected", [(b"\0" * 73, 73), (b'{"type":', 0), (b"{}", 0), (b"\0x", 0), (b"\0\n", 0), (b"", 0)]
+    "tail,expected",
+    [(b"\0" * 73, 73), (b'{"type":', 0), (b"{}", 0), (b"\0x", 0), (b"\0\n", 0), (b"", 0)],
 )
 def test_only_stable_nul_only_tail_is_classified(tmp_path, tail, expected):
     p = tmp_path / "source.jsonl"

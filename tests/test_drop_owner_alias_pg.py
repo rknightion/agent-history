@@ -11,7 +11,9 @@ from agent_history import load  # noqa: E402
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
-pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue DSN not set")
+pytestmark = pytest.mark.skipif(
+    "agent_history_test" not in DSN, reason="disposable catalogue DSN not set"
+)
 MIGRATION = "021_drop_git_owner_alias.sql"
 VIEWS = ("v_agent_commit_quality", "v_agent_commit_quality_weekly", "v_spawn_outcome")
 
@@ -40,7 +42,9 @@ def reset_schema():
         admin.execute("DROP SCHEMA IF EXISTS ah CASCADE")
         admin.execute("CREATE SCHEMA ah AUTHORIZATION ah_writer")
         admin.execute("GRANT USAGE ON SCHEMA ah TO ah_reader")
-        admin.execute("ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader")
+        admin.execute(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE ah_writer IN SCHEMA ah GRANT SELECT ON TABLES TO ah_reader"
+        )
 
 
 def sql_dir():
@@ -59,14 +63,18 @@ def assert_shape(conn):
     assert conn.execute(
         "SELECT count(*) FROM pg_trigger WHERE tgrelid='ah.git_commit'::regclass AND tgname='git_commit_owner_sync'"
     ).fetchone() == (0,)
-    assert conn.execute("SELECT to_regprocedure('ah.sync_git_commit_owner()')").fetchone() == (None,)
+    assert conn.execute("SELECT to_regprocedure('ah.sync_git_commit_owner()')").fetchone() == (
+        None,
+    )
     for view in VIEWS:
         assert conn.execute("SELECT to_regclass(%s)", ("ah." + view,)).fetchone()[0] is not None
-        assert conn.execute("SELECT has_table_privilege('ah_reader', %s, 'SELECT')", ("ah." + view,)).fetchone() == (
-            True,
-        )
+        assert conn.execute(
+            "SELECT has_table_privilege('ah_reader', %s, 'SELECT')", ("ah." + view,)
+        ).fetchone() == (True,)
         conn.execute(f"SELECT * FROM ah.{view} LIMIT 1")
-    assert conn.execute("SELECT count(*) FROM ah.meta WHERE key=%s", ("migration:" + MIGRATION,)).fetchone() == (1,)
+    assert conn.execute(
+        "SELECT count(*) FROM ah.meta WHERE key=%s", ("migration:" + MIGRATION,)
+    ).fetchone() == (1,)
 
 
 def test_migrate_020_preserves_owner_flags_and_reader_views(db, tmp_path, monkeypatch):
@@ -99,13 +107,19 @@ def test_migrate_020_preserves_owner_flags_and_reader_views(db, tmp_path, monkey
     db.commit()
     assert load.apply_schema(db, force=True)
     assert_shape(db)
-    assert db.execute("SELECT sha,author_is_owner FROM ah.git_commit ORDER BY sha").fetchall() == before
+    assert (
+        db.execute("SELECT sha,author_is_owner FROM ah.git_commit ORDER BY sha").fetchall()
+        == before
+    )
     # Replay the DDL, not just the migration-key shortcut; apply_schema recreates the dropped views.
     db.execute((source / "migrations" / MIGRATION).read_text())
     db.execute((source / "migrations" / MIGRATION).read_text())
     load.apply_schema(db, force=True)
     assert_shape(db)
-    assert db.execute("SELECT sha,author_is_owner FROM ah.git_commit ORDER BY sha").fetchall() == before
+    assert (
+        db.execute("SELECT sha,author_is_owner FROM ah.git_commit ORDER BY sha").fetchall()
+        == before
+    )
 
 
 def test_fresh_init_has_only_owner_flag_and_reader_views(db):

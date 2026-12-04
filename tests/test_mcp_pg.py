@@ -75,13 +75,21 @@ def test_server_file_role_member_is_refused(reader, monkeypatch):
     with psycopg.connect(ADMIN, autocommit=True) as admin:
         try:
             admin.execute(
-                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(sql.Identifier(role), sql.Literal(password))
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role), sql.Literal(password)
+                )
             )
             admin.execute(sql.SQL("GRANT pg_read_server_files TO {}").format(sql.Identifier(role)))
-            admin.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(sql.Identifier(role)))
+            admin.execute(
+                sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(
+                    sql.Identifier(role)
+                )
+            )
             from psycopg.conninfo import make_conninfo
 
-            monkeypatch.setenv("AGENT_HISTORY_READER_DSN", make_conninfo(ADMIN, user=role, password=password))
+            monkeypatch.setenv(
+                "AGENT_HISTORY_READER_DSN", make_conninfo(ADMIN, user=role, password=password)
+            )
             with pytest.raises(mcp_server.UnsafeRole, match="pg_read_server_files"):
                 reader.sql_impl("SELECT 1")
         finally:
@@ -156,10 +164,15 @@ def loaded(reader, tmp_path):
     shutil.copytree(fixtures / "claude" / "projects", tmp_path / "claude-home" / "projects")
     shutil.copytree(fixtures / "pi", tmp_path / "pi-home")
     conn = load.connect(DSN)
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     conn.commit()
     sources = {"claude-local": tmp_path / "claude-home", "pi-local": tmp_path / "pi-home"}
-    assert load.refresh(conn, None, None, sources=sources, textfile=None, log=lambda *_: None).errors == 0
+    assert (
+        load.refresh(conn, None, None, sources=sources, textfile=None, log=lambda *_: None).errors
+        == 0
+    )
     load.create_post_load_indexes(conn)
     conn.close()
     return reader
@@ -171,7 +184,9 @@ def test_search_and_session_stay_inside_the_context(loaded, tmp_path, monkeypatc
     monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(config))
     hits = json.loads(loaded.search_impl("repository", "bm25", None, 20, "pi").partition("\n")[2])
     assert hits and {h["namespace"] for h in hits} == {"pi-local"}
-    claude_hits = json.loads(loaded.search_impl("repository", "bm25", None, 20, "claude").partition("\n")[2])
+    claude_hits = json.loads(
+        loaded.search_impl("repository", "bm25", None, 20, "claude").partition("\n")[2]
+    )
     assert all(h["namespace"] == "claude-local" for h in claude_hits)
     root = "01900000-0000-7000-8000-00000000a001"
     assert "resp_root" not in loaded.session_impl(root, "", "pi")  # a timeline, not raw calls

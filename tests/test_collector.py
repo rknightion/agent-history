@@ -25,7 +25,9 @@ def test_git_commits_collects_only_exact_task_trailers(tmp_path):
     ]
     for message in messages:
         _git(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", message)
-    rows = C.git_commits({"path": repo, "ref": "main", "slug": "github.com/example/widget", "emails": set()}, 1)
+    rows = C.git_commits(
+        {"path": repo, "ref": "main", "slug": "github.com/example/widget", "emails": set()}, 1
+    )
     by_subject = {row["subject"]: row["task_ids"] for row in rows}
     assert by_subject == {
         "plain subject": [],
@@ -42,12 +44,16 @@ def test_git_commits_drop_neutral_loop_alias_trailers(tmp_path):
     _git(repo, "init", "-q", "-b", "main")
     message = "land lanes\n\nTask: loop36-7\nTask: LOOP12-3\nTask: loop36-roles\nTask: TASK-1001"
     _git(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", message)
-    [row] = C.git_commits({"path": repo, "ref": "main", "slug": "github.com/example/widget", "emails": set()}, 1)
+    [row] = C.git_commits(
+        {"path": repo, "ref": "main", "slug": "github.com/example/widget", "emails": set()}, 1
+    )
     assert row["task_ids"] == ["TASK-1001"]
 
 
 def test_repo_context_is_the_same_whatever_the_host_default(monkeypatch):
-    monkeypatch.setattr(C, "REPO_CONTEXTS", {"github.com/own": "home", "github.com/own/client": "office"})
+    monkeypatch.setattr(
+        C, "REPO_CONTEXTS", {"github.com/own": "home", "github.com/own/client": "office"}
+    )
     for default in ("home", "office"):
         monkeypatch.setattr(C, "CONTEXT", default)
         assert C.repo_context("github.com/Own/widget") == "home"
@@ -144,7 +150,12 @@ def _git(repo: Path, *args: str) -> str:
         "GIT_TERMINAL_PROMPT": "0",
     }
     result = subprocess.run(
-        ["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, env=env, timeout=30
+        ["git", "-C", str(repo), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
     )
     if result.returncode != 0:
         raise RuntimeError(f"git {args} failed: {result.stderr}")
@@ -210,7 +221,11 @@ def test_git_commit_files_matches_git_log_name_status(tmp_path):
 
     expected = _name_status(repo)
     got = {(r["sha"], r["change"], r["old_path"], r["path"]) for r in rows}
-    want = {(sha, change, old, path) for sha, entries in expected.items() for change, old, path in entries}
+    want = {
+        (sha, change, old, path)
+        for sha, entries in expected.items()
+        for change, old, path in entries
+    }
     assert got == want
 
     by_path = {r["path"]: r for r in rows if r["sha"] == sha2}
@@ -224,7 +239,10 @@ def test_git_commit_files_matches_git_log_name_status(tmp_path):
         "insertions": 1,
         "deletions": 0,
     }
-    assert by_path["renamed.txt"]["old_path"] == "torename.txt" and by_path["renamed.txt"]["change"] == "R"
+    assert (
+        by_path["renamed.txt"]["old_path"] == "torename.txt"
+        and by_path["renamed.txt"]["change"] == "R"
+    )
     assert by_path["todelete.txt"] == {
         "repo_slug": "test/repo",
         "sha": sha2,
@@ -251,7 +269,17 @@ def test_git_commit_files_merge_uses_first_parent_only_and_never_duplicates(tmp_
     (repo / "other.txt").write_text("base\nmain-change\n")
     _git(repo, "add", "other.txt")
     _commit(repo, "main-change")
-    _git(repo, "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "feature", "-m", "merge feature")
+    _git(
+        repo,
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "-q",
+        "--no-ff",
+        "feature",
+        "-m",
+        "merge feature",
+    )
     merge_sha = _git(repo, "rev-parse", "HEAD").strip()
 
     info = {"path": repo, "ref": "main", "slug": "test/merge-repo"}
@@ -284,18 +312,27 @@ def test_git_commit_files_keeps_repos_isolated(tmp_path):
     _git(repo_b, "add", "b.txt")
     sha_b = _commit(repo_b, "commit b")
 
-    rows_a = C.git_commit_files({"path": repo_a, "ref": "main", "slug": "github.com/example/repo-a"}, 30)
-    rows_b = C.git_commit_files({"path": repo_b, "ref": "main", "slug": "github.com/example/repo-b"}, 30)
+    rows_a = C.git_commit_files(
+        {"path": repo_a, "ref": "main", "slug": "github.com/example/repo-a"}, 30
+    )
+    rows_b = C.git_commit_files(
+        {"path": repo_b, "ref": "main", "slug": "github.com/example/repo-b"}, 30
+    )
 
-    assert {(r["repo_slug"], r["sha"], r["path"]) for r in rows_a} == {("github.com/example/repo-a", sha_a, "a.txt")}
-    assert {(r["repo_slug"], r["sha"], r["path"]) for r in rows_b} == {("github.com/example/repo-b", sha_b, "b.txt")}
+    assert {(r["repo_slug"], r["sha"], r["path"]) for r in rows_a} == {
+        ("github.com/example/repo-a", sha_a, "a.txt")
+    }
+    assert {(r["repo_slug"], r["sha"], r["path"]) for r in rows_b} == {
+        ("github.com/example/repo-b", sha_b, "b.txt")
+    }
 
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 
 
 @pytest.mark.skipif(
-    not DSN or "agent_history_test" not in DSN, reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set"
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 def test_git_commit_file_upsert_is_idempotent():
     """The exact upsert the collector runs: an unchanged second run must write 0 rows (migration 003)."""
@@ -339,10 +376,24 @@ def test_git_commit_file_upsert_is_idempotent():
         conn.execute("DELETE FROM ah.git_commit_file WHERE repo_slug = %s", (slug,))
         conn.commit()
         with conn.transaction(), conn.cursor() as cur:
-            first = C.upsert(cur, "git_commit_file", C.GIT_FILE_COLS, ["repo_slug", "sha", "path"], rows, touch=False)
+            first = C.upsert(
+                cur,
+                "git_commit_file",
+                C.GIT_FILE_COLS,
+                ["repo_slug", "sha", "path"],
+                rows,
+                touch=False,
+            )
         assert first == (3, 0)
         with conn.transaction(), conn.cursor() as cur:
-            second = C.upsert(cur, "git_commit_file", C.GIT_FILE_COLS, ["repo_slug", "sha", "path"], rows, touch=False)
+            second = C.upsert(
+                cur,
+                "git_commit_file",
+                C.GIT_FILE_COLS,
+                ["repo_slug", "sha", "path"],
+                rows,
+                touch=False,
+            )
         assert second == (0, 0)  # unchanged rows: the second run writes nothing
     finally:
         conn.execute("DELETE FROM ah.git_commit_file WHERE repo_slug = %s", (slug,))
@@ -396,7 +447,9 @@ def test_task_row_normalises_key_and_london_dates():
     row = C.task_row(fm, pad=4, archived=False)
     assert row is not None
     assert row["task_key"] == "SYN-0091"
-    assert row["status"] == "In Progress" and row["priority"] == "high" and row["project"] == "camden"
+    assert (
+        row["status"] == "In Progress" and row["priority"] == "high" and row["project"] == "camden"
+    )
     # Naive dates are Europe/London: 15:02 BST is 14:02 UTC; a bare date is local midnight.
     assert row["created_at"].astimezone(UTC) == datetime(2026, 9, 25, 14, 2, tzinfo=UTC)
     assert row["updated_at"].astimezone(UTC) == datetime(2026, 6, 30, 23, 0, tzinfo=UTC)
@@ -409,11 +462,17 @@ def test_task_row_normalises_key_and_london_dates():
 
 
 def test_updated_falls_back_to_created():
-    fm = C.parse_frontmatter("---\nid: lab-7\ntitle: t\nstatus: To Do\ncreated_date: '2026-09-01 10:00'\n---\n")
+    fm = C.parse_frontmatter(
+        "---\nid: lab-7\ntitle: t\nstatus: To Do\ncreated_date: '2026-09-01 10:00'\n---\n"
+    )
     assert fm is not None
     row = C.task_row(fm, pad=None, archived=False)
     assert row is not None
-    assert row["task_key"] == "LAB-7" and row["updated_at"] == row["created_at"] and row["labels"] == []
+    assert (
+        row["task_key"] == "LAB-7"
+        and row["updated_at"] == row["created_at"]
+        and row["labels"] == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -475,7 +534,9 @@ def test_permission_line_keeps_structure_never_text():
     assert row["tool_name"] == "Bash" and row["cmd_verb"] == "curl"
     assert row["reason"] == "classifier:auto" and row["is_subagent"] is True
     assert len(row["line_hash"]) == 64 and row["line_hash"] == without_newline["line_hash"]
-    assert "Bearer" not in json.dumps(row, default=str) and "example.test" not in json.dumps(row, default=str)
+    assert "Bearer" not in json.dumps(row, default=str) and "example.test" not in json.dumps(
+        row, default=str
+    )
     web = C.permission_row(
         json.dumps(
             {
@@ -530,7 +591,11 @@ def test_done_transitions_come_from_status_changes_in_task_files(tmp_path):
     info = {"path": repo, "ref": "main", "slug": "github.com/example/tracker"}
     events = C.backlog_done_events(info, 30, 4)
     assert sorted((e["task_key"], e["sha"], e["from_status"]) for e in events) == sorted(
-        [("EX-0001", flipped, "To Do"), ("EX-0001", again, "In Progress"), ("EX-0003.01", again, "In Progress")]
+        [
+            ("EX-0001", flipped, "To Do"),
+            ("EX-0001", again, "In Progress"),
+            ("EX-0003.01", again, "In Progress"),
+        ]
     )
     assert {e["repo_slug"] for e in events} == {"github.com/example/tracker"}
     assert all(e["done_at"].tzinfo is not None for e in events)
@@ -559,7 +624,9 @@ def test_done_transition_ignores_body_lines_and_reads_unicode_names(tmp_path):
     _git(repo, "add", "-A")
     closed = _commit(repo, "close the unicode-named task")
     info = {"path": repo, "ref": "main", "slug": "github.com/example/tracker"}
-    assert [(e["task_key"], e["sha"]) for e in C.backlog_done_events(info, 30, 4)] == [("EX-0002", closed)]
+    assert [(e["task_key"], e["sha"]) for e in C.backlog_done_events(info, 30, 4)] == [
+        ("EX-0002", closed)
+    ]
 
 
 def test_done_transition_on_a_merged_branch_counts_once_at_the_merge(tmp_path):
@@ -577,8 +644,20 @@ def test_done_transition_on_a_merged_branch_counts_once_at_the_merge(tmp_path):
     (repo / "other.txt").write_text("x\n")
     _git(repo, "add", "-A")
     _commit(repo, "main moves on")
-    _git(repo, "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+    _git(
+        repo,
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge feature",
+        "feature",
+    )
     merge = _git(repo, "rev-parse", "HEAD").strip()
     info = {"path": repo, "ref": "main", "slug": "github.com/example/tracker"}
     events = C.backlog_done_events(info, 30, 4)
-    assert [(e["task_key"], e["sha"]) for e in events] == [("EX-0001", merge)] and merge != branch_commit
+    assert [(e["task_key"], e["sha"]) for e in events] == [
+        ("EX-0001", merge)
+    ] and merge != branch_commit

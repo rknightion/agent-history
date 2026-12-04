@@ -25,23 +25,37 @@ def samples(text, name):
 def test_transcript_and_persisted_collector_models_are_private(tmp_path):
     source = tmp_path / "pi" / "sessions" / "synthetic"
     source.mkdir(parents=True)
-    models = ["/synthetic/private/model-path", "gpt-6.1-sol-private-suffix", "gpt-6.1-sol", "claude-opus-4-6"]
+    models = [
+        "/synthetic/private/model-path",
+        "gpt-6.1-sol-private-suffix",
+        "gpt-6.1-sol",
+        "claude-opus-4-6",
+    ]
     records = [{"type": "session", "id": "synthetic", "timestamp": "2026-09-29T20:00:00Z"}]
     for model in models:
         records.append(
             {
                 "type": "message",
                 "timestamp": "2026-09-29T20:00:01Z",
-                "message": {"role": "assistant", "model": model, "usage": {"input": 1, "output": 1}, "content": []},
+                "message": {
+                    "role": "assistant",
+                    "model": model,
+                    "usage": {"input": 1, "output": 1},
+                    "content": [],
+                },
             }
         )
     transcript = source / "fixture.jsonl"
     transcript.write_text("".join(json.dumps(record) + "\n" for record in records))
-    config = parse_config({"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"first_parse_days": 1000}})
+    config = parse_config(
+        {"sources": {"pi-local": str(tmp_path / "pi")}, "efficiency": {"first_parse_days": 1000}}
+    )
     collector = EfficiencyCollector(config, tmp_path / "collector-state")
     text = scrape([collector], tmp_path / "counter-state")
     transcript.unlink()  # Same real collector now reads the historical series from its state file.
-    restarted = scrape([EfficiencyCollector(config, collector.state_dir)], tmp_path / "counter-state")
+    restarted = scrape(
+        [EfficiencyCollector(config, collector.state_dir)], tmp_path / "counter-state"
+    )
     for output in (text, restarted):
         assert all(model not in output for model in models[:2])
         calls = samples(output, "agent_efficiency_model_calls_total")
@@ -56,16 +70,23 @@ def test_missing_model_value_is_unknown_at_http_boundary(tmp_path):
         name = "synthetic"
 
         def collect(self):
-            return [Family("agent_calls_total", "counter", "Calls.", (Sample((("model", ""),), 1),))]
+            return [
+                Family("agent_calls_total", "counter", "Calls.", (Sample((("model", ""),), 1),))
+            ]
 
-    assert samples(scrape([Collector()], tmp_path), "agent_calls_total") == ['agent_calls_total{model="unknown"} 1']
+    assert samples(scrape([Collector()], tmp_path), "agent_calls_total") == [
+        'agent_calls_total{model="unknown"} 1'
+    ]
 
 
 def test_privacy_collisions_preserve_histograms_and_historical_counters(tmp_path):
     private = ["/synthetic/private/one", "/synthetic/private/two"]
     counter_name = "agent_efficiency_model_calls_total"
     historic = {
-        json.dumps([counter_name, [["model", model]]], separators=(",", ":")): {"raw": raw, "value": raw + 10}
+        json.dumps([counter_name, [["model", model]]], separators=(",", ":")): {
+            "raw": raw,
+            "value": raw + 10,
+        }
         for model, raw in zip(private, [2, 3])
     }
     (tmp_path / "counters.json").write_text(json.dumps(historic))
@@ -75,14 +96,21 @@ def test_privacy_collisions_preserve_histograms_and_historical_counters(tmp_path
 
         def collect(self):
             counter = Family(
-                counter_name, "counter", "Calls.", tuple(Sample((("model", m),), n) for m, n in zip(private, [2, 3]))
+                counter_name,
+                "counter",
+                "Calls.",
+                tuple(Sample((("model", m),), n) for m, n in zip(private, [2, 3])),
             )
             histogram = Family(
                 "agent_latency",
                 "histogram",
                 "Latency.",
                 tuple(
-                    Sample(tuple(sorted({"model": model, **labels}.items())), value, "agent_latency" + suffix)
+                    Sample(
+                        tuple(sorted({"model": model, **labels}.items())),
+                        value,
+                        "agent_latency" + suffix,
+                    )
                     for model in private
                     for suffix, labels, value in [
                         ("_bucket", {"le": "1"}, 1),
@@ -117,8 +145,17 @@ def test_standalone_namespace_collisions_keep_counts_and_time_extrema(tmp_path):
         os.utime(path, (mtime, mtime))
     text = scrape([ArchiveCollector(hot, None, None, None)], tmp_path / "state")
     assert "fixture-a" not in text and "fixture-b" not in text
-    for suffix, expected in [("files", 2), ("bytes", 8), ("oldest_mtime_seconds", 100), ("newest_mtime_seconds", 200)]:
-        rows = [line for line in samples(text, "agent_sessions_storage_" + suffix) if 'tier="hot"' in line]
+    for suffix, expected in [
+        ("files", 2),
+        ("bytes", 8),
+        ("oldest_mtime_seconds", 100),
+        ("newest_mtime_seconds", 200),
+    ]:
+        rows = [
+            line
+            for line in samples(text, "agent_sessions_storage_" + suffix)
+            if 'tier="hot"' in line
+        ]
         assert len(rows) == 1
         assert 'namespace="pi-standalone"' in rows[0]
         assert 'machine="other"' in rows[0]
@@ -200,10 +237,14 @@ def test_source_resets_restart_and_disappearance_before_public_sum(tmp_path, his
     check(29 + offset)
 
 
-@pytest.mark.skipif(not os.environ.get("AGENT_HISTORY_TEST_DSN"), reason="needs disposable database DSN")
+@pytest.mark.skipif(
+    not os.environ.get("AGENT_HISTORY_TEST_DSN"), reason="needs disposable database DSN"
+)
 def test_actual_periodic_cli_malformed_source_exits_without_payload(tmp_path):
     private = "/synthetic/private/source-value"
-    dsn = os.environ["AGENT_HISTORY_TEST_DSN"]  # Required disposable database, never a live catalogue.
+    dsn = os.environ[
+        "AGENT_HISTORY_TEST_DSN"
+    ]  # Required disposable database, never a live catalogue.
     result = subprocess.run(
         [
             sys.executable,
@@ -229,15 +270,21 @@ def test_actual_periodic_cli_malformed_source_exits_without_payload(tmp_path):
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize("status, expected", [(7, 7), (0, 0), ("/synthetic/private/exit", 1), (None, 1)])
-def test_periodic_system_exit_is_numeric_and_does_not_retry(monkeypatch, tmp_path, capsys, status, expected):
+@pytest.mark.parametrize(
+    "status, expected", [(7, 7), (0, 0), ("/synthetic/private/exit", 1), (None, 1)]
+)
+def test_periodic_system_exit_is_numeric_and_does_not_retry(
+    monkeypatch, tmp_path, capsys, status, expected
+):
     from agent_history import cli, load
 
     def connect(dsn):
         raise SystemExit(status)
 
     monkeypatch.setattr(load, "connect", connect)
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("SystemExit must escape, not retry"))
+    monkeypatch.setattr(
+        cli.time, "sleep", lambda seconds: pytest.fail("SystemExit must escape, not retry")
+    )
     with pytest.raises(SystemExit) as caught:
         cli.main(["--config", str(tmp_path / "absent.toml"), "index", "--every", "1"])
     assert caught.value.code == expected
@@ -257,7 +304,9 @@ def test_periodic_other_base_exceptions_escape(monkeypatch, tmp_path, exception)
         raise exception()
 
     monkeypatch.setattr(load, "connect", connect)
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: pytest.fail("BaseException must escape, not retry"))
+    monkeypatch.setattr(
+        cli.time, "sleep", lambda seconds: pytest.fail("BaseException must escape, not retry")
+    )
     with pytest.raises(exception):
         cli.main(["--config", str(tmp_path / "absent.toml"), "index", "--every", "1"])
 
@@ -299,7 +348,9 @@ def test_periodic_nested_config_diagnostic_is_suppressed(monkeypatch, tmp_path, 
     # The line names the fixed config key that failed, never the operator's misspelt key or its value.
     assert output.err == f"agent-history: {command} failed (config: top_level); retrying\n"
     assert cli.main(["--config", str(config), command]) == 2
-    assert "synthetic_private_diagnostic" in capsys.readouterr().err  # Interactive diagnostics stay useful.
+    assert (
+        "synthetic_private_diagnostic" in capsys.readouterr().err
+    )  # Interactive diagnostics stay useful.
 
 
 def test_periodic_nested_provider_diagnostic_is_suppressed(monkeypatch, tmp_path, capsys):
@@ -309,7 +360,9 @@ def test_periodic_nested_provider_diagnostic_is_suppressed(monkeypatch, tmp_path
         def close(self):
             pass
 
-    monkeypatch.setattr(load, "connect", lambda dsn: Connection())  # Only the database connection edge is replaced.
+    monkeypatch.setattr(
+        load, "connect", lambda dsn: Connection()
+    )  # Only the database connection edge is replaced.
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopWorker()))
     with pytest.raises(StopWorker):
         cli.main(["--config", str(tmp_path / "absent.toml"), "embed", "--every", "1"])

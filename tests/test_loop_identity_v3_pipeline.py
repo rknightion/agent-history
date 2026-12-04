@@ -20,7 +20,16 @@ def test_real_metadata_iterator_to_projector(tmp_path):
     root.mkdir()
     subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
     subprocess.run(
-        ["git", "-C", str(root), "remote", "add", "origin", "https://example.org/example/project.git"], check=True
+        [
+            "git",
+            "-C",
+            str(root),
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/example/project.git",
+        ],
+        check=True,
     )
     (root / "codex").mkdir()
     charter = root / "codex" / "charter-synthetic-loop14.md"
@@ -45,7 +54,11 @@ def captured_fixture(tmp_path, agent):
         records[0]["payload"]["git"] = {"repository_url": "https://example.org/example/project.git"}
         records[2]["timestamp"] = at
         records[2]["payload"]["input"] = (
-            "*** Begin Patch\n*** Add File: " + CLOSEOUT + "\n+" + HEADER + "\n+Synthetic body.\n*** End Patch"
+            "*** Begin Patch\n*** Add File: "
+            + CLOSEOUT
+            + "\n+"
+            + HEADER
+            + "\n+Synthetic body.\n*** End Patch"
         )
         records[3]["timestamp"] = ended
     elif agent == "claude":
@@ -63,7 +76,10 @@ def captured_fixture(tmp_path, agent):
                             "type": "tool_use",
                             "id": "closeout",
                             "name": "Write",
-                            "input": {"file_path": CLOSEOUT, "content": HEADER + "\nSynthetic body.\n"},
+                            "input": {
+                                "file_path": CLOSEOUT,
+                                "content": HEADER + "\nSynthetic body.\n",
+                            },
                         }
                     ],
                 },
@@ -75,7 +91,13 @@ def captured_fixture(tmp_path, agent):
                 "timestamp": ended,
                 "message": {
                     "role": "user",
-                    "content": [{"type": "tool_result", "tool_use_id": "closeout", "content": "Written successfully."}],
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "closeout",
+                            "content": "Written successfully.",
+                        }
+                    ],
                 },
             },
         ]
@@ -112,7 +134,9 @@ def captured_fixture(tmp_path, agent):
 @pytest.mark.parametrize("agent", ["claude", "codex", "pi"])
 def test_captured_structured_closeout_through_real_parser(tmp_path, agent):
     path = captured_fixture(tmp_path, agent)
-    context = FileContext(str(path), agent + "-test/fixture", agent + "-test", agent, "test", None, "main")
+    context = FileContext(
+        str(path), agent + "-test/fixture", agent + "-test", agent, "test", None, "main"
+    )
     store = MemStore()
     parser, _ = load.parser_for(agent)
     run_file(parser, context, store)
@@ -121,7 +145,9 @@ def test_captured_structured_closeout_through_real_parser(tmp_path, agent):
     (prompt,) = [row for row in store.rows("message") if row["message_class"] == "human_prompt"]
     assert call["session"] == prompt["session"]
     (io,) = [row for row in store.rows("tool_io") if row["call_uid"] == "closeout"]
-    observed = structured_closeout(io["tool_name"], io["input_text"], CLOSEOUT, CWD, io["ts"], call["ended_at"])
+    observed = structured_closeout(
+        io["tool_name"], io["input_text"], CLOSEOUT, CWD, io["ts"], call["ended_at"]
+    )
     assert observed is not None and observed.line1 == HEADER
     # Origin is explicit provenance, not a name found in a prompt/header/cwd.
     origin = _remote("git@example.org:example/project.git")

@@ -43,7 +43,10 @@ def test_unreadable_discovery_preserves_unknown_cached_evidence(tmp_path, monkey
             {"type": "session", "cwd": str(repo)},
             {
                 "type": "message",
-                "message": {"role": "user", "content": "You are the root. Write codex/closeout-widget-loop1.md"},
+                "message": {
+                    "role": "user",
+                    "content": "You are the root. Write codex/closeout-widget-loop1.md",
+                },
             },
         ],
     )
@@ -116,7 +119,9 @@ def test_large_and_slow_inventory_stops_during_discovery(tmp_path, monkeypatch, 
         monkeypatch.setattr(checkout, "MAX_INVENTORY_MEMORY", 512, raising=False)
     result = checkout.collect(config)
     if bound == "time":
-        assert len(visited) <= 3, "discovery eagerly consumed the directory before checking its deadline"
+        assert len(visited) <= 3, (
+            "discovery eagerly consumed the directory before checking its deadline"
+        )
     elif bound == "entries":
         assert len(visited) <= 16
     elif bound == "directories":

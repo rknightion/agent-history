@@ -41,7 +41,9 @@ admin_dsn = tasks_pg.admin_dsn
 role_dsn = tasks_pg.role_dsn
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
+)
 SLUG = "github.com/" + REPO
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$")
 TASK_ID = re.compile(r"^[A-Z][A-Z0-9]{0,15}-\d{1,6}(\.\d{1,4}){0,3}$")
@@ -68,7 +70,9 @@ LANDING_KEYS = {"sha", "subject", "at", "task_ids"}
 
 @pytest.fixture
 def conn(db):
-    db.execute("TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    db.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
     # Collector tables survive the derived-data truncate; clear the ones these tests write.
     db.execute("DELETE FROM ah.git_commit")
     db.execute("DELETE FROM ah.loop_run_metadata")
@@ -86,18 +90,37 @@ class Lanes(Claude):
     def dispatch(self, call: str, brief: str, role: str = "agent-workflows:worker") -> None:
         agent = "a" + uuid.uuid4().hex[:16]
         self.agents[call] = agent
-        tool = {"description": "lane", "prompt": brief, "subagent_type": role, "run_in_background": True}
+        tool = {
+            "description": "lane",
+            "prompt": brief,
+            "subagent_type": role,
+            "run_in_background": True,
+        }
         self.assistant([{"type": "tool_use", "id": call, "name": "Agent", "input": tool}])
         self.user(
-            [{"type": "tool_result", "tool_use_id": call, "content": "Async agent launched successfully."}],
+            [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call,
+                    "content": "Async agent launched successfully.",
+                }
+            ],
             toolUseResult={"isAsync": True, "status": "async_launched", "agentId": agent},
         )
 
-    def hand_back(self, call: str, brief: str, lane: str, status: str, task: str | None = None) -> None:
+    def hand_back(
+        self, call: str, brief: str, lane: str, status: str, task: str | None = None
+    ) -> None:
         agent, at = self.agents[call], self.at + timedelta(seconds=1)
         self.at += timedelta(seconds=3)
         base = {"sessionId": self.root, "agentId": agent, "cwd": CWD, "isSidechain": True}
-        handed = {"v": 3, "lane": lane, "status": status, "tail": "private tail", "worktree": "/tmp/wt"}
+        handed = {
+            "v": 3,
+            "lane": lane,
+            "status": status,
+            "tail": "private tail",
+            "worktree": "/tmp/wt",
+        }
         if task is not None:
             handed["task"] = task
         block = "Done.\n```lane-return\n" + json.dumps(handed) + "\n```"
@@ -133,12 +156,22 @@ class Lanes(Claude):
                 },
             },
         ]
-        write(self.source / "projects" / "synthetic" / self.root / "subagents" / f"agent-{agent}.jsonl", records)
+        write(
+            self.source
+            / "projects"
+            / "synthetic"
+            / self.root
+            / "subagents"
+            / f"agent-{agent}.jsonl",
+            records,
+        )
 
 
 def lanes_loop(source, n: int, start: datetime) -> Lanes:
     root = Lanes(source, str(uuid.uuid4()), start)
-    root.user(f"You are the root. Read codex/charter-synthetic-loop{n}.md. Write codex/closeout-synthetic-loop{n}.md.")
+    root.user(
+        f"You are the root. Read codex/charter-synthetic-loop{n}.md. Write codex/closeout-synthetic-loop{n}.md."
+    )
     return root
 
 
@@ -186,7 +219,8 @@ def commit(
 
 def launch_of(conn, n: int) -> datetime:
     at = conn.execute(
-        "SELECT launch_ts FROM ah.loops WHERE loop = %s AND status IN ('running','waiting','paused')", (f"loop{n}",)
+        "SELECT launch_ts FROM ah.loops WHERE loop = %s AND status IN ('running','waiting','paused')",
+        (f"loop{n}",),
     ).fetchone()[0]
     conn.commit()
     return at
@@ -213,23 +247,31 @@ def assert_shape(document: dict) -> None:
         assert all(isinstance(v, int) and v >= 0 for v in loop["lanes"].values())
         assert loop["lanes"]["total"] == loop["lanes"]["running"] + loop["lanes"]["returned"]
         assert loop["lanes"]["blocked"] <= loop["lanes"]["returned"]
-        assert len(loop["tasks"]) <= 200 and len(loop["events"]) <= 20 and len(loop["landings"]) <= 10
+        assert (
+            len(loop["tasks"]) <= 200 and len(loop["events"]) <= 20 and len(loop["landings"]) <= 10
+        )
         for task in loop["tasks"]:
             assert set(task) == TASK_KEYS and TASK_ID.match(task["id"])
             assert task["state"] in ("landed", "running", "blocked", "returned", "planned")
-            assert isinstance(task["planned"], bool) and (task["title"] is None or isinstance(task["title"], str))
+            assert isinstance(task["planned"], bool) and (
+                task["title"] is None or isinstance(task["title"], str)
+            )
         for event in loop["events"]:
             assert set(event) == EVENT_KEYS and STAMP.match(event["at"])
             assert event["kind"] in ("dispatched", "returned")
             assert event["task_id"] is None or TASK_ID.match(event["task_id"])
             if event["kind"] == "dispatched":
                 assert event["status"] is None
-        assert [e["at"] for e in loop["events"]] == sorted((e["at"] for e in loop["events"]), reverse=True)
+        assert [e["at"] for e in loop["events"]] == sorted(
+            (e["at"] for e in loop["events"]), reverse=True
+        )
         for landing in loop["landings"]:
             assert set(landing) == LANDING_KEYS and re.fullmatch(r"[0-9a-f]{7}", landing["sha"])
             assert STAMP.match(landing["at"]) and landing["task_ids"] == sorted(landing["task_ids"])
             assert len(landing["subject"]) <= 200 and "\n" not in landing["subject"]
-        assert [x["at"] for x in loop["landings"]] == sorted((x["at"] for x in loop["landings"]), reverse=True)
+        assert [x["at"] for x in loop["landings"]] == sorted(
+            (x["at"] for x in loop["landings"]), reverse=True
+        )
 
 
 def states(loop: dict) -> dict[str, tuple]:
@@ -256,7 +298,11 @@ def test_document_keys_states_events_and_landings(conn, tmp_path):
         ("toolu_l6", "L06", "APP-0006", "complete"),
     ):
         brief = header(lane, task, f"Task {task}")
-        loop.dispatch(call, brief, "agent-workflows:senior" if task == "APP-0006" else "agent-workflows:worker")
+        loop.dispatch(
+            call,
+            brief,
+            "agent-workflows:senior" if task == "APP-0006" else "agent-workflows:worker",
+        )
         loop.hand_back(call, brief, lane, status, task)
     # APP-0007: complete, then a later blocked return; the latest worker return decides.
     b7 = header("L07", "APP-0007", "Latest return wins")
@@ -289,17 +335,35 @@ def test_document_keys_states_events_and_landings(conn, tmp_path):
     conn.commit()
     charter(conn, 7, ["APP-0001", "APP-0002", "APP-0004"])
     launched = launch_of(conn, 7)
-    commit(conn, "a" * 40, launched + timedelta(minutes=10), ["APP-0002", "ZZZ-1"], subject="feat: land\nbody line")
-    commit(conn, "b" * 40, launched + timedelta(minutes=11), ["APP-0099"])  # no loop task: not a landing
+    commit(
+        conn,
+        "a" * 40,
+        launched + timedelta(minutes=10),
+        ["APP-0002", "ZZZ-1"],
+        subject="feat: land\nbody line",
+    )
+    commit(
+        conn, "b" * 40, launched + timedelta(minutes=11), ["APP-0099"]
+    )  # no loop task: not a landing
     commit(conn, "c" * 40, launched + timedelta(minutes=12), ["APP-0006"], on_default=False)
     commit(conn, "d" * 40, launched - timedelta(minutes=1), ["APP-0004"])  # before launch
-    commit(conn, "e" * 40, launched + timedelta(minutes=13), ["APP-0005"], slug="github.com/" + OTHER_REPO)
+    commit(
+        conn,
+        "e" * 40,
+        launched + timedelta(minutes=13),
+        ["APP-0005"],
+        slug="github.com/" + OTHER_REPO,
+    )
     commit(conn, "f" * 40, launched + timedelta(minutes=14), ["APP-0003"], subject="x" * 300)
 
     document = detail(conn)
     assert_shape(document)
     [only] = document["loops"]
-    assert (only["loop"], only["status"], only["waiting_until"]) == (7, "waiting", "2030-01-02T03:04:05.000000Z")
+    assert (only["loop"], only["status"], only["waiting_until"]) == (
+        7,
+        "waiting",
+        "2030-01-02T03:04:05.000000Z",
+    )
     assert (only["tasks_landed"], only["commits"]) == (1, 2)
     # 14 lanes: l2, l3b and three scouts are live; nine have returned, l3a, l4, l5, l7b and r8 blocked.
     assert only["lanes"] == {"total": 14, "running": 5, "returned": 9, "blocked": 5}
@@ -338,7 +402,13 @@ def test_document_keys_states_events_and_landings(conn, tmp_path):
     assert ("dispatched", "L02") not in {(e["kind"], e["lane"]) for e in only["events"]}
     newest = only["events"][0]
     # The header-less scout has no lane transcript yet, so nothing names its lane or role.
-    assert (newest["kind"], newest["lane"], newest["role"], newest["task_id"], newest["status"]) == (
+    assert (
+        newest["kind"],
+        newest["lane"],
+        newest["role"],
+        newest["task_id"],
+        newest["status"],
+    ) == (
         "dispatched",
         None,
         None,
@@ -381,7 +451,9 @@ def test_charter_row_prefers_the_newest_collected_ids(conn, tmp_path):
     identify(conn, 7, REPO)
     now = datetime.now(UTC)
     # The newer copy came from a collector that does not record task IDs yet: the older ids win.
-    charter(conn, 7, ["APP-0002", "APP-0001"], machine="machine-a", mtime=now - timedelta(minutes=5))
+    charter(
+        conn, 7, ["APP-0002", "APP-0001"], machine="machine-a", mtime=now - timedelta(minutes=5)
+    )
     charter(conn, 7, None, machine="machine-b", mtime=now)
     [only] = detail(conn)["loops"]
     assert [(t["id"], t["planned"], t["state"]) for t in only["tasks"]] == [
@@ -395,10 +467,26 @@ def test_charter_row_prefers_the_newest_collected_ids(conn, tmp_path):
     assert detail(conn)["loops"][0]["tasks"] == []
     # A newer copy of the same path from another repository, or with no origin, is never used;
     # a github.com/ prefixed origin for this repository is.
-    charter(conn, 7, ["ZZZ-0001"], machine="machine-e", mtime=now - timedelta(seconds=20), origin=OTHER_REPO)
-    charter(conn, 7, ["ZZZ-0002"], machine="machine-f", mtime=now - timedelta(seconds=15), origin=None)
+    charter(
+        conn,
+        7,
+        ["ZZZ-0001"],
+        machine="machine-e",
+        mtime=now - timedelta(seconds=20),
+        origin=OTHER_REPO,
+    )
+    charter(
+        conn, 7, ["ZZZ-0002"], machine="machine-f", mtime=now - timedelta(seconds=15), origin=None
+    )
     assert detail(conn)["loops"][0]["tasks"] == []
-    charter(conn, 7, ["APP-0004"], machine="machine-g", mtime=now - timedelta(seconds=10), origin="github.com/" + REPO)
+    charter(
+        conn,
+        7,
+        ["APP-0004"],
+        machine="machine-g",
+        mtime=now - timedelta(seconds=10),
+        origin="github.com/" + REPO,
+    )
     assert [t["id"] for t in detail(conn)["loops"][0]["tasks"]] == ["APP-0004"]
 
 
@@ -413,7 +501,9 @@ def test_overlapping_loops_attribute_landings_by_task_and_window(conn, tmp_path)
     # loop 5 then loop 6 in one root: loop 5's window ends at loop 6's launch.
     same_root = lanes_loop(tmp_path, 5, start + timedelta(minutes=1))
     same_root.dispatch("toolu_c1", header("c1", "APP-0301", "Earlier run on the root"))
-    same_root.user("You are the root. Read codex/charter-synthetic-loop6.md. Write codex/closeout-synthetic-loop6.md.")
+    same_root.user(
+        "You are the root. Read codex/charter-synthetic-loop6.md. Write codex/closeout-synthetic-loop6.md."
+    )
     same_root.dispatch("toolu_c2", header("c2", "APP-0302", "Later run on the root"))
     same_root.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -421,10 +511,16 @@ def test_overlapping_loops_attribute_landings_by_task_and_window(conn, tmp_path)
         identify(conn, n, REPO)  # loop 5 is reopened with no recorded end
     t7, t8, t6 = launch_of(conn, 7), launch_of(conn, 8), launch_of(conn, 6)
     assert t7 < t8 and launch_of(conn, 5) < t6
-    commit(conn, "1" * 40, t8 + timedelta(minutes=1), ["APP-0101"])  # inside both windows, loop 7's task
+    commit(
+        conn, "1" * 40, t8 + timedelta(minutes=1), ["APP-0101"]
+    )  # inside both windows, loop 7's task
     commit(conn, "2" * 40, t8 + timedelta(minutes=2), ["APP-0201", "APP-0999"])  # loop 8's task
-    commit(conn, "3" * 40, t8 + timedelta(minutes=3), ["APP-0101", "APP-0201"], slug=REPO)  # unprefixed slug
-    commit(conn, "4" * 40, t6 + timedelta(minutes=1), ["APP-0301", "APP-0302"])  # after loop 5's window
+    commit(
+        conn, "3" * 40, t8 + timedelta(minutes=3), ["APP-0101", "APP-0201"], slug=REPO
+    )  # unprefixed slug
+    commit(
+        conn, "4" * 40, t6 + timedelta(minutes=1), ["APP-0301", "APP-0302"]
+    )  # after loop 5's window
     commit(conn, "5" * 40, t6 - timedelta(seconds=1), ["APP-0301"])  # inside loop 5's window
     commit(
         conn, "1" * 40, t8 + timedelta(minutes=1), ["APP-0101"], slug=REPO
@@ -432,7 +528,9 @@ def test_overlapping_loops_attribute_landings_by_task_and_window(conn, tmp_path)
     document = detail(conn)
     assert_shape(document)
     loops = {x["loop"]: x for x in document["loops"]}
-    assert [x["loop"] for x in document["loops"]] == sorted(loops, key=lambda n: loops[n]["launched_at"])
+    assert [x["loop"] for x in document["loops"]] == sorted(
+        loops, key=lambda n: loops[n]["launched_at"]
+    )
     assert [(x["sha"], x["task_ids"]) for x in loops[7]["landings"]] == [
         ("3333333", ["APP-0101", "APP-0201"]),
         ("1111111", ["APP-0101"]),
@@ -453,7 +551,9 @@ def test_overlapping_loops_attribute_landings_by_task_and_window(conn, tmp_path)
 # --- guards and privileges -------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("repo", [None, "", "owner", "owner/repo/extra", "owner/re po", "owner/repo'--"])
+@pytest.mark.parametrize(
+    "repo", [None, "", "owner", "owner/repo/extra", "owner/re po", "owner/repo'--"]
+)
 def test_repo_must_be_an_owner_repo_slug(conn, repo):
     with pytest.raises(errors.InvalidParameterValue) as raised:
         conn.execute("SELECT ah.live_loop_detail(%s)", (repo,))
@@ -491,7 +591,10 @@ def test_scoped_role_reads_its_repo_only(conn, tmp_path, role_dsn, admin_dsn):
     identify(conn, 9, OTHER_REPO)
     expected = detail(conn)
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO.upper(),)).fetchone()[0] == expected
+        assert (
+            narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO.upper(),)).fetchone()[0]
+            == expected
+        )
         narrow.rollback()
         with pytest.raises(errors.InsufficientPrivilege) as refused:
             narrow.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,))
@@ -512,7 +615,10 @@ def test_scoped_role_reads_its_repo_only(conn, tmp_path, role_dsn, admin_dsn):
     if "agent_history_test" in reader:
         with psycopg.connect(reader) as plain:
             assert [
-                x["loop"] for x in plain.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,)).fetchone()[0]["loops"]
+                x["loop"]
+                for x in plain.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,)).fetchone()[
+                    0
+                ]["loops"]
             ] == [9]
 
 
@@ -535,7 +641,10 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     ).fetchone() == (False,)
     conn.commit()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO,)).fetchone()[0] == {"schema": 1, "loops": []}
+        assert narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO,)).fetchone()[0] == {
+            "schema": 1,
+            "loops": [],
+        }
 
 
 def test_collector_upsert_keeps_null_and_empty_task_ids_apart(conn, tmp_path):
@@ -563,9 +672,17 @@ def test_collector_upsert_keeps_null_and_empty_task_ids_apart(conn, tmp_path):
     ]
     for _ in range(2):  # an unchanged second pass updates nothing
         with conn.cursor() as cur:
-            collect_git.upsert(cur, "loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, rows)
+            collect_git.upsert(
+                cur,
+                "loop_run_metadata",
+                collect_loop_metadata.COLS,
+                collect_loop_metadata.KEY,
+                rows,
+            )
         conn.commit()
-    assert conn.execute("SELECT kind, task_ids FROM ah.loop_run_metadata ORDER BY path").fetchall() == [
+    assert conn.execute(
+        "SELECT kind, task_ids FROM ah.loop_run_metadata ORDER BY path"
+    ).fetchall() == [
         ("charter", ["APP-0002", "APP-0001"]),
         ("charter", []),
         ("closeout", None),
@@ -577,7 +694,9 @@ def test_opencode_dispatch_links_its_call_and_returns(conn, tmp_path):
     loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.dispatch("toolu_w2", header("w2", "ABC-0124", "Still running"))
-    loop.hand_back("toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123")
+    loop.hand_back(
+        "toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123"
+    )
     loop.save()
     refresh(conn, {"opencode-toy": tmp_path})
     identify(conn, 7, REPO)
@@ -591,7 +710,9 @@ def test_antigravity_dispatch_links_its_call_and_returns(conn, tmp_path):
     loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.dispatch("toolu_w2", header("w2", "ABC-0124", "Still running"))
-    loop.hand_back("toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123")
+    loop.hand_back(
+        "toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123"
+    )
     loop.save()
     refresh(conn, {"antigravity-toy": tmp_path})
     identify(conn, 7, REPO)

@@ -27,7 +27,9 @@ def conn():
     load.apply_schema(c, force=True)
     c.execute(
         "TRUNCATE "
-        + ", ".join(f"ah.{t}" for t in load.DATA_TABLES + ("task_ref", "task_prefix", "backlog_task"))
+        + ", ".join(
+            f"ah.{t}" for t in load.DATA_TABLES + ("task_ref", "task_prefix", "backlog_task")
+        )
         + " RESTART IDENTITY CASCADE"
     )
     c.execute("DELETE FROM ah.meta WHERE key IN ('task_ref_hash', 'task_mention_hash')")
@@ -45,7 +47,9 @@ def conn():
     c.commit()
     yield c
     c.rollback()
-    c.execute("TRUNCATE ah.session, ah.source_file, ah.task_prefix, ah.backlog_task RESTART IDENTITY CASCADE")
+    c.execute(
+        "TRUNCATE ah.session, ah.source_file, ah.task_prefix, ah.backlog_task RESTART IDENTITY CASCADE"
+    )
     c.execute("DELETE FROM ah.meta WHERE key IN ('task_ref_hash', 'task_mention_hash')")
     c.commit()
     c.close()
@@ -72,14 +76,20 @@ def run(c, dirty: tuple[int, ...] = ()) -> str:
     from agent_history import load
 
     with c.transaction():
-        c.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS")
+        c.execute(
+            "CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS"
+        )
         for s in dirty:
             c.execute("INSERT INTO dirty_now VALUES (%s)", (s,))
         return load.task_refs(c)
 
 
 def refs(c) -> set[tuple]:
-    return set(c.execute("SELECT session_id, task_key, mentions, in_human, in_brief FROM ah.task_ref").fetchall())
+    return set(
+        c.execute(
+            "SELECT session_id, task_key, mentions, in_human, in_brief FROM ah.task_ref"
+        ).fetchall()
+    )
 
 
 def from_scratch(c) -> set[tuple]:
@@ -109,11 +119,18 @@ def test_task_set_changes_rederive_refs_without_rescanning_messages(conn):
         (s1, "ABC-0002", 2, True, False),
         (s2, "ABC-0002", 1, False, True),
     }
-    assert c.execute("SELECT count(*) FROM ah.task_mention WHERE task_key = 'ABC-0003'").fetchone()[0] == 1
+    assert (
+        c.execute("SELECT count(*) FROM ah.task_mention WHERE task_key = 'ABC-0003'").fetchone()[0]
+        == 1
+    )
 
     # Message text changed behind the catalogue's back: a task-set change must not reread it.
-    c.execute("UPDATE ah.message SET text = text || ' ABC-0002 ABC-0002' WHERE session_id = %s", (s1,))
-    c.execute("INSERT INTO ah.backlog_task (task_key, repo_slug, context) VALUES ('ABC-0003', 'example/abc', 'local')")
+    c.execute(
+        "UPDATE ah.message SET text = text || ' ABC-0002 ABC-0002' WHERE session_id = %s", (s1,)
+    )
+    c.execute(
+        "INSERT INTO ah.backlog_task (task_key, repo_slug, context) VALUES ('ABC-0003', 'example/abc', 'local')"
+    )
     c.execute("UPDATE ah.backlog_task SET status = 'removed' WHERE task_key = 'ABC-0001'")
     c.commit()
     assert run(c) == "incremental"

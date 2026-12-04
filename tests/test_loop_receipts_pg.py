@@ -46,7 +46,11 @@ def conn():
 
 @pytest.fixture
 def clean(conn):
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.loop_receipt")
     conn.execute("DELETE FROM ah.meta WHERE key = 'loops_receipt_identity_seen'")
     conn.commit()
@@ -84,7 +88,9 @@ class World:
             },
         }
         (project / f"{session}.jsonl").write_text(json.dumps(line, separators=(",", ":")) + "\n")
-        stats = load.refresh(self.conn, sources={"claude-test": source}, textfile=None, log=lambda *_: None)
+        stats = load.refresh(
+            self.conn, sources={"claude-test": source}, textfile=None, log=lambda *_: None
+        )
         assert stats.errors == 0
         self.conn.execute("UPDATE ah.session SET last_event_at = now()")
         self.conn.commit()
@@ -96,13 +102,35 @@ class World:
     def goal(self, number=1, cwd=REPO, name="synthetic"):
         return f"{cwd}/codex/goal-{name}-loop{number}.md"
 
-    def receipt(self, kind, path, content, *, at=60, machine="mac-a", origin=None, exists=True, sha=None, line1=None):
+    def receipt(
+        self,
+        kind,
+        path,
+        content,
+        *,
+        at=60,
+        machine="mac-a",
+        origin=None,
+        exists=True,
+        sha=None,
+        line1=None,
+    ):
         self.conn.execute(
             "INSERT INTO ah.loop_receipt (machine, path, kind, content, receipt_mtime, target_exists, "
             "target_sha256, target_line1, repo_origin) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (machine, kind, path) DO UPDATE SET content = EXCLUDED.content, "
             "receipt_mtime = EXCLUDED.receipt_mtime",
-            (machine, path, kind, content, self.base + timedelta(seconds=at), exists, sha, line1, origin),
+            (
+                machine,
+                path,
+                kind,
+                content,
+                self.base + timedelta(seconds=at),
+                exists,
+                sha,
+                line1,
+                origin,
+            ),
         )
         self.conn.commit()
         return self.base + timedelta(seconds=at)
@@ -121,7 +149,14 @@ class World:
                 else f'sha256:{sha} receiver {{"id": "example/repo#loop{number}#{GOAL}", "revision": "1"}}\n'
             )
         cwd = kw.pop("cwd", REPO)
-        return self.receipt(kind, self.report(number, cwd), content, sha=kw.pop("target_sha", sha), line1=header, **kw)
+        return self.receipt(
+            kind,
+            self.report(number, cwd),
+            content,
+            sha=kw.pop("target_sha", sha),
+            line1=header,
+            **kw,
+        )
 
     def refresh(self):
         load.post_passes(self.conn)
@@ -199,7 +234,9 @@ def test_a_later_launch_of_the_same_report_path_bounds_the_earlier_one(world):
 def test_parallel_campaigns_in_one_directory_finish_independently(world):
     world.launch(1, at=0, name="campa")
     world.launch(7, at=100, name="campb")
-    when = world.receipt("notified", world.report(1, name="campa"), "request r\n", at=200, exists=False)
+    when = world.receipt(
+        "notified", world.report(1, name="campa"), "request r\n", at=200, exists=False
+    )
     world.refresh()
     assert world.conn.execute(
         "SELECT l.status, l.end_ts FROM ah.loops l JOIN ah.loop_run r USING (launch_uid) "
@@ -314,7 +351,10 @@ def test_finish_survives_analytics_reapply_and_rebuild(world):
     assert world.conn.execute("SELECT count(*) FROM ah.loop_receipt").fetchone() == (1,)
     assert (
         load.rebuild(
-            world.conn, sources={"claude-test": world.tmp_path / "sessions"}, textfile=None, log=lambda *_: None
+            world.conn,
+            sources={"claude-test": world.tmp_path / "sessions"},
+            textfile=None,
+            log=lambda *_: None,
         ).errors
         == 0
     )
@@ -330,7 +370,9 @@ def test_receipt_cost_scales_with_receipts(world):
 
     def build(count, offset):
         root = world.launch(900)  # a real root session to own the synthetic launches
-        owner = world.conn.execute("SELECT id FROM ah.session WHERE session_uid = %s", (root,)).fetchone()[0]
+        owner = world.conn.execute(
+            "SELECT id FROM ah.session WHERE session_uid = %s", (root,)
+        ).fetchone()[0]
         world.conn.execute(
             "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, loop_number, naming, report_path, "
             "launch_ts) SELECT 'scale-' || %s || '-' || n, %s, 'resolved', n, 'loop', "
@@ -551,7 +593,10 @@ def test_repo_comes_from_the_origin_never_from_the_header_name(world):
     [
         ("header names another loop", {"line1": header(2), "content": "request r\n"}),
         ("no origin", {"origin": None}),
-        ("legacy header without a goal digest", {"line1": "# Loop: example/repo loop1", "content": "request r\n"}),
+        (
+            "legacy header without a goal digest",
+            {"line1": "# Loop: example/repo loop1", "content": "request r\n"},
+        ),
         ("no header at all", {"line1": None, "content": "request r\n"}),
         # A legacy receipt is not bound to the header bytes, which may have been rewritten since.
         ("legacy receipt beside a well-formed header", {"content": "request r\n"}),
@@ -610,7 +655,8 @@ def test_receipt_identity_survives_a_dirty_re_tag(world):
     world.notified(origin="example/repo")
     world.refresh()
     world.conn.execute(
-        "INSERT INTO ah.dirty_session (session_id) SELECT id FROM ah.session WHERE session_uid = %s", (root,)
+        "INSERT INTO ah.dirty_session (session_id) SELECT id FROM ah.session WHERE session_uid = %s",
+        (root,),
     )
     world.conn.commit()
     world.refresh()
@@ -626,7 +672,9 @@ def make_repo(tmp_path, origin="https://git.example.test/example/repo.git"):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     subprocess.run(["git", "-C", str(repo), "init", "-q", "-b", "main"], check=True, env=env)
     if origin:
-        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin], check=True, env=env)
+        subprocess.run(
+            ["git", "-C", str(repo), "remote", "add", "origin", origin], check=True, env=env
+        )
     return repo
 
 
@@ -684,7 +732,16 @@ def test_historical_receipt_import_keeps_exact_metadata_only(clean, tmp_path):
             f"# Loop: example/repo loop1 · Goal: {GOAL}",
             "example/repo",
         ),
-        ("mac-a", "started", str(goal), f"example/repo#loop1#{GOAL}\n", True, True, None, "example/repo"),
+        (
+            "mac-a",
+            "started",
+            str(goal),
+            f"example/repo#loop1#{GOAL}\n",
+            True,
+            True,
+            None,
+            "example/repo",
+        ),
     ]
     dump = clean.execute("SELECT row_to_json(r)::text FROM ah.loop_receipt r").fetchall()
     assert body not in json.dumps(dump)
@@ -694,11 +751,15 @@ def test_historical_receipt_import_keeps_exact_metadata_only(clean, tmp_path):
 
 def test_historical_reader_bounds_the_first_line_and_keeps_only_a_report_header(clean, tmp_path):
     repo = make_repo(tmp_path)
-    huge = b"x" * (3 * 1024 * 1024)  # one enormous line: no header, nothing to store, still hashed whole
+    huge = b"x" * (
+        3 * 1024 * 1024
+    )  # one enormous line: no header, nothing to store, still hashed whole
     (repo / "codex/report-synthetic-loop1.md").write_bytes(huge)
     (repo / "codex/report-synthetic-loop1.md.notified").write_text("request req-1\n")
     run_collector(clean, [repo])
-    assert clean.execute("SELECT target_exists, target_sha256, target_line1 FROM ah.loop_receipt").fetchone() == (
+    assert clean.execute(
+        "SELECT target_exists, target_sha256, target_line1 FROM ah.loop_receipt"
+    ).fetchone() == (
         True,
         hashlib.sha256(huge).hexdigest(),
         None,
@@ -752,7 +813,9 @@ def test_file_changing_during_collection_is_skipped_not_mixed(clean, tmp_path, m
     from agent_history import collect_receipts
 
     repo = make_repo(tmp_path)
-    (repo / "codex/report-synthetic-loop1.md").write_text(f"# Loop: example/repo loop1 · Goal: {GOAL}\n")
+    (repo / "codex/report-synthetic-loop1.md").write_text(
+        f"# Loop: example/repo loop1 · Goal: {GOAL}\n"
+    )
     (repo / "codex/report-synthetic-loop1.md.notified").write_text("request req-1\n")
     (repo / "codex/report-synthetic-loop2.md.notified").write_text("request req-2\n")
     real = collect_receipts._stat
@@ -825,7 +888,9 @@ def ingest_role(clean):
         admin.execute("DROP ROLE ah_ingest")
 
 
-def test_collector_role_preserves_history_and_collects_metadata_with_migration_grants(ingest_role, clean, tmp_path):
+def test_collector_role_preserves_history_and_collects_metadata_with_migration_grants(
+    ingest_role, clean, tmp_path
+):
     repo = make_repo(tmp_path)
     receipt = repo / "codex/report-synthetic-loop1.md.notified"
     receipt.write_text("request req-1\n")
@@ -837,7 +902,9 @@ def test_collector_role_preserves_history_and_collects_metadata_with_migration_g
             receipt.write_text(content)
             collector = run_collector(writer, [repo])
             assert collector.errors == []
-        receipt.write_text("request req-3\n")  # current collection must leave retained receipts untouched
+        receipt.write_text(
+            "request req-3\n"
+        )  # current collection must leave retained receipts untouched
         charter = repo / "codex/charter-synthetic-loop1.md"
         charter.write_text("Synthetic charter.\n")
         digest = hashlib.sha256(charter.read_bytes()).hexdigest()
@@ -856,8 +923,12 @@ def test_collector_role_preserves_history_and_collects_metadata_with_migration_g
         "'DELETE','TRUNCATE']) p"
     ).fetchall()
     assert privileges == [(True,), (True,), (True,), (False,), (False,)]
-    assert clean.execute("SELECT has_table_privilege('ah_reader', 'ah.loop_receipt', 'SELECT')").fetchone() == (True,)
-    assert clean.execute("SELECT has_table_privilege('ah_reader', 'ah.loop_receipt', 'INSERT')").fetchone() == (False,)
+    assert clean.execute(
+        "SELECT has_table_privilege('ah_reader', 'ah.loop_receipt', 'SELECT')"
+    ).fetchone() == (True,)
+    assert clean.execute(
+        "SELECT has_table_privilege('ah_reader', 'ah.loop_receipt', 'INSERT')"
+    ).fetchone() == (False,)
     assert clean.execute("SELECT kind FROM ah.loop_run_metadata ORDER BY kind").fetchall() == [
         ("charter",),
         ("closeout",),

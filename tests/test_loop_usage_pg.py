@@ -22,7 +22,11 @@ PRICED = "synthetic-usage-priced"
 
 @pytest.fixture
 def clean(conn):  # noqa: F811
-    conn.execute("TRUNCATE " + ", ".join(f"ah.{table}" for table in load.DATA_TABLES) + " RESTART IDENTITY CASCADE")
+    conn.execute(
+        "TRUNCATE "
+        + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
+        + " RESTART IDENTITY CASCADE"
+    )
     conn.execute("DELETE FROM ah.model_pricing WHERE model=%s", (PRICED,))
     conn.commit()
     yield conn
@@ -80,14 +84,18 @@ def test_usage_block_for_a_relaunched_closeout(clean, monkeypatch, capsys):
         (first, worker),
     )
     call(db, worker, "worker-priced", AT + timedelta(minutes=10))
-    call(db, worker, "worker-unpriced", AT + timedelta(minutes=11), model="synthetic-usage-unpriced")
+    call(
+        db, worker, "worker-unpriced", AT + timedelta(minutes=11), model="synthetic-usage-unpriced"
+    )
     stray = session(db, "synthetic-usage-heuristic", loop_id=second, method="heuristic")
     call(db, stray, "stray", AT + timedelta(hours=1, minutes=30))
     db.commit()
     monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
     assert reader.main(["loop", CLOSEOUT, "--usage"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith("Usage as of ") and lines[0].endswith("Z (agent-history catalogue, list prices)")
+    assert lines[0].startswith("Usage as of ") and lines[0].endswith(
+        "Z (agent-history catalogue, list prices)"
+    )
     assert lines[2:8] == [
         "- Wall time: 2h 0m",
         "- LLM calls: 5",
@@ -117,7 +125,9 @@ def test_usage_block_for_a_relaunched_closeout(clean, monkeypatch, capsys):
     assert "- LLM calls: 6" in capsys.readouterr().out.splitlines()
     # Without --usage, a shared closeout shows every launch and says so.
     assert reader.main(["loop", CLOSEOUT]) == 0
-    assert capsys.readouterr().out.startswith("2 launches share this closeout; showing them together as one run.")
+    assert capsys.readouterr().out.startswith(
+        "2 launches share this closeout; showing them together as one run."
+    )
     with pytest.raises(SystemExit) as raised:
         reader.main(["loop", "/synthetic/project/codex/closeout-other-loop1.md", "--usage"])
     assert str(raised.value.code).startswith("agent-history: no loop run has closeout path ")
@@ -137,10 +147,14 @@ def test_usage_block_numbers_from_catalogue_rows(clean, monkeypatch, capsys):
     call(db, root, "root-early", AT - timedelta(minutes=5))
     call(db, root, "root-a", AT + timedelta(minutes=5))
     call(db, root, "root-b", AT + timedelta(minutes=6))
-    db.execute("UPDATE ah.llm_call SET input_uncached=1200, cache_read=300 WHERE response_id='root-b'")
+    db.execute(
+        "UPDATE ah.llm_call SET input_uncached=1200, cache_read=300 WHERE response_id='root-b'"
+    )
     db.execute("UPDATE ah.llm_call SET input_uncached=800 WHERE response_id='root-a'")
     db.execute("UPDATE ah.llm_call SET input_uncached=9000000 WHERE response_id='root-early'")
-    for n, (offset, trigger) in enumerate(((10, "manual"), (20, "auto"), (30, "auto"), (40, None), (-5, "manual"))):
+    for n, (offset, trigger) in enumerate(
+        ((10, "manual"), (20, "auto"), (30, "auto"), (40, None), (-5, "manual"))
+    ):
         db.execute(
             "INSERT INTO ah.compaction (agent,event_uid,session_id,ts,trigger,source_id,byte_offset) "
             "VALUES ('claude',%s,%s,%s,%s,0,%s)",
@@ -200,7 +214,10 @@ def test_usage_block_numbers_from_catalogue_rows(clean, monkeypatch, capsys):
     out = capsys.readouterr().out
     lines = out.splitlines()
     assert "- Harness: claude 2.1.4" in lines
-    assert "- Landed: 3 tasks (from the closeout)" in lines and "- Parked: 1 task (from the closeout)" in lines
+    assert (
+        "- Landed: 3 tasks (from the closeout)" in lines
+        and "- Parked: 1 task (from the closeout)" in lines
+    )
     assert "- Root calls: 2" in lines
     assert "- Root calls per landed task: 0.7" in lines
     assert "- Peak root context: 1,500 tokens" in lines
