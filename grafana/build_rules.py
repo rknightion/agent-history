@@ -98,7 +98,9 @@ SERVICE_FAILED = f'node_systemd_unit_state{{{SYSTEMD_JOB},name="{ARCHIVE_SERVICE
 
 def filesystem_used_percent(tier: str) -> str:
     def part(kind: str) -> str:
-        return f'sum({STORED["agent_sessions_filesystem_bytes"]}{{{JOB},tier="{tier}",kind="{kind}"}})'
+        return (
+            f'sum({STORED["agent_sessions_filesystem_bytes"]}{{{JOB},tier="{tier}",kind="{kind}"}})'
+        )
 
     return f"100 * {part('used')} / {part('total')}"
 
@@ -112,7 +114,9 @@ RUN_FAILED = (
 )
 # Seconds since the last successful run, only while it exceeds STALE_SECONDS and messages
 # are pending. An absent last-success or pending series returns nothing and does not fire.
-STALE_WITH_PENDING = f"(time() - max({LAST_SUCCESS}) > {STALE_SECONDS}) and on() (max({PENDING}) > 0)"
+STALE_WITH_PENDING = (
+    f"(time() - max({LAST_SUCCESS}) > {STALE_SECONDS}) and on() (max({PENDING}) > 0)"
+)
 # 1 while the collection exists but completed no run in the window (a hung refresher keeps exporting
 # its last snapshot, so the runs counter goes flat), or while the series is absent altogether (the
 # indexer is down, metric export is off, or collection setup failed). A running collection: nothing.
@@ -283,7 +287,8 @@ RULES = [
     {
         "name": "agent-history-parse-issues-new",
         "title": "agent-history new parse issues",
-        "summary": "{{ $values.A.Value }} new {{ $labels.kind }} parse issues in the last " + PARSE_WINDOW,
+        "summary": "{{ $values.A.Value }} new {{ $labels.kind }} parse issues in the last "
+        + PARSE_WINDOW,
         "description": (
             f"agent_history_parse_issues_total for this kind rose in the last {PARSE_WINDOW}. A new"
             " unknown_type or missing_field often means a harness changed its transcript format; query"
@@ -456,13 +461,19 @@ def resource(rule: dict) -> dict:
 # Worker snapshot lines exactly as the collection renders them after a run (see
 # tests/test_alert_rules.py, which renders them through the real RunCollector).
 def failed_snapshot(reason: str | None) -> list[str]:
-    lines = ["agent_history_embed_run_success 0", "agent_history_embed_last_success_timestamp_seconds 0"]
+    lines = [
+        "agent_history_embed_run_success 0",
+        "agent_history_embed_last_success_timestamp_seconds 0",
+    ]
     if reason is not None:
         lines.append(f'agent_history_embed_last_failure_reason{{reason="{reason}"}} 1')
     return lines
 
 
-SUCCESS_SNAPSHOT = ["agent_history_embed_run_success 1", "agent_history_embed_last_success_timestamp_seconds 0"]
+SUCCESS_SNAPSHOT = [
+    "agent_history_embed_run_success 1",
+    "agent_history_embed_last_success_timestamp_seconds 0",
+]
 
 
 def series(line: str) -> str:
@@ -484,7 +495,9 @@ def fixtures() -> dict:
     pending = {"series": PENDING}
 
     def case(name, snapshot, pending_value, eval_time, failed, stale):
-        input_series = [{"series": series(line), "values": line.rsplit(" ", 1)[1] + HOLD} for line in snapshot]
+        input_series = [
+            {"series": series(line), "values": line.rsplit(" ", 1)[1] + HOLD} for line in snapshot
+        ]
         if pending_value is not None:
             input_series.append({**pending, "values": str(pending_value) + HOLD})
         tests.append(
@@ -503,9 +516,30 @@ def fixtures() -> dict:
         return [{"labels": f'{{reason="{reason}"}}', "value": 1}]
 
     # name, snapshot, pending, eval time, expected run-failed, expected stale samples
-    case("HTTP 402 billing_quota failed run", failed_snapshot("billing_quota"), 5, "10m", fired("billing_quota"), [])
-    case("HTTP 429 rate_limit failed run", failed_snapshot("rate_limit"), 5, "10m", fired("rate_limit"), [])
-    case("failed run without a reported reason", failed_snapshot(None), 5, "10m", fired("unreported"), [])
+    case(
+        "HTTP 402 billing_quota failed run",
+        failed_snapshot("billing_quota"),
+        5,
+        "10m",
+        fired("billing_quota"),
+        [],
+    )
+    case(
+        "HTTP 429 rate_limit failed run",
+        failed_snapshot("rate_limit"),
+        5,
+        "10m",
+        fired("rate_limit"),
+        [],
+    )
+    case(
+        "failed run without a reported reason",
+        failed_snapshot(None),
+        5,
+        "10m",
+        fired("unreported"),
+        [],
+    )
     case("successful run", SUCCESS_SNAPSHOT, 5, "10m", [], [])
     case("absent worker snapshot", [], 5, "2h", [], [])
     case(
@@ -527,7 +561,9 @@ def fixtures() -> dict:
                 "name": name,
                 "interval": "1m",
                 "input_series": input_series,
-                "promql_expr_test": [{"expr": COLLECTION_STALLED, "eval_time": "30m", "exp_samples": expected}],
+                "promql_expr_test": [
+                    {"expr": COLLECTION_STALLED, "eval_time": "30m", "exp_samples": expected}
+                ],
             }
         )
 
@@ -548,7 +584,9 @@ def indexer_fixtures() -> dict:
                 "name": name,
                 "interval": "1m",
                 "input_series": [{"series": s, "values": v} for s, v in input_series],
-                "promql_expr_test": [{"expr": expr, "eval_time": eval_time, "exp_samples": expected}],
+                "promql_expr_test": [
+                    {"expr": expr, "eval_time": eval_time, "exp_samples": expected}
+                ],
             }
         )
 
@@ -557,7 +595,11 @@ def indexer_fixtures() -> dict:
 
     # Timestamps of 0 make the age at an eval time equal to that eval time in seconds.
     case(
-        "collection succeeding", [(RUNS, "0+4x40"), (COLLECTION_LAST_SUCCESS, "0+60x40")], COLLECTION_STALLED, "30m", []
+        "collection succeeding",
+        [(RUNS, "0+4x40"), (COLLECTION_LAST_SUCCESS, "0+60x40")],
+        COLLECTION_STALLED,
+        "30m",
+        [],
     )
     case(
         "collection runs without succeeding",
@@ -566,7 +608,13 @@ def indexer_fixtures() -> dict:
         "30m",
         one(1800),
     )
-    case("index fresh at the threshold", [(INDEX_LAST_SUCCESS, "0x40")], INDEX_STALE, f"{INDEX_STALE_SECONDS}s", [])
+    case(
+        "index fresh at the threshold",
+        [(INDEX_LAST_SUCCESS, "0x40")],
+        INDEX_STALE,
+        f"{INDEX_STALE_SECONDS}s",
+        [],
+    )
     case(
         "index stale past the threshold",
         [(INDEX_LAST_SUCCESS, "0x40")],
@@ -579,7 +627,11 @@ def indexer_fixtures() -> dict:
     case("lag never clears", [(LAG, "5x90")], LAG_STUCK, "80m", one(5))
     case("lag clears within the window", [(LAG, "5x40 0 5x50")], LAG_STUCK, "80m", [])
     case(
-        "confirmed NUL tails are not actionable lag", [(LAG, "9000x90"), (ACTIONABLE_LAG, "0x90")], LAG_STUCK, "80m", []
+        "confirmed NUL tails are not actionable lag",
+        [(LAG, "9000x90"), (ACTIONABLE_LAG, "0x90")],
+        LAG_STUCK,
+        "80m",
+        [],
     )
     case(
         "valid backlog beside NUL tails still alerts",
@@ -599,7 +651,13 @@ def indexer_fixtures() -> dict:
     reparse = PARSE_ISSUES.replace("{", '{kind="parser_reparsed",', 1)
     case("routine reparse", [(reparse, "10x200 12x200")], PARSE_ISSUES_NEW, "390m", [])
     case("parse issues flat", [(kind, "10x400")], PARSE_ISSUES_NEW, "390m", [])
-    case("parse issues rose", [(kind, "10x200 12x200")], PARSE_ISSUES_NEW, "390m", one(2, '{kind="unknown_type"}'))
+    case(
+        "parse issues rose",
+        [(kind, "10x200 12x200")],
+        PARSE_ISSUES_NEW,
+        "390m",
+        one(2, '{kind="unknown_type"}'),
+    )
     case(
         "parse issue kind first seen",
         [(kind, "_x200 3x200")],
@@ -611,7 +669,11 @@ def indexer_fixtures() -> dict:
     collector = COLLECTOR_ERRORS.replace("{", '{collector="loops",', 1)
     case("sections healthy", [(section, "1x60"), (collector, "0x60")], SECTION_FAILING, "45m", [])
     case(
-        "section failing", [(section, "0x60"), (collector, "0x60")], SECTION_FAILING, "45m", one(1, '{section="runs"}')
+        "section failing",
+        [(section, "0x60"), (collector, "0x60")],
+        SECTION_FAILING,
+        "45m",
+        one(1, '{section="runs"}'),
     )
     case(
         "collector errors without a failed section",
@@ -622,7 +684,13 @@ def indexer_fixtures() -> dict:
     )
     checkout = stored("agent_history_loop_checkout_unconfigured")
     observed = stored("agent_history_loop_checkout_observation_complete")
-    case("loop checkout configured", [(checkout, "0x60"), (observed, "1x60")], SECTION_FAILING, "45m", [])
+    case(
+        "loop checkout configured",
+        [(checkout, "0x60"), (observed, "1x60")],
+        SECTION_FAILING,
+        "45m",
+        [],
+    )
     case(
         "loop checkout unconfigured",
         [(checkout, "1x60"), (observed, "1x60")],
@@ -665,7 +733,9 @@ def main() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
     # grafana-sync publishes every JSON file here, so a rule removed from RULES must not linger.
-    stale = sorted({path.name for path in OUT.glob("*.json")} - {path.name for path, _ in artifacts})
+    stale = sorted(
+        {path.name for path in OUT.glob("*.json")} - {path.name for path, _ in artifacts}
+    )
     if stale:
         raise SystemExit(f"stale generated rule (delete it and the live rule): {', '.join(stale)}")
 

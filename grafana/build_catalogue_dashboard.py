@@ -217,7 +217,13 @@ def _q(group, ds, spec, ref="A"):
         "spec": {
             "refId": ref,
             "hidden": False,
-            "query": {"kind": "DataQuery", "group": group, "version": "v0", "datasource": {"name": ds}, "spec": spec},
+            "query": {
+                "kind": "DataQuery",
+                "group": group,
+                "version": "v0",
+                "datasource": {"name": ds},
+                "spec": spec,
+            },
         },
     }
 
@@ -246,7 +252,13 @@ def prom(expr, ref="A", legend=None, instant=False, fmt=None):
 
 
 def loki(expr, ref="A", legend=None):
-    spec = {"editorMode": "code", "expr": expr, "queryType": "range", "range": True, "instant": False}
+    spec = {
+        "editorMode": "code",
+        "expr": expr,
+        "queryType": "range",
+        "range": True,
+        "instant": False,
+    }
     if legend:
         spec["legendFormat"] = legend
     return _q("loki", LOKI, spec, ref)
@@ -255,7 +267,9 @@ def loki(expr, ref="A", legend=None):
 # --------------------------------------------------------------------------
 # panel builders
 # --------------------------------------------------------------------------
-def _panel(key, title, desc, queries, group, options, defaults, overrides=None, transformations=None):
+def _panel(
+    key, title, desc, queries, group, options, defaults, overrides=None, transformations=None
+):
     assert key not in ELEMENTS, key
     ELEMENTS[key] = {
         "kind": "Panel",
@@ -266,13 +280,20 @@ def _panel(key, title, desc, queries, group, options, defaults, overrides=None, 
             "links": [],
             "data": {
                 "kind": "QueryGroup",
-                "spec": {"queries": queries, "transformations": transformations or [], "queryOptions": {}},
+                "spec": {
+                    "queries": queries,
+                    "transformations": transformations or [],
+                    "queryOptions": {},
+                },
             },
             "vizConfig": {
                 "kind": "VizConfig",
                 "group": group,
                 "version": GV,
-                "spec": {"options": options, "fieldConfig": {"defaults": defaults, "overrides": overrides or []}},
+                "spec": {
+                    "options": options,
+                    "fieldConfig": {"defaults": defaults, "overrides": overrides or []},
+                },
             },
         },
     }
@@ -309,7 +330,11 @@ def stat(
         queries,
         "stat",
         {
-            "reduceOptions": {"values": False, "calcs": ["lastNotNull"], "fields": "/.*/" if unit == "string" else ""},
+            "reduceOptions": {
+                "values": False,
+                "calcs": ["lastNotNull"],
+                "fields": "/.*/" if unit == "string" else "",
+            },
             "orientation": "auto",
             "textMode": "auto",
             "wideLayout": True,
@@ -370,7 +395,12 @@ def timeseries(
         queries,
         "timeseries",
         {
-            "legend": {"showLegend": True, "displayMode": legend_mode, "placement": legend_pos, "calcs": calcs or []},
+            "legend": {
+                "showLegend": True,
+                "displayMode": legend_mode,
+                "placement": legend_pos,
+                "calcs": calcs or [],
+            },
             "tooltip": {"mode": "multi", "sort": "desc", "hideZeros": False},
         },
         {
@@ -433,7 +463,12 @@ def bargauge(key, title, desc, queries, unit="short", decimals=None, maxv=None):
             "maxVizHeight": 22,
             "namePlacement": "left",
             "text": {"valueSize": 13, "titleSize": 12},
-            "legend": {"showLegend": False, "displayMode": "list", "placement": "bottom", "calcs": []},
+            "legend": {
+                "showLegend": False,
+                "displayMode": "list",
+                "placement": "bottom",
+                "calcs": [],
+            },
         },
         {
             "color": {"mode": "continuous-BlPu"},
@@ -494,7 +529,12 @@ def barchart(key, title, desc, queries, x, unit="short", stack=False):
             "xTickLabelRotation": 0,
             "xTickLabelSpacing": 0,
             "fullHighlight": False,
-            "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom", "calcs": []},
+            "legend": {
+                "showLegend": True,
+                "displayMode": "list",
+                "placement": "bottom",
+                "calcs": [],
+            },
             "tooltip": {"mode": "multi", "sort": "desc", "hideZeros": False},
         },
         {
@@ -559,10 +599,17 @@ def col(name, **props):
     if props.get("links"):
         p.append({"id": "links", "value": props["links"]})
     if props.get("gauge"):
-        p.append({"id": "custom.cellOptions", "value": {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"}})
+        p.append(
+            {
+                "id": "custom.cellOptions",
+                "value": {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"},
+            }
+        )
         p.append({"id": "color", "value": {"mode": "continuous-BlPu"}})
     if props.get("bg"):
-        p.append({"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}})
+        p.append(
+            {"id": "custom.cellOptions", "value": {"type": "color-background", "mode": "basic"}}
+        )
         p.append({"id": "thresholds", "value": _thresholds(props["bg"])})
     if props.get("text_colour"):
         p.append({"id": "custom.cellOptions", "value": {"type": "color-text"}})
@@ -597,7 +644,12 @@ def table(key, title, desc, queries, cols=None, sort=None, unit="short", filtera
             "unit": unit,
             "mappings": [],
             "thresholds": _thresholds(),
-            "custom": {"align": "auto", "cellOptions": {"type": "auto"}, "inspect": True, "filterable": filterable},
+            "custom": {
+                "align": "auto",
+                "cellOptions": {"type": "auto"},
+                "inspect": True,
+                "filterable": filterable,
+            },
         },
         overrides=cols or [],
     )
@@ -768,7 +820,11 @@ stat(
     "ov_tools",
     "Tool calls",
     "Claude and Codex tool calls started in range (ah.tool_call).",
-    [sql(f"SELECT count(*) FROM ah.tool_call c {JS.format(a='c')} WHERE $__timeFilter(c.started_at) AND {NSAG('s')}")],
+    [
+        sql(
+            f"SELECT count(*) FROM ah.tool_call c {JS.format(a='c')} WHERE $__timeFilter(c.started_at) AND {NSAG('s')}"
+        )
+    ],
 )
 stat(
     "ov_commits",
@@ -924,7 +980,17 @@ table(
 tab(
     "Overview",
     [
-        (4, [("ov_run", 4), ("ov_idx_age", 4), ("ov_emb_age", 4), ("ov_pg", 4), ("ov_lag", 4), ("ov_arch_age", 4)]),
+        (
+            4,
+            [
+                ("ov_run", 4),
+                ("ov_idx_age", 4),
+                ("ov_emb_age", 4),
+                ("ov_pg", 4),
+                ("ov_lag", 4),
+                ("ov_arch_age", 4),
+            ],
+        ),
         (
             4,
             [
@@ -936,7 +1002,17 @@ tab(
                 ("ov_commits", 4),
             ],
         ),
-        (4, [("ov_tokens", 4), ("ov_cost", 4), ("ov_ccost", 4), ("ov_cache", 4), ("ov_loops", 4), ("ov_active", 4)]),
+        (
+            4,
+            [
+                ("ov_tokens", 4),
+                ("ov_cost", 4),
+                ("ov_ccost", 4),
+                ("ov_cache", 4),
+                ("ov_loops", 4),
+                ("ov_active", 4),
+            ],
+        ),
         (9, [("ov_cost_model", 12), ("ov_sessions_ns", 12)]),
         (9, [("ov_tokens_type", 12), ("ov_prompts_ns", 12)]),
         (9, [("ov_projects", 24)]),
@@ -970,13 +1046,21 @@ stat(
     "ac_turns",
     "Turns",
     "Turns started in range (ah.turn).",
-    [sql(f"SELECT count(*) FROM ah.turn t {JS.format(a='t')} WHERE $__timeFilter(t.started_at) AND {NSAG('s')}")],
+    [
+        sql(
+            f"SELECT count(*) FROM ah.turn t {JS.format(a='t')} WHERE $__timeFilter(t.started_at) AND {NSAG('s')}"
+        )
+    ],
 )
 stat(
     "ac_art",
     "Artifact references",
     "File, document, image and path references (ah.artifact) in range.",
-    [sql(f"SELECT count(*) FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND {NSAG('s')}")],
+    [
+        sql(
+            f"SELECT count(*) FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND {NSAG('s')}"
+        )
+    ],
 )
 stat(
     "ac_files",
@@ -1110,7 +1194,17 @@ table(
 tab(
     "Activity",
     [
-        (4, [("ac_msgs", 4), ("ac_asst", 4), ("ac_briefs", 4), ("ac_turns", 4), ("ac_art", 4), ("ac_files", 4)]),
+        (
+            4,
+            [
+                ("ac_msgs", 4),
+                ("ac_asst", 4),
+                ("ac_briefs", 4),
+                ("ac_turns", 4),
+                ("ac_art", 4),
+                ("ac_files", 4),
+            ],
+        ),
         (9, [("ac_class", 12), ("ac_turn_model", 12)]),
         (8, [("ac_art_kind", 12), ("ac_art_action", 12)]),
         (8, [("ac_hour", 12), ("ac_dow", 12)]),
@@ -1204,7 +1298,11 @@ table(
             f"SELECT message_class, {CGROUP} AS content_group, count(*) AS messages, sum(octet_length(text)) AS bytes, round(avg(octet_length(text))) AS avg_bytes, sum(octet_length(text))::numeric / nullif(sum(sum(octet_length(text))) OVER (), 0) AS share {MSG} GROUP BY 1, 2 ORDER BY bytes DESC NULLS LAST"
         )
     ],
-    cols=[col("bytes", unit="bytes", gauge=True), col("avg_bytes", unit="bytes"), col("share", unit="percentunit")],
+    cols=[
+        col("bytes", unit="bytes", gauge=True),
+        col("avg_bytes", unit="bytes"),
+        col("share", unit="percentunit"),
+    ],
     sort="bytes",
 )
 bars(
@@ -1316,7 +1414,17 @@ table(
 tab(
     "Content",
     [
-        (4, [("ct_prompts", 4), ("ct_reason", 4), ("ct_harness", 4), ("ct_tio", 4), ("ct_att", 4), ("ct_files", 4)]),
+        (
+            4,
+            [
+                ("ct_prompts", 4),
+                ("ct_reason", 4),
+                ("ct_harness", 4),
+                ("ct_tio", 4),
+                ("ct_att", 4),
+                ("ct_files", 4),
+            ],
+        ),
         (9, [("ct_group", 12), ("ct_harness_ts", 12)]),
         (9, [("ct_volume", 24)]),
         (8, [("ct_origin_ts", 14), ("ct_origin", 10)]),
@@ -1480,7 +1588,11 @@ pie(
     "tk_effort",
     "Calls by reasoning effort",
     "llm_call.effort (Codex reasoning effort, Claude effort level).",
-    [sql(f"SELECT coalesce(l.effort,'(none)') AS effort, count(*) AS calls {LLM} GROUP BY 1 ORDER BY 2 DESC")],
+    [
+        sql(
+            f"SELECT coalesce(l.effort,'(none)') AS effort, count(*) AS calls {LLM} GROUP BY 1 ORDER BY 2 DESC"
+        )
+    ],
 )
 pie(
     "tk_stop",
@@ -1513,7 +1625,17 @@ table(
 tab(
     "Tokens & models",
     [
-        (4, [("tk_out", 4), ("tk_reason", 4), ("tk_cw", 4), ("tk_ctx", 4), ("tk_ttft", 4), ("tk_web", 4)]),
+        (
+            4,
+            [
+                ("tk_out", 4),
+                ("tk_reason", 4),
+                ("tk_cw", 4),
+                ("tk_ctx", 4),
+                ("tk_ttft", 4),
+                ("tk_web", 4),
+            ],
+        ),
         (9, [("tk_class", 12), ("tk_model", 12)]),
         (8, [("tk_ns", 12), ("tk_cache_model", 12)]),
         (8, [("tk_turn_dur", 12), ("tk_ttft_ts", 12)]),
@@ -1773,7 +1895,11 @@ stat(
     "su_compact",
     "Compactions",
     "Context compactions in range (ah.compaction).",
-    [sql(f"SELECT count(*) FROM ah.compaction c {JS.format(a='c')} WHERE $__timeFilter(c.ts) AND {NSAG('s')}")],
+    [
+        sql(
+            f"SELECT count(*) FROM ah.compaction c {JS.format(a='c')} WHERE $__timeFilter(c.ts) AND {NSAG('s')}"
+        )
+    ],
 )
 bars(
     "su_model",
@@ -1880,7 +2006,11 @@ table(
             f"SELECT o.spawned_at, o.parent_namespace AS namespace, o.child_agent_type AS agent_type, o.resolved_model AS model, {TX('o.name')} AS name, {TX('o.description')} AS description, o.completion_status, o.lane_return_status, o.redo, o.duration_s, o.priced_cost_usd AS cost_usd, o.child_session_uid AS session_uid {SO} AND (o.redo OR o.completion_status IN ('failed','interrupted','killed')) ORDER BY o.spawned_at DESC LIMIT 60"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("cost_usd", unit="currencyUSD"), col("duration_s", unit="s")],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("cost_usd", unit="currencyUSD"),
+        col("duration_s", unit="s"),
+    ],
 )
 table(
     "su_trees",
@@ -1919,7 +2049,17 @@ stat(
 tab(
     "Sessions & subagents",
     [
-        (4, [("su_spawns", 4), ("su_done", 4), ("su_failed", 4), ("su_redo", 4), ("su_bg", 4), ("su_compact", 4)]),
+        (
+            4,
+            [
+                ("su_spawns", 4),
+                ("su_done", 4),
+                ("su_failed", 4),
+                ("su_redo", 4),
+                ("su_bg", 4),
+                ("su_compact", 4),
+            ],
+        ),
         (9, [("su_model", 12), ("su_type", 6), ("su_status", 6)]),
         (8, [("su_dur", 8), ("su_dur_hist", 8), ("su_effort", 8)]),
         (8, [("su_compact_ts", 12), ("su_depth", 8), ("su_dropped", 4)]),
@@ -1960,7 +2100,11 @@ stat(
     "or_cost",
     "Orchestrated cost share",
     "Share of priced cost (session_rollup.priced_cost_usd) from orchestration roots and their descendants.",
-    [sql(f"SELECT sum(r.priced_cost_usd) FILTER (WHERE {ORCH}) / nullif(sum(r.priced_cost_usd), 0) {SR}")],
+    [
+        sql(
+            f"SELECT sum(r.priced_cost_usd) FILTER (WHERE {ORCH}) / nullif(sum(r.priced_cost_usd), 0) {SR}"
+        )
+    ],
     unit="percentunit",
     decimals=1,
 )
@@ -2071,13 +2215,26 @@ table(
             f"SELECT v.first_event_at, v.namespace, v.agent, v.continuation_kind, {TX('v.display_title')} AS title, v.session_uid, v.continued_from_session_uid FROM ah.v_session_state v WHERE v.continuation_kind IS NOT NULL AND $__timeFilter(v.first_event_at) AND {NSAG('v')} ORDER BY v.first_event_at DESC LIMIT 100"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("continued_from_session_uid", links=SESSION_LINK)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("continued_from_session_uid", links=SESSION_LINK),
+    ],
 )
 
 tab(
     "Orchestration",
     [
-        (4, [("or_loop", 4), ("or_wave", 4), ("or_fan", 4), ("or_wf", 4), ("or_share", 4), ("or_cost", 4)]),
+        (
+            4,
+            [
+                ("or_loop", 4),
+                ("or_wave", 4),
+                ("or_fan", 4),
+                ("or_wf", 4),
+                ("or_share", 4),
+                ("or_cost", 4),
+            ],
+        ),
         (9, [("or_kind_ts", 12), ("or_cost_ts", 12)]),
         (10, [("or_roots", 24)]),
         (8, [("or_active", 10), ("or_active_repo", 8), ("or_final", 6)]),
@@ -2361,9 +2518,24 @@ stat(
     [sql(f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY wall_s) {LS}")],
     unit="s",
 )
-stat("lo_lanes", "Lanes", "Lanes across loops in range.", [sql(f"SELECT coalesce(sum(lanes),0) {LS}")])
-stat("lo_commits", "Loop commits", "Commits made inside loops.", [sql(f"SELECT coalesce(sum(commits),0) {LS}")])
-stat("lo_running", "Running", "Loops with no end recorded.", [sql(f"SELECT count(*) {LS} AND end_ts IS NULL")])
+stat(
+    "lo_lanes",
+    "Lanes",
+    "Lanes across loops in range.",
+    [sql(f"SELECT coalesce(sum(lanes),0) {LS}")],
+)
+stat(
+    "lo_commits",
+    "Loop commits",
+    "Commits made inside loops.",
+    [sql(f"SELECT coalesce(sum(commits),0) {LS}")],
+)
+stat(
+    "lo_running",
+    "Running",
+    "Loops with no end recorded.",
+    [sql(f"SELECT count(*) {LS} AND end_ts IS NULL")],
+)
 table(
     "lo_recent",
     "Recent loops",
@@ -2397,7 +2569,12 @@ timeseries(
     "lo_wall_ts",
     "Loop wall time vs budget",
     "wall_s per loop (points) against its budget_s.",
-    [sql(f'SELECT launch_ts AS time, wall_s AS "wall", budget_s AS "budget" {LS} ORDER BY 1 LIMIT 500', ts=True)],
+    [
+        sql(
+            f'SELECT launch_ts AS time, wall_s AS "wall", budget_s AS "budget" {LS} ORDER BY 1 LIMIT 500',
+            ts=True,
+        )
+    ],
     unit="s",
     points=True,
 )
@@ -2447,7 +2624,17 @@ table(
 tab(
     "Loops",
     [
-        (4, [("lo_n", 4), ("lo_cost", 4), ("lo_wall", 4), ("lo_lanes", 4), ("lo_commits", 4), ("lo_running", 4)]),
+        (
+            4,
+            [
+                ("lo_n", 4),
+                ("lo_cost", 4),
+                ("lo_wall", 4),
+                ("lo_lanes", 4),
+                ("lo_commits", 4),
+                ("lo_running", 4),
+            ],
+        ),
         (10, [("lo_recent", 24)]),
         (8, [("lo_cost_ts", 9), ("lo_wall_ts", 9), ("lo_return", 6)]),
         (10, [("lo_lanes_t", 24)]),
@@ -2467,8 +2654,18 @@ stat(
     "outcome=denied (user rejection, auto-mode block or permission rule).",
     [sql(f"SELECT count(*) {TC} AND c.outcome='denied'")],
 )
-stat("to_timeout", "Timeouts", "outcome=timeout.", [sql(f"SELECT count(*) {TC} AND c.outcome='timeout'")])
-stat("to_mcp", "MCP calls", "Calls to MCP servers.", [sql(f"SELECT count(*) {TC} AND c.mcp_server IS NOT NULL")])
+stat(
+    "to_timeout",
+    "Timeouts",
+    "outcome=timeout.",
+    [sql(f"SELECT count(*) {TC} AND c.outcome='timeout'")],
+)
+stat(
+    "to_mcp",
+    "MCP calls",
+    "Calls to MCP servers.",
+    [sql(f"SELECT count(*) {TC} AND c.mcp_server IS NOT NULL")],
+)
 stat(
     "to_out",
     "Tool output volume",
@@ -2716,7 +2913,17 @@ table(
 tab(
     "Tools & hooks",
     [
-        (4, [("to_calls", 4), ("to_err", 4), ("to_denied", 4), ("to_timeout", 4), ("to_mcp", 4), ("to_out", 4)]),
+        (
+            4,
+            [
+                ("to_calls", 4),
+                ("to_err", 4),
+                ("to_denied", 4),
+                ("to_timeout", 4),
+                ("to_mcp", 4),
+                ("to_out", 4),
+            ],
+        ),
         (8, [("to_rates", 12), ("to_family", 12)]),
         (10, [("to_top", 8), ("to_verbs", 8), ("to_mcp_top", 8)]),
         (8, [("to_p95", 24)]),
@@ -2813,7 +3020,11 @@ stat(
     "li_auth_n",
     "Auth errors",
     "authentication_failed / oauth_org_not_allowed.",
-    [sql(f"SELECT count(*) {LLM} AND l.error_kind IN ('authentication_failed','oauth_org_not_allowed')")],
+    [
+        sql(
+            f"SELECT count(*) {LLM} AND l.error_kind IN ('authentication_failed','oauth_org_not_allowed')"
+        )
+    ],
     steps_=steps("green", (1, "red")),
 )
 stat(
@@ -2854,7 +3065,11 @@ stat(
     "qa_resolved",
     "Resolved to ground truth",
     "Share of agent commits matched to a git_commit row in an owned repo.",
-    [sql(f"SELECT avg(resolved::int) FROM ah.v_agent_commit_quality WHERE $__timeFilter(ts) AND {NSAG()}")],
+    [
+        sql(
+            f"SELECT avg(resolved::int) FROM ah.v_agent_commit_quality WHERE $__timeFilter(ts) AND {NSAG()}"
+        )
+    ],
     unit="percentunit",
     decimals=1,
 )
@@ -2888,7 +3103,11 @@ stat(
     "qa_lines",
     "Lines changed (agents)",
     "Sum of lines_changed over resolved agent commits.",
-    [sql(f"SELECT coalesce(sum(lines_changed),0) FROM ah.v_agent_commit_quality WHERE $__timeFilter(ts) AND {NSAG()}")],
+    [
+        sql(
+            f"SELECT coalesce(sum(lines_changed),0) FROM ah.v_agent_commit_quality WHERE $__timeFilter(ts) AND {NSAG()}"
+        )
+    ],
 )
 stat(
     "qa_prs",
@@ -2949,7 +3168,10 @@ table(
             f"SELECT {RP('repo_slug')} AS repo, workflow, count(*) AS runs, count(*) FILTER (WHERE conclusion='failure') AS failures, count(*) FILTER (WHERE conclusion='failure')::numeric / nullif(count(*) FILTER (WHERE conclusion IS NOT NULL),0) AS failure_rate, max(created_at) AS last FROM ah.ci_run WHERE $__timeFilter(created_at) AND {REPO} AND {CTX} GROUP BY 1,2 HAVING count(*) > 1 ORDER BY failures DESC, runs DESC LIMIT 40"
         )
     ],
-    cols=[col("failure_rate", unit="percentunit", text_colour=RATE_RED), col("failures", gauge=True)],
+    cols=[
+        col("failure_rate", unit="percentunit", text_colour=RATE_RED),
+        col("failures", gauge=True),
+    ],
     sort="failures",
 )
 table(
@@ -2961,7 +3183,11 @@ table(
             f"SELECT ts, {RP('repo_slug')} AS repo, sha_short AS sha, {TX('branch')} AS branch, agent, namespace, {TX('subject')} AS subject, lines_changed, ci_conclusion, ci_failed_workflows, reverted, reverted_by, session_uid FROM ah.v_agent_commit_quality WHERE $__timeFilter(ts) AND {NSAG()} AND {REPO} AND (ci_conclusion IN ('failure','mixed') OR reverted) ORDER BY ts DESC LIMIT 50"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("subject", width=360), col("sha", unit="string")],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("subject", width=360),
+        col("sha", unit="string"),
+    ],
 )
 table(
     "qa_churn",
@@ -2991,7 +3217,11 @@ pie(
     "qa_backlog",
     "Backlog tasks by status",
     "ah.backlog_task (default-branch tip of each owned repo's backlog/).",
-    [sql(f"SELECT status, count(*) AS tasks FROM ah.backlog_task WHERE {REPO} AND {CTX} GROUP BY 1 ORDER BY 2 DESC")],
+    [
+        sql(
+            f"SELECT status, count(*) AS tasks FROM ah.backlog_task WHERE {REPO} AND {CTX} GROUP BY 1 ORDER BY 2 DESC"
+        )
+    ],
 )
 table(
     "qa_backlog_t",
@@ -3022,7 +3252,14 @@ tab(
     [
         (
             4,
-            [("qa_commits", 4), ("qa_resolved", 4), ("qa_cifail", 4), ("qa_revert", 4), ("qa_lines", 4), ("qa_prs", 4)],
+            [
+                ("qa_commits", 4),
+                ("qa_resolved", 4),
+                ("qa_cifail", 4),
+                ("qa_revert", 4),
+                ("qa_lines", 4),
+                ("qa_prs", 4),
+            ],
         ),
         (8, [("qa_rate_ts", 12), ("qa_commits_ts", 12)]),
         (10, [("qa_repo", 12), ("qa_workflows", 12)]),
@@ -3184,7 +3421,17 @@ table(
 tab(
     "Signals & features",
     [
-        (4, [("sg_int", 4), ("sg_rej", 4), ("sg_q", 4), ("sg_abort", 4), ("sg_queue", 4), ("sg_per100", 4)]),
+        (
+            4,
+            [
+                ("sg_int", 4),
+                ("sg_rej", 4),
+                ("sg_q", 4),
+                ("sg_abort", 4),
+                ("sg_queue", 4),
+                ("sg_per100", 4),
+            ],
+        ),
         (9, [("sg_ts", 10), ("sg_skills", 14)]),
         (10, [("sg_sessions", 24)]),
         (10, [("sg_followups", 24)]),
@@ -3199,9 +3446,17 @@ tab(
 # ==========================================================================
 IA = f"FROM ah.v_infra_action WHERE $__timeFilter(ts) AND {NSAG()}"
 stat(
-    "ia_n", "Remote actions", "ssh / scp / rsync / tailscale ssh calls made by agents.", [sql(f"SELECT count(*) {IA}")]
+    "ia_n",
+    "Remote actions",
+    "ssh / scp / rsync / tailscale ssh calls made by agents.",
+    [sql(f"SELECT count(*) {IA}")],
 )
-stat("ia_hosts", "Hosts touched", "Distinct normalised target hosts.", [sql(f"SELECT count(DISTINCT host) {IA}")])
+stat(
+    "ia_hosts",
+    "Hosts touched",
+    "Distinct normalised target hosts.",
+    [sql(f"SELECT count(DISTINCT host) {IA}")],
+)
 stat(
     "ia_fail",
     "Not OK",
@@ -3209,7 +3464,12 @@ stat(
     [sql(f"SELECT count(*) {IA} AND outcome <> 'ok'")],
     steps_=steps("green", (1, "yellow")),
 )
-stat("ia_sessions", "Sessions", "Sessions that ran a remote action.", [sql(f"SELECT count(DISTINCT session_uid) {IA}")])
+stat(
+    "ia_sessions",
+    "Sessions",
+    "Sessions that ran a remote action.",
+    [sql(f"SELECT count(DISTINCT session_uid) {IA}")],
+)
 bars(
     "ia_ts",
     "Remote actions by host",
@@ -3228,7 +3488,11 @@ bargauge(
     "ia_verbs",
     "Remote command verbs",
     "The first command run on the remote host, top 20 ((login) = interactive).",
-    [sql(f"SELECT {RW_VERB} AS verb, count(*) AS actions {IA} GROUP BY 1 ORDER BY 2 DESC LIMIT 20")],
+    [
+        sql(
+            f"SELECT {RW_VERB} AS verb, count(*) AS actions {IA} GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+        )
+    ],
 )
 table(
     "ia_host",
@@ -3357,7 +3621,11 @@ stat(
     "jg_p50",
     "Median search time",
     "Median tool-call duration of complete searches.",
-    [sql(f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) {JGS} AND result = 'complete'")],
+    [
+        sql(
+            f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) {JGS} AND result = 'complete'"
+        )
+    ],
     unit="ms",
     steps_=steps("green", (20000, "yellow"), (60000, "red")),
 )
@@ -3411,14 +3679,28 @@ table(
             f"SELECT ts, namespace, agent, kind, result, files, duration_ms, exit_code, {RP('project')} AS project, {TX('left(cmd, 400)')} AS command, session_uid FROM {JG} ORDER BY ts DESC LIMIT 200"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("duration_ms", unit="ms"), col("command", width=520)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("duration_ms", unit="ms"),
+        col("command", width=520),
+    ],
 )
 
 tab(
     "Jevgrep",
     [
         (4, [("jg_help", 24)]),
-        (4, [("jg_n", 4), ("jg_sessions", 4), ("jg_skill", 4), ("jg_ok", 4), ("jg_inc", 4), ("jg_p50", 4)]),
+        (
+            4,
+            [
+                ("jg_n", 4),
+                ("jg_sessions", 4),
+                ("jg_skill", 4),
+                ("jg_ok", 4),
+                ("jg_inc", 4),
+                ("jg_p50", 4),
+            ],
+        ),
         (9, [("jg_ts", 12), ("jg_ns", 12)]),
         (9, [("jg_proj", 24)]),
         (12, [("jg_log", 24)]),
@@ -3436,7 +3718,9 @@ HIT = "m.text ${mode} ${q:sqlstring}"
 # reasoning and harness-injected text (system prompts, reminders, hook output, skill bodies).
 SCOPE = "('${scope}' = 'all' OR m.message_class = ANY (ah.conversation_classes()))"
 SCOPE_ARR = "(CASE WHEN '${scope}' = 'all' THEN NULL ELSE ah.conversation_classes() END)"
-MHIT = f"FROM ah.message m WHERE {QOK} AND {HIT} AND {SCOPE} AND $__timeFilter(m.ts) AND {NSAG('m')}"
+MHIT = (
+    f"FROM ah.message m WHERE {QOK} AND {HIT} AND {SCOPE} AND $__timeFilter(m.ts) AND {NSAG('m')}"
+)
 TIO = f"FROM ah.search_tool_io(${{q:sqlstring}}, {NSARR}, {SINCE}, 200, '${{mode:text}}') WHERE {QOK} AND ts <= {UNTIL} AND {AG()}"
 text(
     "se_help",
@@ -3482,7 +3766,8 @@ stat(
 bars(
     "se_trend",
     "Mentions over time" + PDB,
-    PDBD + "matching messages per bucket and namespace (BM25 match operator, ts is an index fast field).",
+    PDBD
+    + "matching messages per bucket and namespace (BM25 match operator, ts is an index fast field).",
     [
         sql(
             f"SELECT {BUCKET.format(col='m.ts')}, m.namespace AS metric, count(*) AS value {MHIT} GROUP BY 1,2 ORDER BY 1",
@@ -3506,7 +3791,8 @@ pie(
 bargauge(
     "se_facet_class",
     "Hits by message class" + PDB,
-    PDBD + "a pdb.agg terms facet over message_class: prompts, replies, briefs, reports, summaries.",
+    PDBD
+    + "a pdb.agg terms facet over message_class: prompts, replies, briefs, reports, summaries.",
     [
         sql(
             f"SELECT b->>'key' AS message_class, (b->>'doc_count')::bigint AS hits FROM (SELECT pdb.agg('{{\"terms\": {{\"field\": \"message_class\", \"size\": 20}}}}') AS a {MHIT}) x, jsonb_array_elements(x.a->'buckets') b ORDER BY 2 DESC"
@@ -3526,13 +3812,18 @@ bargauge(
 table(
     "se_msgs",
     "Message hits" + PDB,
-    PDBD + "ah.search(q, namespaces, since, 100, mode): BM25-ranked messages with an excerpt around the first hit.",
+    PDBD
+    + "ah.search(q, namespaces, since, 100, mode): BM25-ranked messages with an excerpt around the first hit.",
     [
         sql(
             f"SELECT ts, namespace, agent, role, message_class, round(score::numeric,2) AS score, {TX_SNIPPET} AS snippet, {RP('ah.project_of(cwd)')} AS project, {TX('title')} AS title, session_uid FROM ah.search(${{q:sqlstring}}, {NSARR}, {SINCE}, 100, '${{mode:text}}', {SCOPE_ARR}) WHERE {QOK} AND ts <= {UNTIL} AND {AG()} ORDER BY score DESC"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("snippet", width=640), col("score", gauge=True)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("snippet", width=640),
+        col("score", gauge=True),
+    ],
 )
 table(
     "se_sessions",
@@ -3553,13 +3844,18 @@ table(
 table(
     "se_summaries",
     "Journal summary hits" + PDB,
-    PDBD + "ah.search_summaries(q): BM25 over agentic-journal titles, objectives and narratives with English stemming.",
+    PDBD
+    + "ah.search_summaries(q): BM25 over agentic-journal titles, objectives and narratives with English stemming.",
     [
         sql(
             f"SELECT analysed_at, namespace, classification, {RP('project')} AS project, {TX('title')} AS title, {TX('objective')} AS objective, {TX_SNIPPET} AS snippet, round(score::numeric,2) AS score, session_uid FROM ah.search_summaries(${{q:sqlstring}}, {NSARR}, {SINCE}, 50) WHERE {QOK} AND {AG()} ORDER BY score DESC"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("snippet", width=480), col("objective", width=320)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("snippet", width=480),
+        col("objective", width=320),
+    ],
 )
 stat(
     "se_tio_n",
@@ -3578,7 +3874,11 @@ table(
             f"SELECT t.ts, t.namespace, t.agent, t.tool_name, round(t.score::numeric,2) AS score, c.error_class, {TX_TSNIPPET} AS snippet, s.session_uid FROM ah.search_tool_io(${{q:sqlstring}}, {NSARR}, {SINCE}, 100, '${{mode:text}}') t JOIN ah.session s ON s.id = t.session_id LEFT JOIN ah.tool_call c ON c.agent = t.agent AND c.call_uid = t.call_uid WHERE {QOK} AND t.ts <= {UNTIL} AND {AG('t.agent')} ORDER BY t.score DESC"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("snippet", width=640), col("score", gauge=True)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("snippet", width=640),
+        col("score", gauge=True),
+    ],
 )
 bars(
     "se_watch",
@@ -3688,7 +3988,11 @@ table(
             f"SELECT v.last_event_at, v.namespace, v.agent, v.session_uid, {RP('ah.project_of(v.cwd)')} AS project, {TX_TITLE} AS title, v.turns_human, v.llm_calls, v.subagents, v.commits, v.duration_s FROM ah.v_session_summary v WHERE $__timeFilter(v.last_event_at) AND NOT v.is_subagent AND {NSAG('v')} ORDER BY v.last_event_at DESC LIMIT 100"
         )
     ],
-    cols=[col("session_uid", links=SESSION_LINK), col("duration_s", unit="s"), col("title", width=360)],
+    cols=[
+        col("session_uid", links=SESSION_LINK),
+        col("duration_s", unit="s"),
+        col("title", width=360),
+    ],
 )
 table(
     "sd_sum",
@@ -3717,7 +4021,11 @@ stat(
     "sd_calls",
     "Tree LLM calls",
     "LLM calls across the selected session and its descendants, not counting <synthetic> records.",
-    [sql(f"SELECT count(*) FROM ah.llm_call WHERE session_id IN {TREE} AND model IS DISTINCT FROM '<synthetic>'")],
+    [
+        sql(
+            f"SELECT count(*) FROM ah.llm_call WHERE session_id IN {TREE} AND model IS DISTINCT FROM '<synthetic>'"
+        )
+    ],
 )
 stat(
     "sd_tools",
@@ -3791,7 +4099,11 @@ table(
     "sd_timeline",
     "Timeline",
     "ah.session_timeline(uid): turns, message excerpts, tool calls, spawns, compactions and git events in order (bounded to 400 rows, no tool I/O).",
-    [sql(f"SELECT ts, kind, {TX('detail')} AS detail FROM ah.session_timeline({SESS}, '', 400, 200) ORDER BY ts")],
+    [
+        sql(
+            f"SELECT ts, kind, {TX('detail')} AS detail FROM ah.session_timeline({SESS}, '', 400, 200) ORDER BY ts"
+        )
+    ],
     cols=[col("detail", width=1100), col("kind", width=140)],
 )
 table(
@@ -3980,12 +4292,18 @@ timeseries(
         prom(f"agent_history_nul_tail_bytes{{{AH}}}", ref="D", legend="NUL tail bytes"),
     ],
     overrides=[
-        {"matcher": {"id": "byName", "options": "lag bytes"}, "properties": [{"id": "unit", "value": "bytes"}]},
+        {
+            "matcher": {"id": "byName", "options": "lag bytes"},
+            "properties": [{"id": "unit", "value": "bytes"}],
+        },
         {
             "matcher": {"id": "byName", "options": "actionable lag bytes"},
             "properties": [{"id": "unit", "value": "bytes"}],
         },
-        {"matcher": {"id": "byName", "options": "NUL tail bytes"}, "properties": [{"id": "unit", "value": "bytes"}]},
+        {
+            "matcher": {"id": "byName", "options": "NUL tail bytes"},
+            "properties": [{"id": "unit", "value": "bytes"}],
+        },
         {
             "matcher": {"id": "byName", "options": "dirty sessions"},
             "properties": [{"id": "custom.axisPlacement", "value": "right"}],
@@ -4237,7 +4555,10 @@ timeseries(
     overrides=[
         {
             "matcher": {"id": "byName", "options": "duration s"},
-            "properties": [{"id": "custom.axisPlacement", "value": "right"}, {"id": "unit", "value": "s"}],
+            "properties": [
+                {"id": "custom.axisPlacement", "value": "right"},
+                {"id": "unit", "value": "s"},
+            ],
         }
     ],
 )
@@ -4245,17 +4566,47 @@ timeseries(
 tab(
     "Index & embeddings",
     [
-        (4, [("ix_ok", 4), ("ix_dur", 4), ("ix_dirty", 4), ("ix_lock", 4), ("ix_cold", 4), ("ix_parse", 4)]),
+        (
+            4,
+            [
+                ("ix_ok", 4),
+                ("ix_dur", 4),
+                ("ix_dirty", 4),
+                ("ix_lock", 4),
+                ("ix_cold", 4),
+                ("ix_parse", 4),
+            ],
+        ),
         (8, [("ix_dur_ts", 8), ("ix_files_ts", 8), ("ix_rows_ts", 8)]),
         (8, [("ix_lag_ts", 8), ("ix_unres", 8), ("ix_parse_ts", 8)]),
         (9, [("ix_rows_growth", 24)]),
         (8, [("ix_sources", 24)]),
         (8, [("ix_drift", 12), ("ix_issues", 12)]),
-        (4, [("em_vec", 4), ("em_pending", 4), ("em_failed", 4), ("em_ok", 4), ("em_cov", 4), ("em_model", 4)]),
+        (
+            4,
+            [
+                ("em_vec", 4),
+                ("em_pending", 4),
+                ("em_failed", 4),
+                ("em_ok", 4),
+                ("em_cov", 4),
+                ("em_model", 4),
+            ],
+        ),
         (8, [("em_run", 12), ("em_tok", 12)]),
         (8, [("em_pend_ts", 8), ("em_skip", 8), ("em_daily", 8)]),
         (7, [("em_ns", 12), ("em_fail_t", 12)]),
-        (4, [("em_err", 4), ("em_sess", 4), ("cf_open", 4), ("cf_changes", 4), ("cf_refresh", 4), ("cf_rebuild", 4)]),
+        (
+            4,
+            [
+                ("em_err", 4),
+                ("em_sess", 4),
+                ("cf_open", 4),
+                ("cf_changes", 4),
+                ("cf_refresh", 4),
+                ("cf_rebuild", 4),
+            ],
+        ),
         (8, [("cf_ts", 12), ("cf_refresh_ts", 12)]),
     ],
 )
@@ -4270,14 +4621,24 @@ stat(
     "st_hot",
     "Hot JSONL",
     "Transcript bytes in the camden hot tier (the shared archive metrics).",
-    [prom(f'sum(agent_sessions_storage_bytes{{{AS},tier="hot",namespace=~"$ns_re"}})', instant=True)],
+    [
+        prom(
+            f'sum(agent_sessions_storage_bytes{{{AS},tier="hot",namespace=~"$ns_re"}})',
+            instant=True,
+        )
+    ],
     unit="bytes",
 )
 stat(
     "st_cold",
     "Cold JSONL",
     "Transcript bytes on the scotty NFS cold tier (the permanent authority).",
-    [prom(f'sum(agent_sessions_storage_bytes{{{AS},tier="cold",namespace=~"$ns_re"}})', instant=True)],
+    [
+        prom(
+            f'sum(agent_sessions_storage_bytes{{{AS},tier="cold",namespace=~"$ns_re"}})',
+            instant=True,
+        )
+    ],
     unit="bytes",
 )
 stat(
@@ -4340,7 +4701,12 @@ timeseries(
     "st_tables",
     "Table size (heap)",
     "pg_stat_user_tables_table_size_bytes for the ah schema, top 12.",
-    [prom(f"topk(12, sum by (relname) (pg_stat_user_tables_table_size_bytes{{{PGT}}}))", legend="{{relname}}")],
+    [
+        prom(
+            f"topk(12, sum by (relname) (pg_stat_user_tables_table_size_bytes{{{PGT}}}))",
+            legend="{{relname}}",
+        )
+    ],
     unit="bytes",
     legend_mode="table",
     legend_pos="right",
@@ -4350,7 +4716,12 @@ timeseries(
     "st_idx",
     "Index size",
     "pg_stat_user_tables_index_size_bytes for the ah schema, top 12 (includes the ParadeDB BM25 and HNSW indexes).",
-    [prom(f"topk(12, sum by (relname) (pg_stat_user_tables_index_size_bytes{{{PGT}}}))", legend="{{relname}}")],
+    [
+        prom(
+            f"topk(12, sum by (relname) (pg_stat_user_tables_index_size_bytes{{{PGT}}}))",
+            legend="{{relname}}",
+        )
+    ],
     unit="bytes",
     legend_mode="table",
     legend_pos="right",
@@ -4372,7 +4743,12 @@ timeseries(
     "st_dead",
     "Dead tuples",
     "n_dead_tup per table, top 10. Rising and never falling = autovacuum not keeping up.",
-    [prom(f"topk(10, sum by (relname) (pg_stat_user_tables_n_dead_tup{{{PGT}}}))", legend="{{relname}}")],
+    [
+        prom(
+            f"topk(10, sum by (relname) (pg_stat_user_tables_n_dead_tup{{{PGT}}}))",
+            legend="{{relname}}",
+        )
+    ],
 )
 timeseries(
     "st_seq",
@@ -4390,7 +4766,12 @@ timeseries(
     "st_conn_ts",
     "Connections by state",
     "pg_stat_activity_count for agent_history by connection state.",
-    [prom(f'sum by (state) (pg_stat_activity_count{{{PGI},datname="agent_history"}})', legend="{{state}}")],
+    [
+        prom(
+            f'sum by (state) (pg_stat_activity_count{{{PGI},datname="agent_history"}})',
+            legend="{{state}}",
+        )
+    ],
 )
 table(
     "st_rel",
@@ -4413,7 +4794,13 @@ table(
     "st_vac",
     "Vacuum and analyze",
     "Last (auto)vacuum and (auto)analyze per table from the exporter, and rows modified since analyze.",
-    [prom(f"max by (relname) (pg_stat_user_tables_n_mod_since_analyze{{{PGT}}})", instant=True, fmt="table")],
+    [
+        prom(
+            f"max by (relname) (pg_stat_user_tables_n_mod_since_analyze{{{PGT}}})",
+            instant=True,
+            fmt="table",
+        )
+    ],
     cols=[col("Value", unit="short")],
     sort="Value",
 )
@@ -4425,7 +4812,12 @@ timeseries(
     "Log lines from the ParadeDB container per interval, split by Loki's detected_level. Postgres writes "
     "ERROR lines as level error but FATAL and most other lines as unknown, so the error panel beside it "
     "matches the severity token itself.",
-    [loki(f"sum by (detected_level) (count_over_time({PGLOG} [$__auto]))", legend="{{detected_level}}")],
+    [
+        loki(
+            f"sum by (detected_level) (count_over_time({PGLOG} [$__auto]))",
+            legend="{{detected_level}}",
+        )
+    ],
     bars=True,
     legend_mode="table",
     legend_pos="right",
@@ -4446,7 +4838,8 @@ IDX_VALUES = (
 stat(
     "px_ver",
     "ParadeDB version" + PDB,
-    PDBD + "paradedb.version_info(). Upgrades are manual: pull, up -d, ALTER EXTENSION pg_search UPDATE.",
+    PDBD
+    + "paradedb.version_info(). Upgrades are manual: pull, up -d, ALTER EXTENSION pg_search UPDATE.",
     [sql("SELECT version FROM paradedb.version_info()")],
     unit="string",
 )
@@ -4455,26 +4848,40 @@ stat(
     "Documents in BM25 indexes" + PDB,
     PDBD
     + "num_docs summed over visible segments of the three BM25 indexes (messages, journal summaries, tool I/O; paradedb.index_info).",
-    [sql(f"SELECT sum(x.num_docs) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x")],
+    [
+        sql(
+            f"SELECT sum(x.num_docs) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x"
+        )
+    ],
 )
 stat(
     "px_segs",
     "BM25 segments" + PDB,
-    PDBD + "visible Tantivy segments across the three indexes. Many small segments = merges falling behind.",
+    PDBD
+    + "visible Tantivy segments across the three indexes. Many small segments = merges falling behind.",
     [sql(f"SELECT count(*) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x")],
     steps_=steps("green", (60, "yellow"), (150, "red")),
 )
 stat(
     "px_del",
     "Deleted docs awaiting merge" + PDB,
-    PDBD + "num_deleted across segments: rows rewritten or deleted but still in a segment until the next merge.",
-    [sql(f"SELECT sum(x.num_deleted) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x")],
+    PDBD
+    + "num_deleted across segments: rows rewritten or deleted but still in a segment until the next merge.",
+    [
+        sql(
+            f"SELECT sum(x.num_deleted) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x"
+        )
+    ],
 )
 stat(
     "px_bytes",
     "BM25 index bytes" + PDB,
     PDBD + "byte_size of the three BM25 indexes.",
-    [sql(f"SELECT sum(x.byte_size) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x")],
+    [
+        sql(
+            f"SELECT sum(x.byte_size) FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x"
+        )
+    ],
     unit="bytes",
 )
 stat(
@@ -4494,7 +4901,10 @@ table(
             f"SELECT i.idx::text AS index, count(*) AS segments, sum(x.num_docs) AS docs, sum(x.num_deleted) AS deleted, sum(x.termdict_bytes) AS termdict, sum(x.postings_bytes) AS postings, sum(x.positions_bytes) AS positions, sum(x.fast_fields_bytes) AS fast_fields, sum(x.fieldnorms_bytes) AS fieldnorms, sum(x.store_bytes) AS store, sum(x.byte_size) AS total FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x GROUP BY 1"
         )
     ],
-    cols=[col(c, unit="bytes") for c in ("termdict", "postings", "positions", "fast_fields", "fieldnorms", "store")]
+    cols=[
+        col(c, unit="bytes")
+        for c in ("termdict", "postings", "positions", "fast_fields", "fieldnorms", "store")
+    ]
     + [col("total", unit="bytes", gauge=True)],
 )
 barchart(
@@ -4525,14 +4935,34 @@ table(
 tab(
     "Storage, database & ParadeDB",
     [
-        (4, [("st_hot", 4), ("st_cold", 4), ("st_db", 4), ("st_nfs", 4), ("st_pending", 4), ("st_conns", 4)]),
+        (
+            4,
+            [
+                ("st_hot", 4),
+                ("st_cold", 4),
+                ("st_db", 4),
+                ("st_nfs", 4),
+                ("st_pending", 4),
+                ("st_conns", 4),
+            ],
+        ),
         (8, [("st_tiers", 14), ("st_fs", 10)]),
         (9, [("st_tables", 12), ("st_idx", 12)]),
         (8, [("st_ins", 12), ("st_dead", 12)]),
         (8, [("st_seq", 12), ("st_conn_ts", 12)]),
         (10, [("st_rel", 14), ("st_vac", 10)]),
         (9, [("st_pglog_ts", 10), ("st_pglog_err", 14)]),
-        (4, [("px_ver", 4), ("px_docs", 4), ("px_segs", 4), ("px_del", 4), ("px_bytes", 4), ("px_hnsw", 4)]),
+        (
+            4,
+            [
+                ("px_ver", 4),
+                ("px_docs", 4),
+                ("px_segs", 4),
+                ("px_del", 4),
+                ("px_bytes", 4),
+                ("px_hnsw", 4),
+            ],
+        ),
         (7, [("px_comp", 24)]),
         (9, [("px_seg_sizes", 12), ("px_schema", 12)]),
     ],
@@ -4558,14 +4988,22 @@ def sqlvar(name, label, raw, multi=True, include_all=True, all_value="'__all__'"
             "regex": "",
             "sort": "disabled",
             "options": [],
-            "current": {"text": "All", "value": "$__all"} if include_all else {"text": "", "value": ""},
+            "current": {"text": "All", "value": "$__all"}
+            if include_all
+            else {"text": "", "value": ""},
             "definition": raw,
             "query": {
                 "kind": "DataQuery",
                 "group": "grafana-postgresql-datasource",
                 "version": "v0",
                 "datasource": {"name": PG},
-                "spec": {"rawSql": raw, "format": "table", "editorMode": "code", "rawQuery": True, "refId": name},
+                "spec": {
+                    "rawSql": raw,
+                    "format": "table",
+                    "editorMode": "code",
+                    "rawQuery": True,
+                    "refId": name,
+                },
             },
         },
     }
@@ -4647,11 +5085,11 @@ CALL_FILTER = " AND ".join(
     for name, expr in (("model", CALL_MODEL), ("service_tier", CALL_TIER), ("effort", CALL_EFFORT))
 )
 CALLS = f"{LLM} AND {CALL_FILTER}"
-TIMED_CALLS = f"{CALLS} AND l.duration_ms > 0 AND l.output IS NOT NULL AND l.latency_basis IS NOT NULL"
-OUTPUT_RATE = "l.output::double precision * 1000.0 / l.duration_ms"
-CALL_DIMENSIONS = (
-    f"l.agent AS agent, {CALL_MODEL} AS model, {CALL_TIER} AS service_tier, {CALL_EFFORT} AS effort, l.latency_basis"
+TIMED_CALLS = (
+    f"{CALLS} AND l.duration_ms > 0 AND l.output IS NOT NULL AND l.latency_basis IS NOT NULL"
 )
+OUTPUT_RATE = "l.output::double precision * 1000.0 / l.duration_ms"
+CALL_DIMENSIONS = f"l.agent AS agent, {CALL_MODEL} AS model, {CALL_TIER} AS service_tier, {CALL_EFFORT} AS effort, l.latency_basis"
 CALL_TIMING_DESC = (
     "Output tokens / observed call interval in seconds, not measured provider generation speed. "
     "pi_request_to_entry is request to retained entry; claude_parent_to_last_line is an estimated "
@@ -4691,7 +5129,10 @@ table(
             f"{TIMED_CALLS} GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,4,5"
         )
     ],
-    cols=[col("p50_duration_ms", unit="ms"), col("p50_output_tokens_per_second", unit="suffix:tokens/s", decimals=1)],
+    cols=[
+        col("p50_duration_ms", unit="ms"),
+        col("p50_output_tokens_per_second", unit="suffix:tokens/s", decimals=1),
+    ],
 )
 bars(
     "call_cache_miss",
@@ -4747,7 +5188,8 @@ for key, title, metric, unit, description in (
     timeseries(
         key,
         title,
-        description + " Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
+        description
+        + " Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
         [
             sql(
                 f"SELECT {BUCKET.format(col='l.ts')}, concat_ws(' / ', l.agent, {CALL_MODEL}, {CALL_TIER}, l.role, p.label) AS metric, "
@@ -4916,7 +5358,11 @@ VARIABLES = [
     ),
     sqlvar("agent", "Agent", "SELECT DISTINCT agent FROM ah.session ORDER BY 1"),
     sqlvar("model", "Call model", f"SELECT DISTINCT {CALL_MODEL} AS model {LLM} ORDER BY 1"),
-    sqlvar("service_tier", "Call service tier", f"SELECT DISTINCT {CALL_TIER} AS service_tier {LLM} ORDER BY 1"),
+    sqlvar(
+        "service_tier",
+        "Call service tier",
+        f"SELECT DISTINCT {CALL_TIER} AS service_tier {LLM} ORDER BY 1",
+    ),
     sqlvar("effort", "Call effort", f"SELECT DISTINCT {CALL_EFFORT} AS effort {LLM} ORDER BY 1"),
     sqlvar(
         "repo",
@@ -4952,11 +5398,22 @@ VARIABLES = [
     ),
     textvar("q", "Search"),
     customvar("mode", "Match", [("all", "&&&"), ("any", "|||"), ("phrase", "###")], "all"),
-    customvar("scope", "Scope", [("conversation", "conversation"), ("everything", "all")], "conversation"),
+    customvar(
+        "scope", "Scope", [("conversation", "conversation"), ("everything", "all")], "conversation"
+    ),
     customvar(
         "watch",
         "Watch terms",
-        ["rate limit", "timeout", "permission denied", "CodeRabbit", "rollback", "flaky", "OpenBao", "Grafana"],
+        [
+            "rate limit",
+            "timeout",
+            "permission denied",
+            "CodeRabbit",
+            "rollback",
+            "flaky",
+            "OpenBao",
+            "Grafana",
+        ],
         ["rate limit", "timeout", "permission denied", "rollback"],
         multi=True,
     ),

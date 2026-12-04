@@ -27,7 +27,9 @@ DURATION_RE = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?")
 
 def folder_uid(resource: dict[str, Any]) -> str | None:
     metadata = resource.get("metadata", {})
-    return metadata.get("annotations", {}).get(FOLDER_KEY) or metadata.get("labels", {}).get(FOLDER_KEY)
+    return metadata.get("annotations", {}).get(FOLDER_KEY) or metadata.get("labels", {}).get(
+        FOLDER_KEY
+    )
 
 
 def canonical_duration(value: Any) -> Any:
