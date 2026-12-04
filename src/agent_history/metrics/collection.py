@@ -16,6 +16,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Protocol, cast
 
 from agent_history import telemetry
 from agent_history.config import MetricsLabels
@@ -24,6 +25,7 @@ from . import Collector, Family, Sample
 
 NAME = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]*$")
 LABEL = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_DEFAULT_LABELS = MetricsLabels()
 
 # Explicit public identifiers from the pricing seed and supported model references.
 # Never accept prefixes: a vendor-looking prefix can still contain private text.
@@ -86,7 +88,7 @@ def public_model(value: str, trusted: frozenset[str] = frozenset()) -> str:
 
 
 def _public_labels(
-    labels: tuple[tuple[str, str], ...], trusted: MetricsLabels = MetricsLabels()
+    labels: tuple[tuple[str, str], ...], trusted: MetricsLabels = _DEFAULT_LABELS
 ) -> tuple[tuple[str, str], ...]:
     return tuple(
         (key, public_model(value, trusted.models)) if key == "model" else (key, value) for key, value in labels
@@ -114,8 +116,8 @@ def _source_samples(family: Family) -> tuple[Sample, ...]:
     return tuple(Sample(labels, value, name) for (name, labels), value in values.items())
 
 
-def _public_samples(samples: tuple[Sample, ...], trusted: MetricsLabels = MetricsLabels()) -> tuple[Sample, ...]:
-    values: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
+def _public_samples(samples: tuple[Sample, ...], trusted: MetricsLabels = _DEFAULT_LABELS) -> tuple[Sample, ...]:
+    values: dict[tuple[str | None, tuple[tuple[str, str], ...]], float] = {}
     for sample in samples:
         key = (sample.name, _public_labels(sample.labels, trusted))
         values[key] = values.get(key, 0.0) + sample.value
@@ -134,7 +136,7 @@ class State:
     without resetting or summing their raw values before independent reset adjustment.
     """
 
-    def __init__(self, directory: Path, labels: MetricsLabels = MetricsLabels()):
+    def __init__(self, directory: Path, labels: MetricsLabels = _DEFAULT_LABELS):
         self.labels = labels
         self.directory = directory
         self.file = directory / "counters.json"
@@ -259,8 +261,8 @@ def render(
             seen.add(family.name)
             lines.extend((f"# HELP {family.name} {_escape(family.help)}", f"# TYPE {family.name} {family.type}"))
 
-            def sample_order(sample):
-                if family.type != "histogram":
+            def sample_order(sample: Sample, metric_type: str = family.type):
+                if metric_type != "histogram":
                     return (sample.labels, 0, 0.0)
                 labels = tuple((key, value) for key, value in sample.labels if key != "le")
                 name = sample.name or ""
@@ -278,7 +280,8 @@ def render(
             else:
                 # Adjust each ORIGINAL source independently before public-label summation.
                 for sample in sources:
-                    state.observe(sample.name, sample.labels, sample.value)
+                    # _source_samples supplies a validated name for every sample.
+                    state.observe(cast(str, sample.name), sample.labels, sample.value)
                 names = (
                     {family.name + suffix for suffix in ("_bucket", "_sum", "_count")}
                     if family.type == "histogram"
@@ -312,6 +315,10 @@ def render(
                 rendered = str(int(value)) if value.is_integer() else format(value, ".12g")
                 lines.append(f"{name}{labels} {rendered}")
     return "\n".join(lines) + "\n", tuple(snapshot)
+
+
+class _RetirementCollector(Protocol):
+    def acknowledge_retired_loops(self) -> None: ...
 
 
 class Collection:
@@ -356,7 +363,7 @@ class Collection:
         self_collector = next((c for c in self.collectors if isinstance(c, SelfCollector)), None)
         families = []
         retired_loops: dict[str, set[str]] = {}
-        retirement_collectors = []
+        retirement_collectors: list[_RetirementCollector] = []
         run_started = time.monotonic()
         failed = False
         for collector in self.collectors:
@@ -371,7 +378,7 @@ class Collection:
                 for name, loops in getattr(collector, "retired_loops", {}).items():
                     retired_loops.setdefault(name, set()).update(loops)
                 if getattr(collector, "retired_loops", {}) and hasattr(collector, "acknowledge_retired_loops"):
-                    retirement_collectors.append(collector)
+                    retirement_collectors.append(cast(_RetirementCollector, collector))
                 if self_collector:
                     self_collector.record(collector.name, time.monotonic() - start, False)
             except Exception:

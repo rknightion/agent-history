@@ -10,8 +10,7 @@ from pathlib import Path
 
 from agent_history import telemetry
 
-from . import Family, Sample
-from . import loop_health
+from . import Family, Sample, loop_health
 
 TABLES = (
     "session",

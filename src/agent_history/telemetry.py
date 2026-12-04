@@ -10,9 +10,10 @@ import os
 import signal
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from functools import wraps
 from importlib.metadata import version
+from typing import Any, Protocol, cast
 
 
 class _Noop:
@@ -32,7 +33,9 @@ class _Noop:
 _NOOP = _Noop()
 _active = None
 _lock = threading.RLock()
-_passes = contextvars.ContextVar("agent_history_passes", default={})
+_passes: contextvars.ContextVar[dict[str, PassResult] | None] = contextvars.ContextVar(
+    "agent_history_passes", default=None
+)
 _EVENTS = frozenset(
     {
         "worker.pass.completed",
@@ -113,18 +116,16 @@ def _config_keys():
 def _safe(attributes):
     result = {}
     for key, value in (attributes or {}).items():
-        if key in _ENUMS and isinstance(value, str) and value in _ENUMS[key]:
-            result[key] = value
-        elif key == "agent_history.config_key" and isinstance(value, str) and value in _config_keys():
-            result[key] = value
-        elif key in _COUNTS and type(value) is int and value >= 0:
-            result[key] = value
-        elif (
-            key in {"process.exit.code", "http.response.status_code", "agent_history.retry_count"}
-            and type(value) is int
+        if (
+            (key in _ENUMS and isinstance(value, str) and value in _ENUMS[key])
+            or (key == "agent_history.config_key" and isinstance(value, str) and value in _config_keys())
+            or (key in _COUNTS and type(value) is int and value >= 0)
+            or (
+                key in {"process.exit.code", "http.response.status_code", "agent_history.retry_count"}
+                and type(value) is int
+            )
+            or (key == "duration" and type(value) in (int, float) and math.isfinite(value) and value >= 0)
         ):
-            result[key] = value
-        elif key == "duration" and type(value) in (int, float) and math.isfinite(value) and value >= 0:
             result[key] = value
     return result
 
@@ -379,11 +380,12 @@ def operation(name, attributes=None, client=False):
 
 @contextmanager
 def pass_span(name):
-    if name in _passes.get():
-        yield _passes.get()[name]
+    passes = _passes.get() or {}
+    if name in passes:
+        yield passes[name]
         return
     result = PassResult(_NOOP)
-    token = _passes.set({**_passes.get(), name: result})
+    token = _passes.set({**passes, name: result})
     try:
         with operation(name) as span:
             result.span = span
@@ -444,6 +446,16 @@ def instrument_pass(name):
     return decorate
 
 
+class _CursorDelegate(Protocol):
+    """Operations forwarded to the driver's selected client or server cursor."""
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    def executemany(self, *args: Any, **kwargs: Any) -> Any: ...
+
+    def copy(self, *args: Any, **kwargs: Any) -> AbstractContextManager[Any]: ...
+
+
 def db_connect(*args, **kwargs):
     """Driver-compatible factory; disabled calls are delegated with identical arguments."""
     import psycopg
@@ -451,20 +463,23 @@ def db_connect(*args, **kwargs):
     if _active is None or not _active.enabled:
         return psycopg.connect(*args, **kwargs)
 
+    # Both dynamic cursor subclasses below place the driver factory after this mixin in the MRO.
     class CursorMixin:
         def execute(self, *args, **kwargs):
             with operation("db.query", {"db.system.name": "postgresql", "db.operation.name": "query"}, client=True):
-                return super().execute(*args, **kwargs)
+                return cast(_CursorDelegate, super()).execute(*args, **kwargs)
 
         def executemany(self, *args, **kwargs):
             with operation("db.query", {"db.system.name": "postgresql", "db.operation.name": "query"}, client=True):
-                return super().executemany(*args, **kwargs)
+                return cast(_CursorDelegate, super()).executemany(*args, **kwargs)
 
         @contextmanager
         def copy(self, *args, **kwargs):
-            with operation("db.copy", {"db.system.name": "postgresql", "db.operation.name": "copy"}, client=True):
-                with super().copy(*args, **kwargs) as copy:
-                    yield copy
+            with (
+                operation("db.copy", {"db.system.name": "postgresql", "db.operation.name": "copy"}, client=True),
+                cast(_CursorDelegate, super()).copy(*args, **kwargs) as copy,
+            ):
+                yield copy
 
     class Connection(psycopg.Connection):
         def commit(self):
