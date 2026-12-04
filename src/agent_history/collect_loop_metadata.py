@@ -17,9 +17,10 @@ import os
 import re
 import stat
 import subprocess
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .collect_git import GIT_ENV, parse_remote
 from .loop_identity_run import AUTHORITY, CLOSEOUT, declared_protocol, qualified, run_name
@@ -66,7 +67,7 @@ def _sections(body: str, kinds: tuple[str, ...]) -> dict[str, list[str] | None]:
     them are code. IDs keep first-seen order; a missing section is None.
     """
     found: dict[str, list[str] | None] = dict.fromkeys(kinds)
-    current: str | None = None
+    entries: list[str] | None = None
     fence: str | None = None
     for line in body.splitlines():
         marker = FENCE.match(line)
@@ -75,12 +76,12 @@ def _sections(body: str, kinds: tuple[str, ...]) -> dict[str, list[str] | None]:
         elif fence is None and (heading := HEADING2.fullmatch(line)):
             title = (heading[1] or "").lower()
             current = next((kind for kind in kinds if title.startswith(kind)), None)
-            if current is not None and found[current] is None:
-                found[current] = []
+            entries = None if current is None else found[current]
+            if current is not None and entries is None:
+                entries = found[current] = []
             continue
-        if current is not None:
-            if fence is None and (entry := ENTRY.match(line)):
-                found[current].append(entry[1])
+        if entries is not None and fence is None and (entry := ENTRY.match(line)):
+            entries.append(entry[1])
     return found
 
 
@@ -94,7 +95,8 @@ def closeout_counts(body: str) -> tuple[int | None, int | None]:
     Headings inside fenced code blocks are not headings.
     """
     found = _sections(body, ("landed", "parked"))
-    return tuple(None if ids is None else len(set(ids)) for ids in found.values())
+    landed, parked = found["landed"], found["parked"]
+    return (None if landed is None else len(set(landed)), None if parked is None else len(set(parked)))
 
 
 def charter_task_ids(body: str) -> list[str]:
@@ -127,6 +129,7 @@ def _origin(repo: Path) -> str | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(repo), "remote", "get-url", "origin"],
+            check=False,
             capture_output=True,
             text=True,
             env=GIT_ENV,
@@ -140,9 +143,7 @@ def _origin(repo: Path) -> str | None:
 
 
 def _utc(ns: int) -> datetime:
-    return datetime.fromtimestamp(ns // 1_000_000_000, timezone.utc) + timedelta(
-        microseconds=ns % 1_000_000_000 // 1000
-    )
+    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(microseconds=ns % 1_000_000_000 // 1000)
 
 
 def _parents(repo: Path, repo_fd: int, codex_fd: int, root: tuple, parent: tuple) -> None:
@@ -226,6 +227,7 @@ def _snapshot(
         if (len(first) < MAX_LINE1_BYTES or first.endswith(b"\n")) and CLOSEOUT_HEADER.fullmatch(candidate):
             line1 = candidate
     elif kind in ("authority", "run_closeout"):
+        assert folder is not None  # Only the anchored run-folder collector supplies these kinds.
         try:
             candidate = first.decode("utf-8").removesuffix("\n").removesuffix("\r")
         except UnicodeDecodeError:

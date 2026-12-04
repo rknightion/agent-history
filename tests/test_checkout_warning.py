@@ -4,12 +4,11 @@ import json
 import subprocess
 
 import pytest
-
 from test_checkout_observer import _explicit
 
+from agent_history import collect_git
 from agent_history.config import Config
 from agent_history.metrics import checkout as checkout_observer
-from agent_history import collect_git
 
 
 def test_unconfigured_root_warning(tmp_path, monkeypatch, capsys):
@@ -41,7 +40,7 @@ def test_unconfigured_root_warning(tmp_path, monkeypatch, capsys):
     config = Config()
     config.sources = {"pi-example": source}
     _explicit(config, tmp_path)
-    config.identities.git_owners = ["github.com/example"]
+    config.identities.git_owners = frozenset({"github.com/example"})
     config.exporter.state_dir = tmp_path / "state"
     config.collector.lock_file = tmp_path / "collect.lock"
     checkout_observer.collect(config)
@@ -69,7 +68,7 @@ def test_unconfigured_root_warning(tmp_path, monkeypatch, capsys):
     assert config.git_repos == [alias]
 
     config.git_repos = []
-    config.identities.git_owners = ["github.com/other"]
+    config.identities.git_owners = frozenset({"github.com/other"})
     assert checkout_observer.collect(config)["warnings"] == []
 
 

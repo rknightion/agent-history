@@ -3,6 +3,7 @@
 import hashlib
 import os
 import subprocess
+
 import pytest
 
 from agent_history import collect_loop_metadata as cm
@@ -61,6 +62,7 @@ def test_metadata_only_stream_hash_and_origin(repo):
         # The oversize charter is not read for task IDs; a closeout never carries them.
         assert row["task_ids"] is None
     match = cm.CLOSEOUT_HEADER.fullmatch(header)
+    assert match is not None
     assert match.groups() == ("sample/project", "loop12", "a" * 64)
     subprocess.run(["git", "-C", str(repo), "remote", "remove", "origin"], check=True)
     assert all(row["repo_origin"] is None for row in cm.metadata(repo, "test-machine"))
@@ -178,16 +180,20 @@ HEADER = "# Closeout: sample/project loop12 · Charter: " + "a" * 64
         # Bullets, with a duplicate, a subtask, a second ID inside an entry (a reference, not an
         # entry) and a mention outside both sections.
         (
-            "Preamble ABC-0009.\n## Landed\n- ABC-0001 (first): 1a2b3c.\n- ABC-0002, ABC-0001 again.\n"
-            "- XY2-0003.1.2 (subtask) and DEF-0004\n## Parked\n- ABC-0005: needs the owner.\n"
-            "## For ratification\n- ABC-0006 is not landed or parked.\n## Notes\nABC-0007.\n",
+            (
+                "Preamble ABC-0009.\n## Landed\n- ABC-0001 (first): 1a2b3c.\n- ABC-0002, ABC-0001 again.\n"
+                "- XY2-0003.1.2 (subtask) and DEF-0004\n## Parked\n- ABC-0005: needs the owner.\n"
+                "## For ratification\n- ABC-0006 is not landed or parked.\n## Notes\nABC-0007.\n"
+            ),
             (3, 1),
         ),
         # A table and level-3 sub-headings stay inside their section; trailing heading text is allowed.
         (
-            "## Landed (about 40 tasks)\n| Task | SHA |\n| --- | --- |\n| ABC-0001 (x) | `abc` |\n"
-            "| ABC-0002 (y) | `def` |\n### Release\n- ABC-0003 released.\n## PARKED and waiting\n"
-            "| ABC-0004 | owner |\n",
+            (
+                "## Landed (about 40 tasks)\n| Task | SHA |\n| --- | --- |\n| ABC-0001 (x) | `abc` |\n"
+                "| ABC-0002 (y) | `def` |\n### Release\n- ABC-0003 released.\n## PARKED and waiting\n"
+                "| ABC-0004 | owner |\n"
+            ),
             (3, 1),
         ),
         # Missing sections are unknown; an empty one is a known zero.
@@ -197,9 +203,11 @@ HEADER = "# Closeout: sample/project loop12 · Charter: " + "a" * 64
         # Lower case, embedded and partial shapes do not open an entry; bold, code and numbered
         # entries do; repeated sections are combined.
         (
-            "## Landed\n- abc-0001\n- xABC-0002\n- ABC-0003x\n- ABC-\n- -0004\n- ABC-0005-6\n"
-            "- loop12-lane\n- (ABC-0010) in brackets\n## Notes\n## Landed again\n- **ABC-0008** bold\n"
-            "* `ABC-0007` code\n1. ABC-0009 numbered\n- ABC-0007 again\n",
+            (
+                "## Landed\n- abc-0001\n- xABC-0002\n- ABC-0003x\n- ABC-\n- -0004\n- ABC-0005-6\n"
+                "- loop12-lane\n- (ABC-0010) in brackets\n## Notes\n## Landed again\n- **ABC-0008** bold\n"
+                "* `ABC-0007` code\n1. ABC-0009 numbered\n- ABC-0007 again\n"
+            ),
             (3, None),
         ),
         # A task named in prose is a reference, not a landed entry.
@@ -222,16 +230,20 @@ def test_closeout_counts(body, expected):
         # Issue-number rows in a list and in a table count, in bold and code too; the second
         # column of a row is a reference and a repeat is one entry.
         (
-            "## Landed\n- #101 (first)\n- **#102** bold\n* `#103` code\n1. #104 numbered\n- #101 again\n"
-            "| #105 (table) | see #106 |\n## Parked\n- #201: needs the owner\n| #202 | owner |\n",
+            (
+                "## Landed\n- #101 (first)\n- **#102** bold\n* `#103` code\n1. #104 numbered\n- #101 again\n"
+                "| #105 (table) | see #106 |\n## Parked\n- #201: needs the owner\n| #202 | owner |\n"
+            ),
             (5, 2),
         ),
         # Task IDs and issue numbers are counted together, as distinct entries.
         ("## Landed\n- ABC-0001\n- #1\n- #1 repeated\n## Parked\n- ABC-0002\n- #2\n", (2, 2)),
         # Prose, headings, links, longer digit runs and embedded hashes are not entries.
         (
-            "## Landed\n#301 starts a line\n# 302\nNothing but #303 in prose.\n- see #304\n- [#305](u)\n"
-            "- #12345678 too long\n- #306x\n- ##307\n- a#308\n- #309.5\n- #\n- #-1\n",
+            (
+                "## Landed\n#301 starts a line\n# 302\nNothing but #303 in prose.\n- see #304\n- [#305](u)\n"
+                "- #12345678 too long\n- #306x\n- ##307\n- a#308\n- #309.5\n- #\n- #-1\n"
+            ),
             (0, None),
         ),
         # A fenced block holds code, and a heading in another section ends the section.

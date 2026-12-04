@@ -12,6 +12,7 @@ import json
 import subprocess
 import time
 import tomllib
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 
@@ -86,7 +87,8 @@ def _record(entry, agent, record):
         # OpenCode's native export: the envelope carries cwd, the session record names a parent.
         entry["cwd"] = record.get("cwd", entry.get("cwd"))
         if kind is None and record.get("record") == "session":
-            session = record.get("session") if isinstance(record.get("session"), dict) else {}
+            session = record.get("session")
+            session = session if isinstance(session, dict) else {}
             entry["child"] = bool(session.get("parent_id")) or entry.get("child", False)
     elif claude_family(agent):
         entry["cwd"] = record.get("cwd", entry.get("cwd"))
@@ -103,8 +105,8 @@ def _record(entry, agent, record):
         if parser.efficiency_codex_human_item(payload.get("content")):
             text = parser.efficiency_codex_human_text(payload.get("content"))
     elif agent == "opencode" and record.get("record") == "message":
-        message = record.get("message") if isinstance(record.get("message"), dict) else {}
-        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        data = message.get("data")
+        data = data if isinstance(data, dict) else {}
         if message.get("type") == "user" and isinstance(data.get("text"), str):
             text = data["text"]
     elif claude_family(agent) and kind == "user":
@@ -134,7 +136,7 @@ def observe(
     monotonic=time.monotonic,
     deadline=None,
     inventory_complete=True,
-    inventory_errors=(),
+    inventory_errors: Collection[str] = (),
 ):
     """Consume at most 4 MiB / 64 files / 5 seconds, resuming saved metadata-only offsets.
 
@@ -217,23 +219,24 @@ def observe(
     count = 0
     roots = {entry["root_cwd"] for entry in entries.values() if entry.get("root_cwd") and not entry.get("child")}
     checked = set()
+
+    def git(cwd, *args):
+        return subprocess.run(
+            ["git", "-C", cwd, *args],
+            check=False,
+            env=GIT_ENV,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=max(0.01, min(1, deadline - monotonic())),
+        )
+
     for attempt, cwd in enumerate(sorted(roots)):
         if not configuration_complete or attempt >= MAX_GIT or monotonic() >= deadline:
             complete = False
             break
         try:
-
-            def git(*args):
-                return subprocess.run(
-                    ["git", "-C", cwd, *args],
-                    env=GIT_ENV,
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    timeout=max(0.01, min(1, deadline - monotonic())),
-                )
-
-            top = git("rev-parse", "--show-toplevel")
+            top = git(cwd, "rev-parse", "--show-toplevel")
             if top.returncode:
                 # Absent checkout is unknown; a present non-git directory is ineligible.
                 if not Path(cwd).is_dir() or "not a git repository" not in top.stderr:
@@ -243,7 +246,7 @@ def observe(
             if root in checked or root in configured:
                 continue
             checked.add(root)
-            origin = git("remote", "get-url", "origin")
+            origin = git(cwd, "remote", "get-url", "origin")
             slug = repo_slug(origin.stdout.strip()) if origin.returncode == 0 else None
             if repo_admitted(slug, config.identities.git_owners, config.identities.git_repos):
                 count += 1

@@ -15,7 +15,7 @@ import os
 import re
 import stat
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -78,9 +78,7 @@ def _open_regular(path: Path, *, dir_fd: int | None = None, nofollow: bool = Fal
 
 def _utc(ns: int) -> datetime:
     """UTC time from integer nanoseconds, exact to the database's microsecond resolution."""
-    return datetime.fromtimestamp(ns // 1_000_000_000, timezone.utc) + timedelta(
-        microseconds=ns % 1_000_000_000 // 1000
-    )
+    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(microseconds=ns % 1_000_000_000 // 1000)
 
 
 def _version(stat: Any) -> tuple:
@@ -92,6 +90,7 @@ def _origin(repo: Path) -> str | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(repo), "remote", "get-url", "origin"],
+            check=False,
             capture_output=True,
             text=True,
             env=GIT_ENV,
@@ -247,7 +246,8 @@ def collect(collector, repositories, machine: str) -> None:
             collector.write("loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, rows)
         except Deadline:
             raise
-        except Exception as error:
+        # Isolate collection and write failures for this step; deadlines still abort the pass.
+        except Exception as error:  # noqa: BLE001
             collector.rollback()
             collector.errors.append(
                 {"repo": Path(repo).name, "step": "loop_run_metadata", "error": type(error).__name__}
@@ -261,6 +261,7 @@ def collect(collector, repositories, machine: str) -> None:
             collector.write("loop_state", STATE_COLS, STATE_KEY, rows)
         except Deadline:
             raise
-        except Exception as error:
+        # Isolate collection and write failures for this step; deadlines still abort the pass.
+        except Exception as error:  # noqa: BLE001
             collector.rollback()
             collector.errors.append({"repo": Path(repo).name, "step": "loop_state", "error": type(error).__name__})

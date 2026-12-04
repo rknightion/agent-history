@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
+from test_checkout_observer import _explicit, _git, _source
 
 from agent_history.config import Config, load_config
 from agent_history.metrics import archive, checkout
-from test_checkout_observer import _explicit, _git, _source
 
 
 @pytest.mark.parametrize("provenance", ["missing", "no-file", "no-table", "empty-table"])

@@ -37,7 +37,7 @@ def test_harnesses_children_non_git_and_inventory_boundary(tmp_path):
     non_git = tmp_path / "plain"
     non_git.mkdir()
     config = Config()
-    config.identities.git_owners = ["github.com/example"]
+    config.identities.git_owners = frozenset({"github.com/example"})
     launch = "You are the root. Write codex/closeout-widget-loop1.md"
     sources = {
         "codex-example/sessions/root.jsonl": _source(
@@ -90,7 +90,7 @@ def test_harnesses_children_non_git_and_inventory_boundary(tmp_path):
 def test_budget_resumes_and_partial_stays_distinct(tmp_path, monkeypatch):
     repo = _git(tmp_path / "checkout")
     config = Config()
-    config.identities.git_owners = ["github.com/example"]
+    config.identities.git_owners = frozenset({"github.com/example"})
     records = [
         {"type": "session", "cwd": str(repo)},
         {
