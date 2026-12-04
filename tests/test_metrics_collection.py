@@ -7,11 +7,11 @@ from importlib.resources import files
 import pytest
 
 from agent_history.config import ConfigError, load_config, parse_config
-from agent_history.metrics import Family, Sample
+from agent_history.metrics import Collector, Family, Sample
 from agent_history.metrics.archive import ArchiveCollector
+from agent_history.metrics.collection import Collection, State, exposition, public_model
 from agent_history.metrics.efficiency import EfficiencyCollector
 from agent_history.metrics.self import SelfCollector
-from agent_history.metrics.collection import Collection, State, exposition, public_model
 
 
 def test_trusted_labels_through_shared_and_mcp_loader(tmp_path, monkeypatch):
@@ -98,8 +98,9 @@ def test_allowlisted_archive_machine_and_configured_zero_namespaces(tmp_path):
 
 
 def test_loop_map_failure_is_visible_but_optional_over_http(tmp_path, monkeypatch, capsys):
-    import psycopg
     import time
+
+    import psycopg
 
     def unavailable(*args, **kwargs):
         raise psycopg.OperationalError("synthetic unavailability")
@@ -119,7 +120,7 @@ def test_loop_map_failure_is_visible_but_optional_over_http(tmp_path, monkeypatc
     health = SelfCollector()
     health.record("loops", 0.01, False)
     last = health.last_success["loops"]
-    collectors = [EfficiencyCollector(config, tmp_path / "efficiency"), health]
+    collectors: list[Collector] = [EfficiencyCollector(config, tmp_path / "efficiency"), health]
     text = Collection(collectors, State(tmp_path / "collection")).metrics()
     # The efficiency section still succeeds and attributes everything to loop="none", with no map age.
     assert 'agent_sessions_metrics_section_success{section="efficiency"} 1' in text

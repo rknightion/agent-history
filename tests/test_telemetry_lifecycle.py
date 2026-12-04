@@ -28,7 +28,9 @@ except ValueError:
     print("original-result-preserved")
 """
         started = time.monotonic()
-        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=15)
+        result = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=15, check=False
+        )
         assert result.returncode == 0
         assert result.stdout == "original-result-preserved\n"
         assert result.stderr == ""

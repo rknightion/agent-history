@@ -6,12 +6,13 @@ import pytest
 
 from agent_history.metrics import Family, Sample
 from agent_history.metrics.archive import ArchiveCollector
-from agent_history.metrics.self import SelfCollector
 from agent_history.metrics.collection import Collection, State
+from agent_history.metrics.self import SelfCollector
 
 
 def test_failed_collector_keeps_the_collection_and_throttles(tmp_path, monkeypatch):
     from types import SimpleNamespace
+
     from agent_history.metrics import collection as collection_module
 
     # A newly booted host must still populate the first collection before refresh expires.
@@ -38,7 +39,7 @@ def test_failed_collector_keeps_the_collection_and_throttles(tmp_path, monkeypat
     assert "agent_healthy 7" in text
     assert "agent_partial" not in text
     assert 'collector="broken"' in text
-    assert collection.updated > 0
+    assert collection.updated is not None and collection.updated > 0
     assert collection.metrics() == text
     assert broken.calls == 1
     assert any("broken" in key and value["value"] == 1 for key, value in collection.state.counters.items())

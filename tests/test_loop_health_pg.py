@@ -1,16 +1,18 @@
 """Real catalogue -> exporter -> Prometheus proof text and local OTLP receiver."""
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from scratch_catalogue import (  # noqa: F401 - guarded fixtures
     Clock,
     flush_stats,
     scratch_catalogue,
-    scratch_conn as conn,
     table_fault,
 )
+from scratch_catalogue import scratch_conn as conn  # noqa: F401 - pytest fixture alias
+from test_loop_identity_pg import clean  # noqa: F401 - cleanup uses the locally bound conn fixture
+from test_otlp_bridge import receiver  # noqa: F401 - loopback OTLP, never a real endpoint
 
 from agent_history import telemetry
 from agent_history.metrics import otlp, otlp_parity
@@ -18,10 +20,8 @@ from agent_history.metrics.catalogue import CatalogueCollector
 from agent_history.metrics.collection import Collection, State
 from agent_history.metrics.loop_health import PREFIX, QUERY
 from agent_history.metrics.self import SelfCollector
-from test_loop_identity_pg import clean  # noqa: F401 - cleanup uses the locally bound conn fixture
-from test_otlp_bridge import receiver  # noqa: F401 - loopback OTLP, never a real endpoint
 
-AT = datetime(2030, 1, 1, tzinfo=timezone.utc)
+AT = datetime(2030, 1, 1, tzinfo=UTC)
 
 
 def seed(connection, *, key="first", at=AT, tasks=2, cost=1.25, status="finished"):
@@ -117,6 +117,7 @@ def test_exporter_latest_completed_health_and_otlp(clean, scratch_catalogue, tmp
 
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
+    assert bridge is not None
     clock = Clock()
     collector = CatalogueCollector(scratch_catalogue.writer, clock=clock)
     collection = Collection([collector], State(tmp_path), refresh=0, bridge=bridge)
@@ -190,6 +191,7 @@ def test_health_fault_isolation_and_recovery(clean, scratch_catalogue, tmp_path,
     clean.commit()
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
+    assert bridge is not None
     health = SelfCollector()
     clock = Clock()
     collector = CatalogueCollector(scratch_catalogue.reader, clock=clock)

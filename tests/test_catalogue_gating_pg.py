@@ -1,5 +1,7 @@
 """Gated catalogue sections against real statistics: tokens, TRUNCATE and the skipped heavy queries."""
 
+from typing import ClassVar
+
 import psycopg
 import pytest
 from scratch_catalogue import Clock, flush_stats, scratch_catalogue, scratch_conn  # noqa: F401 - guarded fixtures
@@ -13,7 +15,7 @@ SOURCES = "FROM ah.source_file GROUP BY status"
 
 
 class Spy(psycopg.Cursor):
-    log: list[str] = []
+    log: ClassVar[list[str]] = []
 
     def execute(self, query, *args, **kwargs):
         text = query if isinstance(query, str) else query.as_string()

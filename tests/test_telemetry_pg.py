@@ -6,10 +6,13 @@ import sqlite3
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
 
 import pytest
+from psycopg.errors import InvalidTextRepresentation
 
 from agent_history import cli, collect_git, embed, journal_sync, load, telemetry
+from agent_history.config import ConfigError
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue required")
@@ -26,7 +29,7 @@ def capture(monkeypatch):
             self.send_response(200)
             self.end_headers()
 
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = ThreadingHTTPServer(("localhost", 0), Receiver)
@@ -73,7 +76,7 @@ def test_real_driver_contract_and_failure(capture):
             cursor.execute("SELECT body FROM telemetry_fixture")
             assert cursor.fetchall() == [(marker,)] * 3
         conn.rollback()
-        with pytest.raises(Exception):
+        with pytest.raises(InvalidTextRepresentation):
             conn.execute("SELECT %s::integer", (marker,))
         conn.rollback()
     telemetry.shutdown()
@@ -145,7 +148,7 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
         model = "fixture"
         dimensions = 1024
         batch = 64
-        usage = {"tokens": 0}
+        usage: ClassVar[dict[str, int]] = {"tokens": 0}
 
         def embed(self, inputs):
             assert any(marker in text for text in inputs)
@@ -220,6 +223,7 @@ def test_subprocess_edges_content_and_status(capture, monkeypatch):
 
 def test_periodic_real_index_two_passes(capture, tmp_path, monkeypatch):
     from pathlib import Path
+
     from opentelemetry import trace
 
     config = tmp_path / "config.toml"
@@ -267,7 +271,7 @@ def test_command_failures_are_correlated_without_content(capture, tmp_path):
     config.write_text(f'unknown = "{marker}"\n')
     for command in ("index", "postpass", "embed", "journal-sync", "collect-git"):
         assert cli.main(["--config", str(config), command]) == 2
-    with pytest.raises(Exception):
+    with pytest.raises(ConfigError):
         collect_git.main(["--config", str(config)])
     spans, records, decoded = decode(capture)
     passes = [span for span in spans if span.name.endswith(".pass")]

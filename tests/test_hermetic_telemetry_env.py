@@ -25,6 +25,7 @@ def test_default_subprocess_environment_is_free_of_otel_variables():
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "[]"
@@ -61,6 +62,7 @@ def test_a_shell_that_exports_otel_variables_does_not_reach_the_suite():
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "2 passed" in result.stdout

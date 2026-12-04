@@ -3,11 +3,11 @@
 from contextlib import contextmanager
 
 import pytest
+from scratch_catalogue import Clock
 
 from agent_history import telemetry
 from agent_history.metrics import loop_health
 from agent_history.metrics.catalogue import GATED_SECTIONS, TOKEN_QUERY, CatalogueCollector
-from scratch_catalogue import Clock
 
 # A fragment unique to each gated section's real query.
 HEAVY = {
@@ -112,6 +112,7 @@ class Connection:
             if fragment in query:
                 raise RuntimeError("section failed")
         if query == TOKEN_QUERY:
+            assert params is not None
             return Result([(table, *self.db.counters[table]) for table in params[0]])
         if "FROM ah.refresh_log" in query:
             return Result([(50.0,)])

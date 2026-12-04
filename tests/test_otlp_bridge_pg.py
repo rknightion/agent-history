@@ -6,12 +6,13 @@ import pytest
 
 pytest.importorskip("opentelemetry.sdk")
 
+from test_otlp_bridge import receiver  # noqa: F401  (the fixture)
+
 from agent_history import load, telemetry
 from agent_history.metrics import otlp, otlp_parity
 from agent_history.metrics.catalogue import CatalogueCollector
-from agent_history.metrics.self import SelfCollector
 from agent_history.metrics.collection import Collection, State
-from test_otlp_bridge import receiver  # noqa: F401  (the fixture)
+from agent_history.metrics.self import SelfCollector
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="disposable catalogue required")
@@ -25,13 +26,15 @@ def test_real_catalogue_collection_agrees_and_its_database_calls_are_spans(tmp_p
             "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, file_role, tier) "
             "VALUES ('synthetic/parity.jsonl','synthetic','pi','local','main','hot') "
             "ON CONFLICT (rel_path) DO UPDATE SET tier = 'hot' RETURNING id"
-        ).fetchone()[0]
+        ).fetchone()
+        assert source is not None
         conn.execute(
-            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')", (source,)
+            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind) VALUES (%s, 0, 'json_error')", (source[0],)
         )
         conn.commit()
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
+    assert bridge is not None
     collection = Collection([CatalogueCollector(DSN), SelfCollector()], State(tmp_path), 0, bridge=bridge)
     text = collection.metrics()
     decoded = receiver.flush()

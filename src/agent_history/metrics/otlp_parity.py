@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
+from typing import cast
 
 from . import otlp
 
@@ -93,7 +94,9 @@ def parse(text: str) -> Capture:
 
 def decode(body: bytes) -> dict[str, dict]:
     """One ExportMetricsServiceRequest body to {name: {kind, monotonic, temporality, unit, description, points}}."""
-    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceRequest,
+    )
 
     result: dict[str, dict] = {}
     for resource in ExportMetricsServiceRequest.FromString(body).resource_metrics:
@@ -186,7 +189,12 @@ def compare(
         if family in refused:
             continue  # reported as rejected; the bridge deliberately did not export it
         report["families"] += 1
-        expected_type = "histogram" if histogram else "gauge" if spec.kind == "G" else "counter"
+        if histogram:
+            expected_type = "histogram"
+        else:
+            # The unmapped-family check excludes a missing scalar spec here.
+            spec = cast(otlp.Spec, spec)
+            expected_type = "gauge" if spec.kind == "G" else "counter"
         if kind != expected_type:
             report["mismatched"].append(f"{family}: Prometheus type {kind}, expected {expected_type}")
             continue
