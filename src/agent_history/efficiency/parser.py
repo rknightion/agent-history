@@ -74,8 +74,14 @@ EFFICIENCY_COUNTERS: dict[str, tuple[tuple[str, ...], str]] = {
         ("agent", "namespace", "role", "model"),
         "Model-state wall seconds by model.",
     ),
-    "agent_efficiency_model_calls_total": (("agent", "namespace", "role", "model"), "Model calls by model."),
-    "agent_efficiency_tool_calls_total": (("agent", "namespace", "role", "class"), "Tool calls by efficiency class."),
+    "agent_efficiency_model_calls_total": (
+        ("agent", "namespace", "role", "model"),
+        "Model calls by model.",
+    ),
+    "agent_efficiency_tool_calls_total": (
+        ("agent", "namespace", "role", "class"),
+        "Tool calls by efficiency class.",
+    ),
     "agent_efficiency_poll_calls_total": (
         ("agent", "namespace", "role", "target", "result"),
         "Completed wait and poll tool calls by what they wait on and whether they timed out or delivered an event.",
@@ -94,13 +100,19 @@ EFFICIENCY_COUNTERS: dict[str, tuple[tuple[str, ...], str]] = {
     ),
     "agent_efficiency_spawns_total": (("agent", "namespace"), "Agents spawned."),
     "agent_efficiency_compactions_total": (("agent", "namespace", "role"), "Context compactions."),
-    "agent_efficiency_turn_errors_total": (("agent", "namespace", "kind"), "Turns ending in an error or abort."),
+    "agent_efficiency_turn_errors_total": (
+        ("agent", "namespace", "kind"),
+        "Turns ending in an error or abort.",
+    ),
     # v1.2
     "agent_efficiency_spawns_by_route_total": (
         ("agent", "namespace", "role", "spawn_model", "effort", "agent_type", "fork"),
         "Agent spawns by requested route.",
     ),
-    "agent_efficiency_spawn_errors_total": (("agent", "namespace", "kind"), "Failed agent spawns by failure kind."),
+    "agent_efficiency_spawn_errors_total": (
+        ("agent", "namespace", "kind"),
+        "Failed agent spawns by failure kind.",
+    ),
     "agent_efficiency_git_pushes_total": (
         ("agent", "namespace", "role", "outcome"),
         "git push commands by exit outcome.",
@@ -156,9 +168,12 @@ EFFICIENCY_HISTOGRAMS: dict[str, tuple[tuple[str, ...], tuple[int, ...], str]] =
 # v1.4: every counter and histogram also carries `loop`, the fan-out loop the thread belonged to when
 # the event was counted (see "Loop attribution" below). It is appended last, so persisted keys are
 # "<values...>\t<loop>" and histogram bucket keys "<values...>\t<loop>\t<le>".
-EFFICIENCY_COUNTERS = {name: ((*labels, "loop"), text) for name, (labels, text) in EFFICIENCY_COUNTERS.items()}
+EFFICIENCY_COUNTERS = {
+    name: ((*labels, "loop"), text) for name, (labels, text) in EFFICIENCY_COUNTERS.items()
+}
 EFFICIENCY_HISTOGRAMS = {
-    name: ((*labels, "loop"), bounds, text) for name, (labels, bounds, text) in EFFICIENCY_HISTOGRAMS.items()
+    name: ((*labels, "loop"), bounds, text)
+    for name, (labels, bounds, text) in EFFICIENCY_HISTOGRAMS.items()
 }
 EFFICIENCY_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 EFFICIENCY_SEVERITIES = frozenset({"critical", "major", "minor", "trivial", "info"})
@@ -212,7 +227,9 @@ EFFICIENCY_HEADER_END = re.compile(r'\nOutput:|"output"\s*:')
 EFFICIENCY_EXIT_CODE = re.compile(r'Process exited with code (-?\d+)|"?exit_code"?\s*:\s*(-?\d+)')
 EFFICIENCY_PLAIN_EXIT = re.compile(r"^Process exited with code (-?\d+)", re.MULTILINE)
 EFFICIENCY_PLAIN_RUNNING = re.compile(r"^Process running with session ID (\d+)", re.MULTILINE)
-EFFICIENCY_APPLY_PATCH_FAILED = re.compile(r"\s*(apply_patch verification failed|failed to apply|error)", re.IGNORECASE)
+EFFICIENCY_APPLY_PATCH_FAILED = re.compile(
+    r"\s*(apply_patch verification failed|failed to apply|error)", re.IGNORECASE
+)
 EFFICIENCY_CR_RECORD = re.compile(r'\{\s*"type"\s*:\s*"([a-z_]+)"')
 EFFICIENCY_CR_SEVERITY = re.compile(r'"severity"\s*:\s*"([a-z]+)"')
 EFFICIENCY_RATE_LIMIT = re.compile(r"rate[ _-]?limit", re.IGNORECASE)
@@ -257,7 +274,9 @@ EFFICIENCY_STATUS_RE = re.compile(
     r"|\bps\b|pgrep|curr_time",
     re.DOTALL,
 )
-EFFICIENCY_CLOCK_ONLY = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
+EFFICIENCY_CLOCK_ONLY = re.compile(
+    r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*"
+)
 EFFICIENCY_EXTRACT_CMD = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_TARGET_CMD = re.compile(r'"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
@@ -266,7 +285,9 @@ EFFICIENCY_STDIN_SESSION = re.compile(r'"?session_id"?\s*:\s*(\d+)')
 EFFICIENCY_JS_WAIT_MS = {
     "wait_agent": re.compile(r'wait_agent\(\s*\{[^}]*?"?timeout_ms"?\s*:\s*(\d+)'),
     "write_stdin": re.compile(r'"?yield_time_ms"?\s*:\s*(\d+)'),
-    "cell_wait": re.compile(r'tools\.wait\(\s*\{[^}]*?"?(?:yield_time_ms|timeout_ms)"?\s*:\s*(\d+)'),
+    "cell_wait": re.compile(
+        r'tools\.wait\(\s*\{[^}]*?"?(?:yield_time_ms|timeout_ms)"?\s*:\s*(\d+)'
+    ),
     "sleep": re.compile(r'tools\.sleep\(\s*\{[^}]*?"?duration_ms"?\s*:\s*(\d+)'),
 }
 EFFICIENCY_EXITED = re.compile(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
@@ -277,7 +298,12 @@ EFFICIENCY_POLL_TARGETS = (
     ("coderabbit", re.compile(r"coderabbit")),
     ("review_harness", re.compile(r"xreview|claude -p|claude --print|codex exec")),
     ("sleep", re.compile(r"^\s*sleep|;\s*sleep|until |while ")),
-    ("gate", re.compile(r"\bjust\b|make |go test|pytest|npm|pnpm|cargo|tofu|terraform|kubectl|helm|docker")),
+    (
+        "gate",
+        re.compile(
+            r"\bjust\b|make |go test|pytest|npm|pnpm|cargo|tofu|terraform|kubectl|helm|docker"
+        ),
+    ),
     ("other", re.compile(r"git (push|pull|fetch|rebase|merge)")),
     ("other", re.compile(r"\bssh\b")),
 )
@@ -375,7 +401,9 @@ LOOP_DSN_FILE = ""
 LOOP_LOOKBACK_DAYS = 7  # loops that ended (or launched) this recently are mapped
 LOOP_OPEN_GRACE_SECONDS = 1800  # catalogue refresh lag tolerated before a live root's loop closes
 LOOP_MAP_MAX_AGE_SECONDS = 6 * 3600  # a cached map is used this long while the catalogue is down
-EFFICIENCY_LOOP_RETAIN_SECONDS = 2 * 86400  # a loop's series leave the textfile this long after its last event
+EFFICIENCY_LOOP_RETAIN_SECONDS = (
+    2 * 86400
+)  # a loop's series leave the textfile this long after its last event
 LOOP_SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 LOOP_ROOTS_SQL = (
     "SELECT rs.agent, rs.session_uid, rs.agent_id, r.repo_slug, r.campaign_slug, r.naming, r.loop_number, "
@@ -404,7 +432,9 @@ def loop_label_value(repo: Any, campaign: Any, naming: Any, number: Any, launch:
     if isinstance(number, int) and not isinstance(number, bool) and 0 <= number < 1_000_000:
         suffix = f"{naming}{number}"
     else:
-        suffix = f"{naming}-" + datetime.fromtimestamp(float(launch), tz=UTC).strftime("%Y%m%dT%H%M")
+        suffix = f"{naming}-" + datetime.fromtimestamp(float(launch), tz=UTC).strftime(
+            "%Y%m%dT%H%M"
+        )
     return f"{slug}/{suffix}"
 
 
@@ -412,7 +442,9 @@ def loop_session_key(agent: Any, session_uid: Any, agent_id: Any) -> str:
     return f"{agent}\t{session_uid}\t{agent_id or ''}"
 
 
-def build_loop_map(roots: Iterable[Iterable[Any]], members: Iterable[Iterable[Any]], fetched: float) -> dict[str, Any]:
+def build_loop_map(
+    roots: Iterable[Iterable[Any]], members: Iterable[Iterable[Any]], fetched: float
+) -> dict[str, Any]:
     """JSON-serialisable loop map: root windows and lane membership keyed by catalogue natural key.
 
     Each root window is [launch, stop, label, concluded]. Concluded means the run has end evidence other
@@ -423,18 +455,24 @@ def build_loop_map(roots: Iterable[Iterable[Any]], members: Iterable[Iterable[An
         if launch is None:
             continue
         label = loop_label_value(repo, campaign, naming, number, launch)
-        if end is None or (evidence == "root_last_event" and float(end) >= fetched - LOOP_OPEN_GRACE_SECONDS):
+        if end is None or (
+            evidence == "root_last_event" and float(end) >= fetched - LOOP_OPEN_GRACE_SECONDS
+        ):
             stop = None  # not concluded and the root was live when fetched: still running
         elif evidence == "root_last_event":
             stop = float(end) + LOOP_OPEN_GRACE_SECONDS
         else:
             stop = float(end)
         concluded = stop is not None and evidence != "root_last_event"
-        windows[loop_session_key(agent, uid, agent_id)].append([float(launch), stop, label, concluded])
+        windows[loop_session_key(agent, uid, agent_id)].append(
+            [float(launch), stop, label, concluded]
+        )
     for spans in windows.values():
         spans.sort(key=lambda span: span[0])
     lanes = {
-        loop_session_key(agent, uid, agent_id): loop_label_value(repo, campaign, naming, number, launch)
+        loop_session_key(agent, uid, agent_id): loop_label_value(
+            repo, campaign, naming, number, launch
+        )
         for agent, uid, agent_id, repo, campaign, naming, number, launch in members
         if launch is not None
     }
@@ -498,14 +536,18 @@ class LoopMap:
         return False
 
 
-def efficiency_session_keys(relative: str, file_state: dict[str, Any]) -> tuple[str | None, str | None]:
+def efficiency_session_keys(
+    relative: str, file_state: dict[str, Any]
+) -> tuple[str | None, str | None]:
     """Catalogue natural key of a transcript file, and of its parent thread when it is a worker."""
     namespace = relative.split("/", 1)[0]
     if namespace.startswith("opencode-") and relative.endswith(OPENCODE_NATIVE_SUFFIX):
         # A native OpenCode session is its own catalogue session; a child names its parent session.
         stem = relative.rsplit("/", 1)[-1].removesuffix(OPENCODE_NATIVE_SUFFIX)
         parent = file_state.get("parent")
-        return loop_session_key("opencode", stem, ""), loop_session_key("opencode", parent, "") if parent else None
+        return loop_session_key("opencode", stem, ""), loop_session_key(
+            "opencode", parent, ""
+        ) if parent else None
     if namespace.startswith(CLAUDE_NAMESPACES):
         # The catalogue keys rows by their real agent: opencode-* and antigravity-* namespaces carry their own agent, not 'claude'.
         agent = namespace.split("-", 1)[0]
@@ -586,7 +628,9 @@ def efficiency_codex_error_kind(error: Any) -> str:
         "response_stream_disconnected",
         "response_stream_connection_failed",
         "response_too_many_failed_attempts",
-    } or lowered.startswith(("unexpected status", "stream disconnected", "stream error", '{"type":"error"')):
+    } or lowered.startswith(
+        ("unexpected status", "stream disconnected", "stream error", '{"type":"error"')
+    ):
         return "upstream"
     return "other"
 
@@ -615,7 +659,11 @@ def efficiency_js_ms(tool: str, text: str) -> int | None:
 
 def efficiency_output_text(output: Any) -> str:
     if isinstance(output, list):
-        return " ".join(item["text"] for item in output if isinstance(item, dict) and isinstance(item.get("text"), str))
+        return " ".join(
+            item["text"]
+            for item in output
+            if isinstance(item, dict) and isinstance(item.get("text"), str)
+        )
     return output if isinstance(output, str) else ""
 
 
@@ -637,8 +685,16 @@ def efficiency_claude_result(rule: str, tool_result: Any) -> str:
     if rule == "task":
         task = tool_result.get("task") if isinstance(tool_result.get("task"), dict) else tool_result
         status = task.get("status")
-        return "event" if isinstance(status, str) and status not in ("running", "pending") else "timed_out"
-    if tool_result.get("interrupted") or tool_result.get("timedOutAfterMs") or tool_result.get("backgroundTaskId"):
+        return (
+            "event"
+            if isinstance(status, str) and status not in ("running", "pending")
+            else "timed_out"
+        )
+    if (
+        tool_result.get("interrupted")
+        or tool_result.get("timedOutAfterMs")
+        or tool_result.get("backgroundTaskId")
+    ):
         return "timed_out"
     return "event"
 
@@ -765,11 +821,24 @@ def efficiency_command_kind(words: list[str]) -> set[str]:
         return set()
     if program == "just":
         args = positional(
-            frozenset({"-f", "--justfile", "-d", "--working-directory", "--dotenv-path", "--dotenv-filename"})
+            frozenset(
+                {
+                    "-f",
+                    "--justfile",
+                    "-d",
+                    "--working-directory",
+                    "--dotenv-path",
+                    "--dotenv-filename",
+                }
+            )
         )
         return {"gate"} if args[:1] and args[0] in ("check", "test", "ci") else set()
     if program == "make":
-        args = positional(frozenset({"-C", "-f", "--directory", "--file", "--makefile", "-j", "-l", "-o", "-W", "-I"}))
+        args = positional(
+            frozenset(
+                {"-C", "-f", "--directory", "--file", "--makefile", "-j", "-l", "-o", "-W", "-I"}
+            )
+        )
         return {"gate"} if {"check", "test"} & {arg for arg in args if "=" not in arg} else set()
     if program == "coderabbit":
         args = positional(frozenset())
@@ -799,7 +868,9 @@ def efficiency_chunk_starts(text: str) -> list[int]:
     for marker, before in (("Chunk ID:", "\n"), ('"chunk_id"', "{")):
         position = text.find(marker)
         while position >= 0:
-            if (position == 0 and marker == "Chunk ID:") or (position > 0 and text[position - 1] == before):
+            if (position == 0 and marker == "Chunk ID:") or (
+                position > 0 and text[position - 1] == before
+            ):
                 starts.append(position)
             position = text.find(marker, position + 1)
     return sorted(starts)
@@ -822,7 +893,9 @@ def efficiency_chunks(text: str) -> list[tuple[int | None, str | None, str]]:
                 process = efficiency_int(parsed.get("session_id"))
                 output = parsed.get("output")
                 body = output if isinstance(output, str) else ""
-                return [(code, str(process) if process is not None and code is None else None, body)]
+                return [
+                    (code, str(process) if process is not None and code is None else None, body)
+                ]
         exit_match = EFFICIENCY_PLAIN_EXIT.search(text) if "Process exited" in text else None
         running = EFFICIENCY_PLAIN_RUNNING.search(text) if "Process running" in text else None
         code = int(exit_match.group(1)) if exit_match else None
@@ -835,7 +908,11 @@ def efficiency_chunks(text: str) -> list[tuple[int | None, str | None, str]]:
         exit_match = EFFICIENCY_EXIT_CODE.search(header)
         code = int(exit_match.group(1) or exit_match.group(2)) if exit_match else None
         process_match = EFFICIENCY_PROCESS_ID.search(header)
-        process = (process_match.group(1) or process_match.group(2)) if process_match and code is None else None
+        process = (
+            (process_match.group(1) or process_match.group(2))
+            if process_match and code is None
+            else None
+        )
         chunks.append((code, process, part[end.start() :] if end else ""))
     return chunks
 
@@ -953,7 +1030,9 @@ def efficiency_quiet_line(text: str) -> str | float | None:
     return None
 
 
-def efficiency_quiet_record(agent: str, record: dict[str, Any], previous: str | float | None) -> str | float | None:
+def efficiency_quiet_record(
+    agent: str, record: dict[str, Any], previous: str | float | None
+) -> str | float | None:
     """Fold only new root conversation activity, not trailing lifecycle metadata."""
     kind = record.get("type")
     if agent == "codex":
@@ -997,7 +1076,8 @@ def efficiency_quiet_record(agent: str, record: dict[str, Any], previous: str | 
             message = _as_object(record.get("message"))
             content = message.get("content")
             if message.get("role") == "assistant" and not any(
-                isinstance(block, dict) and block.get("type") == "toolCall" for block in content or []
+                isinstance(block, dict) and block.get("type") == "toolCall"
+                for block in content or []
             ):
                 return efficiency_quiet_line(pi_format()._text(content))
             return None
@@ -1018,7 +1098,11 @@ def efficiency_codex_human_text(content: Any) -> str:
     """The human (non-injected) input_text items of a Codex role=user message, joined."""
     texts: list[str] = []
     for item in content if isinstance(content, list) else ():
-        text = item.get("text") if isinstance(item, dict) and item.get("type") == "input_text" else None
+        text = (
+            item.get("text")
+            if isinstance(item, dict) and item.get("type") == "input_text"
+            else None
+        )
         if not isinstance(text, str) or not text.strip():
             continue
         stripped = text.lstrip()
@@ -1116,7 +1200,9 @@ def efficiency_block_text(content: Any) -> str:
         return content
     if isinstance(content, list):
         return "\n".join(
-            item["text"] for item in content if isinstance(item, dict) and isinstance(item.get("text"), str)
+            item["text"]
+            for item in content
+            if isinstance(item, dict) and isinstance(item.get("text"), str)
         )
     return ""
 
@@ -1224,7 +1310,9 @@ class EfficiencyRun:
         self.limits: dict[tuple[str, str], list[Any]] = {}
         self.loop_seen: dict[str, float] = {}
 
-    def loop_label(self, relative: str, file_state: dict[str, Any], ts: float | None, *, record: bool = True) -> str:
+    def loop_label(
+        self, relative: str, file_state: dict[str, Any], ts: float | None, *, record: bool = True
+    ) -> str:
         """The mapped loop label of one thread at `ts`; counting records the label's latest event time."""
         key, parent = efficiency_session_keys(relative, file_state)
         label = self.loops.label(key, parent, ts)
@@ -1234,7 +1322,9 @@ class EfficiencyRun:
         if not record:
             return label
         if ts is not None:
-            self.loop_seen[label] = max(ts, self.loop_seen.get(label, ts), float(known.get(label, 0)))
+            self.loop_seen[label] = max(
+                ts, self.loop_seen.get(label, ts), float(known.get(label, 0))
+            )
         elif label not in known:
             self.loop_seen.setdefault(label, self.baseline)
         return label
@@ -1369,10 +1459,18 @@ class EfficiencyParser:
             if seconds > 0 and self.countable(ts):
                 self.add("agent_efficiency_time_seconds_total", seconds, s["role"], bucket)
                 if s["role"] != "worker":
-                    self.add("agent_efficiency_root_time_seconds_by_protocol_total", seconds, self.protocol(), bucket)
+                    self.add(
+                        "agent_efficiency_root_time_seconds_by_protocol_total",
+                        seconds,
+                        self.protocol(),
+                        bucket,
+                    )
                 if bucket == "model":
                     self.add(
-                        "agent_efficiency_model_seconds_total", seconds, s["role"], self.run.model_label(s["model"])
+                        "agent_efficiency_model_seconds_total",
+                        seconds,
+                        s["role"],
+                        self.run.model_label(s["model"]),
                     )
         if last is None or ts > last:
             s["last"] = ts
@@ -1393,7 +1491,9 @@ class EfficiencyParser:
         s["hsrc"] = None
         if ts is not None and (s["last_call"] is None or ts > s["last_call"]):
             s["last_call"] = ts
-        self.count_call(ts, s["role"], s["trig"], s["model"], total, hit, output, self.context_window())
+        self.count_call(
+            ts, s["role"], s["trig"], s["model"], total, hit, output, self.context_window()
+        )
         s["trig"] = "model"
 
     def count_call(
@@ -1412,9 +1512,13 @@ class EfficiencyParser:
             if role != "worker":
                 # poll follows poll_calls_total: a call reacting to a wait that timed out (event wakes are not polls).
                 poll = "true" if trigger == "wait" else "false"
-                self.add("agent_efficiency_root_llm_calls_by_protocol_total", 1, self.protocol(), poll)
+                self.add(
+                    "agent_efficiency_root_llm_calls_by_protocol_total", 1, self.protocol(), poll
+                )
             self.add("agent_efficiency_input_tokens_total", hit, role, trigger, "hit")
-            self.add("agent_efficiency_input_tokens_total", max(0, total - hit), role, trigger, "miss")
+            self.add(
+                "agent_efficiency_input_tokens_total", max(0, total - hit), role, trigger, "miss"
+            )
             self.add("agent_efficiency_output_tokens_total", output, role)
             self.add("agent_efficiency_model_calls_total", 1, role, self.run.model_label(model))
             self.run.recent.append([ts, self.namespace, role, total, window, self.loop()])
@@ -1437,13 +1541,19 @@ class EfficiencyParser:
         """A requested model or agent type, unregistered: `absent`, `!other` when unsafe, else the value."""
         if not value:
             return absent
-        return value if isinstance(value, str) and EFFICIENCY_SAFE_LABEL.fullmatch(value) else "!other"
+        return (
+            value if isinstance(value, str) and EFFICIENCY_SAFE_LABEL.fullmatch(value) else "!other"
+        )
 
     def codex_route(self, arguments: dict[str, Any]) -> list[str]:
         """Pending spawn hint: ["spawn", model, effort, agent_type, fork], registered only on success."""
         effort = arguments.get("reasoning_effort")
         effort = (
-            "inherit" if not effort else effort if isinstance(effort, str) and effort in EFFICIENCY_EFFORTS else "other"
+            "inherit"
+            if not effort
+            else effort
+            if isinstance(effort, str) and effort in EFFICIENCY_EFFORTS
+            else "other"
         )
         fork = arguments.get("fork_turns")
         fork = "none" if fork in (None, "", "none") else "all" if fork == "all" else "other"
@@ -1472,10 +1582,26 @@ class EfficiencyParser:
         if len(hint) != 5 or not self.countable(ts):
             return
         _, model, effort, agent_type, fork = hint
-        model = model if model == "inherit" else "other" if model == "!other" else self.run.model_label(model)
+        model = (
+            model
+            if model == "inherit"
+            else "other"
+            if model == "!other"
+            else self.run.model_label(model)
+        )
         if self.agent in ("codex", "pi") and agent_type != "default":
-            agent_type = "other" if agent_type == "!other" else self.run.agent_type_label(agent_type)
-        self.add("agent_efficiency_spawns_by_route_total", 1, self.s["role"], model, effort, agent_type, fork)
+            agent_type = (
+                "other" if agent_type == "!other" else self.run.agent_type_label(agent_type)
+            )
+        self.add(
+            "agent_efficiency_spawns_by_route_total",
+            1,
+            self.s["role"],
+            model,
+            effort,
+            agent_type,
+            fork,
+        )
 
     def tool_failure(self, ts: float | None, cls: str) -> None:
         if self.countable(ts):
@@ -1514,10 +1640,17 @@ class EfficiencyParser:
             elif kind == "gate":
                 self.add("agent_efficiency_gate_runs_total", 1, role, outcome)
             elif kind == "ci":
-                self.add("agent_efficiency_ci_waits_total", 1, role, "cancelled" if "x" in flags else outcome)
+                self.add(
+                    "agent_efficiency_ci_waits_total",
+                    1,
+                    role,
+                    "cancelled" if "x" in flags else outcome,
+                )
             elif kind == "cr" and (code is not None or "c" in flags or "r" in flags):
                 # A review whose end is not visible (no exit, no complete or rate-limit line) is not judged.
-                review = "complete" if "c" in flags else "rate_limited" if "r" in flags else "failed"
+                review = (
+                    "complete" if "c" in flags else "rate_limited" if "r" in flags else "failed"
+                )
                 self.add("agent_efficiency_coderabbit_reviews_total", 1, role, review)
 
     def delivery_output(self, ts: float | None, kinds: str, body: str, flags: str) -> str:
@@ -1526,7 +1659,9 @@ class EfficiencyParser:
             severities, complete, rate_limited = efficiency_coderabbit_scan(body)
             if self.countable(ts):
                 for severity in severities:
-                    self.add("agent_efficiency_coderabbit_findings_total", 1, self.s["role"], severity)
+                    self.add(
+                        "agent_efficiency_coderabbit_findings_total", 1, self.s["role"], severity
+                    )
             flags += ("c" if complete else "") + ("r" if rate_limited else "")
         if "ci" in kinds.split("+") and "cancelled" in body.lower():
             flags += "x"
@@ -1549,9 +1684,15 @@ class EfficiencyParser:
             self.add("agent_efficiency_tool_calls_total", 1, self.s["role"], cls)
             if cls == "wait" and request is not None:
                 tool, milliseconds = request
-                if isinstance(milliseconds, (int, float)) and not isinstance(milliseconds, bool) and milliseconds >= 0:
+                if (
+                    isinstance(milliseconds, (int, float))
+                    and not isinstance(milliseconds, bool)
+                    and milliseconds >= 0
+                ):
                     self.add("agent_efficiency_wait_requests_total", 1, self.s["role"], tool)
-                    self.add("agent_efficiency_wait_timeout_ms_total", milliseconds, self.s["role"], tool)
+                    self.add(
+                        "agent_efficiency_wait_timeout_ms_total", milliseconds, self.s["role"], tool
+                    )
         self.s["hsrc"] = None
         pending: list[list[Any]] = self.s["pending"]
         pending.append([call_id, cls, ts, target, start_target, rule, extra])
@@ -1583,7 +1724,13 @@ class EfficiencyParser:
             if entry[2] is not None:
                 seconds = ts - max(entry[2], self.run.baseline, self.s["skip"])
                 if seconds > 0:
-                    self.add("agent_efficiency_poll_seconds_total", seconds, self.s["role"], entry[3], result)
+                    self.add(
+                        "agent_efficiency_poll_seconds_total",
+                        seconds,
+                        self.s["role"],
+                        entry[3],
+                        result,
+                    )
         return entry
 
     def compaction(self, ts: float | None) -> None:
@@ -1643,11 +1790,13 @@ class EfficiencyParser:
             spawn_info: Any = {}
             if isinstance(source, dict) and isinstance(source.get("subagent"), dict):
                 spawn_info = source["subagent"].get("thread_spawn") or {}
-            if (isinstance(source, dict) and "subagent" in source) or payload.get("thread_source") == "subagent":
+            if (isinstance(source, dict) and "subagent" in source) or payload.get(
+                "thread_source"
+            ) == "subagent":
                 s["role"] = "worker"
-                parent = (spawn_info.get("parent_thread_id") if isinstance(spawn_info, dict) else None) or payload.get(
-                    "parent_thread_id"
-                )
+                parent = (
+                    spawn_info.get("parent_thread_id") if isinstance(spawn_info, dict) else None
+                ) or payload.get("parent_thread_id")
                 s["parent"] = str(parent) if parent else None
             thread = payload.get("id") or payload.get("session_id")
             s["tid"] = str(thread) if thread else None
@@ -1690,13 +1839,20 @@ class EfficiencyParser:
                 s["hsrc"] = "event"
             s["in_task"] = True
             s["trig"] = "user"
-        elif kind == "response_item" and payload_type == "message" and payload.get("role") == "user":
+        elif (
+            kind == "response_item" and payload_type == "message" and payload.get("role") == "user"
+        ):
             self.codex_user_item(event_ts, payload.get("content"))
         elif kind == "response_item" and payload_type in ("function_call", "custom_tool_call"):
             self.codex_call(event_ts, payload, payload_type)
-        elif kind == "response_item" and payload_type in ("function_call_output", "custom_tool_call_output"):
+        elif kind == "response_item" and payload_type in (
+            "function_call_output",
+            "custom_tool_call_output",
+        ):
             text = efficiency_output_text(payload.get("output"))
-            entry = self.tool_output(event_ts, payload.get("call_id"), lambda rule: efficiency_codex_result(rule, text))
+            entry = self.tool_output(
+                event_ts, payload.get("call_id"), lambda rule: efficiency_codex_result(rule, text)
+            )
             if entry is not None and entry[4] is not None:
                 self.codex_map_processes(text, entry[4])
             if entry is not None:
@@ -1722,7 +1878,11 @@ class EfficiencyParser:
             if isinstance(limits, dict) and ts is not None:
                 self.codex_rate_limits(ts, limits)
             info = payload.get("info") or {}
-            total = (info.get("total_token_usage") or {}).get("total_tokens") if isinstance(info, dict) else None
+            total = (
+                (info.get("total_token_usage") or {}).get("total_tokens")
+                if isinstance(info, dict)
+                else None
+            )
             if not s["recs"] and total is not None and total != s["tok_total"]:
                 s["tok_total"] = total
                 self.codex_hold_count(event_ts, info.get("last_token_usage"))
@@ -1783,7 +1943,8 @@ class EfficiencyParser:
                 continue
             values = [reading.get(key) for key in ("used_percent", "resets_at", "window_minutes")]
             values = [
-                value if isinstance(value, (int, float)) and not isinstance(value, bool) else None for value in values
+                value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+                for value in values
             ]
             if values[0] is not None:
                 self.run.rate_limit(self.namespace, window, ts, values)
@@ -1837,14 +1998,23 @@ class EfficiencyParser:
         commands = [item[1:] for item in extra]
         if len(commands) == 1:
             code = next((code for code, _, _ in reversed(chunks) if code is not None), None)
-            process = None if code is not None else next((pid for _, pid, _ in reversed(chunks) if pid), None)
+            process = (
+                None
+                if code is not None
+                else next((pid for _, pid, _ in reversed(chunks) if pid), None)
+            )
             pairs = [(commands[0], code, process, text)]
         elif len(chunks) == len(commands):
-            pairs = [(kinds, code, process, body) for kinds, (code, process, body) in zip(commands, chunks)]
+            pairs = [
+                (kinds, code, process, body)
+                for kinds, (code, process, body) in zip(commands, chunks)
+            ]
         else:
             pairs = [(kinds, None, None, text) for kinds in commands]
         for kinds, code, process, body in pairs:
-            if not kinds or (code is None and process is None and text.startswith("Script running")):
+            if not kinds or (
+                code is None and process is None and text.startswith("Script running")
+            ):
                 continue  # a cell still running at the cell level reports its commands later
             flags = self.delivery_output(ts, kinds, body, "")
             if code is None and process is not None:
@@ -1874,9 +2044,16 @@ class EfficiencyParser:
                 elif name == "sleep":
                     rule, request = "sleep", ("sleep", arguments.get("duration_ms"))
                 else:
-                    request = ("cell_wait", arguments.get("yield_time_ms", arguments.get("timeout_ms")))
+                    request = (
+                        "cell_wait",
+                        arguments.get("yield_time_ms", arguments.get("timeout_ms")),
+                    )
         elif name in EFFICIENCY_CODEX_EXEC:
-            text = payload.get("input") if payload_type == "custom_tool_call" else payload.get("arguments")
+            text = (
+                payload.get("input")
+                if payload_type == "custom_tool_call"
+                else payload.get("arguments")
+            )
             text = text if isinstance(text, str) else json.dumps(text)
             cls = efficiency_cls_exec(text)
             poll, process, yield_ms = self.codex_empty_stdin(name, text)
@@ -1925,7 +2102,9 @@ class EfficiencyParser:
         """Delivery kinds per started command ('=kinds'), or the tracked process a write_stdin reads ('@id')."""
         if name == "shell" and not commands:
             argv = efficiency_json_object(text).get("command")
-            commands = [argv[-1]] if isinstance(argv, list) and argv and isinstance(argv[-1], str) else []
+            commands = (
+                [argv[-1]] if isinstance(argv, list) and argv and isinstance(argv[-1], str) else []
+            )
         else:
             commands = [efficiency_unescape(command) for command in commands]
         kinds = [efficiency_delivery_kinds(command) for command in commands]
@@ -1938,7 +2117,9 @@ class EfficiencyParser:
             session = EFFICIENCY_STDIN_SESSION.search(match.group(1))
             process = session.group(1) if session else None
         else:
-            value = efficiency_json_object(text).get("session_id") if name == "write_stdin" else None
+            value = (
+                efficiency_json_object(text).get("session_id") if name == "write_stdin" else None
+            )
             process = str(value) if efficiency_int(value) is not None else None
         # Tracked process keys come from parsed numeric IDs and are always strings.
         return ["@" + cast(str, process)] if process in self.s["dprocs"] else None
@@ -1950,12 +2131,20 @@ class EfficiencyParser:
         if match and EFFICIENCY_EMPTY_CHARS.search(match.group(1)):
             session = EFFICIENCY_STDIN_SESSION.search(match.group(1))
             yield_ms = EFFICIENCY_JS_WAIT_MS["write_stdin"].search(match.group(1))
-            return True, session.group(1) if session else None, int(yield_ms.group(1)) if yield_ms else None
+            return (
+                True,
+                session.group(1) if session else None,
+                int(yield_ms.group(1)) if yield_ms else None,
+            )
         if name == "write_stdin":
             arguments = efficiency_json_object(text)
             if arguments.get("chars") == "":
                 session = arguments.get("session_id")
-                return True, str(session) if session is not None else None, arguments.get("yield_time_ms")
+                return (
+                    True,
+                    str(session) if session is not None else None,
+                    arguments.get("yield_time_ms"),
+                )
         return False, None, None
 
     def codex_map_processes(self, output: str, target: str) -> None:
@@ -1989,7 +2178,8 @@ class EfficiencyParser:
         if (
             s["role"] == "solo"
             and s["tid"]
-            and self.run.loops.label(loop_session_key("pi", s["tid"], ""), None, event_ts) != LOOP_NONE
+            and self.run.loops.label(loop_session_key("pi", s["tid"], ""), None, event_ts)
+            != LOOP_NONE
         ):
             s["role"] = "root"
         s["quiet"] = efficiency_quiet_record("pi", record, s.get("quiet"))
@@ -2060,7 +2250,11 @@ class EfficiencyParser:
                 # watch_start, which only arms a future notification.
                 cls, target, rule = "wait", efficiency_poll_target(command), "process_watch"
                 deadline = args.get("deadline_s")
-                if isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and 0 <= deadline <= 3600:
+                if (
+                    isinstance(deadline, (int, float))
+                    and not isinstance(deadline, bool)
+                    and 0 <= deadline <= 3600
+                ):
                     request = ("watch_process", deadline * 1000)
             elif name == "subagent":
                 action = args.get("action")
@@ -2068,7 +2262,11 @@ class EfficiencyParser:
                     cls = "status"
                 elif action == "wait":
                     cls, target, rule = "wait", "agent", "agent"
-                elif args.get("workflowScript") is not None or action in ("run", "start", "spawn") or args.get("tasks"):
+                elif (
+                    args.get("workflowScript") is not None
+                    or action in ("run", "start", "spawn")
+                    or args.get("tasks")
+                ):
                     cls = "orchestrate"
                     extra = ["pi-spawn"]
                     if self.s["pi_launch_ts"] is None:
@@ -2104,7 +2302,13 @@ class EfficiencyParser:
             self.s["role"] = "root"
         if first:
             start = self.s["t0"]
-            if ts is not None and start is not None and start >= 0 and ts >= start and self.countable(ts):
+            if (
+                ts is not None
+                and start is not None
+                and start >= 0
+                and ts >= start
+                and self.countable(ts)
+            ):
                 self.observe("agent_efficiency_first_spawn_seconds", ts - start)
         if ts is not None:
             previous = self.s["spawn_ts"]
@@ -2141,7 +2345,8 @@ class EfficiencyParser:
                 # Only the recorded watcher envelope proves completion. A killed process at
                 # the deadline (or missing metadata) is not a delivered terminal event.
                 completed = (
-                    details.get("deadline_hit") is False and efficiency_int(details.get("exit_code")) is not None
+                    details.get("deadline_hit") is False
+                    and efficiency_int(details.get("exit_code")) is not None
                 )
                 return "event" if completed else "timed_out"
             return "event" if rule == "agent" and details.get("results") else "timed_out"
@@ -2156,10 +2361,14 @@ class EfficiencyParser:
         if entry[6] == ["pi-spawn"]:
             run_id = details.get("runId") or details.get("asyncId")
             launched = bool(run_id)
-            results = [r for r in details.get("results") or [] if isinstance(r, dict) and r.get("agent")]
+            results = [
+                r for r in details.get("results") or [] if isinstance(r, dict) and r.get("agent")
+            ]
             # a single run's one result is that run, which its completion notice names by run id
             alias = (
-                run_id if isinstance(run_id, str) and details.get("mode") == "single" and len(results) == 1 else None
+                run_id
+                if isinstance(run_id, str) and details.get("mode") == "single" and len(results) == 1
+                else None
             )
             for index, result in enumerate(details.get("results") or []):
                 if not isinstance(result, dict) or not result.get("agent"):
@@ -2167,7 +2376,9 @@ class EfficiencyParser:
                 child_launched = result.get("sessionFile") or result.get("exitCode") == 0
                 if child_launched:
                     launched = True
-                    self.pi_count_spawn(ts, f"{call_id}:{result.get('index', index)}", result["agent"], alias)
+                    self.pi_count_spawn(
+                        ts, f"{call_id}:{result.get('index', index)}", result["agent"], alias
+                    )
                 elif result.get("exitCode") not in (None, 0) and self.countable(ts):
                     self.add("agent_efficiency_spawn_errors_total", 1, "other")
             if launched and self.s["spawn_ts"] is None:
@@ -2217,7 +2428,11 @@ class EfficiencyParser:
         s["mids"].append(mid)
         del s["mids"][:-EFFICIENCY_MAX_IDS]
         created = _as_object(data.get("time")).get("created")
-        ts = created / 1000 if isinstance(created, (int, float)) and not isinstance(created, bool) else None
+        ts = (
+            created / 1000
+            if isinstance(created, (int, float)) and not isinstance(created, bool)
+            else None
+        )
         ts = ts if ts is not None else efficiency_event_ts(record.get("timestamp"))
         if ts is not None:
             self.tick(ts)
@@ -2225,7 +2440,8 @@ class EfficiencyParser:
         if (
             s["role"] == "solo"
             and s["tid"]
-            and self.run.loops.label(loop_session_key("opencode", s["tid"], ""), None, event_ts) != LOOP_NONE
+            and self.run.loops.label(loop_session_key("opencode", s["tid"], ""), None, event_ts)
+            != LOOP_NONE
         ):
             s["role"] = "root"
         mtype = message.get("type")
@@ -2243,7 +2459,9 @@ class EfficiencyParser:
             self.compaction(event_ts)
         elif mtype == "idle":
             if data.get("outcome") in ("failed", "interrupted"):
-                self.turn_error(event_ts, "api_error" if data.get("outcome") == "failed" else "aborted")
+                self.turn_error(
+                    event_ts, "api_error" if data.get("outcome") == "failed" else "aborted"
+                )
             s["in_task"] = False
         elif mtype == "assistant":
             self.opencode_assistant(event_ts, data, record.get("parts"))
@@ -2258,10 +2476,16 @@ class EfficiencyParser:
             cache = _as_object(tokens.get("cache"))
             hit = int(cache.get("read") or 0)
             total = int(tokens.get("input") or 0) + hit + int(cache.get("write") or 0)
-            self.llm_call(ts, total, hit, int(tokens.get("output") or 0) + int(tokens.get("reasoning") or 0))
+            self.llm_call(
+                ts, total, hit, int(tokens.get("output") or 0) + int(tokens.get("reasoning") or 0)
+            )
         if isinstance(data.get("error"), dict):
             self.turn_error(ts, "api_error")
-        items = [p.get("data") for p in parts if isinstance(p, dict)] if isinstance(parts, list) and parts else None
+        items = (
+            [p.get("data") for p in parts if isinstance(p, dict)]
+            if isinstance(parts, list) and parts
+            else None
+        )
         if items is None:
             content = data.get("content")
             items = content if isinstance(content, list) else []
@@ -2275,7 +2499,11 @@ class EfficiencyParser:
             if name == "shell":
                 raw_command = args.get("command")
                 command = raw_command if isinstance(raw_command, str) else ""
-                cls = "work" if args.get("background") is True else efficiency_cls_exec("tools." + command)
+                cls = (
+                    "work"
+                    if args.get("background") is True
+                    else efficiency_cls_exec("tools." + command)
+                )
                 if cls == "wait":
                     target = efficiency_poll_target(command)
                     if target == "sleep":
@@ -2286,16 +2514,29 @@ class EfficiencyParser:
                     self.spawn(ts)
                     agent_type = args.get("agent")
                     self.spawn_route(
-                        ts, ["spawn", "inherit", "inherit", self.spawn_value(agent_type, "default"), "none"]
+                        ts,
+                        [
+                            "spawn",
+                            "inherit",
+                            "inherit",
+                            self.spawn_value(agent_type, "default"),
+                            "none",
+                        ],
                     )
             elif name == "question":
                 cls = "human"
             self.tool_call(ts, part.get("id"), cls, target, None, rule, None, extra)
             ended = _as_object(part.get("time")).get("completed")
-            end_ts = ended / 1000 if isinstance(ended, (int, float)) and not isinstance(ended, bool) else ts
+            end_ts = (
+                ended / 1000
+                if isinstance(ended, (int, float)) and not isinstance(ended, bool)
+                else ts
+            )
             if state.get("status") in ("completed", "error"):
                 entry = self.tool_output(end_ts, part.get("id"), lambda _rule: "event")
-                outcome = opencode_format().tool_outcome(state.get("status"), state.get("error"), state.get("metadata"))
+                outcome = opencode_format().tool_outcome(
+                    state.get("status"), state.get("error"), state.get("metadata")
+                )
                 if entry is not None and outcome.get("is_error"):
                     self.tool_failure(end_ts, entry[1])
         if data.get("finish") in ("stop", "length", "error", "content-filter") and not s["pending"]:
@@ -2349,7 +2590,9 @@ class EfficiencyParser:
         else:
             self.claude_user(event_ts, record, content)
 
-    def claude_assistant(self, ts: float | None, record: dict[str, Any], message: dict[str, Any], content: Any) -> None:
+    def claude_assistant(
+        self, ts: float | None, record: dict[str, Any], message: dict[str, Any], content: Any
+    ) -> None:
         s = self.s
         if record.get("isApiErrorMessage"):
             self.turn_error(ts, EFFICIENCY_CLAUDE_ERRORS.get(str(record.get("error")), "other"))
@@ -2418,7 +2661,9 @@ class EfficiencyParser:
                 extra = self.claude_route(arguments)
             self.tool_call(ts, block.get("id"), cls, target, None, rule, None, extra)
 
-    def claude_result(self, ts: float | None, entry: list[Any] | None, block: dict[str, Any], tool_result: Any) -> None:
+    def claude_result(
+        self, ts: float | None, entry: list[Any] | None, block: dict[str, Any], tool_result: Any
+    ) -> None:
         """v1.2 accounting for a closed Claude tool call: failures and delivery outcomes."""
         if entry is None:
             return
@@ -2433,7 +2678,9 @@ class EfficiencyParser:
                 self.spawn_route(ts, extra)
             return
         kinds = extra[0][1:]
-        if extra[0].startswith("~") or (isinstance(tool_result, dict) and tool_result.get("backgroundTaskId")):
+        if extra[0].startswith("~") or (
+            isinstance(tool_result, dict) and tool_result.get("backgroundTaskId")
+        ):
             # Backgrounded: the exit is not in this result. A review is only judged from its own output.
             kinds = "+".join(kind for kind in kinds.split("+") if kind != "cr")
             if kinds:
@@ -2446,11 +2693,17 @@ class EfficiencyParser:
         s = self.s
         s["in_task"] = True
         if isinstance(content, list):
-            results = [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"]
+            results = [
+                block
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "tool_result"
+            ]
             tool_result = record.get("toolUseResult")
             for block in results:
                 entry = self.tool_output(
-                    ts, block.get("tool_use_id"), lambda rule: efficiency_claude_result(rule, tool_result)
+                    ts,
+                    block.get("tool_use_id"),
+                    lambda rule: efficiency_claude_result(rule, tool_result),
                 )
                 self.claude_result(ts, entry, block, tool_result)
             spawned = tool_result
@@ -2537,7 +2790,9 @@ def efficiency_recover_protocol(path: Path, agent: str, limit: int) -> str | Non
             ):
                 continue
             text = content if isinstance(content, str) else efficiency_block_text(content)
-            if not text.startswith("[Request interrupted") and efficiency_claude_human(record, text):
+            if not text.startswith("[Request interrupted") and efficiency_claude_human(
+                record, text
+            ):
                 return efficiency_protocol(text)
     return None
 
@@ -2585,7 +2840,9 @@ def efficiency_parse_file(
     namespace = relative.split("/", 1)[0]
     with path.open("rb") as handle:
         head = efficiency_head(handle)
-        if size < file_state["offset"] or (file_state["head"] and head and head != file_state["head"]):
+        if size < file_state["offset"] or (
+            file_state["head"] and head and head != file_state["head"]
+        ):
             skip = max(float(file_state["skip"]), float(file_state["counted"] or 0))
             file_state.clear()
             file_state.update(efficiency_file_state(relative, skip))
@@ -2636,7 +2893,12 @@ def efficiency_close_lanes(
     quiet_ns = int((now - EFFICIENCY_GAP_SECONDS) * 1_000_000_000)
     for relative, file_state in files.items():
         lane, last = file_state.get("lane"), file_state.get("last")
-        if file_state.get("role") != "worker" or lane is None or last is None or now - last <= EFFICIENCY_GAP_SECONDS:
+        if (
+            file_state.get("role") != "worker"
+            or lane is None
+            or last is None
+            or now - last <= EFFICIENCY_GAP_SECONDS
+        ):
             continue
         size, mtime_ns = sources.get(relative, (0, 0))
         if size > file_state["offset"] and mtime_ns >= quiet_ns:
@@ -2697,10 +2959,18 @@ def efficiency_prune_loops(state: dict[str, Any], now: float) -> dict[str, set[s
 
     Grafana keeps the history; this only stops the textfile carrying finished loops forever.
     """
-    expired = {label for label, seen in state["loops"].items() if now - float(seen) > EFFICIENCY_LOOP_RETAIN_SECONDS}
+    expired = {
+        label
+        for label, seen in state["loops"].items()
+        if now - float(seen) > EFFICIENCY_LOOP_RETAIN_SECONDS
+    }
     # Retirement is a loop decision, not a list of series present in a partial cache.
     names = set(EFFICIENCY_COUNTERS)
-    names.update(family + suffix for family in EFFICIENCY_HISTOGRAMS for suffix in ("_bucket", "_sum", "_count"))
+    names.update(
+        family + suffix
+        for family in EFFICIENCY_HISTOGRAMS
+        for suffix in ("_bucket", "_sum", "_count")
+    )
     retired: dict[str, set[str]] = {metric: set(expired) for metric in names} if expired else {}
     for metric, series in state["totals"].items():
         index = efficiency_key_loop_index(metric)
@@ -2724,7 +2994,10 @@ def efficiency_select_loop_map(
         state["loop_map"] = fresh
         return fresh
     cached = state.get("loop_map")
-    if isinstance(cached, dict) and now - float(cached.get("fetched") or 0) <= LOOP_MAP_MAX_AGE_SECONDS:
+    if (
+        isinstance(cached, dict)
+        and now - float(cached.get("fetched") or 0) <= LOOP_MAP_MAX_AGE_SECONDS
+    ):
         return cached
     state.pop("loop_map", None)
     return None
@@ -2735,7 +3008,9 @@ def efficiency_quantile(values: list[Any], quantile: float) -> Any:
     return ordered[max(0, math.ceil(quantile * len(ordered)) - 1)]
 
 
-def efficiency_emit(metrics: Any, state: dict[str, Any], now: float, run: EfficiencyRun | None = None) -> None:
+def efficiency_emit(
+    metrics: Any, state: dict[str, Any], now: float, run: EfficiencyRun | None = None
+) -> None:
     run = run or EfficiencyRun(state)
 
     def loop_of(relative: str, file_state: dict[str, Any], ts: float | None) -> str:
@@ -2744,7 +3019,11 @@ def efficiency_emit(metrics: Any, state: dict[str, Any], now: float, run: Effici
     for metric, (label_names, help_text) in EFFICIENCY_COUNTERS.items():
         for key, value in state["totals"].get(metric, {}).items():
             metrics.add(
-                metric, value, dict(zip(label_names, key.split("\t"))), help_text=help_text, metric_type="counter"
+                metric,
+                value,
+                dict(zip(label_names, key.split("\t"))),
+                help_text=help_text,
+                metric_type="counter",
             )
     for family, (label_names, bounds, help_text) in EFFICIENCY_HISTOGRAMS.items():
         buckets = state["totals"].get(family + "_bucket", {})
@@ -2761,14 +3040,32 @@ def efficiency_emit(metrics: Any, state: dict[str, Any], now: float, run: Effici
                     family=family,
                 )
             metrics.add(
-                family + "_sum", sums.get(key, 0), labels, help_text=help_text, metric_type="histogram", family=family
+                family + "_sum",
+                sums.get(key, 0),
+                labels,
+                help_text=help_text,
+                metric_type="histogram",
+                family=family,
             )
-            metrics.add(family + "_count", count, labels, help_text=help_text, metric_type="histogram", family=family)
+            metrics.add(
+                family + "_count",
+                count,
+                labels,
+                help_text=help_text,
+                metric_type="histogram",
+                family=family,
+            )
     for namespace, windows in sorted(state["rate_limits"].items()):
-        if namespace not in {p.split("/", 1)[0] for p in state["files"]} or not isinstance(windows, dict):
+        if namespace not in {p.split("/", 1)[0] for p in state["files"]} or not isinstance(
+            windows, dict
+        ):
             continue
         for window, reading in sorted(windows.items()):
-            if window not in EFFICIENCY_RATE_WINDOWS or not isinstance(reading, list) or len(reading) != 4:
+            if (
+                window not in EFFICIENCY_RATE_WINDOWS
+                or not isinstance(reading, list)
+                or len(reading) != 4
+            ):
                 continue
             labels = {"agent": namespace.split("-", 1)[0], "namespace": namespace, "window": window}
             for value, metric, help_text in zip(
@@ -2827,7 +3124,9 @@ def efficiency_emit(metrics: Any, state: dict[str, Any], now: float, run: Effici
     for relative in active_files:
         file_state = files[relative]
         if file_state["role"] == "root" and root_key(relative, file_state) not in busy_roots:
-            idle_roots[(relative.split("/", 1)[0], loop_of(relative, file_state, file_state.get("last")))] += 1
+            idle_roots[
+                (relative.split("/", 1)[0], loop_of(relative, file_state, file_state.get("last")))
+            ] += 1
 
     # `none` series always exist per namespace (and role) so a quiet namespace reads 0, not absent;
     # a loop's series exist only while it has something to report.
@@ -2839,7 +3138,12 @@ def efficiency_emit(metrics: Any, state: dict[str, Any], now: float, run: Effici
         metrics.add(
             "agent_efficiency_active_threads",
             count,
-            {"agent": namespace.split("-", 1)[0], "namespace": namespace, "role": role, "loop": loop},
+            {
+                "agent": namespace.split("-", 1)[0],
+                "namespace": namespace,
+                "role": role,
+                "loop": loop,
+            },
             help_text="Agent threads with a model call in the last 10 minutes.",
         )
     for (namespace, loop), count in sorted(idle_roots.items()):
@@ -2909,8 +3213,12 @@ def efficiency_emit_stalls(
     files: dict[str, dict[str, Any]],
     namespaces: set[str],
     now: float,
-    loop_of: Callable[[str, dict[str, Any], float | None], str] = lambda relative, file_state, ts: LOOP_NONE,
-    concluded: Callable[[str, dict[str, Any], float | None], bool] = lambda relative, file_state, ts: False,
+    loop_of: Callable[[str, dict[str, Any], float | None], str] = lambda relative, file_state, ts: (
+        LOOP_NONE
+    ),
+    concluded: Callable[
+        [str, dict[str, Any], float | None], bool
+    ] = lambda relative, file_state, ts: False,
 ) -> None:
     """Stalled-loop gauges: live spawning loop roots with no child task in flight, and for how long.
 
@@ -2922,10 +3230,14 @@ def efficiency_emit_stalls(
     roots: dict[str, dict[str, Any]] = {}
     by_thread: dict[tuple[str, str], str] = {}
     for relative, file_state in files.items():
-        if file_state.get("role") == "root" and file_state.get("proto") in EFFICIENCY_PROTOCOLS - {"none"}:
+        if file_state.get("role") == "root" and file_state.get("proto") in EFFICIENCY_PROTOCOLS - {
+            "none"
+        }:
             roots[relative] = file_state
             namespace = relative.split("/", 1)[0]
-            thread = pi_format().lineage(relative).get("root") if namespace.startswith("pi-") else None
+            thread = (
+                pi_format().lineage(relative).get("root") if namespace.startswith("pi-") else None
+            )
             thread = thread or file_state.get("tid")
             if thread:
                 by_thread[(namespace, thread)] = relative
@@ -2935,7 +3247,11 @@ def efficiency_emit_stalls(
             continue
         namespace = relative.split("/", 1)[0]
         if namespace.startswith(CLAUDE_NAMESPACES):
-            parent = relative.rsplit("/subagents/", 1)[0] + ".jsonl" if "/subagents/" in relative else None
+            parent = (
+                relative.rsplit("/subagents/", 1)[0] + ".jsonl"
+                if "/subagents/" in relative
+                else None
+            )
         elif namespace.startswith("pi-"):
             # A pi lane records no parent id; its path under the root's run directory names the root.
             parent = by_thread.get((namespace, pi_format().lineage(relative).get("root")))
@@ -2966,7 +3282,9 @@ def efficiency_emit_stalls(
                 in_flight = True
                 break
             # A task that ended was in flight until its last event; a silent one until the 60-minute cut-off.
-            until = child_last + EFFICIENCY_CHILD_FLIGHT_SECONDS if child.get("in_task") else child_last
+            until = (
+                child_last + EFFICIENCY_CHILD_FLIGHT_SECONDS if child.get("in_task") else child_last
+            )
             since = until if since is None else max(since, until)
         if in_flight:
             continue

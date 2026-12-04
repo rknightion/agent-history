@@ -10,11 +10,17 @@ import urllib.request
 from contextlib import suppress
 from pathlib import Path
 
-EMBED_ENV_FILE = Path(os.environ["AGENT_HISTORY_EMBED_ENV"]) if os.environ.get("AGENT_HISTORY_EMBED_ENV") else None
+EMBED_ENV_FILE = (
+    Path(os.environ["AGENT_HISTORY_EMBED_ENV"])
+    if os.environ.get("AGENT_HISTORY_EMBED_ENV")
+    else None
+)
 EMBED_DIMS = 1024
 # Frozen instruction string for the workers_ai adapter -- must match agent_history/embed.py's
 # QUERY_INSTRUCTION exactly (same model family, so the same instruction prefix).
-QUERY_INSTRUCTION = "Given a question about past AI coding-agent work, retrieve transcript passages that answer it"
+QUERY_INSTRUCTION = (
+    "Given a question about past AI coding-agent work, retrieve transcript passages that answer it"
+)
 # Short queries and identifier-shaped ones (paths, dotted names, snake_case, camelCase, alnum ids)
 # read as keyword search; the bake-off showed fusing vectors in hurts them, so they get a low w_vec.
 IDENTIFIER_LIKE = re.compile(r"[_./]|::|--|[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]")
@@ -76,7 +82,9 @@ def query_vector(text: str, timeout: float = 3.0) -> str | None:
         token = env["CF_AIG_TOKEN"]
         clipped = text[:12000]
         # EMBED_BYOK_ALIAS picks a non-default stored provider key in the gateway (cf-aig-byok-alias).
-        alias = {"cf-aig-byok-alias": env["EMBED_BYOK_ALIAS"]} if env.get("EMBED_BYOK_ALIAS") else {}
+        alias = (
+            {"cf-aig-byok-alias": env["EMBED_BYOK_ALIAS"]} if env.get("EMBED_BYOK_ALIAS") else {}
+        )
         if provider == "openai":
             # No Authorization header: the gateway uses the stored provider key (BYOK).
             out = _embed_post(
@@ -105,7 +113,10 @@ def query_vector(text: str, timeout: float = 3.0) -> str | None:
             out = _embed_post(
                 f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
                 {"queries": clipped, "instruction": QUERY_INSTRUCTION},
-                {"Authorization": f"Bearer {token}", "cf-aig-gateway-id": env.get("CF_AIG_GATEWAY_ID", "default")},
+                {
+                    "Authorization": f"Bearer {token}",
+                    "cf-aig-gateway-id": env.get("CF_AIG_GATEWAY_ID", "default"),
+                },
                 timeout,
             )
             result = out.get("result") or {}

@@ -497,7 +497,11 @@ def _command_properties(args: list[str], literals: list[bool]) -> tuple[str, boo
     if index == 0 and all(literals):
         if name in {"echo", "printf"}:
             return "data", returns, True
-        if name in {"true", "false"} or name == "backlog" and args[1:3] in (["task", "edit"], ["task", "list"]):
+        if (
+            name in {"true", "false"}
+            or name == "backlog"
+            and args[1:3] in (["task", "edit"], ["task", "list"])
+        ):
             return "status", returns, True
         if name == "cd":
             return "cwd", returns, False
@@ -559,7 +563,9 @@ def append_events(
     unique_receipts = all(kind in {"append", "status"} for kind, _, _ in properties)
     # Only the final list item sets successful shell status. No OR, pipeline, background or
     # possibly terminating prefix may use that status to claim an earlier conditional ran.
-    final_start = max((i + 1 for i, (_, _, op) in enumerate(parts[:-1]) if op in {";", "&"}), default=0)
+    final_start = max(
+        (i + 1 for i, (_, _, op) in enumerate(parts[:-1]) if op in {";", "&"}), default=0
+    )
     terminal_chain = (
         bool(parts)
         and properties[-1][0] == "append"
@@ -571,7 +577,9 @@ def append_events(
     receipt_index = 0
     prior_returns = True
     previous = ""
-    for i, ((args, literals, op), (kind, returns, preserves_cwd)) in enumerate(zip(parts, properties)):
+    for i, ((args, literals, op), (kind, returns, preserves_cwd)) in enumerate(
+        zip(parts, properties)
+    ):
         first_event = len(events)
         if kind == "append":
             fields = _append_fields(args, at)
@@ -611,7 +619,9 @@ def append_events(
     return events
 
 
-def watch_events(records: list[tuple], hooks: list[tuple], start: datetime, end: datetime | None) -> list[dict]:
+def watch_events(
+    records: list[tuple], hooks: list[tuple], start: datetime, end: datetime | None
+) -> list[dict]:
     """Read native accepted watch ids and terminal observations, not WATCH prose as a start.
 
     Native deadline_s is a duration. Its call-entry expiry bound is explicitly derived, never
@@ -620,11 +630,23 @@ def watch_events(records: list[tuple], hooks: list[tuple], start: datetime, end:
     events, watches = [], {}
     for session, name, raw, result, at, accepted_at in records:
         args, value = _json(raw), _json(result)
-        if not isinstance(args, dict) or not isinstance(value, dict) or at is None or accepted_at is None:
+        if (
+            not isinstance(args, dict)
+            or not isinstance(value, dict)
+            or at is None
+            or accepted_at is None
+        ):
             if name == "watch_start" and accepted_at is not None:
                 # Missing native receipt metadata cannot establish gating, but unlike an
                 # opaque shell writer it does not invalidate observed lane activity.
-                events.append({"ev": "uncertain", "for_ev": "watch", "at": accepted_at, "_phase_observed": True})
+                events.append(
+                    {
+                        "ev": "uncertain",
+                        "for_ev": "watch",
+                        "at": accepted_at,
+                        "_phase_observed": True,
+                    }
+                )
             continue
         uid = value.get("id")
         if not isinstance(uid, str) or not uid:
@@ -634,7 +656,11 @@ def watch_events(records: list[tuple], hooks: list[tuple], start: datetime, end:
         key = f"{session}:{uid}"
         if name == "watch_start":
             seconds = args.get("deadline_s")
-            if type(seconds) not in (int, float) or not 0 < seconds <= 86400 or not math.isfinite(seconds):
+            if (
+                type(seconds) not in (int, float)
+                or not 0 < seconds <= 86400
+                or not math.isfinite(seconds)
+            ):
                 events.append({"ev": "uncertain", "for_ev": "watch", "at": accepted_at})
                 continue
             if key in watches:  # conflicting registrations never select one by proximity
@@ -654,7 +680,11 @@ def watch_events(records: list[tuple], hooks: list[tuple], start: datetime, end:
         detail = detail if isinstance(detail, dict) else {}
         source = detail.get("source")
         value = detail.get("details") or _json(text)
-        if isinstance(value, dict) and value.get("op") in ("start", "stop") and isinstance(value.get("what"), str):
+        if (
+            isinstance(value, dict)
+            and value.get("op") in ("start", "stop")
+            and isinstance(value.get("what"), str)
+        ):
             events.append({**value, "ev": "watch", "at": at})
         elif source == "loop-heartbeat":
             recorded = _timestamp(value.get("at")) if isinstance(value, dict) else None
@@ -676,7 +706,12 @@ def watch_events(records: list[tuple], hooks: list[tuple], start: datetime, end:
                 if match:
                     uid, terminal = match[1], True
             key = f"{session}:{uid}"
-            if terminal and watches.get(key) is not None and key in watches and at >= watches[key]["at"]:
+            if (
+                terminal
+                and watches.get(key) is not None
+                and key in watches
+                and at >= watches[key]["at"]
+            ):
                 events.append({"ev": "watch", "op": "stop", "what": key, "at": at})
     return events
 
@@ -750,14 +785,19 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
         if ev == "dispatch":
             # Validate before using lane identity or agent role, not merely before JSONB write.
             # A malformed key must never crash collection or assert a known empty lane list.
-            e = {**e, **{key: _live_text(e.get(key), 1000) for key in ("lane", "task", "title", "agent")}}
+            e = {
+                **e,
+                **{key: _live_text(e.get(key), 1000) for key in ("lane", "task", "title", "agent")},
+            }
         elif ev == "gate":
             exit_code = e.get("exit")
             e = {
                 **e,
                 "sha": _live_text(e.get("sha")),
                 "scope": _live_text(e.get("scope")),
-                "exit": exit_code if type(exit_code) is int and -2147483648 <= exit_code <= 2147483647 else None,
+                "exit": exit_code
+                if type(exit_code) is int and -2147483648 <= exit_code <= 2147483647
+                else None,
             }
         if ev == "heartbeat":
             # Frozen maximum one root-activity heartbeat per five minutes, independent of calls.
@@ -772,7 +812,14 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
             if key:
                 live[key] = e
             else:
-                uncertain.append({"ev": "uncertain", "for_ev": "dispatch", "at": e["at"], "_phase_observed": True})
+                uncertain.append(
+                    {
+                        "ev": "uncertain",
+                        "for_ev": "dispatch",
+                        "at": e["at"],
+                        "_phase_observed": True,
+                    }
+                )
             dispatches.append(e)
         elif ev == "return":
             key = _live_text(e.get("run")) or _live_text(e.get("lane"), 1000)
@@ -829,25 +876,36 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
             "minutes_since_last_event": quiet,
             "quiet_for": bucket,
             "minutes_since_last_land": minutes(last_land["at"]) if last_land else None,
-            "dispatches_since_last_land": sum(e["at"] > last_land["at"] for e in dispatches) if last_land else None,
+            "dispatches_since_last_land": sum(e["at"] > last_land["at"] for e in dispatches)
+            if last_land
+            else None,
             "minutes_since_last_gate_result": minutes(gates[-1]["at"]) if gates else None,
             "last_gate_result": {
                 "scope": gates[-1].get("scope"),
                 "run_by": "gate lane" if gates[-1].get("lane") else "root",
-                "passed": gates[-1].get("exit") == 0 if type(gates[-1].get("exit")) is int else None,
+                "passed": gates[-1].get("exit") == 0
+                if type(gates[-1].get("exit")) is int
+                else None,
             }
             if gates
             else None,
         },
         "recent_events": [
-            {"event": e["ev"], "task": e.get("task"), "agent": e.get("agent"), "minutes_ago": round(minutes(e["at"]))}
+            {
+                "event": e["ev"],
+                "task": e.get("task"),
+                "agent": e.get("agent"),
+                "minutes_ago": round(minutes(e["at"])),
+            }
             for e in events[-4:]
         ],
         "latest_root_notes": [e["text"][:500] for e in notes[-2:]],
         "park_events_so_far": len(parks) if parks or opened else None,
         "watch_active": active_watch,
     }
-    if events and (opened or dispatches or active_watch or heartbeat_at is not None or state["close_recorded"]):
+    if events and (
+        opened or dispatches or active_watch or heartbeat_at is not None or state["close_recorded"]
+    ):
         fields["live_phase"] = hybrid_decide(state, answers or {})
     if dispatches or opened:
         fields["active_lanes"] = (
@@ -878,9 +936,14 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
         e = parks[-1]
         fields["last_park"] = {key: e.get(key) for key in ("task", "needs", "reason")}
     for key, ev in (("tasks_admitted", "admit"), ("tasks_landed", "land")):
-        tasks = {e["task"] for e in events if e["ev"] == ev and isinstance(e.get("task"), str) and e["task"]}
+        tasks = {
+            e["task"]
+            for e in events
+            if e["ev"] == ev and isinstance(e.get("task"), str) and e["task"]
+        }
         unknown = any(
-            e.get("for_ev") in (None, ev) and (not e.get("task") or e["task"] not in tasks) for e in uncertain
+            e.get("for_ev") in (None, ev) and (not e.get("task") or e["task"] not in tasks)
+            for e in uncertain
         )
         fields[key] = None if unknown else len(tasks) if tasks or opened else None
     if notes:
@@ -908,14 +971,22 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
         "last_judgement_at": {"judgement"},
         "ops_state": {"ops"},
     }.items():
-        known = snapshots.get(next(iter(kinds))) if key not in {"active_lanes", "parks_total"} else None
-        if any((e.get("for_ev") is None or e.get("for_ev") in kinds) and not before_known(e, known) for e in uncertain):
+        known = (
+            snapshots.get(next(iter(kinds))) if key not in {"active_lanes", "parks_total"} else None
+        )
+        if any(
+            (e.get("for_ev") is None or e.get("for_ev") in kinds) and not before_known(e, known)
+            for e in uncertain
+        ):
             fields[key] = None
     # Literal readers and observed native activity preserve phase, not structural
     # completeness. A heartbeat cannot prove an opaque shell writer left lanes intact.
     if (
         any(
-            (e.get("for_ev") in {"dispatch", "return", "close", "watch"} and e.get("_phase_observed") is not True)
+            (
+                e.get("for_ev") in {"dispatch", "return", "close", "watch"}
+                and e.get("_phase_observed") is not True
+            )
             or (e.get("for_ev") is None and e.get("_phase_read_only") is not True)
             for e in uncertain
         )
@@ -933,7 +1004,9 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
 
 def digest(state: dict) -> dict:
     """Compact selected fields, not a transcript dump. No secret-pattern substitution."""
-    body = {key: state.get(key) for key in (*STRUCTURED, "phase_input", "evidence_at", "close_recorded")}
+    body = {
+        key: state.get(key) for key in (*STRUCTURED, "phase_input", "evidence_at", "close_recorded")
+    }
     # Large lane fanouts can exceed the compact inference envelope. Keep complete authoritative
     # structure in ah.loops, but do not send a misleading partial list to the model.
     if len(json.dumps(body, ensure_ascii=False).encode()) > DIGEST_BYTES:
@@ -947,8 +1020,12 @@ def digest_key(state: dict, reasoning: str | None = None) -> str:
     stable["models"] = [JEV_MODEL, SUMMARY_MODEL, reasoning]
     stable["instructions"] = [HYBRID_QUESTIONS, WHOLE_PHASE_QUESTION, SUMMARY_INSTRUCTIONS]
     # Precise elapsed minutes alone do not cause another paid call on unchanged evidence.
-    stable["quiet_for"] = None if state["close_recorded"] else state["phase_input"]["timing"]["quiet_for"]
-    return hashlib.sha256(json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    stable["quiet_for"] = (
+        None if state["close_recorded"] else state["phase_input"]["timing"]["quiet_for"]
+    )
+    return hashlib.sha256(
+        json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def reservation(kind: str) -> Decimal:
@@ -957,7 +1034,10 @@ def reservation(kind: str) -> Decimal:
         return Decimal(JEV_INPUT_CEILING) * Decimal("0.042") / Decimal(1000000) * FEE_ALLOWANCE
     if kind == "summary":
         return (
-            (Decimal(SUMMARY_INPUT_CEILING) * Decimal("0.30") + Decimal(OUTPUT_LIMIT) * Decimal("1.20"))
+            (
+                Decimal(SUMMARY_INPUT_CEILING) * Decimal("0.30")
+                + Decimal(OUTPUT_LIMIT) * Decimal("1.20")
+            )
             / Decimal(1000000)
             * FEE_ALLOWANCE
         )
@@ -965,7 +1045,9 @@ def reservation(kind: str) -> Decimal:
 
 
 def _utc_day(conn: psycopg.Connection) -> date:
-    row = cast(tuple[date], conn.execute("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone())
+    row = cast(
+        tuple[date], conn.execute("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()
+    )
     return row[0]
 
 
@@ -1058,7 +1140,9 @@ def _auth_state(config: LoopLive) -> tuple[str, str | None]:
         return "unavailable", str(exc)
     if not config.enabled or not token or not config.jev_url or not config.summary_url:
         return "unavailable", "missing_route_or_auth"
-    marker = hashlib.sha256(json.dumps([token, config.jev_url, config.summary_url]).encode()).hexdigest()
+    marker = hashlib.sha256(
+        json.dumps([token, config.jev_url, config.summary_url]).encode()
+    ).hexdigest()
     return marker, None
 
 
@@ -1206,7 +1290,17 @@ def drain_one(conn: psycopg.Connection, config: LoopLive, infer=request) -> bool
     return False
 
 
-_V3_STATE_KINDS = ("dispatch", "return", "watch", "heartbeat", "judgement", "park", "admit", "land", "gate")
+_V3_STATE_KINDS = (
+    "dispatch",
+    "return",
+    "watch",
+    "heartbeat",
+    "judgement",
+    "park",
+    "admit",
+    "land",
+    "gate",
+)
 
 
 def _v3_state_events(cohorts, start: datetime, end: datetime | None) -> list[dict]:
@@ -1235,22 +1329,40 @@ def _v3_state_events(cohorts, start: datetime, end: datetime | None) -> list[dic
             if e["ev"] == "heartbeat":
                 events.append({"ev": "heartbeat", "at": at})
             elif e["ev"] == "dispatch":
-                events.append({"ev": "dispatch", "at": at, **{k: e.get(k) for k in ("run", "lane", "agent", "task")}})
+                events.append(
+                    {
+                        "ev": "dispatch",
+                        "at": at,
+                        **{k: e.get(k) for k in ("run", "lane", "agent", "task")},
+                    }
+                )
             elif e["ev"] == "return":
-                events.append({"ev": "return", "at": at, "run": e.get("run"), "lane": e.get("lane")})
+                events.append(
+                    {"ev": "return", "at": at, "run": e.get("run"), "lane": e.get("lane")}
+                )
             elif e["ev"] == "watch":
-                events.append({"ev": "watch", "at": at, **{k: e.get(k) for k in ("op", "what", "deadline")}})
+                events.append(
+                    {"ev": "watch", "at": at, **{k: e.get(k) for k in ("op", "what", "deadline")}}
+                )
             else:
                 events.append({k: v for k, v in e.items() if k not in ("v", "seq", "ts", "by")})
     return events
 
 
 def _events(
-    conn: psycopg.Connection, loop_id: int, root: int, start: datetime, end: datetime | None, report: str
+    conn: psycopg.Connection,
+    loop_id: int,
+    root: int,
+    start: datetime,
+    end: datetime | None,
+    report: str,
 ) -> list[dict]:
     from .loops import state_cohorts
 
-    run = cast(tuple[str], conn.execute("SELECT launch_uid FROM ah.loop_run WHERE id=%s", (loop_id,)).fetchone())
+    run = cast(
+        tuple[str],
+        conn.execute("SELECT launch_uid FROM ah.loop_run WHERE id=%s", (loop_id,)).fetchone(),
+    )
     uid = run[0]
     cohorts = state_cohorts(conn, uid).get(uid, [])
     if any(getattr(cohort, "dialect", "v1") == "v3" for _, cohort in cohorts):
@@ -1321,7 +1433,9 @@ def _events(
         e["at"]
         for _, cohort in cohorts
         for e in cohort
-        if e["ev"] == "heartbeat" and e["at"] >= start and (end is None or e["at"] < end and e["_observed_at"] < end)
+        if e["ev"] == "heartbeat"
+        and e["at"] >= start
+        and (end is None or e["at"] < end and e["_observed_at"] < end)
     }
     events.extend({"ev": "heartbeat", "at": at} for at in sorted(heartbeats))
     recorded_runs = {e.get("run") for e in events if e["ev"] == "dispatch"}
@@ -1340,7 +1454,11 @@ def _events(
         aliases[uid] = key
         args = _json(raw)
         text = args.get("task") if isinstance(args, dict) else None
-        if not isinstance(text, str) and isinstance(args, dict) and isinstance(args.get("tasks"), list):
+        if (
+            not isinstance(text, str)
+            and isinstance(args, dict)
+            and isinstance(args.get("tasks"), list)
+        ):
             index = re.search(r":([0-9]+)$", uid)
             if index and int(index[1]) < len(args["tasks"]):
                 child = args["tasks"][int(index[1])]
@@ -1389,7 +1507,9 @@ def refresh(conn: psycopg.Connection) -> None:
     except ConfigError as exc:
         config, config_error = LoopLive(), _public_error(exc)
     # The normal selection is running/dirty roots. Initial bounded historical fill is separate.
-    marker = conn.execute("SELECT value FROM ah.meta WHERE key='loops_live_projection_v1'").fetchone()
+    marker = conn.execute(
+        "SELECT value FROM ah.meta WHERE key='loops_live_projection_v1'"
+    ).fetchone()
     cursor = marker[0] if marker else ""
     historical = (
         []
@@ -1397,7 +1517,8 @@ def refresh(conn: psycopg.Connection) -> None:
         else [
             r[0]
             for r in conn.execute(
-                "SELECT launch_uid FROM ah.loops WHERE launch_uid>%s ORDER BY launch_uid LIMIT 128", (cursor,)
+                "SELECT launch_uid FROM ah.loops WHERE launch_uid>%s ORDER BY launch_uid LIMIT 128",
+                (cursor,),
             )
         ]
     )
@@ -1450,7 +1571,8 @@ def refresh(conn: psycopg.Connection) -> None:
         state["phase_input"]["park_events_so_far"] = state["parks_total"]
         # A v3 or run-folder closeout (or completion receipt or report) is the run's terminal file: the loop is closed.
         if target[5] == "finished" and (
-            outcomes[3] == "state_close" or (outcomes[4] in ("v3", "run") and outcomes[3] in V3_TERMINAL)
+            outcomes[3] == "state_close"
+            or (outcomes[4] in ("v3", "run") and outcomes[3] in V3_TERMINAL)
         ):
             state["close_recorded"] = state["phase_input"]["close_recorded"] = True
             state["live_phase"] = "closing"
@@ -1472,12 +1594,22 @@ def refresh(conn: psycopg.Connection) -> None:
         previous = cast(
             tuple[str | None, datetime | None, str | None],
             conn.execute(
-                "SELECT live_phase,phase_since,headline FROM ah.loops WHERE launch_uid=%s FOR UPDATE", (uid,)
+                "SELECT live_phase,phase_since,headline FROM ah.loops WHERE launch_uid=%s FOR UPDATE",
+                (uid,),
             ).fetchone(),
         )
-        since = previous[1] if previous[0] == state["live_phase"] else now if state["live_phase"] else None
+        since = (
+            previous[1]
+            if previous[0] == state["live_phase"]
+            else now
+            if state["live_phase"]
+            else None
+        )
         json_fields = {"active_lanes", "last_gate", "last_park", "ops_state"}
-        values = [Jsonb(state[k]) if k in json_fields and state[k] is not None else state[k] for k in STRUCTURED]
+        values = [
+            Jsonb(state[k]) if k in json_fields and state[k] is not None else state[k]
+            for k in STRUCTURED
+        ]
         probs_value = Jsonb(probs) if probs is not None else None
         columns = (*STRUCTURED, "phase_since", "jev_phase", "jev_phase_probs")
         projected = (*values, since, jev_phase, probs_value)
@@ -1513,9 +1645,21 @@ def refresh(conn: psycopg.Connection) -> None:
                     "UPDATE ah.loops SET headline=%s,summary=%s,summary_generated_at=%s,summary_model=%s,final_summary=%s "
                     "WHERE launch_uid=%s AND (headline,summary,summary_generated_at,summary_model,final_summary) "
                     "IS DISTINCT FROM (%s::text,%s::text,%s::timestamptz,%s::text,%s::boolean)",
-                    (headline, content["summary"], *summary[1:], uid, headline, content["summary"], *summary[1:]),
+                    (
+                        headline,
+                        content["summary"],
+                        *summary[1:],
+                        uid,
+                        headline,
+                        content["summary"],
+                        *summary[1:],
+                    ),
                 )
-        error = config_error or _public_error(cache_error) or _public_error(observed_job[4] if observed_job else None)
+        error = (
+            config_error
+            or _public_error(cache_error)
+            or _public_error(observed_job[4] if observed_job else None)
+        )
         # Paid admission is retired even for previously enabled configurations and new closes.
         conn.execute(
             "UPDATE ah.loops SET summary_error=%s WHERE launch_uid=%s AND summary_error IS DISTINCT FROM %s::text",

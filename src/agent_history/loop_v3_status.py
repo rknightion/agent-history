@@ -114,7 +114,9 @@ def refresh(conn: psycopg.Connection) -> int:
         if old_status == "finished" or (evidence in TERMINAL and end is not None):
             status, end_ts, until = "finished", old_end if old_status == "finished" else end, None
         else:
-            marker = parse_status(text, now=now) if msg_at is not None and activity <= msg_at else None
+            marker = (
+                parse_status(text, now=now) if msg_at is not None and activity <= msg_at else None
+            )
             if marker:
                 status, until = marker
                 end_ts = None

@@ -117,7 +117,9 @@ class RunCollector:
                         continue
                 elif label == "reason" and value not in RUN_REASONS:
                     continue
-                values.setdefault(name, []).append(Sample(((label, value),) if label else (), float(raw)))
+                values.setdefault(name, []).append(
+                    Sample(((label, value),) if label else (), float(raw))
+                )
         return tuple(
             Family(
                 name,
@@ -141,7 +143,16 @@ GATED_SECTIONS = {
     "embed_failures": ("embed_failure",),
     "embed_vectors": ("embedding",),
     # Every relation sql/loop_health.sql reads, including ah.meta through ah.canonical_repo.
-    "loop_health": ("loops", "loop_run", "session", "meta", "llm_call", "request_progress", "message", "lane"),
+    "loop_health": (
+        "loops",
+        "loop_run",
+        "session",
+        "meta",
+        "llm_call",
+        "request_progress",
+        "message",
+        "lane",
+    ),
 }
 # Token per table: the file node (changes on TRUNCATE, VACUUM FULL, CLUSTER and rewriting ALTERs, none of
 # which move the tuple counters) and the cumulative insert, update and delete counts.
@@ -165,7 +176,9 @@ class _Gate:
     """What a gated section body needs to know: whether the cached families were already published."""
 
     reused = False
-    error: Exception | None = None  # A failed probe: the body is skipped and the section then fails.
+    error: Exception | None = (
+        None  # A failed probe: the body is skipped and the section then fails.
+    )
 
 
 class CatalogueCollector:
@@ -274,7 +287,9 @@ class CatalogueCollector:
                             and 0 <= self._now - previous.computed_at < self.max_age
                             and dependencies == previous.dependencies
                         ):
-                            entry = _Cached(token, previous.computed_at, previous.families, dependencies)
+                            entry = _Cached(
+                                token, previous.computed_at, previous.families, dependencies
+                            )
                     except Exception as exc:  # noqa: BLE001 - Defer opaque dependency failures past yield.
                         gate.reused = True
                         gate.error = exc
@@ -297,7 +312,9 @@ class CatalogueCollector:
                     if token is None:
                         self.cache.pop(name, None)
                     else:
-                        self.cache[name] = _Cached(token, self._now, tuple(result[first:]), dependencies)
+                        self.cache[name] = _Cached(
+                            token, self._now, tuple(result[first:]), dependencies
+                        )
                 elif entry is not None:
                     # Accept the new broad token without renewing the full-query age.
                     self.cache[name] = entry
@@ -327,17 +344,26 @@ class CatalogueCollector:
                 ).fetchone()[0]
                 if success is not None:
                     result.append(
-                        gauge("agent_history_last_success_timestamp_seconds", "Last successful index refresh.", success)
+                        gauge(
+                            "agent_history_last_success_timestamp_seconds",
+                            "Last successful index refresh.",
+                            success,
+                        )
                     )
             with self.section(conn, result, "sources") as gate:
                 if not gate.reused:
-                    statuses = dict(conn.execute("SELECT status, count(*) FROM ah.source_file GROUP BY status"))
+                    statuses = dict(
+                        conn.execute("SELECT status, count(*) FROM ah.source_file GROUP BY status")
+                    )
                     result.append(
                         Family(
                             "agent_history_sources",
                             "gauge",
                             "Catalogue source files by status.",
-                            tuple(Sample((("status", status),), statuses.get(status, 0)) for status in STATUSES),
+                            tuple(
+                                Sample((("status", status),), statuses.get(status, 0))
+                                for status in STATUSES
+                            ),
                         )
                     )
             with self.section(conn, result, "lag") as gate:
@@ -349,10 +375,18 @@ class CatalogueCollector:
                         "FROM ah.source_file WHERE status <> 'unavailable'"
                     ).fetchone()
                     result.append(
-                        gauge("agent_history_lag_bytes", "Unindexed source bytes, including invalid tails.", lag)
+                        gauge(
+                            "agent_history_lag_bytes",
+                            "Unindexed source bytes, including invalid tails.",
+                            lag,
+                        )
                     )
                     result.append(
-                        gauge("agent_history_nul_tail_bytes", "Observed NUL-only invalid tail bytes.", invalid)
+                        gauge(
+                            "agent_history_nul_tail_bytes",
+                            "Observed NUL-only invalid tail bytes.",
+                            invalid,
+                        )
                     )
                     result.append(
                         gauge(
@@ -363,7 +397,9 @@ class CatalogueCollector:
                     )
             with self.section(conn, result, "parse_issues") as gate:
                 if not gate.reused:
-                    issues = dict(conn.execute("SELECT kind, count(*) FROM ah.parse_issue GROUP BY kind"))
+                    issues = dict(
+                        conn.execute("SELECT kind, count(*) FROM ah.parse_issue GROUP BY kind")
+                    )
                     # Parser kinds are implementation-defined and finite, but never expose arbitrary input.
                     result.append(
                         Family(
@@ -399,7 +435,9 @@ class CatalogueCollector:
                     )
             with self.section(conn, result, "dirty"):
                 dirty = conn.execute("SELECT count(*) FROM ah.dirty_session").fetchone()[0]
-                result.append(gauge("agent_history_dirty_sessions", "Sessions awaiting post-pass.", dirty))
+                result.append(
+                    gauge("agent_history_dirty_sessions", "Sessions awaiting post-pass.", dirty)
+                )
             with self.section(conn, result, "rows"):
                 estimates = [
                     (
@@ -426,18 +464,30 @@ class CatalogueCollector:
                         "(SELECT 1 FROM ah.embedding e WHERE e.model = c.model "
                         "AND e.input_sha256 = c.input_sha256)"
                     ).fetchone()[0]
-                    result.append(gauge("agent_history_embed_pending_messages", "Chunks awaiting embeddings.", pending))
+                    result.append(
+                        gauge(
+                            "agent_history_embed_pending_messages",
+                            "Chunks awaiting embeddings.",
+                            pending,
+                        )
+                    )
             with self.section(conn, result, "embed_failures") as gate:
                 if not gate.reused:
                     # Same count as embed.FAILED_INPUTS_SQL: the embedder clears embedded and orphaned rows.
                     failures = conn.execute("SELECT count(*) FROM ah.embed_failure").fetchone()[0]
                     result.append(
-                        gauge("agent_history_embed_failed_inputs", "Inputs with embedding failures.", failures)
+                        gauge(
+                            "agent_history_embed_failed_inputs",
+                            "Inputs with embedding failures.",
+                            failures,
+                        )
                     )
             with self.section(conn, result, "embed_vectors") as gate:
                 if not gate.reused:
                     vectors = conn.execute("SELECT count(*) FROM ah.embedding").fetchone()[0]
-                    result.append(gauge("agent_history_embed_vectors", "Stored embedding vectors.", vectors))
+                    result.append(
+                        gauge("agent_history_embed_vectors", "Stored embedding vectors.", vectors)
+                    )
             with self.section(conn, result, "loop_health") as gate:
                 if not gate.reused:
                     result.extend(loop_health.collect(conn))

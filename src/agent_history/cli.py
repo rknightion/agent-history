@@ -82,14 +82,19 @@ class _WithheldLog(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         # A broken diagnostic sink must not interrupt the original command.
         with suppress(Exception):
-            sys.stderr.write(f"agent-history: {record.name} {record.levelname} (message withheld)\n")
+            sys.stderr.write(
+                f"agent-history: {record.name} {record.levelname} (message withheld)\n"
+            )
 
 
 def _thread_failure(hook: threading.ExceptHookArgs) -> None:
     if hook.exc_type is SystemExit:
         return
     category = failure_category(hook.exc_value) if hook.exc_value is not None else "error"
-    print(f"agent-history: background thread failed ({category}: {hook.exc_type.__name__})", file=sys.stderr)
+    print(
+        f"agent-history: background thread failed ({category}: {hook.exc_type.__name__})",
+        file=sys.stderr,
+    )
 
 
 def _unraisable(hook) -> None:
@@ -155,7 +160,9 @@ def _reader(args, config):
         or config.dsn
     )
     if not dsn:
-        raise SystemExit("agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)")
+        raise SystemExit(
+            "agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)"
+        )
     conn = psycopg.connect(dsn, application_name="agent-history-cli", autocommit=False)
     conn.read_only = True
     return conn
@@ -163,7 +170,9 @@ def _reader(args, config):
 
 def _print_rows(rows, columns, as_json: bool) -> None:
     if as_json:
-        print(json.dumps([dict(zip(columns, row)) for row in rows], default=str, ensure_ascii=False))
+        print(
+            json.dumps([dict(zip(columns, row)) for row in rows], default=str, ensure_ascii=False)
+        )
         return
     for row in rows:
         print("\t".join("" if v is None else str(v).replace("\n", " ")[:200] for v in row))
@@ -171,18 +180,27 @@ def _print_rows(rows, columns, as_json: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="agent-history", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="agent-history",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--dsn", help="database DSN (overrides AGENT_HISTORY_DSN and the config file)")
     parser.add_argument(
-        "--config", type=Path, help="config file (default $AGENT_HISTORY_CONFIG or ~/.config/agent-history/config.toml)"
+        "--dsn", help="database DSN (overrides AGENT_HISTORY_DSN and the config file)"
     )
-    parser.add_argument("--format", choices=("aligned", "csv", "json", "expanded"), default="aligned")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="config file (default $AGENT_HISTORY_CONFIG or ~/.config/agent-history/config.toml)",
+    )
+    parser.add_argument(
+        "--format", choices=("aligned", "csv", "json", "expanded"), default="aligned"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("init", help="apply the baseline schema, migrations and analytics SQL")
     seed = sub.add_parser(
-        "seed-pricing", help="run the optional list-price seed, or --file <sql>, such as ah.price_adjustment rows"
+        "seed-pricing",
+        help="run the optional list-price seed, or --file <sql>, such as ah.price_adjustment rows",
     )
     seed.add_argument("--file", type=Path, default=SQL_DIR / "seed_pricing.sql")
 
@@ -198,7 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="index an archive laid out as <root>/<namespace>/... instead of the source map",
     )
-    idx.add_argument("--namespace", action="append", help="with --archive-root: only these namespaces")
+    idx.add_argument(
+        "--namespace", action="append", help="with --archive-root: only these namespaces"
+    )
     idx.add_argument("--limit-files", type=int)
     idx.add_argument("--every", type=float, help="repeat index every N seconds (positive)")
 
@@ -210,54 +230,84 @@ def main(argv: list[str] | None = None) -> int:
     )
     recl.add_argument("--source", action="append", metavar="NAMESPACE=DIR")
     recl.add_argument("--dry-run", action="store_true", help="report counts only; write nothing")
-    check = sub.add_parser("rebuild-check", help="read-only source-tier counts and rebuild refusal decision")
+    check = sub.add_parser(
+        "rebuild-check", help="read-only source-tier counts and rebuild refusal decision"
+    )
     check.add_argument("--source", action="append", metavar="NAMESPACE=DIR")
 
-    sub.add_parser("create-indexes", help="create the BM25 indexes (done automatically after the first index)")
-    sub.add_parser("postpass", help="run link resolution, rollups and loop tagging for dirty sessions")
+    sub.add_parser(
+        "create-indexes", help="create the BM25 indexes (done automatically after the first index)"
+    )
+    sub.add_parser(
+        "postpass", help="run link resolution, rollups and loop tagging for dirty sessions"
+    )
     sub.add_parser("stats", help="row counts and meta")
 
-    srch = sub.add_parser("bm25-search", help="BM25 search over prompts, replies, briefs, reports and summaries")
+    srch = sub.add_parser(
+        "bm25-search", help="BM25 search over prompts, replies, briefs, reports and summaries"
+    )
     srch.add_argument("query")
-    srch.add_argument("--context", help="named namespace set from the config (default: default_context)")
+    srch.add_argument(
+        "--context", help="named namespace set from the config (default: default_context)"
+    )
     srch.add_argument("--since", help="ISO timestamp lower bound")
     srch.add_argument("--limit", type=int, default=20)
     srch.add_argument("--mode", choices=("all", "any", "phrase"), default="all")
     srch.add_argument("--json", action="store_true")
 
-    eff = sub.add_parser("efficiency", help="classify each LLM call by what triggered it (ah.efficiency)")
+    eff = sub.add_parser(
+        "efficiency", help="classify each LLM call by what triggered it (ah.efficiency)"
+    )
     eff.add_argument("--session", help="session_uid (root or child)")
     eff.add_argument("--agent-id", default="")
-    eff.add_argument("--calls", action="store_true", help="one row per call instead of per-session totals")
+    eff.add_argument(
+        "--calls", action="store_true", help="one row per call instead of per-session totals"
+    )
     eff.add_argument("--context", help="named namespace set (default: default_context)")
     eff.add_argument("--json", action="store_true")
 
-    emb = sub.add_parser("embed", help="embed new message chunks (needs [embedding] enabled = true)")
+    emb = sub.add_parser(
+        "embed", help="embed new message chunks (needs [embedding] enabled = true)"
+    )
     emb.add_argument("--cap", type=int, default=3_000_000, help="token cap for this run (0 = none)")
-    emb.add_argument("--daily-cap", type=int, default=30_000_000, help="UTC-day token cap (0 = none)")
+    emb.add_argument(
+        "--daily-cap", type=int, default=30_000_000, help="UTC-day token cap (0 = none)"
+    )
     emb.add_argument("--every", type=float, help="repeat embed every N seconds (positive)")
     gcp = sub.add_parser("embed-gc", help="delete orphan ah.embedding rows")
     gcp.add_argument("--dry-run", action="store_true")
     gcp.add_argument("--max-rows", type=int, default=50_000)
-    sub.add_parser("create-vector-index", help="build the HNSW index on ah.embedding (after a backfill)")
+    sub.add_parser(
+        "create-vector-index", help="build the HNSW index on ah.embedding (after a backfill)"
+    )
 
-    usage = sub.add_parser("litellm-usage", help="fill unknown proxied usage from LiteLLM spend logs ([litellm])")
+    usage = sub.add_parser(
+        "litellm-usage", help="fill unknown proxied usage from LiteLLM spend logs ([litellm])"
+    )
     usage.add_argument("--days", type=int, default=90, help="look back this many days (default 90)")
-    sub.add_parser("collect-git", help="ingest commits of the configured [git] repos into ah.git_commit")
+    sub.add_parser(
+        "collect-git", help="ingest commits of the configured [git] repos into ah.git_commit"
+    )
     sub.add_parser("mcp", help="run the read-only MCP server on stdio")
     from . import reader
 
     reader_parser = reader.build_parser()
-    reader_sub = next(a for a in reader_parser._actions if isinstance(a, argparse._SubParsersAction))
+    reader_sub = next(
+        a for a in reader_parser._actions if isinstance(a, argparse._SubParsersAction)
+    )
     reader_commands = set(reader_sub.choices)
     for name, child in reader_sub.choices.items():
         sub.add_parser(name, parents=[child], add_help=False, help=child.description or child.prog)
-    col = sub.add_parser("collect", help="collect repository, CI, tracker, feature and permission metadata")
+    col = sub.add_parser(
+        "collect", help="collect repository, CI, tracker, feature and permission metadata"
+    )
     col.add_argument("--dry-run", action="store_true")
     col.add_argument("--rescan-days", type=int)
     journal = sub.add_parser("journal-sync", help="sync a read-only journal export view")
     journal.add_argument("--source-db", type=Path)
-    journal.add_argument("--every", type=float, help="repeat journal-sync every N seconds (positive)")
+    journal.add_argument(
+        "--every", type=float, help="repeat journal-sync every N seconds (positive)"
+    )
 
     args = parser.parse_args(argv)
     global _command, _config_failure, _usage_unknown
@@ -333,7 +383,9 @@ def _start_collection(args, runs_directory: Path):
         if dsn:
             # No database to read otherwise: collect everything else rather than nothing.
             builders["catalogue"] = lambda: CatalogueCollector(dsn)
-        collectors: list[Collector] = [builders[name]() for name in setting.collectors if name in builders]
+        collectors: list[Collector] = [
+            builders[name]() for name in setting.collectors if name in builders
+        ]
         collection = Collection(
             collectors,
             State(setting.state_dir, config.metrics_labels),
@@ -392,7 +444,9 @@ def _dispatch(args, parser, argv, reader_commands):
                 try:
                     stats = original_embed_run(conn, *call_args, **call_kwargs)
                 except Exception:
-                    embed.write_metrics(conn, embed.EmbedStats(), False, output / "agent-history-embed.prom")
+                    embed.write_metrics(
+                        conn, embed.EmbedStats(), False, output / "agent-history-embed.prom"
+                    )
                     raise
                 embed.write_metrics(conn, stats, True, output / "agent-history-embed.prom")
                 return stats
@@ -410,7 +464,11 @@ def _dispatch(args, parser, argv, reader_commands):
                 try:
                     # A bounded sink: discard routine nested output, including diagnostics
                     # emitted before an exception. Never retain transcript/error text in memory.
-                    with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
+                    with (
+                        open(os.devnull, "w") as sink,
+                        redirect_stdout(sink),
+                        redirect_stderr(sink),
+                    ):
                         result = main(once)
                     if result and _config_failure is not None:
                         # The nested diagnostic was discarded: name the failing key instead.
@@ -425,9 +483,15 @@ def _dispatch(args, parser, argv, reader_commands):
                 except Exception as exc:  # noqa: BLE001 - Retry opaque pass failures with a fixed category.
                     category = failure_category(exc)
                 if category:
-                    print(f"agent-history: {args.command} failed ({category}); retrying", file=sys.stderr)
+                    print(
+                        f"agent-history: {args.command} failed ({category}); retrying",
+                        file=sys.stderr,
+                    )
                 elif _usage_unknown:
-                    print(f"agent-history: {args.command} succeeded (usage unknown: {_usage_unknown})", file=sys.stderr)
+                    print(
+                        f"agent-history: {args.command} succeeded (usage unknown: {_usage_unknown})",
+                        file=sys.stderr,
+                    )
                 else:
                     print(f"agent-history: {args.command} succeeded", file=sys.stderr)
                 # Ended iteration spans/logs reach OTLP before the idle interval.
@@ -457,7 +521,9 @@ def _dispatch(args, parser, argv, reader_commands):
 
     if args.command in reader_commands:
         # Preserve the reader's arguments, SQL and output shape, including search's hybrid modes.
-        previous = {key: os.environ.get(key) for key in ("AGENT_HISTORY_CONFIG", "AGENT_HISTORY_READER_DSN")}
+        previous = {
+            key: os.environ.get(key) for key in ("AGENT_HISTORY_CONFIG", "AGENT_HISTORY_READER_DSN")
+        }
         try:
             if args.config:
                 os.environ["AGENT_HISTORY_CONFIG"] = str(args.config)
@@ -501,7 +567,9 @@ def _dispatch(args, parser, argv, reader_commands):
 
     if args.command == "rebuild-check":
         with _reader(args, config) as conn:
-            _, report = load.check_rebuild_sources(conn, _sources(config, args.source), config.cold_sources)
+            _, report = load.check_rebuild_sources(
+                conn, _sources(config, args.source), config.cold_sources
+            )
             print(json.dumps(report, sort_keys=True))
             return 1 if any(r["refused"] for r in report.values()) else 0
 
@@ -539,7 +607,9 @@ def _dispatch(args, parser, argv, reader_commands):
     try:
         if args.command == "index":
             if args.archive_root:
-                stats = load.refresh(conn, args.archive_root, None, args.namespace, args.limit_files, None)
+                stats = load.refresh(
+                    conn, args.archive_root, None, args.namespace, args.limit_files, None
+                )
             else:
                 from . import litellm_usage
 
@@ -560,7 +630,12 @@ def _dispatch(args, parser, argv, reader_commands):
             return 1 if stats.errors else 0
         if args.command == "rebuild":
             stats = load.rebuild(
-                conn, None, None, None, sources=_sources(config, args.source), cold_sources=config.cold_sources
+                conn,
+                None,
+                None,
+                None,
+                sources=_sources(config, args.source),
+                cold_sources=config.cold_sources,
             )
             return 1 if stats.errors else 0
         if args.command == "reclassify-prompts":
@@ -585,10 +660,22 @@ def _dispatch(args, parser, argv, reader_commands):
                 except LookupError as exc:
                     print(f"agent-history: {exc}", file=sys.stderr)
                     return 2
-                stats = embed.run(conn, provider, args.cap, args.daily_cap, gc_interval_hours=embed.GC_INTERVAL_HOURS)
+                stats = embed.run(
+                    conn,
+                    provider,
+                    args.cap,
+                    args.daily_cap,
+                    gc_interval_hours=embed.GC_INTERVAL_HOURS,
+                )
                 print(json.dumps(stats.__dict__, default=str))
             elif args.command == "embed-gc":
-                print(json.dumps(embed.gc_stats_dict(embed.gc(conn, dry_run=args.dry_run, max_rows=args.max_rows))))
+                print(
+                    json.dumps(
+                        embed.gc_stats_dict(
+                            embed.gc(conn, dry_run=args.dry_run, max_rows=args.max_rows)
+                        )
+                    )
+                )
             else:
                 embed.create_vector_index(conn)
             return 0

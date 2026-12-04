@@ -91,14 +91,17 @@ def _public_labels(
     labels: tuple[tuple[str, str], ...], trusted: MetricsLabels = _DEFAULT_LABELS
 ) -> tuple[tuple[str, str], ...]:
     return tuple(
-        (key, public_model(value, trusted.models)) if key == "model" else (key, value) for key, value in labels
+        (key, public_model(value, trusted.models)) if key == "model" else (key, value)
+        for key, value in labels
     )
 
 
 def _source_samples(family: Family) -> tuple[Sample, ...]:
     values: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
     for sample in family.samples:
-        if tuple(sorted(sample.labels)) != sample.labels or len(dict(sample.labels)) != len(sample.labels):
+        if tuple(sorted(sample.labels)) != sample.labels or len(dict(sample.labels)) != len(
+            sample.labels
+        ):
             raise ValueError("labels must be sorted and unique")
         if not all(LABEL.fullmatch(k) for k, _ in sample.labels):
             raise ValueError("invalid label name")
@@ -116,7 +119,9 @@ def _source_samples(family: Family) -> tuple[Sample, ...]:
     return tuple(Sample(labels, value, name) for (name, labels), value in values.items())
 
 
-def _public_samples(samples: tuple[Sample, ...], trusted: MetricsLabels = _DEFAULT_LABELS) -> tuple[Sample, ...]:
+def _public_samples(
+    samples: tuple[Sample, ...], trusted: MetricsLabels = _DEFAULT_LABELS
+) -> tuple[Sample, ...]:
     values: dict[tuple[str | None, tuple[tuple[str, str], ...]], float] = {}
     for sample in samples:
         key = (sample.name, _public_labels(sample.labels, trusted))
@@ -160,7 +165,9 @@ class State:
             for key, counter in self.counters.items():
                 name, labels = json.loads(key)
                 if name in names:
-                    samples.append(Sample(tuple(tuple(pair) for pair in labels), counter["value"], name))
+                    samples.append(
+                        Sample(tuple(tuple(pair) for pair in labels), counter["value"], name)
+                    )
             # Retain already-counted sources even when absent from the current scrape.
             return _public_samples(tuple(samples), self.labels)
 
@@ -234,7 +241,9 @@ class State:
         os.replace(temporary, self.file)
 
 
-def exposition(families: list[Family], state: State, *, retired_loops: dict[str, set[str]] | None = None) -> str:
+def exposition(
+    families: list[Family], state: State, *, retired_loops: dict[str, set[str]] | None = None
+) -> str:
     return render(families, state, retired_loops=retired_loops)[0]
 
 
@@ -254,19 +263,31 @@ def render(
         for name, loops in (retired_loops or {}).items():
             state.forget_ended_loops({name}, loops)
         for family in families:
-            if not NAME.fullmatch(family.name) or family.type not in ("counter", "gauge", "histogram"):
+            if not NAME.fullmatch(family.name) or family.type not in (
+                "counter",
+                "gauge",
+                "histogram",
+            ):
                 raise ValueError("invalid metric name or type")
             if family.name in seen:
                 raise ValueError("duplicate metric family")
             seen.add(family.name)
-            lines.extend((f"# HELP {family.name} {_escape(family.help)}", f"# TYPE {family.name} {family.type}"))
+            lines.extend(
+                (
+                    f"# HELP {family.name} {_escape(family.help)}",
+                    f"# TYPE {family.name} {family.type}",
+                )
+            )
 
             def sample_order(sample: Sample, metric_type: str = family.type):
                 if metric_type != "histogram":
                     return (sample.labels, 0, 0.0)
                 labels = tuple((key, value) for key, value in sample.labels if key != "le")
                 name = sample.name or ""
-                suffix = next((suffix for suffix in ("_bucket", "_sum", "_count") if name.endswith(suffix)), "")
+                suffix = next(
+                    (suffix for suffix in ("_bucket", "_sum", "_count") if name.endswith(suffix)),
+                    "",
+                )
                 bound = dict(sample.labels).get("le", "0")
                 return (
                     labels,
@@ -294,13 +315,20 @@ def render(
                     family.name,
                     family.type,
                     family.help,
-                    tuple(Sample(sample.labels, float(sample.value), sample.name or family.name) for sample in ordered),
+                    tuple(
+                        Sample(sample.labels, float(sample.value), sample.name or family.name)
+                        for sample in ordered
+                    ),
                 )
             )
             for sample in ordered:
                 name = sample.name or family.name
                 if family.type == "histogram":
-                    if name not in (family.name + "_bucket", family.name + "_sum", family.name + "_count"):
+                    if name not in (
+                        family.name + "_bucket",
+                        family.name + "_sum",
+                        family.name + "_count",
+                    ):
                         raise ValueError("invalid histogram sample name")
                 elif name != family.name:
                     raise ValueError("non-histogram sample name differs from family")
@@ -309,7 +337,9 @@ def render(
                     raise ValueError("invalid sample value")
                 value = raw
                 labels = (
-                    "{" + ",".join(f'{key}="{_escape(v)}"' for key, v in sample.labels) + "}" if sample.labels else ""
+                    "{" + ",".join(f'{key}="{_escape(v)}"' for key, v in sample.labels) + "}"
+                    if sample.labels
+                    else ""
                 )
                 # The legacy textfile format: integers exact, everything else to 12 significant digits.
                 rendered = str(int(value)) if value.is_integer() else format(value, ".12g")
@@ -334,7 +364,9 @@ class Collection:
         self.collectors = collectors
         self.state = state
         self.refresh = refresh
-        self.bridge = bridge  # optional OTLP bridge fed from the same collection; None changes nothing
+        self.bridge = (
+            bridge  # optional OTLP bridge fed from the same collection; None changes nothing
+        )
         self.snapshot = ""
         self.updated: float | None = None
         self.snapshot_lock = threading.Lock()
@@ -372,12 +404,16 @@ class Collection:
             start = time.monotonic()
             try:
                 # Materialize before adding: a generator may fail after yielding.
-                with telemetry.operation("metrics.collector", {"agent_history.collector": collector.name}):
+                with telemetry.operation(
+                    "metrics.collector", {"agent_history.collector": collector.name}
+                ):
                     collected = list(collector.collect())
                 families.extend(collected)
                 for name, loops in getattr(collector, "retired_loops", {}).items():
                     retired_loops.setdefault(name, set()).update(loops)
-                if getattr(collector, "retired_loops", {}) and hasattr(collector, "acknowledge_retired_loops"):
+                if getattr(collector, "retired_loops", {}) and hasattr(
+                    collector, "acknowledge_retired_loops"
+                ):
                     retirement_collectors.append(cast(_RetirementCollector, collector))
                 if self_collector:
                     self_collector.record(collector.name, time.monotonic() - start, False)
@@ -388,7 +424,9 @@ class Collection:
                 # Isolate unavailable sources while retaining healthy families.
             finally:
                 if self_collector:
-                    for name, (duration, section_failed) in getattr(collector, "section_health", {}).items():
+                    for name, (duration, section_failed) in getattr(
+                        collector, "section_health", {}
+                    ).items():
                         self_collector.record(name, duration, section_failed)
                         if section_failed and name != "loops":
                             failed = True

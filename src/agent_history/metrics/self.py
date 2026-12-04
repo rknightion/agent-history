@@ -40,7 +40,9 @@ class SelfCollector:
 
     def collect(self):
         sections = tuple(sorted(self.durations))
-        section = lambda values: tuple(Sample((("section", name),), values[name]) for name in sections)
+        section = lambda values: tuple(
+            Sample((("section", name),), values[name]) for name in sections
+        )
         result = [
             Family(
                 "agent_sessions_metrics_section_success",
@@ -58,7 +60,10 @@ class SelfCollector:
                 "agent_sessions_metrics_section_last_success_timestamp_seconds",
                 "gauge",
                 "Last successful completion time for an agent session metrics section.",
-                tuple(Sample((("section", name),), stamp) for name, stamp in sorted(self.last_success.items())),
+                tuple(
+                    Sample((("section", name),), stamp)
+                    for name, stamp in sorted(self.last_success.items())
+                ),
             ),
             gauge(
                 "agent_sessions_metrics_collection_success",
@@ -103,13 +108,18 @@ class SelfCollector:
                     "agent_history_exporter_collection_duration_seconds",
                     "gauge",
                     "Last collector duration in seconds.",
-                    tuple(Sample((("collector", name),), self.durations[name]) for name in sections),
+                    tuple(
+                        Sample((("collector", name),), self.durations[name]) for name in sections
+                    ),
                 ),
                 Family(
                     "agent_history_exporter_collection_errors_total",
                     "counter",
                     "Collector failures.",
-                    tuple(Sample((("collector", name),), self.errors.get(name, 0)) for name in sections),
+                    tuple(
+                        Sample((("collector", name),), self.errors.get(name, 0))
+                        for name in sections
+                    ),
                 ),
             )
         )

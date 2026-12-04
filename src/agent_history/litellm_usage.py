@@ -79,7 +79,9 @@ def _count(value: Any) -> int | None:
     return None
 
 
-def usage_from_spend(prompt: Any, completion: Any, usage_object: Any) -> tuple[int, int, int, int, int | None] | None:
+def usage_from_spend(
+    prompt: Any, completion: Any, usage_object: Any
+) -> tuple[int, int, int, int, int | None] | None:
     """(input_uncached, cache_read, cache_write, output, reasoning) from one spend-log row.
 
     LiteLLM's prompt_tokens includes cached and cache-creation tokens; the transcript convention
@@ -95,7 +97,9 @@ def usage_from_spend(prompt: Any, completion: Any, usage_object: Any) -> tuple[i
         cached = _count(usage.get("cache_read_input_tokens")) or 0
     written = _count(usage.get("cache_creation_input_tokens")) or 0
     output_details = usage.get("completion_tokens_details")
-    reasoning = _count(output_details.get("reasoning_tokens")) if isinstance(output_details, dict) else None
+    reasoning = (
+        _count(output_details.get("reasoning_tokens")) if isinstance(output_details, dict) else None
+    )
     if cached + written > prompt:
         return None
     return prompt - cached - written, cached, written, completion, reasoning
@@ -153,7 +157,9 @@ def fill(
                 stats["unusable"] += 1
                 continue
             uncached, cached, written, output, reasoning = usage
-            if conn.execute(UPDATE_SQL, (uncached, cached, written, output, reasoning, row_id)).rowcount:
+            if conn.execute(
+                UPDATE_SQL, (uncached, cached, written, output, reasoning, row_id)
+            ).rowcount:
                 stats["filled"] += 1
                 sessions.add(session_id)
         if len(rows) < limit:
@@ -168,7 +174,9 @@ def fill(
 
 
 def connect_source(dsn: str) -> psycopg.Connection:
-    return psycopg.connect(dsn, autocommit=False, connect_timeout=10, application_name="agent-history-usage")
+    return psycopg.connect(
+        dsn, autocommit=False, connect_timeout=10, application_name="agent-history-usage"
+    )
 
 
 def _attempt(
@@ -212,7 +220,11 @@ def filler(config: LiteLLM, days: int | None = None, max_rows: int | None = None
             if isinstance(result, str):
                 category, operation = STAGES[result]
                 telemetry.fail(span, category)
-                event = {"agent_history.usage_source": SOURCE, "db.system.name": "postgresql", "error.type": category}
+                event = {
+                    "agent_history.usage_source": SOURCE,
+                    "db.system.name": "postgresql",
+                    "error.type": category,
+                }
                 if operation:
                     event["db.operation.name"] = operation
                 telemetry.emit("outbound.call.failed", event)

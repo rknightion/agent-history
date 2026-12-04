@@ -179,7 +179,9 @@ def closeout_write(
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     except UnicodeEncodeError:
         return None
-    return CloseoutWrite(started, ended, digest, _content_qualifies("run_closeout", place[1], content))
+    return CloseoutWrite(
+        started, ended, digest, _content_qualifies("run_closeout", place[1], content)
+    )
 
 
 @dataclass(frozen=True)
@@ -223,14 +225,24 @@ def project(
     authorities = [
         r
         for r in rows
-        if r["kind"] == "authority" and r["path"] == authority and (following is None or r["file_mtime"] < following)
+        if r["kind"] == "authority"
+        and r["path"] == authority
+        and (following is None or r["file_mtime"] < following)
     ]
-    closeouts = [r for r in rows if r["kind"] == "run_closeout" and r["path"] == closeout and inside(r["file_mtime"])]
+    closeouts = [
+        r
+        for r in rows
+        if r["kind"] == "run_closeout" and r["path"] == closeout and inside(r["file_mtime"])
+    ]
     evidence = authorities + ([] if tied else closeouts)
     collected = []
     for row in evidence:
         origin = row.get("repo_origin")
-        if not isinstance(origin, str) or not ORIGIN.fullmatch(origin) or not SHA256.fullmatch(row.get("sha256") or ""):
+        if (
+            not isinstance(origin, str)
+            or not ORIGIN.fullmatch(origin)
+            or not SHA256.fullmatch(row.get("sha256") or "")
+        ):
             return empty
         collected.append(origin.lower())
     repos = set(collected or (o.lower() for o in origins if ORIGIN.fullmatch(o)))
@@ -257,7 +269,9 @@ def project(
         (written,) = latest_writes
         if written.sha256 is None:
             # Only a collected copy saved at or after the edit (mtimes may be whole seconds) stands in.
-            if not snapshots or any(r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts):
+            if not snapshots or any(
+                r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts
+            ):
                 return RunProjection(repo, None, following)
         elif not written.valid or (snapshots and written.sha256 not in snapshots):
             return RunProjection(repo, None, following)
@@ -302,7 +316,9 @@ def projections(conn) -> dict[str, RunProjection]:
     The first pass has no watermark and selects every collected row, which is bounded by the few
     runs of this dialect. The watermark keeps the v3 projection's two-hour collector overlap.
     """
-    saved, observed_at = conn.execute("SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)).fetchone()
+    saved, observed_at = conn.execute(
+        "SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)
+    ).fetchone()
     seen = json.loads(saved).get("metadata_seen") if saved else None
     seen = seen or "-infinity"
     result = {}
@@ -310,7 +326,13 @@ def projections(conn) -> dict[str, RunProjection]:
         SELECTION_SQL, (seen, observed_at, seen, observed_at)
     ).fetchall():
         metadata = [
-            dict(zip(("path", "kind", "sha256", "line1", "file_mtime", "repo_origin", "protocol"), values, strict=True))
+            dict(
+                zip(
+                    ("path", "kind", "sha256", "line1", "file_mtime", "repo_origin", "protocol"),
+                    values,
+                    strict=True,
+                )
+            )
             for values in conn.execute(
                 "SELECT path,kind,sha256,line1,file_mtime,repo_origin,protocol FROM ah.loop_run_metadata "
                 "WHERE ((kind='authority' AND path=%s) OR (kind='run_closeout' AND path=%s AND file_mtime >= %s)) "
@@ -320,10 +342,14 @@ def projections(conn) -> dict[str, RunProjection]:
         ]
         writes = []
         for tool, raw, tool_cwd, at, ended, output in (
-            conn.execute(TOOLS_SQL, (root, loop_id, started, following, following)) if not tied and closeout else ()
+            conn.execute(TOOLS_SQL, (root, loop_id, started, following, following))
+            if not tied and closeout
+            else ()
         ):
             if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
+                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)",
+                output or "",
+                re.IGNORECASE,
             ):
                 continue
             observed = closeout_write(tool, raw, closeout, tool_cwd, at, ended)
@@ -391,11 +417,15 @@ def refresh_identity(conn, projected: Mapping[str, RunProjection]) -> None:
     from .loops import REPO_FALLBACK_SQL
 
     for uid, value in projected.items():
-        name = conn.execute("SELECT goal_path FROM ah.loop_run WHERE launch_uid=%s", (uid,)).fetchone()
+        name = conn.execute(
+            "SELECT goal_path FROM ah.loop_run WHERE launch_uid=%s", (uid,)
+        ).fetchone()
         place = document(name[0]) if name else None
         label = place[1] if place else None
         conn.execute(
-            "UPDATE ah.loops SET repo=COALESCE(%s," + REPO_FALLBACK_SQL + "),loop=%s,goal_sha256=NULL "
+            "UPDATE ah.loops SET repo=COALESCE(%s,"
+            + REPO_FALLBACK_SQL
+            + "),loop=%s,goal_sha256=NULL "
             "WHERE launch_uid=%s AND (repo,loop,goal_sha256) IS DISTINCT FROM "
             "(COALESCE(%s," + REPO_FALLBACK_SQL + "),%s,NULL)",
             (value.repo, uid, uid, label, uid, value.repo, uid, uid, label),

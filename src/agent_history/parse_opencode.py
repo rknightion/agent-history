@@ -117,7 +117,9 @@ READ_TOOLS = {"read"}
 CHANGE_STATUS = {"added": "create", "deleted": "delete", "modified": "edit"}
 ARTIFACT_ACTION = {"read": "read", "write": "written", "edit": "edited"}
 PENDING_STATES = {"running", "streaming"}
-MESSAGES_MAX = 4096  # retraction offsets kept per file; older than a day of transcript time are dropped first
+MESSAGES_MAX = (
+    4096  # retraction offsets kept per file; older than a day of transcript time are dropped first
+)
 SPAWNS_MAX = 512
 REASONING_SECRET_KEYS = ("encrypt", "signature", "redact")
 
@@ -171,7 +173,9 @@ def _b64_bytes(data: Any) -> int | None:
 
 
 def _textual(mime: str | None) -> bool:
-    return bool(mime) and (mime.startswith("text/") or mime in {"application/json", "application/xml"})
+    return bool(mime) and (
+        mime.startswith("text/") or mime in {"application/json", "application/xml"}
+    )
 
 
 def _decode_text(data: Any, mime: str | None) -> str | None:
@@ -198,7 +202,9 @@ def _content_text(content: Any) -> str | None:
     if not isinstance(content, list):
         return None
     texts = [
-        p["text"] for p in content if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
+        p["text"]
+        for p in content
+        if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
     ]
     return "\n".join(texts) if texts else None
 
@@ -215,7 +221,12 @@ def _content_files(content: Any) -> list[dict[str, Any]]:
         size = None
         if uri.startswith("data:") and ";base64," in uri:
             size = _b64_bytes(uri.split(";base64,", 1)[1])
-        entry: dict[str, Any] = {"index": index, "type": "file", "mime": as_str(part.get("mime")), "bytes": size}
+        entry: dict[str, Any] = {
+            "index": index,
+            "type": "file",
+            "mime": as_str(part.get("mime")),
+            "bytes": size,
+        }
         if as_str(part.get("name")):
             entry["name"] = part["name"][:200]
         if uri.startswith("media:"):
@@ -269,7 +280,9 @@ def _system_text(parts: Any) -> str:
         return parts
     if not isinstance(parts, list):
         return ""
-    return "\n\n".join(p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return "\n\n".join(
+        p["text"] for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str)
+    )
 
 
 class _Base:
@@ -290,7 +303,9 @@ class _Base:
         return self.s
 
     def _key(self) -> SessionKey:
-        return SessionKey(AGENT, self.s["sid"] or self.ctx.rel_path.rsplit("/", 1)[-1].split(".", 1)[0], "")
+        return SessionKey(
+            AGENT, self.s["sid"] or self.ctx.rel_path.rsplit("/", 1)[-1].split(".", 1)[0], ""
+        )
 
     def _count(self, kind: str, sub: str, record: dict[str, Any], ts: datetime | None) -> None:
         key = (kind, sub)
@@ -310,7 +325,9 @@ class _Base:
         if self._last is None or ts > self._last:
             self._last = ts
 
-    def _envelope(self, record: dict[str, Any], pos: LinePos) -> tuple[str | None, datetime | None, list[Row]]:
+    def _envelope(
+        self, record: dict[str, Any], pos: LinePos
+    ) -> tuple[str | None, datetime | None, list[Row]]:
         rows: list[Row] = []
         kind = as_str(record.get("record"))
         ts = parse_ts(record.get("timestamp"))
@@ -322,12 +339,17 @@ class _Base:
         if record.get("format") != FORMAT:
             rows.append(
                 ParseIssueRow(
-                    pos.byte_offset, "unknown_type", pos.line_number, f"format/{as_str(record.get('format'))}"
+                    pos.byte_offset,
+                    "unknown_type",
+                    pos.line_number,
+                    f"format/{as_str(record.get('format'))}",
                 )
             )
             return None, ts, rows
         if kind not in self.known:
-            rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"record/{kind}"))
+            rows.append(
+                ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"record/{kind}")
+            )
             self._count(kind or "?", "", record, ts)
             return None, ts, rows
         if sid and sid != self.s["sid"]:
@@ -346,7 +368,13 @@ class _Base:
         return rows
 
     def _system_message(
-        self, text: str, ts: datetime, pos: LinePos, cls: str, detail: dict[str, Any], turn: str | None = None
+        self,
+        text: str,
+        ts: datetime,
+        pos: LinePos,
+        cls: str,
+        detail: dict[str, Any],
+        turn: str | None = None,
     ) -> MessageRow:
         """System prompts and listings are keyed by their content, so a repeat adds nothing."""
         prefix = "system" if cls == "system_prompt" else "context"
@@ -388,7 +416,11 @@ class _Base:
         meta: dict[str, Any],
     ) -> list[Row]:
         key = self._key()
-        result = {k: v for k, v in (*extra_result.items(), ("metadata", metadata), ("error", error)) if v is not None}
+        result = {
+            k: v
+            for k, v in (*extra_result.items(), ("metadata", metadata), ("error", error))
+            if v is not None
+        }
         files = _content_files(content)
         output = _content_text(content)
         if output is None and status == "error":
@@ -455,12 +487,27 @@ class _Base:
             )
         if name in SHELL_TOOLS and settled:
             rows.extend(
-                self._git(call_id, _obj(args), output or "", outcome.get("outcome") == "ok", ended or ts, pos, turn)
+                self._git(
+                    call_id,
+                    _obj(args),
+                    output or "",
+                    outcome.get("outcome") == "ok",
+                    ended or ts,
+                    pos,
+                    turn,
+                )
             )
         return rows
 
     def _git(
-        self, call_id: str, args: dict[str, Any], output: str, ok: bool, ts: datetime, pos: LinePos, turn: str | None
+        self,
+        call_id: str,
+        args: dict[str, Any],
+        output: str,
+        ok: bool,
+        ts: datetime,
+        pos: LinePos,
+        turn: str | None,
     ) -> list[Row]:
         """The same commit and push extraction as a Claude Bash call: output lines, then the command."""
         if not ok:
@@ -562,7 +609,11 @@ class OpenCodeParser(_Base):
         if kind == "message":
             return rows + self._message(record, ts, pos)
         if ts is None:
-            rows.append(ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"))
+            rows.append(
+                ParseIssueRow(
+                    pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"
+                )
+            )
             return rows
         self._count(kind, "", record, ts)
         if kind == "instructions":
@@ -624,7 +675,9 @@ class OpenCodeParser(_Base):
             if entry[3] is not None and entry[3] < horizon:
                 del spawns[child]
         if len(spawns) > SPAWNS_MAX:
-            for child in sorted(spawns, key=lambda c: spawns[c][3] or 0)[: len(spawns) - SPAWNS_MAX]:
+            for child in sorted(spawns, key=lambda c: spawns[c][3] or 0)[
+                : len(spawns) - SPAWNS_MAX
+            ]:
                 del spawns[child]
 
     def _human(self, ts: datetime) -> None:
@@ -703,7 +756,9 @@ class OpenCodeParser(_Base):
         model = _obj(session.get("model"))
         self.s["child"] = parent is not None
         self.s["parent"] = parent
-        self.s["cwd"] = as_str(record.get("cwd")) or as_str(session.get("directory")) or self.s["cwd"]
+        self.s["cwd"] = (
+            as_str(record.get("cwd")) or as_str(session.get("directory")) or self.s["cwd"]
+        )
         if self.s["model"] is None:
             self.s["model"] = as_str(model.get("id"))
         if self.s["provider"] is None:
@@ -737,7 +792,16 @@ class OpenCodeParser(_Base):
         ]
         if fork and created is not None:
             rows.append(
-                ContinuationRow(AGENT, key.session_uid, fork, "fork", key, created, pos.byte_offset, "fork_session_id")
+                ContinuationRow(
+                    AGENT,
+                    key.session_uid,
+                    fork,
+                    "fork",
+                    key,
+                    created,
+                    pos.byte_offset,
+                    "fork_session_id",
+                )
             )
         return rows
 
@@ -751,9 +815,15 @@ class OpenCodeParser(_Base):
         self._count("message", mtype, record, env_ts)
         if not mid:
             return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "message.id")]
-        ts = _dt(_obj(data.get("time")).get("created")) or _dt(message.get("time_created")) or env_ts
+        ts = (
+            _dt(_obj(data.get("time")).get("created")) or _dt(message.get("time_created")) or env_ts
+        )
         if ts is None:
-            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{mtype}")]
+            return [
+                ParseIssueRow(
+                    pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{mtype}"
+                )
+            ]
         self.s["last_iso"] = max(self.s["last_iso"] or "", ts.isoformat())
         rows: list[Row] = []
         settled = record.get("settled") is not False
@@ -765,7 +835,9 @@ class OpenCodeParser(_Base):
         else:
             previous = None
         if mtype not in MESSAGE_TYPES:
-            rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"message/{mtype}"))
+            rows.append(
+                ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"message/{mtype}")
+            )
             self.s["msgs"][mid] = [pos.byte_offset, ts.timestamp(), settled, None, None]
             return rows
         self._seen(ts)
@@ -847,7 +919,9 @@ class OpenCodeParser(_Base):
                     turn_key=turn,
                     mime=mime,
                     file_name=as_str(item.get("name")),
-                    size_bytes=_b64_bytes(item.get("data")) if "data" in item else as_int(item.get("bytes")),
+                    size_bytes=_b64_bytes(item.get("data"))
+                    if "data" in item
+                    else as_int(item.get("bytes")),
                     text=_decode_text(item.get("data"), mime),
                     detail=detail or None,
                 )
@@ -899,14 +973,25 @@ class OpenCodeParser(_Base):
             state = as_str(meta.get("state"))
             if spawn and state in {"completed", "error", "cancelled"}:
                 rows.append(
-                    SubagentSpawnRow(AGENT, spawn[0], self._key(), spawn[1], completion_status=state, completed_at=ts)
+                    SubagentSpawnRow(
+                        AGENT,
+                        spawn[0],
+                        self._key(),
+                        spawn[1],
+                        completion_status=state,
+                        completed_at=ts,
+                    )
                 )
             return rows
         turn = self._turn_for_event(mid, "other", ts)
         detail = {"source": source or "synthetic"}
         if description:
             detail["description"] = description[:200]
-        return [self._msg(mid, ts, "user", "system_reminder", text, pos, turn, detail=detail, raw="synthetic")]
+        return [
+            self._msg(
+                mid, ts, "user", "system_reminder", text, pos, turn, detail=detail, raw="synthetic"
+            )
+        ]
 
     def _m_system(self, mid, data, record, ts, pos, settled) -> list[Row]:
         text = data.get("text") if isinstance(data.get("text"), str) else ""
@@ -945,7 +1030,16 @@ class OpenCodeParser(_Base):
         ]
         if as_str(data.get("name")):
             rows.append(
-                SessionEventRow(AGENT, mid, self._key(), ts, "skill_invoke", pos.byte_offset, turn, data["name"][:120])
+                SessionEventRow(
+                    AGENT,
+                    mid,
+                    self._key(),
+                    ts,
+                    "skill_invoke",
+                    pos.byte_offset,
+                    turn,
+                    data["name"][:120],
+                )
             )
         return rows
 
@@ -1035,7 +1129,15 @@ class OpenCodeParser(_Base):
         else:
             rows.append(
                 SessionEventRow(
-                    AGENT, mid, key, ts, "compaction_unsettled", pos.byte_offset, turn, status, {"reason": reason}
+                    AGENT,
+                    mid,
+                    key,
+                    ts,
+                    "compaction_unsettled",
+                    pos.byte_offset,
+                    turn,
+                    status,
+                    {"reason": reason},
                 )
             )
         tokens = _obj(data.get("tokens"))
@@ -1067,7 +1169,11 @@ class OpenCodeParser(_Base):
         self._mark = (turn, None)
         rows: list[Row] = []
         if turn is not None:
-            started = None if revised else parse_ts(self.s.get("turn_ts")) or parse_ts((self.s["pend"] or {}).get("ts"))
+            started = (
+                None
+                if revised
+                else parse_ts(self.s.get("turn_ts")) or parse_ts((self.s["pend"] or {}).get("ts"))
+            )
             rows.append(
                 TurnRow(
                     self._key(),
@@ -1076,11 +1182,16 @@ class OpenCodeParser(_Base):
                     completed_at=ts,
                     status=TURN_STATUS.get(outcome or "", outcome),
                     duration_ms=_ms_between(started, ts),
-                    abort_reason=as_str(error.get("type")) or (outcome if outcome == "interrupted" else None),
+                    abort_reason=as_str(error.get("type"))
+                    or (outcome if outcome == "interrupted" else None),
                 )
             )
         if outcome == "interrupted":
-            rows.append(SessionEventRow(AGENT, mid, self._key(), ts, "interrupt", pos.byte_offset, turn, "interrupted"))
+            rows.append(
+                SessionEventRow(
+                    AGENT, mid, self._key(), ts, "interrupt", pos.byte_offset, turn, "interrupted"
+                )
+            )
         if not revised:  # a rewritten marker closes a turn that is already closed
             self.s["turn"] = self.s["turn_ts"] = self.s["pend"] = None
         return rows
@@ -1116,7 +1227,11 @@ class OpenCodeParser(_Base):
                 pos.byte_offset,
                 self.s["turn"],
                 as_str(model.get("id")),
-                {"from": as_str(previous.get("id")), "provider": as_str(model.get("providerID")), "variant": variant},
+                {
+                    "from": as_str(previous.get("id")),
+                    "provider": as_str(model.get("providerID")),
+                    "variant": variant,
+                },
             )
         ]
         if as_str(model.get("providerID")):
@@ -1186,7 +1301,9 @@ class OpenCodeParser(_Base):
             cache_read=as_int(cache.get("read")),
             cache_write_5m=as_int(cache.get("write")),
             cache_write_1h=None if as_int(cache.get("write")) is None else 0,
-            output=None if output is None and reasoning is None else (output or 0) + (reasoning or 0),
+            output=None
+            if output is None and reasoning is None
+            else (output or 0) + (reasoning or 0),
             reasoning=reasoning,
             effort=variant if variant and variant != "default" else None,
             is_api_error=bool(error),
@@ -1218,7 +1335,9 @@ class OpenCodeParser(_Base):
             if self.s["turn"] is None:
                 pend = self.s["pend"]
                 if pend is not None:
-                    rows.append(self._open_turn(pend["k"], pend["o"], parse_ts(pend["ts"]) or ts, pos))
+                    rows.append(
+                        self._open_turn(pend["k"], pend["o"], parse_ts(pend["ts"]) or ts, pos)
+                    )
                 else:
                     rows.append(self._open_turn(mid, "unknown", ts, pos))
             turn = self.s["turn"]
@@ -1258,9 +1377,16 @@ class OpenCodeParser(_Base):
                     {"status": as_int(error.get("status"))},
                 )
             )
-        parts = record.get("parts") if isinstance(record.get("parts"), list) and record.get("parts") else None
+        parts = (
+            record.get("parts")
+            if isinstance(record.get("parts"), list) and record.get("parts")
+            else None
+        )
         if parts is not None:
-            items = sorted((p for p in parts if isinstance(p, dict)), key=lambda p: as_int(p.get("ordinal")) or 0)
+            items = sorted(
+                (p for p in parts if isinstance(p, dict)),
+                key=lambda p: as_int(p.get("ordinal")) or 0,
+            )
             content = [(as_int(p.get("ordinal")), _obj(p.get("data")), p) for p in items]
         else:
             inline = data.get("content") if isinstance(data.get("content"), list) else []
@@ -1273,7 +1399,17 @@ class OpenCodeParser(_Base):
                     continue
                 uid = f"{mid}:text:{ordinal}"
                 rows.append(
-                    self._msg(uid, ts, "assistant", "assistant_text", text, pos, turn, model_id, raw="assistant")
+                    self._msg(
+                        uid,
+                        ts,
+                        "assistant",
+                        "assistant_text",
+                        text,
+                        pos,
+                        turn,
+                        model_id,
+                        raw="assistant",
+                    )
                 )
                 for path in linked_paths(text):
                     rows.append(
@@ -1296,7 +1432,9 @@ class OpenCodeParser(_Base):
             elif ptype == "tool":
                 rows.extend(self._tool(mid, part, ts, pos, turn, settled))
             else:
-                rows.append(ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"part/{ptype}"))
+                rows.append(
+                    ParseIssueRow(pos.byte_offset, "unknown_type", pos.line_number, f"part/{ptype}")
+                )
         return rows
 
     def _reasoning(self, mid, ordinal, part, ts, pos, turn, model) -> MessageRow:
@@ -1306,10 +1444,15 @@ class OpenCodeParser(_Base):
         if not text.strip() and native:
             keys = sorted(native)[:16]
             secret = any(word in k.lower() for k in keys for word in REASONING_SECRET_KEYS) or any(
-                isinstance(v, dict) and any(word in str(x).lower() for x in v for word in REASONING_SECRET_KEYS)
+                isinstance(v, dict)
+                and any(word in str(x).lower() for x in v for word in REASONING_SECRET_KEYS)
                 for v in native.values()
             )
-            detail = {"source": "native", "encrypted": True} if secret else {"source": "native", "opaque": True}
+            detail = (
+                {"source": "native", "encrypted": True}
+                if secret
+                else {"source": "native", "opaque": True}
+            )
             detail["native_keys"] = keys
         return self._msg(
             f"{mid}:reasoning:{ordinal}",
@@ -1325,7 +1468,13 @@ class OpenCodeParser(_Base):
         )
 
     def _tool(
-        self, mid: str, part: dict[str, Any], ts: datetime, pos: LinePos, turn: str | None, settled_message: bool
+        self,
+        mid: str,
+        part: dict[str, Any],
+        ts: datetime,
+        pos: LinePos,
+        turn: str | None,
+        settled_message: bool,
     ) -> list[Row]:
         call_id = as_str(part.get("id"))
         name = as_str(part.get("name")) or "unknown"
@@ -1360,7 +1509,11 @@ class OpenCodeParser(_Base):
         elif name == CODEMODE_TOOL and isinstance(md.get("toolCalls"), list):
             meta["nested_calls"] = len(md["toolCalls"])
         if status is None:
-            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "tool.state.status")]
+            return [
+                ParseIssueRow(
+                    pos.byte_offset, "missing_field", pos.line_number, "tool.state.status"
+                )
+            ]
         rows = self._tool_rows(
             call_id,
             name,
@@ -1378,9 +1531,13 @@ class OpenCodeParser(_Base):
             mid,
             meta,
         )
-        rows.extend(self._touches(call_id, name, inp, md, status, state.get("content"), started, pos, turn))
+        rows.extend(
+            self._touches(call_id, name, inp, md, status, state.get("content"), started, pos, turn)
+        )
         if name == SPAWN_TOOL and not as_str(inp.get("sessionID")):
-            rows.extend(self._spawn(call_id, inp, md, status, state.get("error"), started, ended, pos, turn))
+            rows.extend(
+                self._spawn(call_id, inp, md, status, state.get("error"), started, ended, pos, turn)
+            )
         return rows
 
     def _touches(self, call_id, name, inp, md, status, content, ts, pos, turn) -> list[Row]:
@@ -1394,18 +1551,28 @@ class OpenCodeParser(_Base):
         key = self._key()
         found: list[tuple[str, str, int | None, int | None]] = []
         path = as_str(inp.get("path"))
-        changes = [c for c in md.get("files") or [] if isinstance(c, dict)] if isinstance(md.get("files"), list) else []
+        changes = (
+            [c for c in md.get("files") or [] if isinstance(c, dict)]
+            if isinstance(md.get("files"), list)
+            else []
+        )
         if name in READ_TOOLS and path:
             found.append((path, "read", None, None))
         elif name == "write" and path:
             text = _content_text(content) or ""
             op = "edit" if text.startswith("Wrote") else "create"
             body = inp.get("content")
-            lines = (body.count("\n") + (0 if body.endswith("\n") else 1)) if isinstance(body, str) and body else None
+            lines = (
+                (body.count("\n") + (0 if body.endswith("\n") else 1))
+                if isinstance(body, str) and body
+                else None
+            )
             found.append((path, op, lines, None))
         elif name == "edit" and path:
             change = changes[0] if changes else {}
-            found.append((path, "edit", as_int(change.get("additions")), as_int(change.get("deletions"))))
+            found.append(
+                (path, "edit", as_int(change.get("additions")), as_int(change.get("deletions")))
+            )
         elif name in {"patch", CODEMODE_TOOL}:
             for change in changes:
                 file = as_str(change.get("file"))
@@ -1518,7 +1685,11 @@ class OpenCodeParser(_Base):
                 seen.add(text)
                 rows.append(
                     self._system_message(
-                        text, ts, pos, "system_prompt", {"source": "instructions", "key": name[:200], "set": which}
+                        text,
+                        ts,
+                        pos,
+                        "system_prompt",
+                        {"source": "instructions", "key": name[:200], "set": which},
                     )
                 )
         return rows
@@ -1553,7 +1724,12 @@ class OpenCodeParser(_Base):
         nid = as_str(job.get("notification_id")) or ""
         status = as_str(job.get("status"))
         child = as_str(job.get("child_session_id"))
-        detail = {"kind": as_str(job.get("kind")), "job": as_str(job.get("id")), "child": child, "notification": nid}
+        detail = {
+            "kind": as_str(job.get("kind")),
+            "job": as_str(job.get("id")),
+            "child": child,
+            "notification": nid,
+        }
         rows: list[Row] = [
             SessionEventRow(
                 AGENT,
@@ -1592,9 +1768,15 @@ class OpenCodeHooksParser(_Base):
         if kind is None:
             return rows
         if ts is None:
-            rows.append(ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"))
+            rows.append(
+                ParseIssueRow(
+                    pos.byte_offset, "missing_field", pos.line_number, f"timestamp/{kind}"
+                )
+            )
             return rows
-        self._count(kind, as_str(record.get("kind")) or as_str(record.get("tool")) or "", record, ts)
+        self._count(
+            kind, as_str(record.get("kind")) or as_str(record.get("tool")) or "", record, ts
+        )
         if kind == "context":
             rows.extend(self._context(record, ts, pos))
         else:
@@ -1625,7 +1807,11 @@ class OpenCodeHooksParser(_Base):
             listing = json.dumps(tools, ensure_ascii=False, sort_keys=True, default=str)
             rows.append(
                 self._system_message(
-                    listing, ts, pos, "context_injection", {**detail, "source": "tool_listing", "tools": len(tools)}
+                    listing,
+                    ts,
+                    pos,
+                    "context_injection",
+                    {**detail, "source": "tool_listing", "tools": len(tools)},
                 )
             )
         return rows
@@ -1634,7 +1820,11 @@ class OpenCodeHooksParser(_Base):
         call_id = as_str(record.get("callID"))
         name = as_str(record.get("tool")) or "unknown"
         if not call_id:
-            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "nested_call.callID")]
+            return [
+                ParseIssueRow(
+                    pos.byte_offset, "missing_field", pos.line_number, "nested_call.callID"
+                )
+            ]
         parent = as_str(record.get("parentCallID"))
         meta: dict[str, Any] = {"codemode": True}
         if parent:

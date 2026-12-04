@@ -20,7 +20,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-DEFAULT_SOURCES = {"claude-local": "~/.claude", "codex-local": "~/.codex", "pi-local": "~/.pi/agent"}
+DEFAULT_SOURCES = {
+    "claude-local": "~/.claude",
+    "codex-local": "~/.codex",
+    "pi-local": "~/.pi/agent",
+}
 NAMESPACE = re.compile(r"^(claude|codex|pi|opencode|antigravity)-[a-z0-9][a-z0-9_-]{0,62}$")
 DIMENSIONS = 1024  # ah.embedding is halfvec(1024)
 
@@ -133,7 +137,9 @@ class LoopLive:
 class Identities:
     owner_emails: frozenset[str] = frozenset()
     git_owners: frozenset[str] = frozenset()  # "host/owner", e.g. "github.com/example-org"
-    git_repos: frozenset[str] = frozenset()  # Exact "host/owner/name" admission, independent of aliases.
+    git_repos: frozenset[str] = (
+        frozenset()
+    )  # Exact "host/owner/name" admission, independent of aliases.
 
     def is_owner(self, email: str) -> bool:
         return email.strip().lower() in self.owner_emails
@@ -228,7 +234,9 @@ def _classification(value: Any) -> Classification:
     if not isinstance(value, dict) or set(value) - {"automation_prefixes"}:
         raise ConfigError("[classification] accepts only automation_prefixes", key="classification")
     prefixes = value.get("automation_prefixes", [])
-    if not isinstance(prefixes, list) or not all(isinstance(p, str) and p.strip() for p in prefixes):
+    if not isinstance(prefixes, list) or not all(
+        isinstance(p, str) and p.strip() for p in prefixes
+    ):
         raise ConfigError(
             "classification.automation_prefixes must be a list of non-empty strings",
             key="classification.automation_prefixes",
@@ -241,7 +249,9 @@ class CollectorConfig:
     machine: str | None = None
     homes: dict[str, str] = field(default_factory=dict)
     repo_contexts: dict[str, str] = field(default_factory=dict)
-    lock_file: Path = field(default_factory=lambda: Path.home() / ".local/state/agent-history/collect.lock")
+    lock_file: Path = field(
+        default_factory=lambda: Path.home() / ".local/state/agent-history/collect.lock"
+    )
     journal_db: Path | None = None
 
 
@@ -271,7 +281,10 @@ class Config:
     def namespaces(self, context: str | None = None) -> list[str]:
         name = context or self.default_context
         if name not in self.contexts:
-            raise ConfigError(f"unknown context {name!r} (known: {', '.join(sorted(self.contexts))})", key="contexts")
+            raise ConfigError(
+                f"unknown context {name!r} (known: {', '.join(sorted(self.contexts))})",
+                key="contexts",
+            )
         return list(self.contexts[name])
 
 
@@ -375,57 +388,79 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     for namespace, directory in _table(data, "cold_sources").items():
         if namespace not in sources or not isinstance(directory, str) or not directory:
             raise ConfigError(
-                "cold_sources must map configured source namespaces to directory strings", key="cold_sources"
+                "cold_sources must map configured source namespaces to directory strings",
+                key="cold_sources",
             )
         cold_sources[namespace] = Path(directory).expanduser().resolve()
     contexts_raw = _table(data, "contexts")
     contexts: dict[str, list[str]] = {}
     for name, namespaces in contexts_raw.items():
-        if not isinstance(namespaces, list) or not all(isinstance(n, str) and NAMESPACE.match(n) for n in namespaces):
+        if not isinstance(namespaces, list) or not all(
+            isinstance(n, str) and NAMESPACE.match(n) for n in namespaces
+        ):
             raise ConfigError(f"context {name!r} must be a list of namespaces", key="contexts")
         contexts[name] = list(namespaces)
     if not contexts:
         contexts = {"default": sorted(sources)}
-    default_context = data.get("default_context") or ("default" if "default" in contexts else min(contexts))
+    default_context = data.get("default_context") or (
+        "default" if "default" in contexts else min(contexts)
+    )
     if default_context not in contexts:
-        raise ConfigError(f"default_context {default_context!r} is not a context", key="default_context")
+        raise ConfigError(
+            f"default_context {default_context!r} is not a context", key="default_context"
+        )
     ident = _table(data, "identities")
     identities = Identities(
         owner_emails=frozenset(e.strip().lower() for e in ident.get("owner_emails", [])),
         git_owners=frozenset(o.strip().lower().rstrip("/") for o in ident.get("git_owners", [])),
-        git_repos=frozenset(_repo_name(r, hosted=True, key="identities") for r in ident.get("git_repos", [])),
+        git_repos=frozenset(
+            _repo_name(r, hosted=True, key="identities") for r in ident.get("git_repos", [])
+        ),
     )
     git = _table(data, "git")
     col = _table(data, "collector")
     allowed_collector = {"machine", "homes", "repo_contexts", "lock_file", "journal_db"}
     if set(col) - allowed_collector:
-        raise ConfigError(f"unknown collector keys: {', '.join(sorted(set(col) - allowed_collector))}", key="collector")
+        raise ConfigError(
+            f"unknown collector keys: {', '.join(sorted(set(col) - allowed_collector))}",
+            key="collector",
+        )
     homes = col.get("homes", {})
     repo_contexts = col.get("repo_contexts", {})
     if not isinstance(homes, dict) or not all(
         isinstance(p, str) and isinstance(n, str) and NAMESPACE.match(n) for p, n in homes.items()
     ):
-        raise ConfigError("collector.homes must map home paths to namespaces", key="collector.homes")
+        raise ConfigError(
+            "collector.homes must map home paths to namespaces", key="collector.homes"
+        )
     if not isinstance(repo_contexts, dict) or not all(
         isinstance(p, str) and isinstance(n, str) for p, n in repo_contexts.items()
     ):
-        raise ConfigError("collector.repo_contexts must map repo slugs to contexts", key="collector.repo_contexts")
+        raise ConfigError(
+            "collector.repo_contexts must map repo slugs to contexts", key="collector.repo_contexts"
+        )
     collector = CollectorConfig(
         machine=col.get("machine"),
         homes=homes,
         repo_contexts={p.lower(): n for p, n in repo_contexts.items()},
-        lock_file=Path(col.get("lock_file", Path.home() / ".local/state/agent-history/collect.lock")).expanduser(),
+        lock_file=Path(
+            col.get("lock_file", Path.home() / ".local/state/agent-history/collect.lock")
+        ).expanduser(),
         journal_db=Path(col["journal_db"]).expanduser() if col.get("journal_db") else None,
     )
     live = _table(data, "loop_live")
     live_keys = {"enabled", "jev_url", "summary_url", "api_key_env", "api_key_file", "reasoning"}
     if set(live) - live_keys:
-        raise ConfigError(f"unknown loop_live keys: {', '.join(sorted(set(live) - live_keys))}", key="loop_live")
+        raise ConfigError(
+            f"unknown loop_live keys: {', '.join(sorted(set(live) - live_keys))}", key="loop_live"
+        )
     loop_live = LoopLive(**live)
     if not isinstance(loop_live.enabled, bool):
         raise ConfigError("loop_live.enabled must be true or false", key="loop_live.enabled")
     if loop_live.reasoning not in (None, "off", "low", "high", "max"):
-        raise ConfigError("loop_live.reasoning must be off, low, high or max", key="loop_live.reasoning")
+        raise ConfigError(
+            "loop_live.reasoning must be off, low, high or max", key="loop_live.reasoning"
+        )
     for key in ("jev_url", "summary_url", "api_key_env", "api_key_file"):
         value = getattr(loop_live, key)
         if value is not None and (not isinstance(value, str) or not value):
@@ -435,8 +470,18 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
 
         for key in ("jev_url", "summary_url"):
             url = urlsplit(getattr(loop_live, key) or "")
-            if url.scheme != "https" or not url.netloc or url.username or url.password or url.query or url.fragment:
-                raise ConfigError(f"loop_live.{key} requires an explicit HTTPS Gateway route", key=f"loop_live.{key}")
+            if (
+                url.scheme != "https"
+                or not url.netloc
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+            ):
+                raise ConfigError(
+                    f"loop_live.{key} requires an explicit HTTPS Gateway route",
+                    key=f"loop_live.{key}",
+                )
         if loop_live.reasoning is None:
             raise ConfigError(
                 "loop_live.reasoning must be selected by the summary evaluation before enabling",
@@ -447,7 +492,9 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     eff = _table(data, "efficiency")
     unexpected = set(eff) - {"baseline_ts", "loop_dsn", "first_parse_days", "workflow_transcripts"}
     if unexpected:
-        raise ConfigError(f"unknown efficiency keys: {', '.join(sorted(unexpected))}", key="efficiency")
+        raise ConfigError(
+            f"unknown efficiency keys: {', '.join(sorted(unexpected))}", key="efficiency"
+        )
     efficiency = Efficiency(
         baseline_ts=float(eff.get("baseline_ts", 0.0)),
         loop_dsn=eff.get("loop_dsn"),
@@ -456,26 +503,39 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     )
     if not isinstance(efficiency.workflow_transcripts, bool):
         raise ConfigError(
-            "efficiency workflow_transcripts must be true or false", key="efficiency.workflow_transcripts"
+            "efficiency workflow_transcripts must be true or false",
+            key="efficiency.workflow_transcripts",
         )
     if efficiency.first_parse_days < 0 or efficiency.baseline_ts < 0:
-        raise ConfigError("efficiency baseline and first_parse_days must be non-negative", key="efficiency")
+        raise ConfigError(
+            "efficiency baseline and first_parse_days must be non-negative", key="efficiency"
+        )
     lite = _table(data, "litellm")
     unexpected = set(lite) - {"dsn", "dsn_file", "dsn_env", "namespaces", "lookback_days", "batch"}
     if unexpected:
         raise ConfigError(f"unknown litellm keys: {', '.join(sorted(unexpected))}", key="litellm")
     lite_namespaces = lite.get("namespaces", [])
     if not isinstance(lite_namespaces, list) or not all(
-        isinstance(n, str) and NAMESPACE.match(n) and n.startswith("claude-") for n in lite_namespaces
+        isinstance(n, str) and NAMESPACE.match(n) and n.startswith("claude-")
+        for n in lite_namespaces
     ):
-        raise ConfigError("litellm.namespaces must be a list of claude-<name> namespaces", key="litellm.namespaces")
+        raise ConfigError(
+            "litellm.namespaces must be a list of claude-<name> namespaces",
+            key="litellm.namespaces",
+        )
     dsn_env = lite.get("dsn_env", "AGENT_HISTORY_LITELLM_DSN")
     if not isinstance(dsn_env, str) or not dsn_env:
         raise ConfigError("litellm.dsn_env must be a non-empty string", key="litellm.dsn_env")
     lookback, batch = lite.get("lookback_days", 3), lite.get("batch", 500)
-    if type(lookback) is not int or not 1 <= lookback <= 366 or type(batch) is not int or not 1 <= batch <= 10000:
+    if (
+        type(lookback) is not int
+        or not 1 <= lookback <= 366
+        or type(batch) is not int
+        or not 1 <= batch <= 10000
+    ):
         raise ConfigError(
-            "litellm.lookback_days must be 1 to 366 and litellm.batch 1 to 10000", key="litellm.lookback_days"
+            "litellm.lookback_days must be 1 to 366 and litellm.batch 1 to 10000",
+            key="litellm.lookback_days",
         )
     dsn_file = lite.get("dsn_file")
     if dsn_file is not None and (not isinstance(dsn_file, str) or not dsn_file):
@@ -501,9 +561,20 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     # Metric collection: reject misspellings and unsafe collector selectors. `listen` is accepted and
     # ignored so a config written for the retired HTTP exporter still loads.
     exp = _table(data, "exporter")
-    allowed = {"listen", "refresh_interval", "state_dir", "collectors", "hot", "cold", "incoming", "conflicts"}
+    allowed = {
+        "listen",
+        "refresh_interval",
+        "state_dir",
+        "collectors",
+        "hot",
+        "cold",
+        "incoming",
+        "conflicts",
+    }
     if set(exp) - allowed:
-        raise ConfigError(f"unknown [exporter] keys: {', '.join(sorted(set(exp) - allowed))}", key="exporter")
+        raise ConfigError(
+            f"unknown [exporter] keys: {', '.join(sorted(set(exp) - allowed))}", key="exporter"
+        )
     selected = exp.get("collectors", ["archive", "catalogue", "runs", "efficiency", "self"])
     if (
         not isinstance(selected, list)
@@ -523,10 +594,14 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
             "exporter.refresh_interval must be finite and positive", key="exporter.refresh_interval"
         ) from exc
     if not math.isfinite(interval) or interval <= 0:
-        raise ConfigError("exporter.refresh_interval must be finite and positive", key="exporter.refresh_interval")
+        raise ConfigError(
+            "exporter.refresh_interval must be finite and positive", key="exporter.refresh_interval"
+        )
     exporter = Exporter(
         refresh_interval=interval,
-        state_dir=Path(exp.get("state_dir", Path.home() / ".local/state/agent-history")).expanduser(),
+        state_dir=Path(
+            exp.get("state_dir", Path.home() / ".local/state/agent-history")
+        ).expanduser(),
         collectors=tuple(selected),
         **{
             key: Path(exp[key]).expanduser() if exp.get(key) else None
@@ -535,11 +610,14 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     )
     if embedding.dimensions != DIMENSIONS:
         raise ConfigError(
-            f"embedding.dimensions must be {DIMENSIONS} (the ah.embedding column type)", key="embedding.dimensions"
+            f"embedding.dimensions must be {DIMENSIONS} (the ah.embedding column type)",
+            key="embedding.dimensions",
         )
     return Config(
         dsn=_secret(data.get("dsn"), data.get("dsn_file"), None, "dsn_file"),
-        reader_dsn=_secret(data.get("reader_dsn"), data.get("reader_dsn_file"), None, "reader_dsn_file"),
+        reader_dsn=_secret(
+            data.get("reader_dsn"), data.get("reader_dsn_file"), None, "reader_dsn_file"
+        ),
         sources=sources,
         cold_sources=cold_sources,
         contexts=contexts,

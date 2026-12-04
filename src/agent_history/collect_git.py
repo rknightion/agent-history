@@ -30,7 +30,11 @@ from . import telemetry
 from .common import cmd_verb
 
 HOME = Path.home()
-ENV_FILE = Path(os.environ["AGENT_HISTORY_INGEST_ENV"]) if os.environ.get("AGENT_HISTORY_INGEST_ENV") else None
+ENV_FILE = (
+    Path(os.environ["AGENT_HISTORY_INGEST_ENV"])
+    if os.environ.get("AGENT_HISTORY_INGEST_ENV")
+    else None
+)
 LOCK_FILE = HOME / ".local/state/agent-history/collect.lock"
 RUNTIME_LIMIT_S = 540
 LONDON = ZoneInfo("Europe/London")
@@ -94,7 +98,9 @@ _AUTHORITY = (
 # One exception is left alone: curl reads an all-numeric or hex host as an IPv4 address, so such a
 # host is reported as written, not as the address dialled. The port is ignored.
 # ASCII matching: without it IGNORECASE folds U+212A KELVIN SIGN onto k.
-_URL_REMOTE = re.compile(_AUTHORITY + _HOST + r"(?::[0-9]{1,5})?/" + _PATH, re.ASCII | re.IGNORECASE)
+_URL_REMOTE = re.compile(
+    _AUTHORITY + _HOST + r"(?::[0-9]{1,5})?/" + _PATH, re.ASCII | re.IGNORECASE
+)
 _SCP_REMOTE = re.compile(
     r"(?:" + _USER + r"@)?" + _HOST + ":" + _PATH, re.ASCII | re.IGNORECASE
 )  # [user@]host:owner/name
@@ -310,7 +316,11 @@ def parse_frontmatter(text: str) -> dict[str, Any] | None:
             while i < len(lines) and re.match(r"^\s*-\s", lines[i] + " "):
                 items.append(lines[i].strip()[1:].strip())
                 i += 1
-                while i < len(lines) and re.match(r"^\s{3,}\S", lines[i]) and not re.match(r"^\s*-\s", lines[i]):
+                while (
+                    i < len(lines)
+                    and re.match(r"^\s{3,}\S", lines[i])
+                    and not re.match(r"^\s*-\s", lines[i])
+                ):
                     items[-1] += " " + lines[i].strip()  # folded continuation of a list item
                     i += 1
             out[key] = [s for s in (_scalar(x) for x in items) if s is not None] if items else None
@@ -330,9 +340,17 @@ def london_ts(value: Any) -> datetime | None:
         return None
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
-    for fmt in ("%Y-%m-%d %H:%M:%S%z", "%Y-%m-%d %H:%M%z", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S%z",
+        "%Y-%m-%d %H:%M%z",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+    ):
         try:
-            parsed = datetime.strptime(text.replace(" +", "+").replace(" -", "-") if "%z" in fmt else text, fmt)
+            parsed = datetime.strptime(
+                text.replace(" +", "+").replace(" -", "-") if "%z" in fmt else text, fmt
+            )
         except ValueError:
             continue
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=LONDON)
@@ -450,7 +468,10 @@ def _outbound_run(name, *args, check=False, **kwargs):
         span.set_attribute("process.exit.code", result.returncode)
         if result.returncode:
             span.set_attributes({"agent_history.outcome": "error", "error.type": "status"})
-            telemetry.emit("outbound.call.failed", {"error.type": "status", "process.exit.code": result.returncode})
+            telemetry.emit(
+                "outbound.call.failed",
+                {"error.type": "status", "process.exit.code": result.returncode},
+            )
         return result
 
 
@@ -490,7 +511,9 @@ def repo_roots() -> list[Path]:
 
 
 def default_branch(repo: Path) -> str | None:
-    ref = git(repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", check=False).strip()
+    ref = git(
+        repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", check=False
+    ).strip()
     if ref.startswith("origin/"):
         return ref[len("origin/") :]
     for name in ("main", "master"):
@@ -567,12 +590,24 @@ def read_refs(repo: Path, slug: str, default_ref: str) -> list[str]:
         ref = f"refs/remotes/origin/{branch}"
         result = _outbound_run(
             "git.fetch",
-            ["git", "-C", str(repo), "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{branch}:{ref}"],
+            [
+                "git",
+                "-C",
+                str(repo),
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "origin",
+                f"+refs/heads/{branch}:{ref}",
+            ],
             capture_output=True,
             env=GIT_ENV,
             timeout=60,
         )
-        if result.returncode or not git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", check=False).strip():
+        if (
+            result.returncode
+            or not git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}", check=False).strip()
+        ):
             raise RuntimeError("explicit read branch unavailable")
         if ref not in refs:
             refs.append(ref)
@@ -686,14 +721,22 @@ def _git_commits_one(info: dict[str, Any], days: int) -> list[dict[str, Any]]:
     # Every query reads the same immutable commit and the same absolute cutoff. A relative
     # `N.days.ago` is re-evaluated per git call, and a branch can move between calls.
     tip, since = commit_snapshot(repo, info["ref"], days)
-    meta = git(repo, "log", tip, since, "--format=%x1e%H%x1f%ct%x1f%ae%x1f%P%x1f%s%x1f%b", timeout=120)
+    meta = git(
+        repo, "log", tip, since, "--format=%x1e%H%x1f%ct%x1f%ae%x1f%P%x1f%s%x1f%b", timeout=120
+    )
     stats = parse_numstat(git(repo, "log", tip, since, "--format=%x1e%H", "--numstat", timeout=300))
     # Read after the logs: a fetch that cuts history during the pass is then still seen.
     cut = shallow_boundary(repo)
     # Let git recognise the terminal trailer block, rather than treating body mentions as lands.
     # NUL separates the fixed SHA/trailer fields; newlines inside trailer values stay inside a field.
     trailer_log = git(
-        repo, "log", tip, since, "-z", "--format=%H%x00%(trailers:key=Task,unfold,valueonly)", timeout=120
+        repo,
+        "log",
+        tip,
+        since,
+        "-z",
+        "--format=%H%x00%(trailers:key=Task,unfold,valueonly)",
+        timeout=120,
     )
     trailer_fields = trailer_log.split("\0")
     task_ids = {
@@ -712,7 +755,14 @@ def _git_commits_one(info: dict[str, Any], days: int) -> list[dict[str, Any]]:
         fields = record.split("\x1f")
         if len(fields) < 6:
             continue
-        sha, ct, email, parents, subject, body = fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]
+        sha, ct, email, parents, subject, body = (
+            fields[0],
+            fields[1],
+            fields[2],
+            fields[3],
+            fields[4],
+            fields[5],
+        )
         if sha in cut:
             continue  # a complete clone of the repo supplies this commit; false statistics never do
         # Missing evidence is never a known zero or a known-empty trailer list: fail the repo pass
@@ -854,7 +904,9 @@ def cat_files(repo: Path, specs: list[str]) -> dict[str, str]:
     return out
 
 
-def backlog(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]], datetime | None]:
+def backlog(
+    info: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], datetime | None]:
     """Union explicit branch tips, choosing the newest task metadata, default first on ties."""
     prefix, tasks, tip = None, {}, None
     for branch in branch_infos(info):
@@ -869,12 +921,16 @@ def backlog(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str,
         for row in rows:
             previous = tasks.get(row["task_key"])
             minimum = datetime.min.replace(tzinfo=UTC)
-            if previous is None or (row["updated_at"] or minimum) > (previous["updated_at"] or minimum):
+            if previous is None or (row["updated_at"] or minimum) > (
+                previous["updated_at"] or minimum
+            ):
                 tasks[row["task_key"]] = row
     return prefix, list(tasks.values()), tip
 
 
-def _backlog_one(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]], datetime | None]:
+def _backlog_one(
+    info: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], datetime | None]:
     """(task_prefix row, task rows, tip commit time) from the default-branch tip; (None, [], None) if no tracker."""
     repo, branch = info["path"], info["ref"]
     config_spec = f"{branch}:backlog/config.yml"
@@ -886,7 +942,9 @@ def _backlog_one(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict
     pad = zero_pad(config)
     paths = [
         p
-        for p in git(repo, "ls-tree", "-r", "-z", "--name-only", branch, "--", *TASK_DIRS).split("\0")
+        for p in git(repo, "ls-tree", "-r", "-z", "--name-only", branch, "--", *TASK_DIRS).split(
+            "\0"
+        )
         if p.endswith(".md")
     ]
     blobs = cat_files(repo, [f"{branch}:{p}" for p in paths])
@@ -904,10 +962,20 @@ def _backlog_one(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict
         order = (row["updated_at"] or datetime.min.replace(tzinfo=UTC), -rank[where])
         if prev is None or order > prev[0]:
             chosen[row["task_key"]] = (order, row)
-    tasks = [dict(r, repo_slug=info["slug"], context=repo_context(info["slug"])) for _, r in chosen.values()]
-    tip = datetime.fromtimestamp(int(git(repo, "log", "-1", "--format=%ct", branch).strip()), tz=UTC)
+    tasks = [
+        dict(r, repo_slug=info["slug"], context=repo_context(info["slug"]))
+        for _, r in chosen.values()
+    ]
+    tip = datetime.fromtimestamp(
+        int(git(repo, "log", "-1", "--format=%ct", branch).strip()), tz=UTC
+    )
     return (
-        {"prefix": prefix, "repo_slug": info["slug"], "context": repo_context(info["slug"]), "zero_pad": pad},
+        {
+            "prefix": prefix,
+            "repo_slug": info["slug"],
+            "context": repo_context(info["slug"]),
+            "zero_pad": pad,
+        },
         tasks,
         tip,
     )
@@ -962,7 +1030,12 @@ def done_events_from(
         if not key or not before or not after:
             continue
         old, new = before.get("status"), after.get("status")
-        if isinstance(new, str) and new.lower() == "done" and isinstance(old, str) and old.lower() != "done":
+        if (
+            isinstance(new, str)
+            and new.lower() == "done"
+            and isinstance(old, str)
+            and old.lower() != "done"
+        ):
             rows[(key, sha)] = {
                 "repo_slug": slug,
                 "task_key": key,
@@ -982,7 +1055,9 @@ def backlog_done_events(info: dict[str, Any], days: int, pad: int | None) -> lis
     return list(rows.values())
 
 
-def _backlog_done_events_one(info: dict[str, Any], days: int, pad: int | None) -> list[dict[str, Any]]:
+def _backlog_done_events_one(
+    info: dict[str, Any], days: int, pad: int | None
+) -> list[dict[str, Any]]:
     """Done transitions of the repo's backlog tasks in the same window `git_commits` uses.
 
     Walks first-parent history with merge diffs against the first parent, so a transition merged in counts
@@ -1031,24 +1106,51 @@ def _json(path: Path) -> Any:
 def claude_features(home: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name in _skills_in(home / "skills"):
-        rows.append({"kind": "skill", "name": normalise_skill(name), "source": "user", "enabled": True})
+        rows.append(
+            {"kind": "skill", "name": normalise_skill(name), "source": "user", "enabled": True}
+        )
     for synced in (home / "skills/synced").glob("*") if (home / "skills/synced").is_dir() else []:
-        for name in _skills_in(synced):  # claude.ai-synced skills surface as anthropic-skills:<name>
-            rows.append({"kind": "skill", "name": f"anthropic-skills:{name}", "source": "synced", "enabled": True})
+        for name in _skills_in(
+            synced
+        ):  # claude.ai-synced skills surface as anthropic-skills:<name>
+            rows.append(
+                {
+                    "kind": "skill",
+                    "name": f"anthropic-skills:{name}",
+                    "source": "synced",
+                    "enabled": True,
+                }
+            )
     settings = _json(home / "settings.json") or {}
     enabled_map = settings.get("enabledPlugins") or {}
     installed = (_json(home / "plugins/installed_plugins.json") or {}).get("plugins") or {}
     for key in sorted(set(installed) | set(enabled_map)):
         enabled = bool(enabled_map.get(key, False))
         rows.append(
-            {"kind": "plugin", "name": key, "source": key.split("@", 1)[1] if "@" in key else None, "enabled": enabled}
+            {
+                "kind": "plugin",
+                "name": key,
+                "source": key.split("@", 1)[1] if "@" in key else None,
+                "enabled": enabled,
+            }
         )
         entries = installed.get(key) or []
-        path = Path(entries[0].get("installPath", "")) if entries and isinstance(entries[0], dict) else None
+        path = (
+            Path(entries[0].get("installPath", ""))
+            if entries and isinstance(entries[0], dict)
+            else None
+        )
         if not path or not path.is_dir():
             continue
         for skill in _skills_in(path / "skills"):
-            rows.append({"kind": "skill", "name": plugin_skill_name(key, skill), "source": key, "enabled": enabled})
+            rows.append(
+                {
+                    "kind": "skill",
+                    "name": plugin_skill_name(key, skill),
+                    "source": key,
+                    "enabled": enabled,
+                }
+            )
         for server in sorted((_json(path / ".mcp.json") or {}).get("mcpServers") or {}):
             rows.append(
                 {
@@ -1058,7 +1160,9 @@ def claude_features(home: Path) -> list[dict[str, Any]]:
                     "enabled": enabled,
                 }
             )
-    denied = {d.get("serverName") for d in settings.get("deniedMcpServers") or [] if isinstance(d, dict)}
+    denied = {
+        d.get("serverName") for d in settings.get("deniedMcpServers") or [] if isinstance(d, dict)
+    }
     servers: dict[str, str] = {}
     config = _json(home / ".claude.json") or {}
     for name in config.get("mcpServers") or {}:
@@ -1069,7 +1173,9 @@ def claude_features(home: Path) -> list[dict[str, Any]]:
     for name in _json(home / "mcp-servers.json") or {}:
         servers.setdefault(name, "mcp-servers.json")
     for name, source in sorted(servers.items()):
-        rows.append({"kind": "mcp_server", "name": name, "source": source, "enabled": name not in denied})
+        rows.append(
+            {"kind": "mcp_server", "name": name, "source": source, "enabled": name not in denied}
+        )
     return rows
 
 
@@ -1083,9 +1189,13 @@ def _codex_plugin_dir(home: Path, key: str) -> Path | None:
 def codex_features(home: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name in _skills_in(home / "skills"):
-        rows.append({"kind": "skill", "name": normalise_skill(name), "source": "user", "enabled": True})
+        rows.append(
+            {"kind": "skill", "name": normalise_skill(name), "source": "user", "enabled": True}
+        )
     for name in _skills_in(home / "skills/.system"):
-        rows.append({"kind": "skill", "name": normalise_skill(name), "source": "system", "enabled": True})
+        rows.append(
+            {"kind": "skill", "name": normalise_skill(name), "source": "system", "enabled": True}
+        )
     try:
         config = tomllib.loads((home / "config.toml").read_text())
     except OSError, tomllib.TOMLDecodeError:
@@ -1093,12 +1203,24 @@ def codex_features(home: Path) -> list[dict[str, Any]]:
     for key, value in sorted((config.get("plugins") or {}).items()):
         enabled = bool((value or {}).get("enabled", True))
         rows.append(
-            {"kind": "plugin", "name": key, "source": key.split("@", 1)[1] if "@" in key else None, "enabled": enabled}
+            {
+                "kind": "plugin",
+                "name": key,
+                "source": key.split("@", 1)[1] if "@" in key else None,
+                "enabled": enabled,
+            }
         )
         path = _codex_plugin_dir(home, key)
         if path:
             for skill in _skills_in(path / "skills"):
-                rows.append({"kind": "skill", "name": plugin_skill_name(key, skill), "source": key, "enabled": enabled})
+                rows.append(
+                    {
+                        "kind": "skill",
+                        "name": plugin_skill_name(key, skill),
+                        "source": key,
+                        "enabled": enabled,
+                    }
+                )
     for name, value in sorted((config.get("mcp_servers") or {}).items()):
         rows.append(
             {
@@ -1189,7 +1311,10 @@ def connect(dsn=None, config=None):
     )
     if dsn:
         conn = telemetry.db_connect(
-            dsn, application_name="agent-history-collect", connect_timeout=10, options="-c statement_timeout=120000"
+            dsn,
+            application_name="agent-history-collect",
+            connect_timeout=10,
+            options="-c statement_timeout=120000",
         )
     else:
         env = load_env()
@@ -1235,11 +1360,13 @@ def upsert(
     # a None value stays SQL NULL rather than becoming an empty array.
     # The SQL types and optional condition are code-owned fragments supplied by callers.
     arg_types = ["jsonb" if t == "text[]" else cast(LiteralString, t) for _, t in cols]
-    unnest = sql.SQL(", ").join(sql.SQL("{}::{}").format(sql.Placeholder(), sql.SQL(t + "[]")) for t in arg_types)
+    unnest = sql.SQL(", ").join(
+        sql.SQL("{}::{}").format(sql.Placeholder(), sql.SQL(t + "[]")) for t in arg_types
+    )
     select = sql.SQL(", ").join(
-        sql.SQL("CASE WHEN u.{0} IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(u.{0})) END").format(
-            sql.Identifier(c)
-        )
+        sql.SQL(
+            "CASE WHEN u.{0} IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(u.{0})) END"
+        ).format(sql.Identifier(c))
         if t == "text[]"
         else sql.SQL("u.{}").format(sql.Identifier(c))
         for c, t in cols
@@ -1268,14 +1395,18 @@ def upsert(
         cols=sql.SQL(", ").join(map(sql.Identifier, names)),
         unnest=unnest,
         key=sql.SQL(", ").join(map(sql.Identifier, key)),
-        sets=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(c), incoming[c]) for c in data),
+        sets=sql.SQL(", ").join(
+            sql.SQL("{} = {}").format(sql.Identifier(c), incoming[c]) for c in data
+        ),
         old=sql.SQL(", ").join(sql.SQL("{}.{}").format(tbl, sql.Identifier(c)) for c in data),
         new=sql.SQL(", ").join(incoming[c] for c in data),
         guard=sql.SQL(" AND (" + cast(LiteralString, guard) + ")") if guard else sql.SQL(""),
     )
     from psycopg.types.json import Jsonb
 
-    params = [[Jsonb(r[c]) if t == "text[]" and r[c] is not None else r[c] for r in rows] for c, t in cols]
+    params = [
+        [Jsonb(r[c]) if t == "text[]" and r[c] is not None else r[c] for r in rows] for c, t in cols
+    ]
     cur.execute(stmt, params)
     flags = [r[0] for r in cur.fetchall()]
     return sum(1 for f in flags if f), sum(1 for f in flags if not f)
@@ -1326,7 +1457,12 @@ DONE_COLS = [
     ("done_at", "timestamptz"),
     ("from_status", "text"),
 ]
-PREFIX_COLS = [("prefix", "text"), ("repo_slug", "text"), ("context", "text"), ("zero_pad", "smallint")]
+PREFIX_COLS = [
+    ("prefix", "text"),
+    ("repo_slug", "text"),
+    ("context", "text"),
+    ("zero_pad", "smallint"),
+]
 TASK_COLS = [
     ("task_key", "text"),
     ("repo_slug", "text"),
@@ -1369,7 +1505,12 @@ TASK_GUARD = (
 
 class Collector:
     def __init__(self, conn, dry_run: bool, deadline: float, rescan_days: int | None = None):
-        self.conn, self.dry_run, self.deadline, self.rescan_days = conn, dry_run, deadline, rescan_days
+        self.conn, self.dry_run, self.deadline, self.rescan_days = (
+            conn,
+            dry_run,
+            deadline,
+            rescan_days,
+        )
         self.counts: dict[str, dict[str, int]] = {}
         self.skipped: list[dict[str, str]] = []
         self.errors: list[dict[str, str | int]] = []
@@ -1395,7 +1536,13 @@ class Collector:
         with self.conn.transaction(), self.conn.cursor() as cur:
             # permission_log and git_commit_file (migration 003) have no seen_at column to touch.
             ins, upd = upsert(
-                cur, table, cols, key, rows, guard, touch=table not in ("permission_log", "git_commit_file")
+                cur,
+                table,
+                cols,
+                key,
+                rows,
+                guard,
+                touch=table not in ("permission_log", "git_commit_file"),
             )
         self.add(table, inserted=ins, updated=upd)
 
@@ -1412,7 +1559,9 @@ class Collector:
     def repositories(self) -> None:
         forks = github_forks()
         if forks is None:
-            self.errors.append({"step": "github", "error": "gh_unavailable"})  # every github.com repo skipped
+            self.errors.append(
+                {"step": "github", "error": "gh_unavailable"}
+            )  # every github.com repo skipped
         prefixes_seen: dict[str, str] = {}
         slugs_seen: set[str] = set()
         for repo in repo_roots():
@@ -1425,7 +1574,9 @@ class Collector:
                 if reason != "not_git":
                     self.skipped.append({"repo": repo.name, "reason": reason})
                 continue
-            assert info is not None  # classify_repo supplies a skip reason for every missing checkout.
+            assert (
+                info is not None
+            )  # classify_repo supplies a skip reason for every missing checkout.
             if info["slug"] in slugs_seen:
                 self.skipped.append({"repo": repo.name, "reason": "duplicate_slug"})
                 continue
@@ -1443,7 +1594,9 @@ class Collector:
             self.write("git_commit", GIT_COLS, ["repo_slug", "sha"], rows)
             # The branch union includes extra-only commits. They are observed but not on the
             # default branch, so they must remain candidates for audited off-default demotion.
-            self._reconcile_off_branch(info, "git_commit", days, [r["sha"] for r in rows if r["on_default"]])
+            self._reconcile_off_branch(
+                info, "git_commit", days, [r["sha"] for r in rows if r["on_default"]]
+            )
         except Exception as error:  # noqa: BLE001 - Roll back any commit-step failure and continue the repo.
             self.rollback()
             self.errors.append({"repo": slug, "step": "git_commit", "error": type(error).__name__})
@@ -1452,14 +1605,20 @@ class Collector:
             self._git_commit_files(info, days if days is not None else RESCAN_DAYS)
         except Exception as error:  # noqa: BLE001 - A file-step failure must not stop CI or tracker collection.
             self.rollback()
-            self.errors.append({"repo": slug, "step": "git_commit_file", "error": type(error).__name__})
+            self.errors.append(
+                {"repo": slug, "step": "git_commit_file", "error": type(error).__name__}
+            )
         self.check_time()
         if slug_host(slug) == GITHUB_HOST:
             try:
                 self.write("ci_run", CI_COLS, ["run_id"], ci_runs(slug))
             except Exception as error:  # noqa: BLE001 - Query and write failures are step errors, not CI results.
                 self.rollback()
-                failure: dict[str, str | int] = {"repo": slug, "step": "ci_run", "error": type(error).__name__}
+                failure: dict[str, str | int] = {
+                    "repo": slug,
+                    "step": "ci_run",
+                    "error": type(error).__name__,
+                }
                 if isinstance(error, CICollectionError):
                     failure.update(reason=error.reason, exit=error.exit_code)
                 self.errors.append(failure)
@@ -1470,7 +1629,9 @@ class Collector:
             self.rollback()
             self.errors.append({"repo": slug, "step": "backlog", "error": type(error).__name__})
 
-    def _reconcile_off_branch(self, info: dict[str, Any], table: str, days: int, observed: list[str]) -> None:
+    def _reconcile_off_branch(
+        self, info: dict[str, Any], table: str, days: int, observed: list[str]
+    ) -> None:
         """Audit the existing off-default UPDATE or DELETE before it runs, in the same transaction."""
         if self.dry_run or not info["fetched"]:
             return
@@ -1489,7 +1650,9 @@ class Collector:
         )
         with self.conn.cursor() as cur:
             cur.execute(
-                sql.SQL("SELECT DISTINCT sha FROM {} WHERE {} AND NOT (sha = ANY(%s))").format(target, predicate),
+                sql.SQL("SELECT DISTINCT sha FROM {} WHERE {} AND NOT (sha = ANY(%s))").format(
+                    target, predicate
+                ),
                 (info["slug"], days, observed),
             )
             candidates = [row[0] for row in cur.fetchall()]
@@ -1503,9 +1666,12 @@ class Collector:
         refs = [ref_sha]
         if table == "backlog_done_event":
             refs = [
-                git(info["path"], "rev-parse", "--verify", f"{b['ref']}^{{commit}}").strip() for b in branch_infos(info)
+                git(info["path"], "rev-parse", "--verify", f"{b['ref']}^{{commit}}").strip()
+                for b in branch_infos(info)
             ]
-        gone = [sha for sha in candidates if all(off_branch(info["path"], sha, ref) for ref in refs)]
+        gone = [
+            sha for sha in candidates if all(off_branch(info["path"], sha, ref) for ref in refs)
+        ]
         if not gone:
             return
         with self.conn.transaction(), self.conn.cursor() as cur:
@@ -1522,12 +1688,21 @@ class Collector:
                 "INSERT INTO ah.collector_mutation_audit (table_name, operation, row_key, repo_slug, ref, ref_sha) "
                 "VALUES (%s, %s, %s, %s, %s, %s)",
                 [
-                    (table, operation, Jsonb(dict(zip(key, values, strict=True))), info["slug"], info["ref"], ref_sha)
+                    (
+                        table,
+                        operation,
+                        Jsonb(dict(zip(key, values, strict=True))),
+                        info["slug"],
+                        info["ref"],
+                        ref_sha,
+                    )
                     for values in keys
                 ],
             )
             # Restrict mutations to the exact locked and audited natural keys, including task_key.
-            match = sql.SQL(" AND ").join(sql.SQL("{} = %s").format(sql.Identifier(column)) for column in key)
+            match = sql.SQL(" AND ").join(
+                sql.SQL("{} = %s").format(sql.Identifier(column)) for column in key
+            )
             if table == "git_commit":
                 statement = sql.SQL("UPDATE {} SET on_default = false, seen_at = now() WHERE {}")
             else:
@@ -1548,12 +1723,21 @@ class Collector:
         slug = info["slug"]
         file_days = days
         if not self.dry_run:
-            has_files = self.scalar("SELECT 1 FROM ah.git_commit_file WHERE repo_slug = %s LIMIT 1", (slug,))
+            has_files = self.scalar(
+                "SELECT 1 FROM ah.git_commit_file WHERE repo_slug = %s LIMIT 1", (slug,)
+            )
             if not has_files:
-                oldest = self.scalar("SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,))
+                oldest = self.scalar(
+                    "SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,)
+                )
                 if oldest is not None:
                     file_days = max(file_days, (datetime.now(UTC) - oldest).days + 1)
-        self.write("git_commit_file", GIT_FILE_COLS, ["repo_slug", "sha", "path"], git_commit_files(info, file_days))
+        self.write(
+            "git_commit_file",
+            GIT_FILE_COLS,
+            ["repo_slug", "sha", "path"],
+            git_commit_files(info, file_days),
+        )
 
     def _backlog(self, info: dict[str, Any], prefixes_seen: dict[str, str]) -> None:
         slug = info["slug"]
@@ -1591,9 +1775,13 @@ class Collector:
         slug = info["slug"]
         days = self.rescan_days or RESCAN_DAYS
         widened = False
-        if not self.dry_run and not self.scalar("SELECT 1 FROM ah.backlog_done_scan WHERE repo_slug = %s", (slug,)):
+        if not self.dry_run and not self.scalar(
+            "SELECT 1 FROM ah.backlog_done_scan WHERE repo_slug = %s", (slug,)
+        ):
             widened = True
-            oldest = self.scalar("SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,))
+            oldest = self.scalar(
+                "SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,)
+            )
             if oldest is not None:
                 days = max(days, (datetime.now(UTC) - oldest).days + 1)
         rows = backlog_done_events(info, days, pad)
@@ -1616,25 +1804,43 @@ class Collector:
                 continue
             namespace = HOME_NAMESPACES.get(home_label) or home_namespace(home_label, hostname)
             try:
-                rows = [dict(r, machine=machine, home=home_label, namespace=namespace) for r in features(home)]
+                rows = [
+                    dict(r, machine=machine, home=home_label, namespace=namespace)
+                    for r in features(home)
+                ]
             except Exception as error:  # noqa: BLE001 - Feature read failures must not stop permissions or later homes.
-                self.errors.append({"home": home_label, "step": "installed_feature", "error": type(error).__name__})
+                self.errors.append(
+                    {"home": home_label, "step": "installed_feature", "error": type(error).__name__}
+                )
                 rows = None
             if rows is not None:
                 try:
                     self.snapshot(machine, home_label, rows)
                 except Exception as error:  # noqa: BLE001 - Roll back any snapshot write failure and keep scanning.
                     self.rollback()
-                    self.errors.append({"home": home_label, "step": "installed_feature", "error": type(error).__name__})
+                    self.errors.append(
+                        {
+                            "home": home_label,
+                            "step": "installed_feature",
+                            "error": type(error).__name__,
+                        }
+                    )
             if home.name.startswith(".claude"):
                 try:
                     perms = [
-                        dict(r, machine=machine, home=home_label, namespace=namespace) for r in permission_rows(home)
+                        dict(r, machine=machine, home=home_label, namespace=namespace)
+                        for r in permission_rows(home)
                     ]
                     self.write("permission_log", PERM_COLS, ["machine", "home", "line_hash"], perms)
                 except Exception as error:  # noqa: BLE001 - Permission read or write failure must not stop later homes.
                     self.rollback()
-                    self.errors.append({"home": home_label, "step": "permission_log", "error": type(error).__name__})
+                    self.errors.append(
+                        {
+                            "home": home_label,
+                            "step": "permission_log",
+                            "error": type(error).__name__,
+                        }
+                    )
 
     def snapshot(self, machine: str, home: str, rows: list[dict[str, Any]]) -> None:
         """Replace one (machine, home) feature snapshot in a single transaction, keeping first_seen_at."""
@@ -1642,7 +1848,9 @@ class Collector:
             self.add("installed_feature", rows=len(rows))
             return
         with self.conn.transaction(), self.conn.cursor() as cur:
-            ins, upd = upsert(cur, "installed_feature", FEATURE_COLS, ["machine", "home", "kind", "name"], rows)
+            ins, upd = upsert(
+                cur, "installed_feature", FEATURE_COLS, ["machine", "home", "kind", "name"], rows
+            )
             cur.execute(
                 "DELETE FROM ah.installed_feature f WHERE f.machine = %s AND f.home = %s AND NOT EXISTS "
                 "(SELECT 1 FROM unnest(%s::text[], %s::text[]) AS k(kind, name) "
@@ -1653,7 +1861,13 @@ class Collector:
 
 
 def configure(config) -> None:
-    global REPOSITORIES, ALLOWED_OWNERS, ALLOWED_REPOS, EXTRA_BRANCHES, GITHUB_OWNERS, OWNER_IDENTITIES
+    global \
+        REPOSITORIES, \
+        ALLOWED_OWNERS, \
+        ALLOWED_REPOS, \
+        EXTRA_BRANCHES, \
+        GITHUB_OWNERS, \
+        OWNER_IDENTITIES
     global CONTEXT, REPO_CONTEXTS, HOMES, HOME_NAMESPACES, MACHINE, LOCK_FILE
     REPOSITORIES = config.git_repos
     ALLOWED_OWNERS = {tuple(owner.split("/", 1)) for owner in config.identities.git_owners}
@@ -1707,19 +1921,40 @@ def collect(conn, config, context=None):
         if not (repo / ".git").exists():
             result["skipped"].append(f"{repo.name}: not a git checkout")
             continue
-        slug = repo_slug(git(repo, "remote", "get-url", "origin", check=False)) or f"local/{repo.name.lower()}"
+        slug = (
+            repo_slug(git(repo, "remote", "get-url", "origin", check=False))
+            or f"local/{repo.name.lower()}"
+        )
         if (config.identities.git_owners or config.identities.git_repos) and not allowlisted(slug):
             result["skipped"].append(f"{repo.name}: owner not in [identities] git_owners")
             continue
-        ref = git(repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD", check=False).strip() or "HEAD"
-        info = {"path": repo, "slug": slug, "ref": ref, "refs": read_refs(repo, slug, ref), "emails": set()}
+        ref = (
+            git(
+                repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD", check=False
+            ).strip()
+            or "HEAD"
+        )
+        info = {
+            "path": repo,
+            "slug": slug,
+            "ref": ref,
+            "refs": read_refs(repo, slug, ref),
+            "emails": set(),
+        }
         rows = git_commits(info, config.git_days)
         for row in rows:
             row["context"] = context or repo_context(slug)
         files = git_commit_files(info, config.git_days)
         with conn.transaction(), conn.cursor() as cur:
             upsert(cur, "git_commit", GIT_COLS, ["repo_slug", "sha"], rows)
-            upsert(cur, "git_commit_file", GIT_FILE_COLS, ["repo_slug", "sha", "path"], files, touch=False)
+            upsert(
+                cur,
+                "git_commit_file",
+                GIT_FILE_COLS,
+                ["repo_slug", "sha", "path"],
+                files,
+                touch=False,
+            )
         result["repos"] += 1
         result["commits"] += len(rows)
         result["files"] += len(files)
@@ -1729,7 +1964,11 @@ def collect(conn, config, context=None):
 def machine_name() -> tuple[str, str]:
     try:
         local = subprocess.run(
-            ["/usr/sbin/scutil", "--get", "LocalHostName"], check=False, capture_output=True, text=True, timeout=10
+            ["/usr/sbin/scutil", "--get", "LocalHostName"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
         ).stdout.strip()
     except OSError, subprocess.TimeoutExpired:
         local = ""
@@ -1755,7 +1994,10 @@ def _collector_alarm():
     remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
 
     def on_alarm(signum, frame):  # the hard bound: never let launchd accumulate a hung run
-        print(json.dumps({"ok": False, "error": "runtime_limit", "limit_s": RUNTIME_LIMIT_S + 60}), flush=True)
+        print(
+            json.dumps({"ok": False, "error": "runtime_limit", "limit_s": RUNTIME_LIMIT_S + 60}),
+            flush=True,
+        )
         os._exit(124)
 
     try:
@@ -1774,9 +2016,13 @@ def _collector_alarm():
 
 def _main(argv: list[str] | None = None, dsn=None) -> int:
     parser = argparse.ArgumentParser(
-        prog="agent-history-collect", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="agent-history-collect",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--dry-run", action="store_true", help="collect without touching the database")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="collect without touching the database"
+    )
     parser.add_argument(
         "--rescan-days",
         type=int,
@@ -1819,7 +2065,9 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 except Exception as error:  # noqa: BLE001 - Optional observation failures cannot stop collection.
                     observation_error = type(error).__name__
                 conn = None if args.dry_run else connect(dsn, config)
-                collector = Collector(conn, args.dry_run, started + RUNTIME_LIMIT_S, args.rescan_days)
+                collector = Collector(
+                    conn, args.dry_run, started + RUNTIME_LIMIT_S, args.rescan_days
+                )
                 if observation_error:
                     collector.errors.append({"step": "loop_checkout", "error": observation_error})
                 try:
@@ -1831,10 +2079,15 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 except Deadline:
                     summary.update(ok=False, error="deadline")
                 summary.update(
-                    repos=collector.repos, tables=collector.counts, skipped=collector.skipped, errors=collector.errors
+                    repos=collector.repos,
+                    tables=collector.counts,
+                    skipped=collector.skipped,
+                    errors=collector.errors,
                 )
                 if any(e.get("error") == "gh_unavailable" for e in collector.errors):
-                    summary["ok"] = False  # visible to a log/launchd check instead of silently skipping GitHub
+                    summary["ok"] = (
+                        False  # visible to a log/launchd check instead of silently skipping GitHub
+                    )
             except Exception as error:  # noqa: BLE001 - Any fatal run failure becomes one bounded JSON summary.
                 # The type only: a driver or OS message can quote a DSN, a path or row text into the log.
                 summary.update(ok=False, error=type(error).__name__)

@@ -21,10 +21,42 @@ from .metrics.collection import public_model
 OPERATION = "embeddings"
 # An OpenAI-compatible endpoint says nothing certain about the real provider, so the identifier is fixed.
 PROVIDER = "openai-compatible"
-DURATION_BOUNDARIES = [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92]
-TOKEN_BOUNDARIES = [1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864]
+DURATION_BOUNDARIES = [
+    0.01,
+    0.02,
+    0.04,
+    0.08,
+    0.16,
+    0.32,
+    0.64,
+    1.28,
+    2.56,
+    5.12,
+    10.24,
+    20.48,
+    40.96,
+    81.92,
+]
+TOKEN_BOUNDARIES = [
+    1,
+    4,
+    16,
+    64,
+    256,
+    1024,
+    4096,
+    16384,
+    65536,
+    262144,
+    1048576,
+    4194304,
+    16777216,
+    67108864,
+]
 # embed.FAILURE_REASONS plus the semantic-conventions fallback.
-_REASONS = frozenset({"auth", "billing_quota", "rate_limit", "route", "provider_error", "network", "other", "_OTHER"})
+_REASONS = frozenset(
+    {"auth", "billing_quota", "rate_limit", "route", "provider_error", "network", "other", "_OTHER"}
+)
 _current: contextvars.ContextVar[_Request | None] = contextvars.ContextVar(
     "agent_history_embedding_request", default=None
 )
@@ -160,7 +192,10 @@ def request(model, dimensions=0, trusted=frozenset()):
                 category = "error"
                 if hasattr(exc, "reason") and type(status) is int:
                     category = "status" if status > 0 else "io"
-                log = {"error.type": category, "agent_history.retry_count": max(0, state.attempts - 1)}
+                log = {
+                    "error.type": category,
+                    "agent_history.retry_count": max(0, state.attempts - 1),
+                }
                 if type(status) is int and status > 0:
                     log["http.response.status_code"] = status
                 telemetry.emit("outbound.call.failed", log)

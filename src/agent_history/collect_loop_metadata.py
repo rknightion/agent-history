@@ -46,14 +46,18 @@ CHUNK_BYTES = 1024 * 1024
 # Closeouts and charters are a few kilobytes; a larger file is not counted (both counts or the
 # task IDs NULL), so no unbounded body is ever held in memory.
 MAX_COUNT_BYTES = 1024 * 1024
-TASK_ID = re.compile(r"(?<![A-Za-z0-9_.-])[A-Z][A-Z0-9]*-[0-9]+(?:\.[0-9]+)*(?![A-Za-z0-9_-]|\.[0-9])")
+TASK_ID = re.compile(
+    r"(?<![A-Za-z0-9_.-])[A-Z][A-Z0-9]*-[0-9]+(?:\.[0-9]+)*(?![A-Za-z0-9_-]|\.[0-9])"
+)
 HEADING2 = re.compile(r" {0,3}##(?!#)(?:[ \t]+(.*?))?[ \t]*")
 FENCE = re.compile(r" {0,3}(```|~~~)")
 # A tracker issue number: `#` and one to seven digits. A longer run of digits is skipped, not cut.
 ISSUE_ID = re.compile(r"(?<![A-Za-z0-9_.&#-])#[0-9]{1,7}(?![A-Za-z0-9_-]|\.[0-9])")
 # A counted entry is a list item or table row that opens with its task ID or issue number,
 # optionally in bold or code; IDs elsewhere in an entry or in prose are references, not entries.
-ENTRY = re.compile(r"\s*(?:[-*+]|[0-9]+[.)]|\|)\s*(?:\*\*|__|`)?(" + TASK_ID.pattern + "|" + ISSUE_ID.pattern + ")")
+ENTRY = re.compile(
+    r"\s*(?:[-*+]|[0-9]+[.)]|\|)\s*(?:\*\*|__|`)?(" + TASK_ID.pattern + "|" + ISSUE_ID.pattern + ")"
+)
 # A first-wave ID must also have this exact bounded shape; a longer token is skipped, not cut.
 STRICT_TASK_ID = re.compile(r"[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}(?:\.[0-9]{1,4}){0,3}")
 MAX_CHARTER_TASK_IDS = 200
@@ -96,7 +100,10 @@ def closeout_counts(body: str) -> tuple[int | None, int | None]:
     """
     found = _sections(body, ("landed", "parked"))
     landed, parked = found["landed"], found["parked"]
-    return (None if landed is None else len(set(landed)), None if parked is None else len(set(parked)))
+    return (
+        None if landed is None else len(set(landed)),
+        None if parked is None else len(set(parked)),
+    )
 
 
 def charter_task_ids(body: str) -> list[str]:
@@ -143,7 +150,9 @@ def _origin(repo: Path) -> str | None:
 
 
 def _utc(ns: int) -> datetime:
-    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(microseconds=ns % 1_000_000_000 // 1000)
+    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(
+        microseconds=ns % 1_000_000_000 // 1000
+    )
 
 
 def _parents(repo: Path, repo_fd: int, codex_fd: int, root: tuple, parent: tuple) -> None:
@@ -162,7 +171,10 @@ def _folder(codex_fd: int, folder: tuple[str, int, tuple] | None) -> None:
     if folder is None:
         return
     name, fd, version = folder
-    if _version(os.fstat(fd)) != version or _version(os.stat(name, dir_fd=codex_fd, follow_symlinks=False)) != version:
+    if (
+        _version(os.fstat(fd)) != version
+        or _version(os.stat(name, dir_fd=codex_fd, follow_symlinks=False)) != version
+    ):
         raise Changed("run folder changed")
 
 
@@ -224,7 +236,9 @@ def _snapshot(
         except UnicodeDecodeError:
             candidate = ""
         # A full-size prefix without a newline is incomplete, even if it resembles a header.
-        if (len(first) < MAX_LINE1_BYTES or first.endswith(b"\n")) and CLOSEOUT_HEADER.fullmatch(candidate):
+        if (len(first) < MAX_LINE1_BYTES or first.endswith(b"\n")) and CLOSEOUT_HEADER.fullmatch(
+            candidate
+        ):
             line1 = candidate
     elif kind in ("authority", "run_closeout"):
         assert folder is not None  # Only the anchored run-folder collector supplies these kinds.
@@ -233,7 +247,9 @@ def _snapshot(
         except UnicodeDecodeError:
             candidate = ""
         # The header must name this run folder; the bounded prefix rule is the closeout's.
-        if (len(first) < MAX_LINE1_BYTES or first.endswith(b"\n")) and qualified(kind, folder[0], candidate):
+        if (len(first) < MAX_LINE1_BYTES or first.endswith(b"\n")) and qualified(
+            kind, folder[0], candidate
+        ):
             line1 = candidate
     landed = parked = task_ids = protocol = None
     if body is not None:
@@ -264,7 +280,9 @@ def _snapshot(
     }
 
 
-def _run_folder(repo, repo_fd, codex_fd, root, parent, name, machine, origin, report) -> Iterator[dict[str, Any]]:
+def _run_folder(
+    repo, repo_fd, codex_fd, root, parent, name, machine, origin, report
+) -> Iterator[dict[str, Any]]:
     """AUTHORITY.md and CLOSEOUT.md of one run folder, through a no-follow folder descriptor."""
     try:
         folder_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=codex_fd)
@@ -278,14 +296,18 @@ def _run_folder(repo, repo_fd, codex_fd, root, parent, name, machine, origin, re
             if document not in present:
                 continue
             try:
-                yield _snapshot(repo, repo_fd, codex_fd, root, parent, document, kind, machine, origin, folder)
+                yield _snapshot(
+                    repo, repo_fd, codex_fd, root, parent, document, kind, machine, origin, folder
+                )
             except OSError as error:
                 report(error)
     finally:
         os.close(folder_fd)
 
 
-def metadata(repo: Path, machine: str, errors: list[dict[str, str]] | None = None) -> Iterator[dict[str, Any]]:
+def metadata(
+    repo: Path, machine: str, errors: list[dict[str, str]] | None = None
+) -> Iterator[dict[str, Any]]:
     """Yield stable metadata independently of legacy receipts and state-log availability.
 
     The configured checkout may be an alias. Its canonical root is the boundary; links below
@@ -294,7 +316,9 @@ def metadata(repo: Path, machine: str, errors: list[dict[str, str]] | None = Non
 
     def report(error: Exception) -> None:
         if errors is not None:
-            errors.append({"repo": repo.name, "step": "loop_run_metadata", "error": type(error).__name__})
+            errors.append(
+                {"repo": repo.name, "step": "loop_run_metadata", "error": type(error).__name__}
+            )
 
     try:
         repo = repo.resolve(strict=True)
@@ -302,7 +326,9 @@ def metadata(repo: Path, machine: str, errors: list[dict[str, str]] | None = Non
         try:
             root = _version(os.fstat(repo_fd))
             try:
-                codex_fd = os.open("codex", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=repo_fd)
+                codex_fd = os.open(
+                    "codex", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=repo_fd
+                )
             except FileNotFoundError:
                 return  # A configured repository need not have loop documents.
             try:
@@ -310,13 +336,17 @@ def metadata(repo: Path, machine: str, errors: list[dict[str, str]] | None = Non
                 origin = _origin(repo)
                 for name in sorted(os.listdir(codex_fd)):
                     if run_name(name):
-                        yield from _run_folder(repo, repo_fd, codex_fd, root, parent, name, machine, origin, report)
+                        yield from _run_folder(
+                            repo, repo_fd, codex_fd, root, parent, name, machine, origin, report
+                        )
                         continue
                     match = SOURCE_NAME.fullmatch(name)
                     if not match:
                         continue
                     try:
-                        yield _snapshot(repo, repo_fd, codex_fd, root, parent, name, match[1], machine, origin)
+                        yield _snapshot(
+                            repo, repo_fd, codex_fd, root, parent, name, match[1], machine, origin
+                        )
                     except OSError as error:
                         report(error)
             finally:

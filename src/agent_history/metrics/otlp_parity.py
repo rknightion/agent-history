@@ -56,7 +56,11 @@ def parse(text: str) -> Capture:
         line = line.strip()
         if line.startswith("# TYPE "):
             parts = line.split()
-            if len(parts) != 4 or not re.fullmatch(NAME, parts[2]) or parts[3] not in {"gauge", "counter", "histogram"}:
+            if (
+                len(parts) != 4
+                or not re.fullmatch(NAME, parts[2])
+                or parts[3] not in {"gauge", "counter", "histogram"}
+            ):
                 raise ValueError("invalid family type")
             if parts[2] in types:
                 raise ValueError("duplicate family type")
@@ -107,7 +111,9 @@ def decode(body: bytes) -> dict[str, dict]:
                 points = {}
                 for point in data.data_points:
                     labels = tuple(sorted((a.key, a.value.string_value) for a in point.attributes))
-                    value = point.as_int if point.WhichOneof("value") == "as_int" else point.as_double
+                    value = (
+                        point.as_int if point.WhichOneof("value") == "as_int" else point.as_double
+                    )
                     points[labels] = float(value)
                 result[metric.name] = {
                     "kind": kind,
@@ -125,7 +131,9 @@ def _helps(text: str) -> dict[str, str]:
     for line in text.splitlines():
         match = re.fullmatch(r"# HELP (\S+) ?(.*)", line)
         if match:
-            result[match[1]] = re.sub(r"\\([\\n])", lambda m: "\n" if m[1] == "n" else "\\", match[2])
+            result[match[1]] = re.sub(
+                r"\\([\\n])", lambda m: "\n" if m[1] == "n" else "\\", match[2]
+            )
     return result
 
 
@@ -196,7 +204,9 @@ def compare(
             spec = cast(otlp.Spec, spec)
             expected_type = "gauge" if spec.kind == "G" else "counter"
         if kind != expected_type:
-            report["mismatched"].append(f"{family}: Prometheus type {kind}, expected {expected_type}")
+            report["mismatched"].append(
+                f"{family}: Prometheus type {kind}, expected {expected_type}"
+            )
             continue
         absent = [name for name in names if name not in decoded]
         if absent:
@@ -206,10 +216,16 @@ def compare(
             for suffix, unit in otlp.COMPONENT_UNITS.items():
                 metric = decoded[family + suffix]
                 problems = report["mismatched"]
-                if metric["kind"] != "sum" or not metric["monotonic"] or metric["temporality"] != CUMULATIVE:
+                if (
+                    metric["kind"] != "sum"
+                    or not metric["monotonic"]
+                    or metric["temporality"] != CUMULATIVE
+                ):
                     problems.append(f"{family + suffix}: not a cumulative monotonic sum")
                 if metric["unit"] != unit:
-                    problems.append(f"{family + suffix}: unit {metric['unit']!r}, expected {unit!r}")
+                    problems.append(
+                        f"{family + suffix}: unit {metric['unit']!r}, expected {unit!r}"
+                    )
                 if metric["description"] != helps.get(family, ""):
                     problems.append(f"{family + suffix}: description differs from the help text")
                 prom = {
@@ -220,8 +236,12 @@ def compare(
                 _points(family + suffix, metric["points"], prom, problems)
         else:
             prom = {labels: value for (_, labels), value in capture.samples[family].items()}
-            _scalar(family, spec, decoded[family], prom, helps.get(family, ""), report["mismatched"])
+            _scalar(
+                family, spec, decoded[family], prom, helps.get(family, ""), report["mismatched"]
+            )
     report["unvalidated"] = sorted(set(report["unvalidated"]) | set(unmapped))
     report["extra"] = sorted(set(decoded) - accounted)
-    report["ok"] = not any(report[key] for key in ("missing", "extra", "rejected", "unvalidated", "mismatched"))
+    report["ok"] = not any(
+        report[key] for key in ("missing", "extra", "rejected", "unvalidated", "mismatched")
+    )
     return report

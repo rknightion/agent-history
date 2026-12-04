@@ -84,7 +84,8 @@ _COUNTS = frozenset(
     }
 )
 _SERVICES = frozenset(
-    "agent-history-" + name for name in ("index", "postpass", "embed", "journal-sync", "collect-git", "collect")
+    "agent-history-" + name
+    for name in ("index", "postpass", "embed", "journal-sync", "collect-git", "collect")
 )
 _ENUMS = {
     "agent_history.outcome": {"success", "skipped", "error"},
@@ -118,13 +119,23 @@ def _safe(attributes):
     for key, value in (attributes or {}).items():
         if (
             (key in _ENUMS and isinstance(value, str) and value in _ENUMS[key])
-            or (key == "agent_history.config_key" and isinstance(value, str) and value in _config_keys())
+            or (
+                key == "agent_history.config_key"
+                and isinstance(value, str)
+                and value in _config_keys()
+            )
             or (key in _COUNTS and type(value) is int and value >= 0)
             or (
-                key in {"process.exit.code", "http.response.status_code", "agent_history.retry_count"}
+                key
+                in {"process.exit.code", "http.response.status_code", "agent_history.retry_count"}
                 and type(value) is int
             )
-            or (key == "duration" and type(value) in (int, float) and math.isfinite(value) and value >= 0)
+            or (
+                key == "duration"
+                and type(value) in (int, float)
+                and math.isfinite(value)
+                and value >= 0
+            )
         ):
             result[key] = value
     return result
@@ -179,7 +190,9 @@ class Telemetry:
                     pass
 
         if self.providers:
-            worker = threading.Thread(target=close, name="agent-history-telemetry-shutdown", daemon=True)
+            worker = threading.Thread(
+                target=close, name="agent-history-telemetry-shutdown", daemon=True
+            )
             worker.start()
             worker.join(10)
 
@@ -194,7 +207,8 @@ def setup(service_name: str) -> Telemetry:
         signals = [
             s
             for s in ("TRACES", "METRICS", "LOGS")
-            if os.environ.get(f"OTEL_EXPORTER_OTLP_{s}_ENDPOINT") or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+            if os.environ.get(f"OTEL_EXPORTER_OTLP_{s}_ENDPOINT")
+            or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
         ]
         _active = Telemetry(service)
         if not signals:
@@ -203,9 +217,9 @@ def setup(service_name: str) -> Telemetry:
         # Optional SDK setup can fail after acquiring providers. Keep the no-op fallback.
         try:
             for signal in signals:
-                protocol = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or os.environ.get(
-                    "OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"
-                )
+                protocol = os.environ.get(
+                    f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL"
+                ) or os.environ.get("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
                 if protocol != "http/protobuf":
                     return _active
             resource_module = importlib.import_module("opentelemetry.sdk.resources")
@@ -227,28 +241,47 @@ def setup(service_name: str) -> Telemetry:
             for signal in signals:
                 prefix = f"OTEL_EXPORTER_OTLP_{signal}_TIMEOUT"
                 timeout = min(
-                    10.0, max(0.01, float(os.environ.get(prefix) or os.environ.get("OTEL_EXPORTER_OTLP_TIMEOUT", "10")))
+                    10.0,
+                    max(
+                        0.01,
+                        float(
+                            os.environ.get(prefix)
+                            or os.environ.get("OTEL_EXPORTER_OTLP_TIMEOUT", "10")
+                        ),
+                    ),
                 )
                 if signal == "TRACES":
                     sdk = importlib.import_module("opentelemetry.sdk.trace")
                     export = importlib.import_module("opentelemetry.sdk.trace.export")
-                    http = importlib.import_module("opentelemetry.exporter.otlp.proto.http.trace_exporter")
+                    http = importlib.import_module(
+                        "opentelemetry.exporter.otlp.proto.http.trace_exporter"
+                    )
                     provider = sdk.TracerProvider(resource=resource, shutdown_on_exit=False)
                     providers.append(provider)
-                    provider.add_span_processor(export.BatchSpanProcessor(http.OTLPSpanExporter(timeout=timeout)))
+                    provider.add_span_processor(
+                        export.BatchSpanProcessor(http.OTLPSpanExporter(timeout=timeout))
+                    )
                     trace = provider.get_tracer("agent_history", version("agent-history"))
                 elif signal == "METRICS":
                     sdk = importlib.import_module("opentelemetry.sdk.metrics")
                     export = importlib.import_module("opentelemetry.sdk.metrics.export")
-                    http = importlib.import_module("opentelemetry.exporter.otlp.proto.http.metric_exporter")
-                    reader = export.PeriodicExportingMetricReader(http.OTLPMetricExporter(timeout=timeout))
-                    provider = sdk.MeterProvider(resource=resource, metric_readers=[reader], shutdown_on_exit=False)
+                    http = importlib.import_module(
+                        "opentelemetry.exporter.otlp.proto.http.metric_exporter"
+                    )
+                    reader = export.PeriodicExportingMetricReader(
+                        http.OTLPMetricExporter(timeout=timeout)
+                    )
+                    provider = sdk.MeterProvider(
+                        resource=resource, metric_readers=[reader], shutdown_on_exit=False
+                    )
                     providers.append(provider)
                     metric = provider.get_meter("agent_history", version("agent-history"))
                 else:
                     sdk = importlib.import_module("opentelemetry.sdk._logs")
                     export = importlib.import_module("opentelemetry.sdk._logs.export")
-                    http = importlib.import_module("opentelemetry.exporter.otlp.proto.http._log_exporter")
+                    http = importlib.import_module(
+                        "opentelemetry.exporter.otlp.proto.http._log_exporter"
+                    )
                     provider = sdk.LoggerProvider(resource=resource, shutdown_on_exit=False)
                     providers.append(provider)
                     provider.add_log_record_processor(
@@ -302,7 +335,10 @@ def metrics_enabled():
 def fail(span, category="error"):
     """Mark a span failed without a description, for a failure that was handled rather than raised."""
     span.set_attributes(
-        {"agent_history.outcome": "error", "error.type": category if category in _ENUMS["error.type"] else "error"}
+        {
+            "agent_history.outcome": "error",
+            "error.type": category if category in _ENUMS["error.type"] else "error",
+        }
     )
     if _active is not None and _active.enabled:
         api = importlib.import_module("opentelemetry.trace")
@@ -339,7 +375,11 @@ def emit(event_name, attributes=None):
         text = _severity(event_name, safe)
         number = getattr(importlib.import_module("opentelemetry._logs").SeverityNumber, text)
         _active.logger.emit(
-            body=event_name, event_name=event_name, attributes=safe, severity_number=number, severity_text=text
+            body=event_name,
+            event_name=event_name,
+            attributes=safe,
+            severity_number=number,
+            severity_text=text,
         )
     except Exception:  # noqa: BLE001, S110
         pass
@@ -361,12 +401,18 @@ class PassResult:
         self.attributes.update(_safe({"agent_history.config_key": config_key}))
 
     def skipped(self, reason):
-        self.attributes.update(_safe({"agent_history.outcome": "skipped", "agent_history.skip_reason": reason}))
+        self.attributes.update(
+            _safe({"agent_history.outcome": "skipped", "agent_history.skip_reason": reason})
+        )
 
 
 @contextmanager
 def operation(name, attributes=None, client=False):
-    kwargs = {"record_exception": False, "set_status_on_exception": False, "attributes": _safe(attributes)}
+    kwargs = {
+        "record_exception": False,
+        "set_status_on_exception": False,
+        "attributes": _safe(attributes),
+    }
     if client and _active is not None and _active.enabled:
         kwargs["kind"] = importlib.import_module("opentelemetry.trace").SpanKind.CLIENT
     with tracer().start_as_current_span(name, **kwargs) as span:
@@ -401,7 +447,9 @@ def pass_span(name):
                     {
                         "agent_history.outcome": "error",
                         "error.type": _category(exc),
-                        "agent_history.config_key": getattr(exc, "key", None) if _category(exc) == "config" else None,
+                        "agent_history.config_key": getattr(exc, "key", None)
+                        if _category(exc) == "config"
+                        else None,
                     },
                 )
                 raise
@@ -437,7 +485,9 @@ def instrument_pass(name):
                     span.skipped("lock_held")
                 if isinstance(values.get("skipped"), str) and values["skipped"]:
                     span.skipped(
-                        values["skipped"] if values["skipped"] in _ENUMS["agent_history.skip_reason"] else "gate"
+                        values["skipped"]
+                        if values["skipped"] in _ENUMS["agent_history.skip_reason"]
+                        else "gate"
                     )
                 if "journal_skipped_reason" in values:
                     span.skipped("gate")
@@ -470,35 +520,55 @@ def db_connect(*args, **kwargs):
     # Both dynamic cursor subclasses below place the driver factory after this mixin in the MRO.
     class CursorMixin:
         def execute(self, *args, **kwargs):
-            with operation("db.query", {"db.system.name": "postgresql", "db.operation.name": "query"}, client=True):
+            with operation(
+                "db.query",
+                {"db.system.name": "postgresql", "db.operation.name": "query"},
+                client=True,
+            ):
                 return cast(_CursorDelegate, super()).execute(*args, **kwargs)
 
         def executemany(self, *args, **kwargs):
-            with operation("db.query", {"db.system.name": "postgresql", "db.operation.name": "query"}, client=True):
+            with operation(
+                "db.query",
+                {"db.system.name": "postgresql", "db.operation.name": "query"},
+                client=True,
+            ):
                 return cast(_CursorDelegate, super()).executemany(*args, **kwargs)
 
         @contextmanager
         def copy(self, *args, **kwargs):
             with (
-                operation("db.copy", {"db.system.name": "postgresql", "db.operation.name": "copy"}, client=True),
+                operation(
+                    "db.copy",
+                    {"db.system.name": "postgresql", "db.operation.name": "copy"},
+                    client=True,
+                ),
                 cast(_CursorDelegate, super()).copy(*args, **kwargs) as copy,
             ):
                 yield copy
 
     class Connection(psycopg.Connection):
         def commit(self):
-            with operation("db.commit", {"db.system.name": "postgresql", "db.operation.name": "commit"}, client=True):
+            with operation(
+                "db.commit",
+                {"db.system.name": "postgresql", "db.operation.name": "commit"},
+                client=True,
+            ):
                 return super().commit()
 
         def rollback(self):
             with operation(
-                "db.rollback", {"db.system.name": "postgresql", "db.operation.name": "rollback"}, client=True
+                "db.rollback",
+                {"db.system.name": "postgresql", "db.operation.name": "rollback"},
+                client=True,
             ):
                 return super().rollback()
 
     factory = kwargs.get("cursor_factory", psycopg.Cursor)
     kwargs["cursor_factory"] = type("TelemetryCursor", (CursorMixin, factory), {})
-    with operation("db.connect", {"db.system.name": "postgresql", "db.operation.name": "connect"}, client=True):
+    with operation(
+        "db.connect", {"db.system.name": "postgresql", "db.operation.name": "connect"}, client=True
+    ):
         connection = Connection.connect(*args, **kwargs)
     # Named/server cursors use a separate factory in psycopg.
     connection.server_cursor_factory = type(
