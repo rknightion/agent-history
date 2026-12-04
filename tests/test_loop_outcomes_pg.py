@@ -8,10 +8,10 @@ import time
 from datetime import timedelta
 
 import pytest
+import test_loops_pg as helpers
+from test_loop_outcomes import AT, GOAL, encoded, framed, outcome_events
 
 from agent_history import collect_git, collect_receipts, load
-from test_loop_outcomes import AT, GOAL, encoded, framed, outcome_events
-import test_loops_pg as helpers
 
 clean = helpers.clean
 conn = helpers.conn

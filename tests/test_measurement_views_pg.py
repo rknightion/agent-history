@@ -3,17 +3,17 @@
 Database tests against a disposable catalogue (just ci). Every row is synthetic.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable catalogue fixture
 
 from agent_history import load
 from agent_history.metrics.loop_health import QUERY as HEALTH_QUERY
-from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable catalogue fixture
 
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not available")
 
-AT = datetime(2031, 3, 3, 9, tzinfo=timezone.utc)
+AT = datetime(2031, 3, 3, 9, tzinfo=UTC)
 SYN = "<synthetic>"
 PRICED = "synthetic-measure-priced"
 REPO = "github.com/example-org/measure"
@@ -253,7 +253,7 @@ def test_squash_merged_pull_request_resolves_to_the_session(clean):
 
 def test_loop_health_root_calls_exclude_synthetic_records(clean):
     db = clean
-    root, run = loop(db)
+    root, _run = loop(db)
     call(db, root, "a", AT + timedelta(minutes=1))
     call(db, root, "b", AT + timedelta(minutes=2))
     for i in range(3):
@@ -267,7 +267,7 @@ def test_loop_health_root_calls_exclude_synthetic_records(clean):
 
 def test_loop_health_window_is_not_ended_by_another_dialects_launch(clean):
     db = clean
-    root, run = loop(db, protocol=None, mode="v3")
+    root, _run = loop(db, protocol=None, mode="v3")
     # A run-folder run starting on the same root half an hour in does not end the v3 window.
     db.execute(
         "INSERT INTO ah.loop_run (launch_uid,root_session_id,mode,protocol,launch_ts) VALUES ('measure:folder',%s,'run','v5',%s)",

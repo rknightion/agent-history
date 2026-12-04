@@ -4,11 +4,11 @@ import os
 from datetime import timedelta
 
 import pytest
-
-from agent_history import load
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 from test_loop_identity_v3 import AT, CLOSEOUT, DIGEST, HEADER
 from test_loop_launch_v3_pg import transcript
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
@@ -151,10 +151,11 @@ def test_v2_run_is_untouched_by_closeout_counts(clean, tmp_path):
 def test_collected_closeout_file_counts_reach_the_run(clean, tmp_path):
     import hashlib
 
-    from agent_history import collect_loop_metadata
     from test_loop_links_pg import ROOT, assistant, header, message, write
     from test_loop_outcomes import AT as STARTED
     from test_loop_v3_integrated_pg import git, ingest
+
+    from agent_history import collect_loop_metadata
 
     repo = tmp_path / "catalogue"
     repo.mkdir()

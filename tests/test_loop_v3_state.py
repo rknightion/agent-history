@@ -3,10 +3,10 @@
 from copy import deepcopy
 
 import pytest
-
-from agent_history import loops
 from test_loop_outcomes import GOAL, encoded, framed
 from test_loop_state_schema import BODIES
+
+from agent_history import loops
 
 
 def v3_framed(*bodies):

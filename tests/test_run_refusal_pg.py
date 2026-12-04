@@ -1,20 +1,28 @@
 """Stable run-tool refusals through real transcript indexing and a disposable catalogue."""
 
 import json
-from datetime import datetime, timedelta, timezone
-
-import pytest
+from datetime import UTC, datetime, timedelta
 
 import opencode_native as oc
-from agent_history import load
-from efficiency_transcripts import claude_result, claude_tool, codex, codex_meta, exec_fn, exited, fn_out
+import pytest
+from efficiency_transcripts import (
+    claude_result,
+    claude_tool,
+    codex,
+    codex_meta,
+    exec_fn,
+    exited,
+    fn_out,
+)
 from test_loop_identity_pg import TEST_DB, clean, conn  # noqa: F401 - disposable catalogue fixtures
 from test_loop_links_pg import ROOT, assistant, header, message, write
 from test_loop_run_dialect_pg import stamp
 
+from agent_history import load
+
 pytestmark = pytest.mark.skipif(TEST_DB != "agent_history_test", reason="exact disposable catalogue required")
 
-T0 = datetime(2026, 12, 2, 17, 13, 57, tzinfo=timezone.utc)
+T0 = datetime(2026, 12, 2, 17, 13, 57, tzinfo=UTC)
 CLAUDE_ROOT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 CODEX_ROOT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 REASON = "synthetic reason with /tmp/example and --sample"

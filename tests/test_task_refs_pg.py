@@ -8,12 +8,12 @@ a prefix change rescans messages. Whatever the path, the result equals a from-sc
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
-T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture

@@ -14,7 +14,7 @@ import subprocess
 import time
 import types
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -62,7 +62,7 @@ class World:
 
     def __init__(self, conn, tmp_path):
         self.conn, self.tmp_path = conn, tmp_path
-        self.base = datetime.now(timezone.utc) - timedelta(hours=3)
+        self.base = datetime.now(UTC) - timedelta(hours=3)
         self.counter = 0
 
     def launch(self, number=1, *, at=0, cwd=REPO, extra="", name="synthetic"):

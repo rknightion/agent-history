@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from typing import cast
 
 import pytest
+from test_loop_outcomes import encoded, framed
 
 from agent_history import loops
-from test_loop_outcomes import encoded, framed
 
 # Independent complete synthetic bodies for every frozen v1 event, not generated from
 # the implementation schema. The open body is supplied by framed().
@@ -67,8 +68,9 @@ BODIES = [
 def test_every_frozen_event_body_is_validated_and_fingerprinted(body):
     parsed = loops.state_progress(encoded(framed(body)))
     assert parsed is not None
-    assert set(parsed[2].ledger) == {1, 2}
-    assert parsed[2].ledger[2][0] == body["ev"]
+    events = cast(loops._StateEvents, parsed[2])
+    assert set(events.ledger) == {1, 2}
+    assert events.ledger[2][0] == body["ev"]
     invalid = {**body, "unknown": "member"}
     assert loops.state_progress(encoded(framed(invalid))) is None
 
@@ -93,7 +95,9 @@ def test_dispatch_requires_complete_body(key):
 @pytest.mark.parametrize("key,value", [("ran", 1), ("major", True), ("unreviewed", False)])
 def test_return_review_counts_do_not_accept_booleans_as_integers(key, value):
     body = deepcopy(BODIES[2])
-    body["coderabbit"][key] = value
+    review = body["coderabbit"]
+    assert isinstance(review, dict)
+    review[key] = value
     assert loops.state_progress(encoded(framed(body))) is None
 
 
@@ -105,7 +109,7 @@ def test_judgement_limit_is_utf8_bytes_not_characters():
 def test_invalid_heartbeat_activity_retains_ledger_without_activity():
     parsed = loops.state_progress(encoded(framed({"ev": "heartbeat", "at": False})))
     assert parsed is not None and parsed[2] == []
-    assert parsed[2].ledger[2][0] == "heartbeat"
+    assert cast(loops._StateEvents, parsed[2]).ledger[2][0] == "heartbeat"
     assert loops.state_outcomes([(parsed[1], parsed[2])]) == (0, 0, 0)
 
 
@@ -113,7 +117,7 @@ def test_return_artifact_is_optional_typed_and_fingerprinted():
     body = {**BODIES[2], "artifact": "/fixture/full return.md"}
     parsed = loops.state_progress(encoded(framed(body)))
     assert parsed is not None
-    assert '"artifact": "/fixture/full return.md"' in parsed[2].ledger[2][1]
+    assert '"artifact": "/fixture/full return.md"' in cast(loops._StateEvents, parsed[2]).ledger[2][1]
     assert loops.state_outcomes([(parsed[1], parsed[2])]) == (0, 0, 0)
     for invalid in (None, "", "relative.md", "/nul" + chr(0), 1, True, [], {}):
         assert loops.state_progress(encoded(framed({**body, "artifact": invalid}))) is None
