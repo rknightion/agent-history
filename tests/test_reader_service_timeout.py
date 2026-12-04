@@ -207,6 +207,7 @@ def test_rejected_password_from_any_source_is_in_no_error_text(tmp_path, source,
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
     assert result.returncode != 0
     assert result.stderr.startswith("agent-history: ")

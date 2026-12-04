@@ -4,10 +4,10 @@ import subprocess
 import time
 
 import pytest
+from test_collector import _commit, _git, _init_repo
 
 from agent_history import collect_git as C
 from agent_history.config import ConfigError, parse_config
-from test_collector import _commit, _git, _init_repo
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +104,7 @@ def test_extra_branch_collects_done_and_commits_without_checkout(tmp_path, monke
     monkeypatch.setattr(C, "REPOSITORIES", [repo])
     info, reason = C.classify_repo(repo, set())
     assert reason is None
+    assert info is not None
     assert _git(repo, "branch", "--show-current").strip() == "main"
     rows = C.git_commits(info, 180)
     assert {r["sha"]: r["on_default"] for r in rows} == {base: True, landed: False}
@@ -111,6 +112,7 @@ def test_extra_branch_collects_done_and_commits_without_checkout(tmp_path, monke
     assert {r["sha"] for r in C.git_commit_files(info, 180)} == {base, landed}
     assert [(r["task_key"], r["sha"]) for r in C.backlog_done_events(info, 180, 4)] == [("EX-0001", landed)]
     prefix, tasks, _ = C.backlog(info)
+    assert prefix is not None
     assert prefix["prefix"] == "EX" and tasks[0]["status"] == "Done"
     collector = C.Collector(None, True, time.monotonic() + 30)
     collector.repositories()

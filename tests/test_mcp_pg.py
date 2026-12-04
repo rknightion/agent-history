@@ -12,12 +12,11 @@ from __future__ import annotations
 import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import psycopg
-from psycopg import sql
-
 import pytest
+from psycopg import sql
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 READER = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
@@ -141,10 +140,10 @@ def test_statement_timeout_is_per_call(reader):
     """A session-level override in one call cannot reach the next: every call gets a fresh
     connection and its own SET LOCAL statement_timeout."""
     reader.sql_impl("SELECT set_config('statement_timeout', '0', false)")
-    start = datetime.now(timezone.utc)
+    start = datetime.now(UTC)
     with pytest.raises(mcp_server.ToolError, match="timeout"):
         reader.sql_impl("SELECT pg_sleep(35)")
-    elapsed = (datetime.now(timezone.utc) - start).total_seconds()
+    elapsed = (datetime.now(UTC) - start).total_seconds()
     assert 25 <= elapsed <= 40
 
 

@@ -24,10 +24,11 @@ import math
 import os
 import re
 import urllib.request
-from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from collections.abc import Generator
+from contextlib import closing, suppress
+from datetime import UTC, datetime, timedelta
 from itertools import islice
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString, cast
 
 import psycopg
 from mcp.server import MCPServer
@@ -52,8 +53,10 @@ def _config():
 
 
 def _ns(context: str | list[str] | None, namespaces: list[str] | None = None) -> tuple[list[str], str]:
-    if namespaces or isinstance(context, list):
-        return list(namespaces or context), "explicit"
+    if namespaces:
+        return list(namespaces), "explicit"
+    if isinstance(context, list):
+        return list(context), "explicit"
     config = _config()
     name = context or os.environ.get("AGENT_HISTORY_CONTEXT") or config.default_context
     try:
@@ -92,7 +95,8 @@ def _query_vector(text: str) -> str | None:
         from .query_embedding import query_vector
 
         return query_vector(text)
-    try:
+    # Provider failures must not prevent the caller from using BM25.
+    with suppress(Exception):
         body = json.dumps({"model": emb.model, "input": [text[:12000]], "dimensions": emb.dimensions}).encode()
         headers = {"Content-Type": "application/json", "User-Agent": "agent-history-mcp/1", **emb.headers}
         token = emb.token()
@@ -105,8 +109,7 @@ def _query_vector(text: str) -> str | None:
             vector = json.loads(response.read())["data"][0]["embedding"]
         norm = math.sqrt(sum(v * v for v in vector)) or 1.0
         return "[" + ",".join(f"{v / norm:.6g}" for v in vector) + "]"
-    except Exception:
-        return None
+    return None
 
 
 def _parse_when(value: str | None) -> datetime | None:
@@ -115,7 +118,7 @@ def _parse_when(value: str | None) -> datetime | None:
     m = DURATION.match(value)
     if m:
         unit = {"h": "hours", "d": "days", "w": "weeks"}[m.group(2)]
-        return datetime.now(timezone.utc) - timedelta(**{unit: int(m.group(1))})
+        return datetime.now(UTC) - timedelta(**{unit: int(m.group(1))})
     try:
         return datetime.fromisoformat(value)
     except ValueError:
@@ -153,7 +156,7 @@ FROM pg_roles r WHERE r.rolname = current_user
 """
 
 
-def check_role(conn: psycopg.Connection) -> None:
+def check_role(conn: psycopg.Connection[tuple[Any, ...]] | psycopg.Connection[dict[str, Any]]) -> None:
     """Raise UnsafeRole unless the connected role is a read-only, non-owner, non-superuser reader."""
     row = conn.execute(GUARD_SQL).fetchone()
     conn.rollback()
@@ -210,9 +213,11 @@ def _dsn() -> str:
     return dsn
 
 
-def _connect() -> psycopg.Connection:
+def _connect() -> psycopg.Connection[dict[str, Any]]:
     try:
-        conn = psycopg.connect(_dsn(), application_name="agent-history-mcp", connect_timeout=5, row_factory=dict_row)
+        conn = psycopg.Connection[dict[str, Any]].connect(
+            _dsn(), application_name="agent-history-mcp", connect_timeout=5, row_factory=dict_row
+        )
     except ToolError:
         raise
     except Exception as exc:
@@ -226,7 +231,7 @@ def _connect() -> psycopg.Connection:
     return conn
 
 
-def _run(statement: str, params: tuple = ()) -> list[dict[str, Any]]:
+def _run(statement: LiteralString, params: tuple = ()) -> list[dict[str, Any]]:
     conn = _connect()
     try:
         with conn.cursor() as cur:
@@ -269,7 +274,7 @@ mcp = MCPServer(
 AutomationFilter = Literal["include", "exclude", "only"]
 
 
-def _automation_sql(automation: str) -> str:
+def _automation_sql(automation: str) -> LiteralString:
     """Trailing argument for the search functions; none by default, so the default call is unchanged."""
     if automation not in ("include", "exclude", "only"):
         raise ValueError("automation must be include, exclude or only")
@@ -277,7 +282,7 @@ def _automation_sql(automation: str) -> str:
 
 
 def search_impl(
-    query: str, mode: str, since: str | None, limit: int, context: str | None, automation: str = "include"
+    query: str, mode: str, since: str | None, limit: int, context: str | list[str] | None, automation: str = "include"
 ) -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
@@ -318,7 +323,7 @@ def search(
     return search_impl(query, mode, since, limit, namespaces or context, automation)
 
 
-def find_sessions_impl(query: str, context: str | None, automation: str = "include") -> str:
+def find_sessions_impl(query: str, context: str | list[str] | None, automation: str = "include") -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
     rows = _run(
@@ -410,7 +415,7 @@ def loops(limit: int = 20, context: str | None = None) -> str:
     return loops_impl(limit, context)
 
 
-def active_sessions_impl(minutes: int, context: str | None) -> str:
+def active_sessions_impl(minutes: int, context: str | list[str] | None) -> str:
     ns, ctx = _ns(context)
     rows = _run("SELECT * FROM ah.active_sessions(%s)", (_clamp(minutes, 1, 1440),))
     rows = [r for r in rows if r.get("namespace") in ns]  # a session always has a namespace
@@ -423,9 +428,9 @@ def active_sessions(minutes: int = 15, context: str | None = None, namespaces: l
     return active_sessions_impl(minutes, namespaces or context)
 
 
-def infra_actions_impl(host: str, around: str | None, window: str, context: str | None) -> str:
+def infra_actions_impl(host: str, around: str | None, window: str, context: str | list[str] | None) -> str:
     ns, ctx = _ns(context)
-    around_ts = _parse_when(around) or datetime.now(timezone.utc)
+    around_ts = _parse_when(around) or datetime.now(UTC)
     rows = _run("SELECT * FROM ah.infra_actions(%s, %s, %s::interval)", (_normalise_host(host), around_ts, window))
     rows = [r for r in rows if r.get("namespace") in ns]
     return _header(ctx, ns) + "\n" + _json(rows)
@@ -487,7 +492,10 @@ def sql_impl(query: str) -> str:
             cur.execute(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'")
             # stream() uses the extended query protocol, so Postgres rejects a second ';'-separated
             # statement. params=None keeps a literal % (LIKE patterns) from being read as a placeholder.
-            with closing(cur.stream(statement, None)) as result:
+            # This tool intentionally accepts raw SQL. The reader role and protocol above are
+            # the guard. psycopg's stream is a generator, though its annotation omits close().
+            stream = cur.stream(cast("LiteralString", statement), None)
+            with closing(cast("Generator[dict[str, Any]]", stream)) as result:
                 rows = list(islice(result, 201))
     except psycopg.Error as exc:
         raise ToolError(f"sql: {exc}") from exc

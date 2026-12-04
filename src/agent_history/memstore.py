@@ -7,11 +7,24 @@ corpus sweeps can assert on the rows the database would hold without a Postgres 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
-from .model import (KEEP, MAX, MERGE, MIN, NOTHING, OR, UPDATE, FileContext, LinePos,
-                    ParseIssueRow, RetractRow, Row)
+from .model import (
+    KEEP,
+    MAX,
+    MERGE,
+    MIN,
+    NOTHING,
+    OR,
+    UPDATE,
+    FileContext,
+    LinePos,
+    ParseIssueRow,
+    RetractRow,
+    Row,
+)
 
 # Tables whose rows a RetractRow leaves alone, as the loader does: they merge across lines.
 RETRACT_KEEP = ("session", "turn", "subagent_spawn", "record_type_seen")

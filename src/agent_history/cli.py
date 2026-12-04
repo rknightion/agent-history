@@ -8,13 +8,13 @@ the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn` in the config file. R
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import json
 import logging
 import os
 import sys
 import threading
 import time
+from contextlib import ExitStack, redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 
 from . import load, telemetry
@@ -80,10 +80,9 @@ class _WithheldLog(logging.Handler):
     """Last-resort handler: a library warning names its logger and level, never its message."""
 
     def emit(self, record: logging.LogRecord) -> None:
-        try:
+        # A broken diagnostic sink must not interrupt the original command.
+        with suppress(Exception):
             sys.stderr.write(f"agent-history: {record.name} {record.levelname} (message withheld)\n")
-        except Exception:
-            pass
 
 
 def _thread_failure(hook: threading.ExceptHookArgs) -> None:
@@ -300,6 +299,7 @@ def _start_collection(args, runs_directory: Path):
     if bridge is None:
         return None
     try:
+        from .metrics import Collector
         from .metrics.archive import ArchiveCollector
         from .metrics.catalogue import CatalogueCollector, RunCollector
         from .metrics.collection import Collection, State
@@ -307,7 +307,7 @@ def _start_collection(args, runs_directory: Path):
 
         config = load_config(args.config)
         setting = config.exporter
-        dsn = (
+        dsn: str | None = (
             args.dsn
             or os.environ.get("AGENT_HISTORY_READER_DSN")
             or config.reader_dsn
@@ -323,7 +323,6 @@ def _start_collection(args, runs_directory: Path):
                 namespaces=config.sources,
                 labels=config.metrics_labels,
             ),
-            "catalogue": lambda: CatalogueCollector(dsn),
             "runs": lambda: RunCollector(runs_directory),
             "self": SelfCollector,
         }
@@ -331,10 +330,10 @@ def _start_collection(args, runs_directory: Path):
             from .metrics.efficiency import EfficiencyCollector
 
             builders["efficiency"] = lambda: EfficiencyCollector(config, setting.state_dir)
-        if not dsn:
-            # No database to read: collect everything else rather than nothing.
-            builders.pop("catalogue")
-        collectors = [builders[name]() for name in setting.collectors if name in builders]
+        if dsn:
+            # No database to read otherwise: collect everything else rather than nothing.
+            builders["catalogue"] = lambda: CatalogueCollector(dsn)
+        collectors: list[Collector] = [builders[name]() for name in setting.collectors if name in builders]
         collection = Collection(
             collectors,
             State(setting.state_dir, config.metrics_labels),

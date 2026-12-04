@@ -122,8 +122,10 @@ def _service_connection_settings(dsn: str) -> dict[str, str]:
                 [
                     sys.executable,
                     "-c",
-                    "import sys; from agent_history.reader import _service_connection_child; "
-                    "_service_connection_child(int(sys.argv[1]))",
+                    (
+                        "import sys; from agent_history.reader import _service_connection_child; "
+                        "_service_connection_child(int(sys.argv[1]))"
+                    ),
                     str(outgoing.fileno()),
                 ],
                 input=dsn,
@@ -131,6 +133,7 @@ def _service_connection_settings(dsn: str) -> dict[str, str]:
                 capture_output=True,
                 env=env,
                 pass_fds=(outgoing.fileno(),),
+                check=False,
             )
         except OSError, ValueError:
             sys.exit("agent-history: cannot resolve reader service connection")
@@ -283,7 +286,7 @@ def run(sql: str, variables: dict[str, str], fmt: str = "aligned") -> int:
         cmd += ["-x"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
-    return subprocess.run(cmd, input=sql, text=True, env=load_env()).returncode
+    return subprocess.run(cmd, input=sql, text=True, env=load_env(), check=False).returncode
 
 
 def query(sql: str, variables: dict[str, str]) -> list[dict[str, str]]:
@@ -291,7 +294,7 @@ def query(sql: str, variables: dict[str, str]) -> list[dict[str, str]]:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--csv"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
-    proc = subprocess.run(cmd, input=sql, text=True, env=load_env(), capture_output=True)
+    proc = subprocess.run(cmd, input=sql, text=True, env=load_env(), capture_output=True, check=False)
     if proc.returncode:
         sys.exit(f"agent-history: {proc.stderr.strip()}")
     return list(csv.DictReader(io.StringIO(proc.stdout)))
@@ -395,7 +398,11 @@ def find_local_checkout(repo_slug: str) -> Path | None:
         if not (path / ".git").exists():
             continue
         proc = subprocess.run(
-            ["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5
+            ["git", "-C", str(path), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
         )
         if proc.returncode != 0:
             continue
@@ -416,7 +423,7 @@ def narrow_rule_similarity(
         )
         return
     proc = subprocess.run(
-        ["git", "-C", str(checkout), "show", f"{sha}:{path}"], capture_output=True, text=True, timeout=15
+        ["git", "-C", str(checkout), "show", f"{sha}:{path}"], capture_output=True, text=True, timeout=15, check=False
     )
     if proc.returncode != 0 or not proc.stdout.strip():
         print(f"agent-history: git show {sha[:12]}:{path} failed in {checkout}; skipping --similar", file=sys.stderr)
