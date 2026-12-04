@@ -38,7 +38,9 @@ PASSES = f'{WORKER_JOBS},span_name=~"index.pass|postpass.pass|embed.pass|journal
 BURST = "30m"
 
 
-def prom_query(expr: str, legend: str = "", *, instant: bool = False, ref_id: str = "A") -> dict[str, Any]:
+def prom_query(
+    expr: str, legend: str = "", *, instant: bool = False, ref_id: str = "A"
+) -> dict[str, Any]:
     return {
         "kind": "PanelQuery",
         "spec": {
@@ -61,7 +63,9 @@ def prom_query(expr: str, legend: str = "", *, instant: bool = False, ref_id: st
     }
 
 
-def loki_query(expr: str, legend: str = "", *, instant: bool = False, ref_id: str = "A") -> dict[str, Any]:
+def loki_query(
+    expr: str, legend: str = "", *, instant: bool = False, ref_id: str = "A"
+) -> dict[str, Any]:
     return {
         "kind": "PanelQuery",
         "spec": {
@@ -85,7 +89,9 @@ def loki_query(expr: str, legend: str = "", *, instant: bool = False, ref_id: st
     }
 
 
-def tempo_query(traceql: str, legend: str = "", *, instant: bool = False, ref_id: str = "A") -> dict[str, Any]:
+def tempo_query(
+    traceql: str, legend: str = "", *, instant: bool = False, ref_id: str = "A"
+) -> dict[str, Any]:
     return {
         "kind": "PanelQuery",
         "spec": {
@@ -94,7 +100,12 @@ def tempo_query(traceql: str, legend: str = "", *, instant: bool = False, ref_id
                 "datasource": {"name": TEMPO},
                 "group": "tempo",
                 "kind": "DataQuery",
-                "spec": {"limit": 20, "query": traceql, "queryType": "traceql", "tableType": "traces"},
+                "spec": {
+                    "limit": 20,
+                    "query": traceql,
+                    "queryType": "traceql",
+                    "tableType": "traces",
+                },
                 "version": "v0",
             },
             "refId": ref_id,
@@ -105,7 +116,9 @@ def tempo_query(traceql: str, legend: str = "", *, instant: bool = False, ref_id
 QUERIES = {"prometheus": prom_query, "loki": loki_query, "tempo": tempo_query}
 
 
-def thresholds(warning: float | None = None, critical: float | None = None, *, inverse: bool = False) -> dict[str, Any]:
+def thresholds(
+    warning: float | None = None, critical: float | None = None, *, inverse: bool = False
+) -> dict[str, Any]:
     base = "green" if not inverse else "red"
     steps: list[dict[str, Any]] = [{"color": base, "value": None}]
     if warning is not None:
@@ -171,7 +184,12 @@ def viz_config(
             "wrapLogMessage": True,
         }
     elif kind == "table":
-        defaults["custom"] = {"align": "auto", "cellOptions": {"type": "auto"}, "filterable": True, "inspect": False}
+        defaults["custom"] = {
+            "align": "auto",
+            "cellOptions": {"type": "auto"},
+            "filterable": True,
+            "inspect": False,
+        }
         options = {"cellHeight": "sm", "showHeader": True}
     elif kind == "gauge":
         options = {
@@ -384,11 +402,23 @@ def chart(
 
 
 def logs(name: str, panel_id: int, title: str, expr: str, description: str) -> Panel:
-    return Panel(name, panel_id, title, [(expr, "")], description, "logs", width=24, height=10, source="loki")
+    return Panel(
+        name, panel_id, title, [(expr, "")], description, "logs", width=24, height=10, source="loki"
+    )
 
 
 def traces(name: str, panel_id: int, title: str, traceql: str, description: str) -> Panel:
-    return Panel(name, panel_id, title, [(traceql, "")], description, "table", width=24, height=8, source="tempo")
+    return Panel(
+        name,
+        panel_id,
+        title,
+        [(traceql, "")],
+        description,
+        "table",
+        width=24,
+        height=8,
+        source="tempo",
+    )
 
 
 def bar(
@@ -403,7 +433,16 @@ def bar(
     width: int = 12,
 ) -> Panel:
     return Panel(
-        name, panel_id, title, [(expr, legend)], description, "bargauge", unit, instant=True, width=width, height=8
+        name,
+        panel_id,
+        title,
+        [(expr, legend)],
+        description,
+        "bargauge",
+        unit,
+        instant=True,
+        width=width,
+        height=8,
     )
 
 
@@ -745,7 +784,12 @@ def build() -> dict[str, Any]:
                 "filesystem_free",
                 31,
                 "Filesystem available bytes",
-                [(f'sum by(tier) (agent_sessions_filesystem_bytes{{{SELECTOR},kind="available"}})', "{{tier}}")],
+                [
+                    (
+                        f'sum by(tier) (agent_sessions_filesystem_bytes{{{SELECTOR},kind="available"}})',
+                        "{{tier}}",
+                    )
+                ],
                 "Bytes available to an unprivileged writer on each backing filesystem.",
                 "bytes",
             ),
@@ -943,7 +987,12 @@ def build() -> dict[str, Any]:
                 "collector_failures",
                 74,
                 "Collector failure increase",
-                [(f"increase(agent_sessions_metrics_collection_failures_total{{{SELECTOR}}}[$__range])", "failures")],
+                [
+                    (
+                        f"increase(agent_sessions_metrics_collection_failures_total{{{SELECTOR}}}[$__range])",
+                        "failures",
+                    )
+                ],
                 "Failed full collection attempts during the dashboard time range.",
             ),
             chart(
@@ -982,7 +1031,12 @@ def build() -> dict[str, Any]:
                 "collection_runs",
                 280,
                 "Collection runs per minute",
-                [(f"60 * rate(agent_sessions_metrics_collection_runs_total{{{SELECTOR}}}[$__rate_interval])", "runs")],
+                [
+                    (
+                        f"60 * rate(agent_sessions_metrics_collection_runs_total{{{SELECTOR}}}[$__rate_interval])",
+                        "runs",
+                    )
+                ],
                 "Completed metrics collection runs per minute; a flat zero means the collection loop has stopped.",
                 "short",
             ),
@@ -1003,7 +1057,12 @@ def build() -> dict[str, Any]:
                 "collector_duration",
                 282,
                 "Collector duration",
-                [(f"agent_history_exporter_collection_duration_seconds{{{SELECTOR}}}", "{{collector}}")],
+                [
+                    (
+                        f"agent_history_exporter_collection_duration_seconds{{{SELECTOR}}}",
+                        "{{collector}}",
+                    )
+                ],
                 "Latest runtime of each collector.",
                 "s",
             ),
@@ -1030,7 +1089,12 @@ def build() -> dict[str, Any]:
                 "build_info",
                 285,
                 "Collector version",
-                [(f"max by(version) (agent_sessions_metrics_build_info_ratio{{{SELECTOR}}})", "{{version}}")],
+                [
+                    (
+                        f"max by(version) (agent_sessions_metrics_build_info_ratio{{{SELECTOR}}})",
+                        "{{version}}",
+                    )
+                ],
                 "The running indexer version; a change in series marks a deployment.",
             ),
         ],
@@ -1109,7 +1173,12 @@ def build() -> dict[str, Any]:
                 "eff_active_threads_role",
                 127,
                 "Active threads by role",
-                [(f"sum by(role) (agent_efficiency_active_threads{{{EFF},{ns},{agent_v},{role_v}}})", "{{role}}")],
+                [
+                    (
+                        f"sum by(role) (agent_efficiency_active_threads{{{EFF},{ns},{agent_v},{role_v}}})",
+                        "{{role}}",
+                    )
+                ],
                 "Threads with a model call in the last 10 minutes, split root vs worker.",
             ),
             chart(
@@ -1128,7 +1197,12 @@ def build() -> dict[str, Any]:
                 "eff_active_roots_idle",
                 129,
                 "Active roots with idle workers",
-                [(f"sum(agent_efficiency_active_roots_with_idle_workers{{{EFF},{ns},{agent_v}}})", "idle roots")],
+                [
+                    (
+                        f"sum(agent_efficiency_active_roots_with_idle_workers{{{EFF},{ns},{agent_v}}})",
+                        "idle roots",
+                    )
+                ],
                 "Active roots with zero active workers in the last 10 minutes; good is close to zero.",
             ),
             chart(
@@ -1310,7 +1384,12 @@ def build() -> dict[str, Any]:
                 "eff_quota_used_ts",
                 147,
                 "Codex quota used % over time",
-                [(f"agent_efficiency_rate_limit_used_percent{{{SELECTOR},{ns}}}", "{{namespace}} / {{window}}")],
+                [
+                    (
+                        f"agent_efficiency_rate_limit_used_percent{{{SELECTOR},{ns}}}",
+                        "{{namespace}} / {{window}}",
+                    )
+                ],
                 "Codex rate-limit usage trend per namespace and window; account-wide, so not filtered by loop. Good stays clear of the 85% alert threshold.",
                 "percent",
             ),
@@ -1776,8 +1855,14 @@ def build() -> dict[str, Any]:
                 213,
                 "Journal read latency p50/p95",
                 [
-                    (f"histogram_quantile(0.5, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))", "p50"),
-                    (f"histogram_quantile(0.95, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))", "p95"),
+                    (
+                        f"histogram_quantile(0.5, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))",
+                        "p50",
+                    ),
+                    (
+                        f"histogram_quantile(0.95, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))",
+                        "p95",
+                    ),
                 ],
                 "Duration of the journal read inside each journal sync pass.",
                 "s",
@@ -1879,7 +1964,12 @@ def build() -> dict[str, Any]:
                 "emb_attempt_rate",
                 238,
                 "HTTP attempts per minute by status",
-                [(f"60 * sum by(status_code) (rate({CALLS}{{{attempt}}}[{BURST}]))", "{{status_code}}")],
+                [
+                    (
+                        f"60 * sum by(status_code) (rate({CALLS}{{{attempt}}}[{BURST}]))",
+                        "{{status_code}}",
+                    )
+                ],
                 "Embeddings HTTP attempts per minute, retries included, by span status, averaged over a rolling 30 minutes.",
                 "short",
             ),
@@ -1898,7 +1988,10 @@ def build() -> dict[str, Any]:
                 "HTTP attempt latency p50/p95",
                 [
                     (f"histogram_quantile(0.5, sum(rate({LATENCY}{{{attempt}}}[{BURST}])))", "p50"),
-                    (f"histogram_quantile(0.95, sum(rate({LATENCY}{{{attempt}}}[{BURST}])))", "p95"),
+                    (
+                        f"histogram_quantile(0.95, sum(rate({LATENCY}{{{attempt}}}[{BURST}])))",
+                        "p95",
+                    ),
                 ],
                 "Duration of each embeddings HTTP attempt from Tempo span metrics.",
                 "s",

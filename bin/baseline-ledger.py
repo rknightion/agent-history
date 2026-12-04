@@ -104,7 +104,9 @@ def render(sql_dir: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="regenerate only the baseline's seed-data trailer")
+    parser.add_argument(
+        "--write", action="store_true", help="regenerate only the baseline's seed-data trailer"
+    )
     args = parser.parse_args()
     try:
         generated = render(SQL_DIR)
