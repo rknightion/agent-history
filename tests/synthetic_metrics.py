@@ -6,6 +6,7 @@ The family and label inventory comes from docs/otel-design.md; label values are 
 from __future__ import annotations
 
 import design_spec
+
 from agent_history.metrics import Family, Sample
 from agent_history.metrics.catalogue import EMBED_FAILURE_REASONS, RUN_REASONS, RUN_RESULTS, STATUSES, TABLES
 

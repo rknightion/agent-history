@@ -16,7 +16,8 @@ def test_only_stable_nul_only_tail_is_classified(tmp_path, tail, expected):
     observed = p.stat()
     assert load.nul_tail_bytes(p, len(prefix), observed) == expected
     assert p.read_bytes() == original
-    assert list(load.read_batches(p, 0, 0))[0][0][0] == prefix
+    batches = list(load.read_batches(p, 0, 0))
+    assert batches[0][0][0] == prefix
 
 
 def test_changed_or_oversized_tail_is_not_classified(tmp_path):
