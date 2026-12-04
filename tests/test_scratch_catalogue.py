@@ -87,7 +87,7 @@ assert not calls, "unsafe fixture attempted a database connection"
 print("all fault-module tests refused before connection")
 """
     result = subprocess.run(
-        [sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30
+        [sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, timeout=30, check=False
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "all fault-module tests refused before connection" in result.stdout

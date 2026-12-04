@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import cast
 
 import psycopg
 import pytest
@@ -38,7 +39,8 @@ def bind_scratch_catalogue(environ):
             raise ValueError("invalid scratch connection parameters") from None
         host = options.get("host")
         hostaddr = options.get("hostaddr", host)
-        port = options.get("port", "")
+        # Without keyword overrides, psycopg decodes every supplied parameter to str.
+        port = cast(str, options.get("port", ""))
         if (
             options.keys() - OPTIONS
             or options.get("dbname") != "agent_history_test"
@@ -106,11 +108,13 @@ def table_fault(target, table, fault):
                 admin.execute("ROLLBACK")
         else:
             before = _acl(admin, table)
-            owner, writer, reader = admin.execute(
+            role_oids = admin.execute(
                 "SELECT relowner, 'ah_writer'::regrole::oid, 'ah_reader'::regrole::oid "
                 "FROM pg_class WHERE oid=%s::regclass",
                 (f"ah.{table}",),
             ).fetchone()
+            # The relation must exist. A missing row still fails to unpack before any ACL change.
+            owner, writer, reader = cast(tuple[int, int, int], role_oids)
             # Refuse an unexpected grantor, grant option or absent grant rather than manufacture
             # privileges on recovery. Revoke and restore as the original owner/grantor.
             assert owner == writer

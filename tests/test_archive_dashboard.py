@@ -5,7 +5,10 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
+from importlib.abc import Loader
+from importlib.machinery import ModuleSpec
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -37,12 +40,16 @@ UNIT_SUFFIX = {"s": "seconds", "ms": "milliseconds", "By": "bytes", "%": "percen
 
 
 def generator():
-    spec = importlib.util.spec_from_file_location(
-        "build_archive_dashboard", ROOT / "grafana" / "build_archive_dashboard.py"
+    # The fixed .py suffix selects Python's source loader; an import failure still fails the test.
+    spec = cast(
+        ModuleSpec,
+        importlib.util.spec_from_file_location(
+            "build_archive_dashboard", ROOT / "grafana" / "build_archive_dashboard.py"
+        ),
     )
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses resolve their module while the class is created
-    spec.loader.exec_module(module)
+    cast(Loader, spec.loader).exec_module(module)
     return module
 
 
