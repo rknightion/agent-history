@@ -41,9 +41,9 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from . import telemetry
-from psycopg.types.json import Jsonb
 
 APP_DB = Path("/opt/agentic-journal/app.db")
 VIEW = "ah_export_session_summary"
@@ -79,8 +79,10 @@ class _Skip(Exception):
 
 def _ts(value: str) -> datetime:
     if not isinstance(value, str):
-        raise ValueError("analysed_at must be a timestamp string")
-    timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        # Callers classify invalid export values by catching ValueError.
+        raise ValueError("analysed_at must be a timestamp string")  # noqa: TRY004
+    # Keep the existing parsing boundary: fromisoformat also accepts Z as a date/time separator.
+    timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))  # noqa: FURB162
     if timestamp.utcoffset() is None:
         raise ValueError("analysed_at must include a timezone")
     return timestamp
@@ -134,7 +136,8 @@ def _open_view(db_path: Path) -> sqlite3.Connection:
     except sqlite3.Error as exc:
         try:
             view.close()  # type: ignore[possibly-undefined]
-        except Exception:
+        # Cleanup must neither mask the read failure nor emit a possibly sensitive driver message.
+        except Exception:  # noqa: BLE001, S110
             pass
         msg = str(exc)
         if "no such table" in msg or "no such view" in msg:

@@ -41,25 +41,25 @@ def clean(conn):
 
 
 def make_row(**over) -> dict:
-    base = dict(
-        journal_conversation_id="conv-1",
-        agent="claude",
-        session_uid="sess-1",
-        agent_id="",
-        namespace="claude-personal",
-        revision_id="rev-1",
-        analysed_at="2026-09-20T10:00:00Z",
-        model="claude-sonnet-5",
-        title="Title",
-        objective="Objective",
-        narrative="Narrative",
-        outcomes='["did a"]',
-        unfinished='["todo b"]',
-        classification="Personal",
-        project="camden",
-        topics_json='[{"slug":"grafana","provenance":"auto","confidence":0.8}]',
-        app_instance_id="inst-1",
-    )
+    base = {
+        "journal_conversation_id": "conv-1",
+        "agent": "claude",
+        "session_uid": "sess-1",
+        "agent_id": "",
+        "namespace": "claude-personal",
+        "revision_id": "rev-1",
+        "analysed_at": "2026-09-20T10:00:00Z",
+        "model": "claude-sonnet-5",
+        "title": "Title",
+        "objective": "Objective",
+        "narrative": "Narrative",
+        "outcomes": '["did a"]',
+        "unfinished": '["todo b"]',
+        "classification": "Personal",
+        "project": "camden",
+        "topics_json": '[{"slug":"grafana","provenance":"auto","confidence":0.8}]',
+        "app_instance_id": "inst-1",
+    }
     base.update(over)
     return base
 
@@ -98,7 +98,7 @@ def insert_session(
     ).fetchone()[0]
 
 
-def fetch_summary(conn, conv: str) -> dict | None:
+def fetch_summary(conn, conv: str) -> dict:
     cur = conn.execute(
         "SELECT session_id, namespace, agent, session_uid, agent_id, app_instance_id, title, "
         "outcomes, unfinished, classification, project, model, analysed_at "
@@ -106,8 +106,7 @@ def fetch_summary(conn, conv: str) -> dict | None:
         (conv,),
     )
     row = cur.fetchone()
-    if row is None:
-        return None
+    assert row is not None, f"Missing summary for {conv}"
     return dict(zip([d.name for d in cur.description], row))
 
 
@@ -400,17 +399,17 @@ def write_log(clean):
     clean.execute(_TRIGGER_DDL)
     clean.commit()
 
-    def writes() -> list[tuple[str, str, int]]:
-        return clean.execute(
-            "SELECT tbl, op, count(*) FROM ah.test_write_log GROUP BY tbl, op ORDER BY tbl, op"
-        ).fetchall()
+    class WriteLog:
+        def __call__(self) -> list[tuple[str, str, int]]:
+            return clean.execute(
+                "SELECT tbl, op, count(*) FROM ah.test_write_log GROUP BY tbl, op ORDER BY tbl, op"
+            ).fetchall()
 
-    def reset() -> None:
-        clean.execute("DELETE FROM ah.test_write_log")
+        def reset(self) -> None:
+            clean.execute("DELETE FROM ah.test_write_log")
 
-    writes.reset = reset  # type: ignore[attr-defined]
     try:
-        yield writes
+        yield WriteLog()
     finally:
         clean.rollback()
         clean.execute(_TRIGGER_DROP)

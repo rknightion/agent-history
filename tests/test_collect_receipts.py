@@ -171,7 +171,7 @@ def test_collector_cli_dry_run_and_active_hard_deadline(tmp_path):
     config.write_text(f'[git]\nrepos = []\n[collector]\nhomes = {{}}\nlock_file = "{tmp_path / "lock"}"\n')
     cli = Path(sys.executable).with_name("agent-history-collect")
     result = subprocess.run(
-        [str(cli), "--dry-run", "--config", str(config)], capture_output=True, text=True, timeout=10
+        [str(cli), "--dry-run", "--config", str(config)], check=False, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["ok"] is True
@@ -195,7 +195,7 @@ sys.argv = [cli, "--dry-run", "--config", config]
 runpy.run_path(cli, run_name="__main__")
 """
     result = subprocess.run(
-        [sys.executable, "-c", script, str(cli), str(config)], capture_output=True, text=True, timeout=10
+        [sys.executable, "-c", script, str(cli), str(config)], check=False, capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 124, result.stderr
     active, expired = map(json.loads, result.stdout.splitlines())
