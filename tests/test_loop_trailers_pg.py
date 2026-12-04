@@ -2,11 +2,12 @@
 
 from datetime import timedelta
 
-from agent_history import load
+import test_loop_identity_pg as helpers
 from test_loop_identity_pg import GOAL, index_launch
 from test_loop_links_pg import ROOT, assistant, header, message, write
 from test_loop_outcomes import AT
-import test_loop_identity_pg as helpers
+
+from agent_history import load
 
 clean = helpers.clean
 conn = helpers.conn

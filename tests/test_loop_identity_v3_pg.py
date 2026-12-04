@@ -4,11 +4,11 @@ import os
 from datetime import timedelta
 
 import pytest
-
-from agent_history import load
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 from test_loop_identity_v3 import AT, CHARTER, CLOSEOUT, DIGEST, HEADER
 from test_loop_launch_v3_pg import transcript
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
@@ -146,8 +146,9 @@ def test_retained_postpass_unicode_first_line_cannot_finish(clean, tmp_path):
 
 
 def test_postpass_computes_one_projection_for_completion_and_identity(clean, tmp_path, monkeypatch):
-    from agent_history import loop_identity_v3 as v3
     from test_loop_identity_v3_pipeline import captured_fixture
+
+    from agent_history import loop_identity_v3 as v3
 
     calls = 0
     original = v3.projections
@@ -166,6 +167,7 @@ def test_postpass_computes_one_projection_for_completion_and_identity(clean, tmp
 
 def test_retained_unicode_body_agrees_with_collected_file_hash(clean, tmp_path):
     import hashlib
+
     from test_loop_identity_v3_repair import add_patch, patch_fixture
 
     content = HEADER + "\nbody\u2028+suffix\n"

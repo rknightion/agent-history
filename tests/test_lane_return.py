@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("psycopg")
 
-from agent_history.loops import parse_lane_return, parse_lane_returns, parse_status_line  # noqa: E402
+from agent_history.loops import parse_lane_return, parse_lane_returns, parse_status_line
 
 V2 = {
     "v": 2,

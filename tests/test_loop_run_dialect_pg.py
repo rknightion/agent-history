@@ -2,21 +2,24 @@
 
 import hashlib
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from agent_history import load, loops
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
-from test_loop_identity_v3 import AT as V3_AT, CHARTER, CLOSEOUT as V3_CLOSEOUT, DIGEST, HEADER as V3_HEADER
+from test_loop_identity_v3 import AT as V3_AT
+from test_loop_identity_v3 import CHARTER, DIGEST
+from test_loop_identity_v3 import CLOSEOUT as V3_CLOSEOUT
+from test_loop_identity_v3 import HEADER as V3_HEADER
 from test_loop_launch_v3_pg import transcript
 from test_loop_links_pg import CWD, ROOT, assistant, header, message, write
+
+from agent_history import load, loops
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
 
 # A run long past, so its lifecycle reads stale rather than running whenever the suite runs.
-T0 = datetime(2026, 10, 4, 9, tzinfo=timezone.utc)
+T0 = datetime(2026, 10, 4, 9, tzinfo=UTC)
 RUN = "run-20261123-1"
 AUTHORITY = f"{CWD}/codex/{RUN}/AUTHORITY.md"
 CLOSEOUT = f"{CWD}/codex/{RUN}/CLOSEOUT.md"
@@ -204,7 +207,7 @@ def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_p
     # A second machine's different bytes revoke the closeout end and its counts.
     collect(clean, machine="machine-b", body=CLOSEOUT_BODY + "More.\n", counts=(5, 0))
     refresh(clean)
-    landed, done, parked, status, evidence, _ = counts(clean)
+    landed, _, parked, status, evidence, _ = counts(clean)
     assert (landed, parked, evidence) == (None, None, "root_last_event") and status != "finished"
 
 

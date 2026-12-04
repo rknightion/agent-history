@@ -5,13 +5,13 @@ import json
 from datetime import timedelta
 
 import pytest
+from test_loop_identity_v3 import AT, CLOSEOUT, CWD, HEADER, RUN
+from test_loop_identity_v3_pipeline import captured_fixture
 
 from agent_history import load
 from agent_history.loop_identity_v3 import project, structured_closeout
 from agent_history.memstore import MemStore, run_file
 from agent_history.model import FileContext
-from test_loop_identity_v3 import AT, CLOSEOUT, CWD, HEADER, RUN
-from test_loop_identity_v3_pipeline import captured_fixture
 
 
 def mutation_patch(directive):

@@ -4,7 +4,6 @@ import os
 from datetime import timedelta
 
 import pytest
-
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 from test_loop_links_pg import assistant, header, message, write
 from test_loop_run_dialect_pg import (
@@ -13,17 +12,19 @@ from test_loop_run_dialect_pg import (
     CWD,
     RUN,
     T0,
-    clean as _clean,  # noqa: F401 - re-exported under the name the tests request
     refresh,
     run_root,
     stamp,
     tool_write,
 )
+from test_loop_run_dialect_pg import (
+    clean as _clean,
+)
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
 
-clean = _clean  # noqa: F811
+clean = _clean
 
 EXECUTOR = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 

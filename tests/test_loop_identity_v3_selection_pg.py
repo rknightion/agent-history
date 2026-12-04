@@ -4,9 +4,10 @@ import hashlib
 import json
 from datetime import timedelta
 
-from agent_history import loop_identity_v3 as v3
 from test_loop_identity_v3 import AT, CWD, HEADER
 from test_loop_identity_v3_pg import clean, conn, pytestmark  # noqa: F401 - disposable fixtures and DSN guard
+
+from agent_history import loop_identity_v3 as v3
 
 
 def history(db, total=130):

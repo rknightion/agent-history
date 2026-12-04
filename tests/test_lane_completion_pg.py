@@ -7,9 +7,9 @@ from __future__ import annotations
 import os
 
 import pytest
+from test_loop_links_pg import conn, fixture, refresh  # noqa: F401 - real disposable catalogue fixture
 
 from agent_history import reader
-from test_loop_links_pg import conn, fixture, refresh  # noqa: F401 - real disposable catalogue fixture
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")

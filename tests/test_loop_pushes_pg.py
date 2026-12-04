@@ -2,8 +2,9 @@
 
 from datetime import timedelta
 
-from agent_history import load
 from test_loop_trailers_pg import clean, conn, pytestmark, setup_run  # noqa: F401
+
+from agent_history import load
 
 
 def push(db, uid, session, at, evidence, sha=None, branch=None):

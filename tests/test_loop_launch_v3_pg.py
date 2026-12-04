@@ -4,8 +4,7 @@ import json
 import os
 
 import pytest
-
-from agent_history import load
+from test_loop_launch_v3 import CHARTER, CLOSEOUT, PROMPT
 from test_loop_links_pg import (
     AT,
     CWD,
@@ -17,7 +16,8 @@ from test_loop_links_pg import (
     refresh,
     write,
 )
-from test_loop_launch_v3 import CHARTER, CLOSEOUT, PROMPT
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")

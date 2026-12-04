@@ -27,6 +27,7 @@ def test_v3_recognition_is_shape_based_and_freezes_compatibility_paths(at):
         "campaign_slug": "synthetic",
     }
     v2 = loops._launch("You are the root. Write codex/report-synthetic-loop14.md.", CWD, at)
+    assert v2 is not None
     assert (v2["mode"], v2["report"]) == ("v2", CWD + "/codex/report-synthetic-loop14.md")
     assert loops._report_meta(v2["report"])["goal_path"] == CWD + "/codex/goal-synthetic-loop14.md"
 
@@ -76,6 +77,7 @@ def test_report_tokens_keep_v2_recognition_and_ambiguity_with_incidental_closeou
         for hit in (parsed, catalogue):
             assert hit is not None
             assert (hit["mode"], hit["report"], hit["loop"]) == ("v2", CWD + "/codex/report-synthetic-loop14.md", 14)
+        assert catalogue is not None
         assert loops._report_meta(catalogue["report"])["goal_path"] == CWD + "/codex/goal-synthetic-loop14.md"
 
 
@@ -95,10 +97,11 @@ def test_file_backed_parser_accepts_both_shapes_without_a_date_cutover(tmp_path)
 
 @pytest.mark.parametrize("agent", ["claude", "codex", "pi"])
 def test_v3_recognition_through_real_transcript_parsers(tmp_path, agent):
+    from test_loop_launch_v3_pg import transcript
+
     from agent_history import load
     from agent_history.memstore import MemStore, run_file
     from agent_history.model import FileContext
-    from test_loop_launch_v3_pg import transcript
 
     path = transcript(tmp_path, agent)
     context = FileContext(
