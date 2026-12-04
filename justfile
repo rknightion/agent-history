@@ -39,28 +39,14 @@ fmt-check:
 # Lint Python and the justfile
 [group('check')]
 lint:
-    uv run --locked --group dev ruff check .
+    uv run --locked --group dev ruff check --select E4,E7,E9,F,PGH,TID251 --ignore E731,E741 .
+    uv run --locked --group dev python scripts/check_python.py ruff
     just --dump --dump-format json > /dev/null
 
-# Type-check utilities and the covered transcript parser, loader support and efficiency paths.
+# Type-check the same tracked Python inventory as the wider Ruff pass.
 [group('check')]
 typecheck-tools:
-    uv run --locked --group dev ty check bin/baseline-ledger.py grafana scripts tests/fixtures/pi \
-        src/agent_history/parse_claude.py src/agent_history/parse_codex.py \
-        src/agent_history/parse_opencode.py src/agent_history/parse_pi.py \
-        tests/opencode_native.py tests/test_antigravity_namespace.py tests/test_antigravity_namespace_pg.py \
-        tests/test_loader_pi_pg.py tests/test_loader_pi_progress_pg.py \
-        tests/test_opencode_namespace.py tests/test_opencode_namespace_pg.py \
-        tests/test_parse_claude.py tests/test_parse_codex.py tests/test_parse_pi.py tests/test_parse_pi_parent_wake.py \
-        src/agent_history/efficiency/parser.py tests/test_efficiency_contract.py \
-        src/agent_history/drain.py src/agent_history/source_availability.py src/agent_history/structure.py \
-        tests/test_autovacuum_pg.py tests/test_cold_sources_pg.py tests/test_load_columns_pg.py tests/test_loader_pg.py \
-        tests/test_rebuild_generation_boundary_pg.py tests/test_rebuild_keeps_summaries_pg.py \
-        tests/test_rebuild_reader_fence_pg.py tests/test_rebuild_source_tiers_pg.py tests/test_refresh_metrics_pg.py \
-        tests/test_seed_pricing_pg.py tests/test_structure_pg.py tests/test_subagent_spawn_child_idx_pg.py \
-        src/agent_history/efficiency/__init__.py src/agent_history/efficiency/context_windows.py \
-        src/agent_history/metrics/efficiency.py tests/efficiency_transcripts.py tests/test_context_windows.py \
-        tests/test_efficiency_classifier.py tests/test_efficiency_collector.py tests/test_efficiency_pg.py tests/test_efficiency_v3.py
+    uv run --locked --group dev python scripts/check_python.py ty
 
 # Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them)
 [group('check')]
