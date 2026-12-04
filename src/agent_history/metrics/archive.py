@@ -18,6 +18,7 @@ from .catalogue import gauge
 
 RECEIPT = re.compile(r"\d{8}T\d{6}\.\d+Z\.json\Z")
 NAMESPACE = re.compile(r"(pi|claude|codex)-[a-z0-9-]{1,48}\Z")
+_DEFAULT_LABELS = MetricsLabels()
 
 
 def family(name: str, help_text: str, values: list[tuple[dict[str, str], float]]) -> Family:
@@ -26,7 +27,7 @@ def family(name: str, help_text: str, values: list[tuple[dict[str, str], float]]
     )
 
 
-def namespace_labels(namespace: str, trusted: MetricsLabels = MetricsLabels()) -> dict[str, str]:
+def namespace_labels(namespace: str, trusted: MetricsLabels = _DEFAULT_LABELS) -> dict[str, str]:
     agent, profile = namespace.split("-", 1)
     machine = "shared"
     if profile.startswith("standalone-"):
@@ -220,7 +221,7 @@ class ArchiveCollector:
         retention_days: int = 90,
         *,
         namespaces=(),
-        labels: MetricsLabels = MetricsLabels(),
+        labels: MetricsLabels = _DEFAULT_LABELS,
     ):
         self.paths = {"hot": hot, "cold": cold, "incoming": incoming, "conflicts": conflicts}
         self.retention_days = retention_days

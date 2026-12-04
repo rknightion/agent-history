@@ -10,8 +10,8 @@ from __future__ import annotations
 import importlib
 import os
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 from agent_history import telemetry
 
@@ -397,7 +397,7 @@ class Bridge:
         self.unmapped: frozenset[str] = frozenset()
 
     @classmethod
-    def create(cls) -> "Bridge | None":
+    def create(cls) -> Bridge | None:
         """A bridge only when metric export is explicitly enabled and cumulative; otherwise None."""
         if not telemetry.metrics_enabled():
             return None
