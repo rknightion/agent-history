@@ -4,10 +4,9 @@ import os
 
 import psycopg
 import pytest
+from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 
 from agent_history import load
-
-from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN,

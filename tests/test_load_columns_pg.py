@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN,
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
-TS = datetime(2026, 9, 25, 12, tzinfo=timezone.utc)
+TS = datetime(2026, 9, 25, 12, tzinfo=UTC)
 KEY = SessionKey("pi", "synthetic-telemetry")
 CTX = FileContext("/synthetic/session.jsonl", "pi-lab/session.jsonl", "pi-lab", "pi", "lab", None, "main")
 
@@ -42,9 +42,9 @@ CASES = [
         {
             "duration_ms": ("integer", 120, 0),
             "latency_basis": ("text", "pi_request_to_entry", "codex_prev_boundary_to_usage"),
-            "cost_usd": ("numeric", Decimal("0.1234567890123456789"), Decimal("0")),
+            "cost_usd": ("numeric", Decimal("0.1234567890123456789"), Decimal(0)),
             "cost_from_provider": ("boolean", True, False),
-            "cost_estimate_usd": ("numeric", Decimal("0.0080000000000000001"), Decimal("0")),
+            "cost_estimate_usd": ("numeric", Decimal("0.0080000000000000001"), Decimal(0)),
             "thinking_ms": ("integer", 60, 0),
             "raw_stop_reason": ("text", "toolUse", "stop"),
             "api": ("text", "synthetic-api", "synthetic-api-v2"),

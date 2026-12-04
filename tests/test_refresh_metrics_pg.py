@@ -1,20 +1,20 @@
 """A pass that ends with file errors still writes its metrics instead of raising."""
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from agent_history import load
 from test_litellm_usage_pg import transcript
 from test_loop_identity_pg import clean, conn  # noqa: F401 - real disposable catalogue fixture
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif("agent_history_test" not in DSN, reason="scratch database not set")
 
 
 def test_a_pass_with_file_errors_keeps_the_previous_success_time(clean, tmp_path):  # noqa: F811
-    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     real = {"input_tokens": 1, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
     transcript(tmp_path, at, [("msg_synthetic-metrics", "end_turn", real)])
     sources = {"claude-metrics": tmp_path}

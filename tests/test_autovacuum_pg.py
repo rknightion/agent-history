@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from typing import cast
 
 import psycopg
 import pytest
@@ -17,8 +18,15 @@ from agent_history import cli, load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
+
+
+def database_name(dsn: str) -> str:
+    # With no keyword overrides, psycopg decodes every supplied value as a string.
+    return cast(str, conninfo_to_dict(dsn).get("dbname", ""))
+
+
 pytestmark = pytest.mark.skipif(
-    "agent_history_test" not in conninfo_to_dict(DSN).get("dbname", ""),
+    "agent_history_test" not in database_name(DSN),
     reason="disposable catalogue DSN required",
 )
 MIGRATION = "034_backlog_autovacuum.sql"
@@ -34,9 +42,7 @@ def writer_dsn(name):
 @pytest.fixture
 def catalogue():
     """Isolated database, with the same extensions and schema owner as roles.sql."""
-    assert "agent_history_test" in conninfo_to_dict(ADMIN_DSN).get("dbname", ""), (
-        "disposable administrative DSN required"
-    )
+    assert "agent_history_test" in database_name(ADMIN_DSN), "disposable administrative DSN required"
     name = f"agent_history_test_autovacuum_{uuid.uuid4().hex}"
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
@@ -58,6 +64,7 @@ def run_init(name):
         capture_output=True,
         text=True,
         timeout=90,
+        check=False,
     )
     # A connection error can contain the DSN, so do not echo subprocess diagnostics.
     assert result.returncode == 0, "init CLI failed"

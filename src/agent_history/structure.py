@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
+from typing import LiteralString
 
 import psycopg
 
@@ -19,7 +20,7 @@ from . import run_refusals
 
 # --- repos -----------------------------------------------------------------------------------
 
-REPO_SQL = [
+REPO_SQL: list[LiteralString] = [
     # Checkout roots seen in dirty sessions' cwd and touched paths (relative paths resolve against cwd).
     """
     WITH roots AS (
@@ -71,7 +72,7 @@ REPO_SQL = [
 
 # --- continuations ---------------------------------------------------------------------------
 
-CONTINUATION_SQL = [
+CONTINUATION_SQL: list[LiteralString] = [
     """
     UPDATE ah.session_continuation c SET child_session_id = s.id
     FROM ah.session s
@@ -108,7 +109,7 @@ CONTINUATION_SQL = [
 
 # The queue and watermark are derived data. Appends read only queued rows; changes
 # to an existing position or a late row invalidate that session's watermark.
-SEQ_SQL = [
+SEQ_SQL: list[LiteralString] = [
     "INSERT INTO ah.session_sequence_state(session_id) SELECT session_id FROM dirty_now ON CONFLICT DO NOTHING",
     "SELECT s.session_id FROM ah.session_sequence_state s JOIN dirty_now d USING (session_id) ORDER BY s.session_id FOR UPDATE OF s",
     "DROP TABLE IF EXISTS seq_queue, seq_pending, seq_full, seq_now, seq_io_now",
@@ -228,7 +229,7 @@ WHERE s.id = d.session_id AND s.first_prompt_event_uid IS DISTINCT FROM f.event_
 # returned ("Script running with cell ID <id>") by an exec or wait call in the same session: an invented
 # id (none, x, bogus, ...) where the model meant collaboration wait_agent. A wait on the session's own
 # cell that has since finished stays not_found. migrations/008_fake_cell_wait.sql backfills the same rule.
-ERROR_SQL = [
+ERROR_SQL: list[LiteralString] = [
     """
     WITH own_cells AS MATERIALIZED (
         SELECT DISTINCT c.session_id,
@@ -339,7 +340,7 @@ REVIEWER_ROLE = r"(review|auditor)"
 FANOUT_TYPES = r"^(agent-workflows:)"
 FANOUT_MIN_SPAWNS = 8
 
-ORCH_SQL = [
+ORCH_SQL: list[LiteralString] = [
     "DROP TABLE IF EXISTS orch_roots, orch_tree, orch_root_kind, orch_launch, orch_new",
     # Trees to recompute: the roots of dirty sessions, plus loop roots of dirty heuristic members.
     """
@@ -484,7 +485,7 @@ RETURNING s.id
 
 # --- change feed -----------------------------------------------------------------------------
 
-CHANGE_SQL = [
+CHANGE_SQL: list[LiteralString] = [
     """
     UPDATE ah.session s SET content_changed_at = now()
     FROM dirty_now d WHERE s.id = d.session_id AND NOT s.is_stub
@@ -545,7 +546,7 @@ def prepare_errors(conn: psycopg.Connection) -> None:
     helpers = (Path(__file__).parent / "sql" / "structure.sql").read_text()
     definitions = []
     for name in ("error_excerpt", "error_class_of"):
-        match = re.search(rf"CREATE OR REPLACE FUNCTION ah\.{name}\(.*?\$\$;", helpers, re.S)
+        match = re.search(rf"CREATE OR REPLACE FUNCTION ah\.{name}\(.*?\$\$;", helpers, re.DOTALL)
         if match is None:
             raise RuntimeError(f"missing classifier helper definition: {name}")
         definitions.append(match.group())

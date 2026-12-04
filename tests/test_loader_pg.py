@@ -203,7 +203,8 @@ def test_one_failing_file_does_not_stop_the_run(clean, tmp_path, monkeypatch):
         if agent != "codex":
             return cls, version
 
-        class Exploding(cls):
+        # Subclass the parser selected by the real dispatcher to inject only a flush failure.
+        class Exploding(cls):  # ty: ignore[unsupported-base]
             def flush(self):
                 raise RuntimeError("boom")
         return Exploding, version
@@ -231,8 +232,10 @@ def test_lock_held_keeps_previous_success(clean, tmp_path):
         load.unlock(other)
         other.close()
     stats = refresh(clean, hot, cold, textfile)
-    stamp = float([l for l in textfile.read_text().splitlines()
-                   if l.startswith("agent_history_last_success_timestamp_seconds")][0].split()[1])
+    metric_line = next((line for line in textfile.read_text().splitlines()
+                        if line.startswith("agent_history_last_success_timestamp_seconds")), None)
+    assert metric_line is not None
+    stamp = float(metric_line.split()[1])
     assert time.time() - stamp < 60
 
 
