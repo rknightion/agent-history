@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -59,11 +59,11 @@ def live_config(monkeypatch):
 
 @pytest.fixture
 def transcript(tmp_path):
-    at = datetime.now(timezone.utc) - timedelta(minutes=2)
+    at = datetime.now(UTC) - timedelta(minutes=2)
     source = tmp_path / "pi"
     path = source / "sessions" / "-synthetic-" / "synthetic.jsonl"
     path.parent.mkdir(parents=True)
-    records = [
+    records: list[dict] = [
         {
             "type": "session",
             "id": "11111111-1111-4111-8111-111111111111",
@@ -415,7 +415,7 @@ def test_historical_budget_survives_rebuild_and_missing_usage(clean, transcript,
         admitted = list(executor.map(reserve, range(25)))
     amount = loop_live.reservation("summary")
     spent = initial + sum(admitted) * amount
-    assert spent <= Decimal("5") < spent + amount
+    assert spent <= Decimal(5) < spent + amount
     assert clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0] == spent
     clean.commit()
     before = clean.execute("SELECT reserved_usd FROM ah.loop_live_budget").fetchone()[0]

@@ -4,13 +4,16 @@ import json
 from datetime import timedelta
 
 import pytest
+from test_loop_live import AT, event
+from test_loop_live_pg import DSN, fake_infer, refresh, scratch_database
+from test_loop_live_pg import clean as _clean_fixture
+from test_loop_live_pg import transcript as _transcript_fixture
 
 from agent_history import loop_live, loops
 from agent_history.config import Config, LoopLive, parse_config
-from test_loop_live import AT, event
-from test_loop_live_pg import DSN, fake_infer, refresh, scratch_database
-from test_loop_live_pg import clean as clean
-from test_loop_live_pg import transcript as transcript
+
+clean = _clean_fixture
+transcript = _transcript_fixture
 
 REPORT = "/tmp/synthetic/codex/report-synthetic-loop1.md"
 TARGET = "codex/state-synthetic-loop1.jsonl"

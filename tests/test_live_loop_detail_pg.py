@@ -11,18 +11,29 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from psycopg import errors  # noqa: E402
-
 import test_live_loop_tasks_pg as tasks_pg  # noqa: E402
-from agent_history import load  # noqa: E402
+from psycopg import errors  # noqa: E402
 from psycopg.conninfo import make_conninfo  # noqa: E402
-from test_live_loop_tasks_pg import CWD, OTHER_REPO, REPO, Claude, header, identify, iso, login, refresh, write  # noqa: E402
+from test_live_loop_tasks_pg import (  # noqa: E402
+    CWD,
+    OTHER_REPO,
+    REPO,
+    Claude,
+    header,
+    identify,
+    iso,
+    login,
+    refresh,
+    write,
+)
+
+from agent_history import load  # noqa: E402
 
 # Shared fixtures: the scratch catalogue, the admin connection and the shipped narrow role.
 db = tasks_pg.db
@@ -148,7 +159,7 @@ def charter(
     conn.execute(
         "INSERT INTO ah.loop_run_metadata (machine, path, kind, sha256, file_mtime, repo_origin, task_ids) "
         "VALUES (%s, %s, 'charter', %s, %s, %s, %s)",
-        (machine, path, "0" * 64, mtime or datetime.now(timezone.utc), origin, ids),
+        (machine, path, "0" * 64, mtime or datetime.now(UTC), origin, ids),
     )
     conn.commit()
     return path
@@ -229,7 +240,7 @@ def states(loop: dict) -> dict[str, tuple]:
 
 
 def test_document_keys_states_events_and_landings(conn, tmp_path):
-    start = datetime.now(timezone.utc) - timedelta(minutes=30)
+    start = datetime.now(UTC) - timedelta(minutes=30)
     loop = lanes_loop(tmp_path, 7, start)
     # APP-0002: planned and dispatched, then landed by a commit, which outranks its live lane.
     loop.dispatch("toolu_l2", header("L02", "APP-0002", "Landed task"))
@@ -346,7 +357,7 @@ def test_document_keys_states_events_and_landings(conn, tmp_path):
 
 
 def test_running_state_and_no_charter(conn, tmp_path):
-    loop = lanes_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "APP-0001", "Live"))
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -364,11 +375,11 @@ def test_running_state_and_no_charter(conn, tmp_path):
 
 
 def test_charter_row_prefers_the_newest_collected_ids(conn, tmp_path):
-    loop = lanes_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
     identify(conn, 7, REPO)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     # The newer copy came from a collector that does not record task IDs yet: the older ids win.
     charter(conn, 7, ["APP-0002", "APP-0001"], machine="machine-a", mtime=now - timedelta(minutes=5))
     charter(conn, 7, None, machine="machine-b", mtime=now)
@@ -392,7 +403,7 @@ def test_charter_row_prefers_the_newest_collected_ids(conn, tmp_path):
 
 
 def test_overlapping_loops_attribute_landings_by_task_and_window(conn, tmp_path):
-    start = datetime.now(timezone.utc) - timedelta(minutes=60)
+    start = datetime.now(UTC) - timedelta(minutes=60)
     first = lanes_loop(tmp_path, 7, start)
     first.dispatch("toolu_a1", header("a1", "APP-0101", "First loop task"))
     first.save()
@@ -472,7 +483,7 @@ def test_function_is_definer_pinned_and_not_public(conn):
 
 def test_scoped_role_reads_its_repo_only(conn, tmp_path, role_dsn, admin_dsn):
     for n in (7, 9):
-        loop = lanes_loop(tmp_path, n, datetime.now(timezone.utc) - timedelta(minutes=30))
+        loop = lanes_loop(tmp_path, n, datetime.now(UTC) - timedelta(minutes=30))
         loop.dispatch(f"toolu_{n}", header("w1", f"APP-0{n}00", "Synthetic task"))
         loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -537,7 +548,7 @@ def test_collector_upsert_keeps_null_and_empty_task_ids_apart(conn, tmp_path):
             "kind": kind,
             "sha256": "0" * 64,
             "line1": None,
-            "file_mtime": datetime.now(timezone.utc),
+            "file_mtime": datetime.now(UTC),
             "repo_origin": REPO,
             "landed_count": None,
             "parked_count": None,
@@ -563,7 +574,7 @@ def test_collector_upsert_keeps_null_and_empty_task_ids_apart(conn, tmp_path):
 
 
 def test_opencode_dispatch_links_its_call_and_returns(conn, tmp_path):
-    loop = lanes_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.dispatch("toolu_w2", header("w2", "ABC-0124", "Still running"))
     loop.hand_back("toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123")
@@ -577,7 +588,7 @@ def test_opencode_dispatch_links_its_call_and_returns(conn, tmp_path):
 
 
 def test_antigravity_dispatch_links_its_call_and_returns(conn, tmp_path):
-    loop = lanes_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = lanes_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.dispatch("toolu_w2", header("w2", "ABC-0124", "Still running"))
     loop.hand_back("toolu_w1", header("w1", "ABC-0123", "Fix the widget"), "w1", "complete", "ABC-0123")

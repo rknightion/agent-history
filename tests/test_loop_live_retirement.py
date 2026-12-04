@@ -4,8 +4,9 @@ import os
 import subprocess
 import sys
 from contextlib import nullcontext
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from typing import cast
 
 from agent_history import loop_live
 from agent_history.config import LoopLive
@@ -13,7 +14,7 @@ from agent_history.config import LoopLive
 
 def test_queued_work_cannot_be_claimed_or_paid(monkeypatch):
     mutations, providers = [], []
-    at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    at = datetime(2026, 1, 1, tzinfo=UTC)
 
     class QueuedConnection:
         autocommit = True
@@ -30,7 +31,7 @@ def test_queued_work_cannot_be_claimed_or_paid(monkeypatch):
             elif sql.startswith("UPDATE ah.loop_live_job SET claimed_at"):
                 mutations.append(sql)
                 row = (at,)
-            elif sql.startswith("SELECT response,error") or sql.startswith("SELECT 1 FROM"):
+            elif sql.startswith(("SELECT response,error", "SELECT 1 FROM")):
                 row = None
             else:
                 mutations.append(sql)
@@ -50,7 +51,8 @@ def test_queued_work_cannot_be_claimed_or_paid(monkeypatch):
         providers.append(args)
         raise TimeoutError("synthetic provider edge")
 
-    drained = loop_live.drain_one(QueuedConnection(), config, infer)
+    # This fake provides only the connection operations the retired worker used to call.
+    drained = loop_live.drain_one(cast(loop_live.psycopg.Connection, QueuedConnection()), config, infer)
     assert drained is False, f"retired work was admitted: {len(mutations)} mutations, {len(providers)} provider calls"
     assert mutations == []
     assert providers == []
@@ -75,6 +77,7 @@ def test_retired_worker_entrypoints_do_not_load_config_or_connect(monkeypatch, t
     result = subprocess.run(
         [sys.executable, "-m", "agent_history.loop_live", "--every", "1"],
         env={**os.environ, "AGENT_HISTORY_CONFIG": str(config)},
+        check=False,
         capture_output=True,
         text=True,
         timeout=5,

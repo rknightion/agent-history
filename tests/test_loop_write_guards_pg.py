@@ -23,8 +23,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from psycopg.types.json import Jsonb
-
-from agent_history import load
 from test_loop_closeout_counts_pg import DSN, SLUG, observe, wipe
 from test_loop_identity_pg import GOAL, conn  # noqa: F401 - disposable catalogue fixture
 from test_loop_identity_v3 import AT
@@ -33,6 +31,8 @@ from test_loop_launch_v3_pg import transcript
 from test_loop_outcomes import encoded, outcome_events
 from test_loop_outcomes_pg import collect, launch
 from test_loop_v3_status_pg import stamp
+
+from agent_history import load
 
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
 

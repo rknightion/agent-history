@@ -15,10 +15,11 @@ import os
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -34,7 +35,7 @@ DIGEST_BYTES = 12000
 # bound only: lowering token reservations still requires a verified tokenizer/framing bound.
 REQUEST_BYTES = 32768
 OUTPUT_LIMIT = 2048
-DAILY_CAP = Decimal("5")
+DAILY_CAP = Decimal(5)
 FEE_ALLOWANCE = Decimal("1.05")
 JEV_MODEL = "jev-1.13.0"
 SUMMARY_MODEL = "deepseek/deepseek-flash"
@@ -166,7 +167,7 @@ def _live_timestamp(value: Any) -> str | None:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         return None
     try:
-        return value.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        return value.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
     except ValueError, OverflowError:
         return None
 
@@ -175,7 +176,9 @@ def _timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        # Keep historical normalisation: a Z date/time separator is not accepted.
+        normalised = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalised)
         return parsed if parsed.tzinfo else None
     except ValueError:
         return None
@@ -551,7 +554,7 @@ def append_events(
         and not output_truncated
         and all(receipts)
         and len(seqs) == candidate_count
-        and all(a < b for a, b in zip(seqs, seqs[1:]))
+        and all(a < b for a, b in pairwise(seqs))
     )
     unique_receipts = all(kind in {"append", "status"} for kind, _, _ in properties)
     # Only the final list item sets successful shell status. No OR, pipeline, background or
@@ -564,7 +567,7 @@ def append_events(
         and all(op == "&&" for _, _, op in parts[final_start:-1])
         and all(returns for _, returns, _ in properties)
     )
-    events = []
+    events: list[dict] = []
     receipt_index = 0
     prior_returns = True
     previous = ""
@@ -739,9 +742,10 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
     gates, parks, lands, notes = [], [], [], []
     snapshots: dict[str, dict] = {}
     watches: dict[str, dict] = {}
-    activity = []
-    heartbeat_at = None
-    for e in events:
+    activity: list[datetime] = []
+    heartbeat_at: datetime | None = None
+    for event in events:
+        e: dict[str, Any] = event
         ev = e["ev"]
         if ev == "dispatch":
             # Validate before using lane identity or agent role, not merely before JSONB write.
@@ -882,6 +886,19 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
     if notes:
         fields["last_judgement"] = notes[-1]["text"][:500]
         fields["last_judgement_at"] = _iso(notes[-1]["at"])
+
+    # A later proven snapshot can supersede earlier uncertainty, but never repair a total.
+    # Equal timestamps alone cannot order calls; only an exact caller-recorded call id and
+    # the parsed command order can establish ordering within the same captured invocation.
+    def before_known(e: dict, known: dict | None) -> bool:
+        return known is not None and (
+            e["at"] < known["at"]
+            or e["at"] == known["at"]
+            and e.get("_source_call") is not None
+            and e.get("_source_call") == known.get("_source_call")
+            and e.get("_source_order", 0) < known.get("_source_order", 0)
+        )
+
     for key, kinds in {
         "active_lanes": {"dispatch", "return"},
         "parks_total": {"park"},
@@ -892,20 +909,7 @@ def project(events: list[dict], now: datetime, answers: dict[str, float] | None 
         "ops_state": {"ops"},
     }.items():
         known = snapshots.get(next(iter(kinds))) if key not in {"active_lanes", "parks_total"} else None
-
-        # A later proven snapshot can supersede earlier uncertainty, but never repair a total.
-        # Equal timestamps alone cannot order calls; only an exact caller-recorded call id and
-        # the parsed command order can establish ordering within the same captured invocation.
-        def before_known(e):
-            return known is not None and (
-                e["at"] < known["at"]
-                or e["at"] == known["at"]
-                and e.get("_source_call") is not None
-                and e.get("_source_call") == known.get("_source_call")
-                and e.get("_source_order", 0) < known.get("_source_order", 0)
-            )
-
-        if any((e.get("for_ev") is None or e.get("for_ev") in kinds) and not before_known(e) for e in uncertain):
+        if any((e.get("for_ev") is None or e.get("for_ev") in kinds) and not before_known(e, known) for e in uncertain):
             fields[key] = None
     # Literal readers and observed native activity preserve phase, not structural
     # completeness. A heartbeat cannot prove an opaque shell writer left lanes intact.
@@ -960,8 +964,9 @@ def reservation(kind: str) -> Decimal:
     raise ValueError("unknown reservation kind")
 
 
-def _utc_day(conn: psycopg.Connection):
-    return conn.execute("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone()[0]
+def _utc_day(conn: psycopg.Connection) -> date:
+    row = cast(tuple[date], conn.execute("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date").fetchone())
+    return row[0]
 
 
 def _reserve_outcome(conn: psycopg.Connection, uid: str, key: str, kind: str) -> tuple[str, Any]:
@@ -1070,17 +1075,21 @@ def validate_summary(value: Any) -> dict[str, str]:
     return value
 
 
+def _response_object(value: object, error: str) -> dict:
+    """Malformed provider payloads are ValueErrors, including non-object JSON."""
+    if isinstance(value, dict):
+        return value
+    raise ValueError(error)
+
+
 def jev_result(response: dict) -> dict:
     """Unwrap only the documented CF envelope and optional TypeSafe Completed run record."""
-    if not isinstance(response, dict):
-        raise ValueError("invalid_jev_response")
+    response = _response_object(response, "invalid_jev_response")
     if "success" in response:
         # HTTP 2xx is not success. In particular, 1 and the string "true" are not authority.
         if response["success"] is not True:
             raise ValueError("invalid_jev_success")
-        response = response.get("result")
-        if not isinstance(response, dict):
-            raise ValueError("invalid_jev_response")
+        response = _response_object(response.get("result"), "invalid_jev_response")
     if "model" in response:
         # Documented Workers AI native result. The route chooses the provider/model family;
         # only the authoritative returned version establishes the accepted pin.
@@ -1176,10 +1185,7 @@ def request(config: LoopLive, kind: str, state: dict) -> dict:
         raise ValueError(f"provider_http_{exc.code}: {output}") from exc
     if len(raw) > 262144:
         raise ValueError("response_too_large")
-    result = json.loads(raw)
-    if not isinstance(result, dict):
-        raise ValueError("invalid_response")
-    return result
+    return _response_object(json.loads(raw), "invalid_response")
 
 
 def summary_answer(response: dict) -> dict:
@@ -1191,9 +1197,7 @@ def summary_answer(response: dict) -> dict:
         or choices[0].get("finish_reason") != "stop"
     ):
         raise ValueError("incomplete_summary")
-    message = choices[0].get("message")
-    if not isinstance(message, dict):
-        raise ValueError("invalid_summary_message")
+    message = _response_object(choices[0].get("message"), "invalid_summary_message")
     return validate_summary(_json(message.get("content")))
 
 
@@ -1246,7 +1250,8 @@ def _events(
 ) -> list[dict]:
     from .loops import state_cohorts
 
-    uid = conn.execute("SELECT launch_uid FROM ah.loop_run WHERE id=%s", (loop_id,)).fetchone()[0]
+    run = cast(tuple[str], conn.execute("SELECT launch_uid FROM ah.loop_run WHERE id=%s", (loop_id,)).fetchone())
+    uid = run[0]
     cohorts = state_cohorts(conn, uid).get(uid, [])
     if any(getattr(cohort, "dialect", "v1") == "v3" for _, cohort in cohorts):
         # The v3 log is complete collected evidence for any harness that writes one, so
@@ -1376,7 +1381,8 @@ def refresh(conn: psycopg.Connection) -> None:
     """Project retained evidence and cached history without admitting new paid work."""
     from .loops import PROGRESS_SELECTION_SQL
 
-    now = conn.execute("SELECT transaction_timestamp()").fetchone()[0]
+    clock = cast(tuple[datetime], conn.execute("SELECT transaction_timestamp()").fetchone())
+    now = clock[0]
     try:
         config = load_config().loop_live
         config_error = None
@@ -1395,7 +1401,7 @@ def refresh(conn: psycopg.Connection) -> None:
             )
         ]
     )
-    active = set(r[0] for r in conn.execute(PROGRESS_SELECTION_SQL))
+    active = {r[0] for r in conn.execute(PROGRESS_SELECTION_SQL)}
     completed = [
         r[0]
         for r in conn.execute(
@@ -1431,11 +1437,14 @@ def refresh(conn: psycopg.Connection) -> None:
         state = project(_events(conn, *target[:5]), now)
         # Outcome totals are complete collected-state evidence, not captured shell appends.
         # Overlay before both queue digest and SQL write: phase refresh must not erase them.
-        outcomes = conn.execute(
-            "SELECT tasks_admitted,tasks_landed,parks_total,r.end_evidence,r.mode FROM ah.loops l "
-            "JOIN ah.loop_run r USING(launch_uid) WHERE l.launch_uid=%s",
-            (uid,),
-        ).fetchone()
+        outcomes = cast(
+            tuple[int | None, int | None, int | None, str | None, str | None],
+            conn.execute(
+                "SELECT tasks_admitted,tasks_landed,parks_total,r.end_evidence,r.mode FROM ah.loops l "
+                "JOIN ah.loop_run r USING(launch_uid) WHERE l.launch_uid=%s",
+                (uid,),
+            ).fetchone(),
+        )
         for field, value in zip(("tasks_admitted", "tasks_landed", "parks_total"), outcomes[:3]):
             state[field] = value
         state["phase_input"]["park_events_so_far"] = state["parks_total"]
@@ -1460,9 +1469,12 @@ def refresh(conn: psycopg.Connection) -> None:
             except ValueError as exc:
                 cache_error = str(exc)
                 jev = None
-        previous = conn.execute(
-            "SELECT live_phase,phase_since,headline FROM ah.loops WHERE launch_uid=%s FOR UPDATE", (uid,)
-        ).fetchone()
+        previous = cast(
+            tuple[str | None, datetime | None, str | None],
+            conn.execute(
+                "SELECT live_phase,phase_since,headline FROM ah.loops WHERE launch_uid=%s FOR UPDATE", (uid,)
+            ).fetchone(),
+        )
         since = previous[1] if previous[0] == state["live_phase"] else now if state["live_phase"] else None
         json_fields = {"active_lanes", "last_gate", "last_park", "ops_state"}
         values = [Jsonb(state[k]) if k in json_fields and state[k] is not None else state[k] for k in STRUCTURED]
@@ -1471,7 +1483,9 @@ def refresh(conn: psycopg.Connection) -> None:
         projected = (*values, since, jev_phase, probs_value)
         # Write only when a projected value differs; the cast names each column's type so a NULL or a
         # JSON parameter compares as that type (jsonb equality ignores key order and whitespace).
-        conn.execute(
+        # The SQL fragments come only from the fixed column names and types above.
+        projection_sql = cast(
+            LiteralString,
             "UPDATE ah.loops SET "
             + ",".join(f"{k}=%s" for k in columns)
             + " WHERE launch_uid=%s AND ("
@@ -1479,8 +1493,8 @@ def refresh(conn: psycopg.Connection) -> None:
             + ") IS DISTINCT FROM ("
             + ",".join(f"%s::{LOOP_COLUMN_TYPES[k]}" for k in columns)
             + ")",
-            (*projected, uid, *projected),
         )
+        conn.execute(projection_sql, (*projected, uid, *projected))
         summary = conn.execute(
             "SELECT response,generated_at,model,final_summary FROM ah.loop_live_cache "
             "WHERE launch_uid=%s AND kind='summary' AND error IS NULL AND response IS NOT NULL "

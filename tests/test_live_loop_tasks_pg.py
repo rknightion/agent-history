@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,9 +19,9 @@ psycopg = pytest.importorskip("psycopg")
 
 from psycopg import errors, sql  # noqa: E402
 from psycopg.conninfo import conninfo_to_dict, make_conninfo  # noqa: E402
+from test_live_loop_tasks import CASES  # noqa: E402
 
 from agent_history import load  # noqa: E402
-from test_live_loop_tasks import CASES  # noqa: E402
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
@@ -62,7 +62,7 @@ def conn(db):
 
 
 def iso(at: datetime) -> str:
-    return at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return at.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def write(path: Path, records: list[dict]) -> None:
@@ -213,7 +213,7 @@ def claude_loop(source: Path, n: int, start: datetime) -> Claude:
 
 
 def test_claude_live_returned_unheadered_and_excluded_loops(conn, tmp_path):
-    start = datetime.now(timezone.utc) - timedelta(minutes=30)
+    start = datetime.now(UTC) - timedelta(minutes=30)
     loop7 = claude_loop(tmp_path, 7, start)
     loop7.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop7.dispatch("toolu_w2", header("w2", "ABC-0124", "Returned via notification"))
@@ -257,10 +257,10 @@ def test_claude_live_returned_unheadered_and_excluded_loops(conn, tmp_path):
         "loops": [
             {
                 "loop": 7,
-                "launched_at": launched.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "launched_at": launched.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                 "status": "waiting",
                 "waiting_until": "2030-01-02T03:04:05.000000Z",
-                "observed_at": observed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                "observed_at": observed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                 # w1, r1, w4 and the header-less scout; w2 and w3 have returned.
                 "active_lanes": 4,
                 "tasks": [
@@ -277,7 +277,7 @@ def test_claude_live_returned_unheadered_and_excluded_loops(conn, tmp_path):
 
 
 def test_claude_lane_stays_active_until_its_completion_is_recorded(conn, tmp_path):
-    loop = claude_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = claude_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -291,7 +291,7 @@ def test_claude_lane_stays_active_until_its_completion_is_recorded(conn, tmp_pat
 
 
 def test_briefs_before_a_relaunch_in_the_same_root_belong_to_the_earlier_run(conn, tmp_path):
-    loop = claude_loop(tmp_path, 6, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = claude_loop(tmp_path, 6, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_old", header("w1", "ABC-0601", "Dispatched by the previous run"))
     loop.user(prompt(7))
     loop.dispatch("toolu_new", header("w1", "ABC-0701", "Dispatched by this run"))
@@ -305,7 +305,7 @@ def test_briefs_before_a_relaunch_in_the_same_root_belong_to_the_earlier_run(con
 
 
 def test_an_exactly_linked_relaunch_root_dispatches_for_the_same_run(conn, tmp_path):
-    start = datetime.now(timezone.utc) - timedelta(minutes=30)
+    start = datetime.now(UTC) - timedelta(minutes=30)
     loop = claude_loop(tmp_path, 7, start)
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.save()
@@ -342,7 +342,7 @@ def test_an_exactly_linked_relaunch_root_dispatches_for_the_same_run(conn, tmp_p
 
 
 def test_codex_spawn_links_by_dispatch_line_and_activity_completion(conn, tmp_path):
-    at = datetime.now(timezone.utc) - timedelta(minutes=30)
+    at = datetime.now(UTC) - timedelta(minutes=30)
     root = str(uuid.uuid4())
 
     def rec(kind, payload, seconds):
@@ -391,11 +391,11 @@ def test_codex_spawn_links_by_dispatch_line_and_activity_completion(conn, tmp_pa
 
 
 def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
-    at = datetime.now(timezone.utc) - timedelta(minutes=30)
+    at = datetime.now(UTC) - timedelta(minutes=30)
     root = str(uuid.uuid4())
     records: list[dict] = []
 
-    def add(record, seconds):
+    def add(record: dict, seconds: int):
         stamp = iso(at + timedelta(seconds=seconds))
         record = {"id": uuid.uuid4().hex[:8], "timestamp": stamp, **record}
         if "message" in record:
@@ -548,7 +548,7 @@ def role_dsn(admin_dsn):
 
 
 def test_narrow_role_runs_the_function_and_reads_nothing_else(conn, tmp_path, role_dsn):
-    loop = claude_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = claude_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -630,9 +630,11 @@ def test_role_script_scope_comes_only_from_the_repo_variable(conn, admin_dsn):
     run_role_script()
     login("ah_loop_tasks")
     assert scope_rows(conn) == []
-    with psycopg.connect(make_conninfo(admin_dsn, user="ah_loop_tasks")) as narrow:
-        with pytest.raises(errors.InsufficientPrivilege):
-            narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))
+    with (
+        psycopg.connect(make_conninfo(admin_dsn, user="ah_loop_tasks")) as narrow,
+        pytest.raises(errors.InsufficientPrivilege),
+    ):
+        narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))
     with pytest.raises(errors.RaiseException, match="owner/repo"):
         run_role_script("not a slug")
     run_role_script(REPO)
@@ -642,7 +644,7 @@ def test_role_script_scope_comes_only_from_the_repo_variable(conn, admin_dsn):
 
 def test_scoped_role_gets_only_its_repo_and_readers_are_unscoped(conn, tmp_path, role_dsn):
     for n in (7, 9):
-        loop = claude_loop(tmp_path, n, datetime.now(timezone.utc) - timedelta(minutes=30))
+        loop = claude_loop(tmp_path, n, datetime.now(UTC) - timedelta(minutes=30))
         loop.dispatch(f"toolu_{n}", header("w1", f"ABC-0{n}00", "Synthetic task"))
         loop.save()
     refresh(conn, {"claude-test": tmp_path})
@@ -683,7 +685,7 @@ def test_scope_follows_the_login_role_not_set_role(conn, role_dsn, admin_dsn):
 
 
 def test_opencode_lane_stays_active_until_its_completion_is_recorded(conn, tmp_path):
-    loop = claude_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = claude_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.save()
     refresh(conn, {"opencode-toy": tmp_path})
@@ -698,7 +700,7 @@ def test_opencode_lane_stays_active_until_its_completion_is_recorded(conn, tmp_p
 
 
 def test_antigravity_lane_stays_active_until_its_completion_is_recorded(conn, tmp_path):
-    loop = claude_loop(tmp_path, 7, datetime.now(timezone.utc) - timedelta(minutes=30))
+    loop = claude_loop(tmp_path, 7, datetime.now(UTC) - timedelta(minutes=30))
     loop.dispatch("toolu_w1", header("w1", "ABC-0123", "Fix the widget"))
     loop.save()
     refresh(conn, {"antigravity-toy": tmp_path})

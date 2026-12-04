@@ -2,11 +2,12 @@
 
 import json
 
-from agent_history import load
+import test_loops_pg as helpers
 from test_loop_outcomes import encoded
 from test_loop_outcomes_pg import collect, launch
 from test_loop_v3_state import v3_framed
-import test_loops_pg as helpers
+
+from agent_history import load
 
 clean = helpers.clean
 conn = helpers.conn
