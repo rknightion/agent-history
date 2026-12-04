@@ -1444,20 +1444,20 @@ class Collector:
             # The branch union includes extra-only commits. They are observed but not on the
             # default branch, so they must remain candidates for audited off-default demotion.
             self._reconcile_off_branch(info, "git_commit", days, [r["sha"] for r in rows if r["on_default"]])
-        except Exception as error:  # one repo never stops the run
+        except Exception as error:  # noqa: BLE001 - Roll back any commit-step failure and continue the repo.
             self.rollback()
             self.errors.append({"repo": slug, "step": "git_commit", "error": type(error).__name__})
         self.check_time()
         try:
             self._git_commit_files(info, days if days is not None else RESCAN_DAYS)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - A file-step failure must not stop CI or tracker collection.
             self.rollback()
             self.errors.append({"repo": slug, "step": "git_commit_file", "error": type(error).__name__})
         self.check_time()
         if slug_host(slug) == GITHUB_HOST:
             try:
                 self.write("ci_run", CI_COLS, ["run_id"], ci_runs(slug))
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - Query and write failures are step errors, not CI results.
                 self.rollback()
                 failure: dict[str, str | int] = {"repo": slug, "step": "ci_run", "error": type(error).__name__}
                 if isinstance(error, CICollectionError):
@@ -1466,7 +1466,7 @@ class Collector:
         self.check_time()
         try:
             self._backlog(info, prefixes_seen)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - Roll back any tracker-step failure before the next repo.
             self.rollback()
             self.errors.append({"repo": slug, "step": "backlog", "error": type(error).__name__})
 
@@ -1617,13 +1617,13 @@ class Collector:
             namespace = HOME_NAMESPACES.get(home_label) or home_namespace(home_label, hostname)
             try:
                 rows = [dict(r, machine=machine, home=home_label, namespace=namespace) for r in features(home)]
-            except Exception as error:  # a malformed config file must not stop the other homes
+            except Exception as error:  # noqa: BLE001 - Feature read failures must not stop permissions or later homes.
                 self.errors.append({"home": home_label, "step": "installed_feature", "error": type(error).__name__})
                 rows = None
             if rows is not None:
                 try:
                     self.snapshot(machine, home_label, rows)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - Roll back any snapshot write failure and keep scanning.
                     self.rollback()
                     self.errors.append({"home": home_label, "step": "installed_feature", "error": type(error).__name__})
             if home.name.startswith(".claude"):
@@ -1632,7 +1632,7 @@ class Collector:
                         dict(r, machine=machine, home=home_label, namespace=namespace) for r in permission_rows(home)
                     ]
                     self.write("permission_log", PERM_COLS, ["machine", "home", "line_hash"], perms)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - Permission read or write failure must not stop later homes.
                     self.rollback()
                     self.errors.append({"home": home_label, "step": "permission_log", "error": type(error).__name__})
 
@@ -1816,7 +1816,7 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 observation_error = None
                 try:
                     summary.update(checkout.collect(config))
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - Optional observation failures cannot stop collection.
                     observation_error = type(error).__name__
                 conn = None if args.dry_run else connect(dsn, config)
                 collector = Collector(conn, args.dry_run, started + RUNTIME_LIMIT_S, args.rescan_days)
@@ -1835,7 +1835,7 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 )
                 if any(e.get("error") == "gh_unavailable" for e in collector.errors):
                     summary["ok"] = False  # visible to a log/launchd check instead of silently skipping GitHub
-            except Exception as error:  # a failed run is reported, never raised into launchd as a traceback storm
+            except Exception as error:  # noqa: BLE001 - Any fatal run failure becomes one bounded JSON summary.
                 # The type only: a driver or OS message can quote a DSN, a path or row text into the log.
                 summary.update(ok=False, error=type(error).__name__)
             finally:
@@ -1856,7 +1856,7 @@ def run(argv: list[str] | None = None) -> int:
     bound_diagnostics()
     try:
         return main(argv)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - Failures outside the run summary still need one redacted exit line.
         print(failure_line("collect", error), file=sys.stderr)
         return 1
 

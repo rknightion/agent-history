@@ -1,12 +1,16 @@
 """A failed Actions query is a collection failure, never a CI observation."""
 
+import json
 import os
 import subprocess
 import time
+from contextlib import nullcontext
 
 import pytest
 
+from agent_history import cli, collect_receipts, config
 from agent_history import collect_git as C
+from agent_history.metrics import checkout as checkout_metrics
 
 
 @pytest.mark.parametrize("slug", [None, "", "local/repo", "example.com/operator", "example.com/operator/repo/extra"])
@@ -254,3 +258,167 @@ def test_actions_failure_is_attributable_and_does_not_stop_other_repositories(mo
     assert len(ci) == 1
     assert ci[0][0]["repo_slug"] == good
     assert ci[0][0]["conclusion"] == "success"
+
+
+class OpaqueCollectorError(Exception):
+    """An unrelated edge error whose details must not be rendered."""
+
+
+def fail_opaque(*args, **kwargs):
+    raise OpaqueCollectorError("synthetic details must stay out of diagnostics")
+
+
+def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_path):
+    roots = [tmp_path / name for name in ("broken", "healthy")]
+    bad, good = (f"github.com/example/{root.name}" for root in roots)
+    steps = ("git_commit", "git_commit_file", "ci_run", "backlog")
+    events = []
+    conn = Connection()
+    collector = C.Collector(conn, True, time.monotonic() + 30)
+
+    def rollback():
+        events.append(("rollback", len(collector.errors)))
+
+    def step(slug, name):
+        events.append((slug, name))
+        if slug == bad:
+            fail_opaque()
+        return []
+
+    monkeypatch.setattr(conn, "rollback", rollback)
+    monkeypatch.setattr(C, "repo_roots", lambda: roots)
+    monkeypatch.setattr(C, "github_forks", set)
+    monkeypatch.setattr(C, "classify_repo", lambda repo, forks: ({"slug": f"github.com/example/{repo.name}"}, None))
+    monkeypatch.setattr(C, "git_commits", lambda info, days: step(info["slug"], "git_commit"))
+    monkeypatch.setattr(collector, "_git_commit_files", lambda info, days: step(info["slug"], "git_commit_file"))
+    monkeypatch.setattr(C, "ci_runs", lambda slug: step(slug, "ci_run"))
+    monkeypatch.setattr(collector, "_backlog", lambda info, prefixes: step(info["slug"], "backlog"))
+
+    collector.repositories()
+
+    assert collector.repos == 2
+    assert collector.counts == {"git_commit": {"rows": 0}, "ci_run": {"rows": 0}}
+    assert collector.errors == [{"repo": bad, "step": name, "error": "OpaqueCollectorError"} for name in steps]
+    assert events == [
+        (bad, "git_commit"),
+        ("rollback", 0),
+        (bad, "git_commit_file"),
+        ("rollback", 1),
+        (bad, "ci_run"),
+        ("rollback", 2),
+        (bad, "backlog"),
+        ("rollback", 3),
+        *((good, name) for name in steps),
+    ]
+
+
+def test_opaque_home_errors_skip_failed_snapshot_and_continue(monkeypatch, tmp_path):
+    read_bad, write_bad, good = (tmp_path / name for name in (".claude-read", ".claude-write", ".claude-good"))
+    homes = tuple(map(str, (read_bad, write_bad, good)))
+    for path in (read_bad, write_bad, good):
+        path.mkdir()
+    events = []
+    conn = Connection()
+    collector = C.Collector(conn, True, time.monotonic() + 30)
+
+    def rollback():
+        events.append(("rollback", len(collector.errors)))
+
+    def features(home):
+        if home == read_bad:
+            fail_opaque()
+        return [{"name": "synthetic-feature"}]
+
+    def snapshot(machine, home, rows):
+        events.append(("snapshot", home))
+        if home == str(write_bad):
+            fail_opaque()
+        assert rows == [{"name": "synthetic-feature", "machine": "fixture", "home": home, "namespace": "fixture"}]
+
+    def write(table, cols, keys, rows):
+        home = rows[0]["home"]
+        events.append((table, home))
+        if home == str(write_bad):
+            fail_opaque()
+
+    monkeypatch.setattr(conn, "rollback", rollback)
+    monkeypatch.setattr(C, "HOMES", homes)
+    monkeypatch.setattr(C, "HOME_NAMESPACES", dict.fromkeys(homes, "fixture"))
+    monkeypatch.setattr(C, "features", features)
+    monkeypatch.setattr(collector, "snapshot", snapshot)
+    monkeypatch.setattr(C, "permission_rows", lambda home: [{"line_hash": "synthetic"}])
+    monkeypatch.setattr(collector, "write", write)
+
+    collector.homes("fixture", "fixture")
+
+    assert collector.errors == [
+        {"home": str(read_bad), "step": "installed_feature", "error": "OpaqueCollectorError"},
+        {"home": str(write_bad), "step": "installed_feature", "error": "OpaqueCollectorError"},
+        {"home": str(write_bad), "step": "permission_log", "error": "OpaqueCollectorError"},
+    ]
+    assert events == [
+        ("permission_log", str(read_bad)),
+        ("snapshot", str(write_bad)),
+        ("rollback", 1),
+        ("permission_log", str(write_bad)),
+        ("rollback", 2),
+        ("snapshot", str(good)),
+        ("permission_log", str(good)),
+    ]
+
+
+@pytest.mark.parametrize("fatal", [False, True])
+def test_opaque_observation_and_run_failures_have_bounded_summaries(monkeypatch, tmp_path, capsys, fatal):
+    closed = []
+
+    class RunConnection:
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(config, "load_config", lambda path: object())
+    monkeypatch.setattr(C, "configure", lambda settings: None)
+    monkeypatch.setattr(C, "LOCK_FILE", tmp_path / "collect.lock")
+    monkeypatch.setattr(C, "MACHINE", "fixture")
+    monkeypatch.setattr(C, "machine_name", lambda: ("fixture", "fixture"))
+    monkeypatch.setattr(C, "_collector_alarm", nullcontext)
+    monkeypatch.setattr(C, "connect", lambda *args: RunConnection())
+    monkeypatch.setattr(checkout_metrics, "collect", fail_opaque)
+    monkeypatch.setattr(collect_receipts, "collect", fail_opaque if fatal else lambda *args: None)
+    monkeypatch.setattr(C, "repo_roots", list)
+    monkeypatch.setattr(C, "github_forks", set)
+    monkeypatch.setattr(C, "HOMES", ())
+
+    assert C.main([]) == int(fatal)
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert len(output.out.splitlines()) == 1
+    summary = json.loads(output.out)
+    assert isinstance(summary.pop("duration_s"), (float, int))
+    assert summary.pop("ts")
+    expected = {
+        "ok": not fatal,
+        "machine": "fixture",
+        "dry_run": False,
+        "loop_checkout_observation": "unavailable",
+        "warnings": [],
+    }
+    if fatal:
+        expected.update(error="OpaqueCollectorError")
+    else:
+        expected.update(
+            repos=0, tables={}, skipped=[], errors=[{"step": "loop_checkout", "error": "OpaqueCollectorError"}]
+        )
+    assert summary == expected
+    assert closed == [True]
+
+
+def test_opaque_failure_before_run_summary_has_one_safe_console_line(monkeypatch, capsys):
+    monkeypatch.setattr(config, "load_config", fail_opaque)
+    monkeypatch.setattr(cli, "bound_diagnostics", lambda: None)
+
+    assert C.run([]) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "agent-history: collect failed (error: OpaqueCollectorError)\n"
