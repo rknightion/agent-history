@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -50,7 +50,7 @@ def index_launch(conn, tmp_path, identity):
                 "type": "user",
                 "uuid": "synthetic-launch",
                 "sessionId": "synthetic-identity-root",
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "cwd": "/tmp/synthetic-project",
                 "message": {"role": "user", "content": text},
             },
@@ -101,7 +101,7 @@ def test_superseding_launch_report_window(clean, tmp_path, case):
     source = tmp_path / "sessions"
     project = source / "projects" / "synthetic-project"
     project.mkdir(parents=True)
-    started = datetime.now(timezone.utc) - timedelta(seconds=10)
+    started = datetime.now(UTC) - timedelta(seconds=10)
     rows = []
     for index, goal in enumerate((GOAL, "b" * 64)):
         stamp = started + timedelta(seconds=index) if case == "distinct" else started

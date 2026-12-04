@@ -9,12 +9,12 @@ import os
 from datetime import timedelta
 
 import pytest
-
-from agent_history import load
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 from test_loop_identity_v3 import AT, DIGEST
 from test_loop_identity_v3_pg import clean, observe, refresh  # noqa: F401
 from test_loop_launch_v3_pg import transcript
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")

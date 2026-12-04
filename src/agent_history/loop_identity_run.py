@@ -20,11 +20,21 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Iterable, Mapping
+from typing import Any
 
-from .loop_identity_v3 import ORIGIN, PATCH_FILE, SHA256, TOOLS_SQL, _path, _remote, _unique, structured_content
+from .loop_identity_v3 import (
+    ORIGIN,
+    PATCH_FILE,
+    SHA256,
+    TOOLS_SQL,
+    _path,
+    _remote,
+    _unique,
+    structured_content,
+)
 
 MODE = "run"
 PROTOCOL = "v5"
@@ -313,7 +323,7 @@ def projections(conn) -> dict[str, RunProjection]:
             conn.execute(TOOLS_SQL, (root, loop_id, started, following, following)) if not tied and closeout else ()
         ):
             if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.I
+                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
             ):
                 continue
             observed = closeout_write(tool, raw, closeout, tool_cwd, at, ended)

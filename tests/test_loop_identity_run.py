@@ -1,7 +1,7 @@
 """Run-folder dialect (protocol v5): recognition and closeout evidence, without a local file lookup."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -14,7 +14,7 @@ from agent_history.loop_identity_run import (
     project,
 )
 
-AT = datetime(2026, 11, 23, 9, tzinfo=timezone.utc)
+AT = datetime(2026, 11, 23, 9, tzinfo=UTC)
 CWD = "/tmp/synthetic-project"
 RUN = "run-20261123-1"
 AUTHORITY = f"{CWD}/codex/{RUN}/AUTHORITY.md"
@@ -127,29 +127,29 @@ def test_relative_paths_need_an_absolute_cwd():
 
 
 def collected(**changes):
-    row = dict(
-        path=CLOSEOUT,
-        kind="run_closeout",
-        sha256="b" * 64,
-        line1=CLOSEOUT_HEADER,
-        file_mtime=AT + timedelta(hours=2),
-        repo_origin="example/project",
-        protocol="v5",
-    )
+    row = {
+        "path": CLOSEOUT,
+        "kind": "run_closeout",
+        "sha256": "b" * 64,
+        "line1": CLOSEOUT_HEADER,
+        "file_mtime": AT + timedelta(hours=2),
+        "repo_origin": "example/project",
+        "protocol": "v5",
+    }
     row.update(changes)
     return row
 
 
 def authority_row(**changes):
-    row = dict(
-        path=AUTHORITY,
-        kind="authority",
-        sha256="a" * 64,
-        line1=f"# Authority: project {RUN}",
-        file_mtime=AT,
-        repo_origin="example/project",
-        protocol="v5",
-    )
+    row = {
+        "path": AUTHORITY,
+        "kind": "authority",
+        "sha256": "a" * 64,
+        "line1": f"# Authority: project {RUN}",
+        "file_mtime": AT,
+        "repo_origin": "example/project",
+        "protocol": "v5",
+    }
     row.update(changes)
     return row
 
@@ -212,7 +212,7 @@ def test_transcript_write_alone_ends_the_run():
         AT + timedelta(hours=3),
         AT + timedelta(hours=3, seconds=1),
     )
-    assert observed.valid and observed.sha256
+    assert observed is not None and observed.valid and observed.sha256
     assert check(writes=[observed]).end == observed.ended
     # The collected copy of the same bytes keeps the earliest evidence; different bytes fail closed.
     same = collected(sha256=observed.sha256, file_mtime=AT + timedelta(hours=3, seconds=2))
@@ -245,7 +245,7 @@ def test_an_edit_needs_a_later_collected_copy():
         AT + timedelta(hours=2, microseconds=500),
         AT + timedelta(hours=2, seconds=1),
     )
-    assert edit == CloseoutWrite(edit.started, edit.ended, None, False)
+    assert edit is not None and edit == CloseoutWrite(edit.started, edit.ended, None, False)
     assert check(writes=[edit]).end is None
     assert check([collected(file_mtime=AT + timedelta(hours=1))], [edit]).end is None
     # A copy saved in the same whole second as the edit's start stands in for it.

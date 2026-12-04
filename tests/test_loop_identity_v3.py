@@ -2,13 +2,13 @@
 
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from agent_history.loop_identity_v3 import Run, Write, project, structured_closeout
 
-AT = datetime(2026, 10, 4, 12, tzinfo=timezone.utc)
+AT = datetime(2026, 10, 4, 12, tzinfo=UTC)
 CWD = "/tmp/synthetic-project"
 CLOSEOUT = CWD + "/codex/closeout-synthetic-loop14.md"
 CHARTER = CWD + "/codex/charter-synthetic-loop14.md"
@@ -18,14 +18,14 @@ RUN = Run("root:launch", 1, 14, AT, CHARTER, CLOSEOUT)
 
 
 def metadata(kind="closeout", **changes):
-    row = dict(
-        path=CLOSEOUT if kind == "closeout" else CHARTER,
-        kind=kind,
-        sha256="b" * 64 if kind == "closeout" else DIGEST,
-        line1=HEADER if kind == "closeout" else None,
-        file_mtime=AT + timedelta(minutes=1),
-        repo_origin="example/project",
-    )
+    row = {
+        "path": CLOSEOUT if kind == "closeout" else CHARTER,
+        "kind": kind,
+        "sha256": "b" * 64 if kind == "closeout" else DIGEST,
+        "line1": HEADER if kind == "closeout" else None,
+        "file_mtime": AT + timedelta(minutes=1),
+        "repo_origin": "example/project",
+    }
     row.update(changes)
     return row
 
@@ -36,7 +36,7 @@ def check(rows=(), writes=(), **kwargs):
 
 def test_collected_charter_and_closeout_identity_and_end():
     result = check([metadata("charter"), metadata()])
-    assert result.fields == dict(repo="example/project", loop="loop14", goal_sha256=DIGEST)
+    assert result.fields == {"repo": "example/project", "loop": "loop14", "goal_sha256": DIGEST}
     assert result.end == AT + timedelta(minutes=1)
     assert check([metadata("charter")]).end is None
     assert check([metadata("charter")]).fields == result.fields
@@ -59,7 +59,7 @@ def test_conflicting_machine_copies_do_not_finish(case):
     else:
         bad["line1"] = HEADER.replace("loop14", "loop15")
     assert check([metadata(), bad]).end is None
-    assert check([metadata(), bad]).fields == dict(repo=None, loop=None, goal_sha256=None)
+    assert check([metadata(), bad]).fields == {"repo": None, "loop": None, "goal_sha256": None}
 
 
 def test_charter_digest_disagreement_blocks_closeout_and_fallback():
@@ -171,7 +171,7 @@ def test_collected_copy_after_a_partial_edit_finishes_the_run():
     # The collected copy (sha b...) differs from the first full write: the edit explains it.
     after = metadata(file_mtime=edit_at + timedelta(milliseconds=90))
     result = check([metadata("charter"), after], writes=[first, edited])
-    assert result.fields == dict(repo="example/project", loop="loop14", goal_sha256=DIGEST)
+    assert result.fields == {"repo": "example/project", "loop": "loop14", "goal_sha256": DIGEST}
     assert result.end == edited.ended
     # Whole-second mtimes from another machine still count as saved at or after the edit.
     truncated = metadata(file_mtime=edit_at.replace(microsecond=0))

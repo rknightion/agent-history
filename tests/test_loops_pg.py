@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -43,7 +43,7 @@ def clean(conn):
 @pytest.fixture
 def launched(clean, tmp_path):
     """A real indexed launch, old enough to exercise silence without sleeping."""
-    at = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat()
+    at = (datetime.now(UTC) - timedelta(hours=25)).isoformat()
     source = tmp_path / "sessions"
     project = source / "projects" / "synthetic-project"
     project.mkdir(parents=True)
@@ -80,11 +80,12 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
     import subprocess
     import time
 
-    from agent_history import collect_git, collect_receipts
     from test_loop_live_native import heartbeat_log
 
-    started = datetime.now(timezone.utc) - timedelta(hours=2)
-    activity = datetime.now(timezone.utc) - timedelta(minutes=1)
+    from agent_history import collect_git, collect_receipts
+
+    started = datetime.now(UTC) - timedelta(hours=2)
+    activity = datetime.now(UTC) - timedelta(minutes=1)
     goal = "a" * 64
     source = tmp_path / "pi"
     path = source / "sessions" / "-synthetic-" / "synthetic.jsonl"
@@ -138,7 +139,7 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
         rows[0]["goal_sha256"] = "b" * 64
     if len(rows) > 1:
         # CLI framing is append time; activity's independent milliseconds must survive.
-        rows[1]["ts"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows[1]["ts"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     (repo / "codex/state-synthetic-loop1.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
     for machine in ["synthetic-one", "synthetic-two"] if case == "duplicate-copy" else ["synthetic-one"]:
         collector = collect_git.Collector(clean, False, time.monotonic() + 60)
@@ -244,7 +245,7 @@ def test_state_close_is_attributed_lifecycle_evidence(clean, tmp_path, terminal)
 
     from agent_history import collect_git, collect_receipts
 
-    at = (datetime.now(timezone.utc) - timedelta(minutes=10)).replace(microsecond=0)
+    at = (datetime.now(UTC) - timedelta(minutes=10)).replace(microsecond=0)
     closed = at + timedelta(minutes=2)
     last = at + timedelta(minutes=5)
     goal = "a" * 64
@@ -395,7 +396,7 @@ def test_tasks_done_closed_state_root_tracker_precedence(clean, tmp_path, state)
 
     from agent_history import collect_git, collect_receipts
 
-    at = (datetime.now(timezone.utc) - timedelta(minutes=10)).replace(microsecond=0)
+    at = (datetime.now(UTC) - timedelta(minutes=10)).replace(microsecond=0)
     goal = "a" * 64
     source = tmp_path / "sessions"
     project = source / "projects" / "synthetic-project"
@@ -520,7 +521,7 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
 
     from agent_history import collect_git, collect_receipts
 
-    at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    at = datetime.now(UTC) - timedelta(minutes=10)
     goal = "a" * 64
     source = tmp_path / "sessions"
     project = source / "projects" / "synthetic-project"
@@ -561,7 +562,7 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
     subprocess.run(
         ["git", "-C", str(repo), "remote", "add", "origin", "https://example.invalid/example/project.git"], check=True
     )
-    events = [
+    events: list[dict[str, str | bool | list[str]]] = [
         {
             "ev": "open",
             "goal_sha256": goal,
@@ -592,7 +593,7 @@ def test_collected_state_counts_distinct_accepted_lanes_and_landed_tasks(clean, 
             if event["ev"] == "accept":
                 event["accepted"] = False
 
-    dispatches = [
+    dispatches: list[dict[str, str | bool | list[str]]] = [
         {"ev": "dispatch", "task": "TASK-1", "lane": "one", "agent": "worker", "run": "one", "base": "base"},
         {"ev": "dispatch", "task": "TASK-1", "lane": "one", "agent": "worker", "run": "one-retry", "base": "base"},
         {"ev": "dispatch", "task": "TASK-2", "lane": "three", "agent": "worker", "run": "three-2", "base": "base"},

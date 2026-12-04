@@ -1,17 +1,17 @@
 """Claude lane final messages and plain status-line returns through the catalogue post-pass."""
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from agent_history import load, loops
 from test_loop_identity_pg import conn  # noqa: F401 - real disposable catalogue fixture
 from test_loop_launch_v3_pg import transcript
 
+from agent_history import load, loops
+
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="scratch database not set")
-AT = datetime(2026, 10, 4, 12, tzinfo=timezone.utc)  # the synthetic v3 launch
+AT = datetime(2026, 10, 4, 12, tzinfo=UTC)  # the synthetic v3 launch
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def test_claude_lane_returns_come_from_its_final_message(clean, tmp_path):
 
 
 def test_hand_back_equal_to_the_final_message_is_the_same_return(clean, tmp_path):
-    loop_id, root_id = launched(clean, tmp_path)
+    _, root_id = launched(clean, tmp_path)
     worker = lane(clean, root_id, "a5", AT + timedelta(minutes=5))
     block = 'Done.\n```lane-return\n{"v": 3, "lane": "L5", "status": "partial"}\n```'
     say(clean, worker, "w1", block, AT + timedelta(minutes=8))
@@ -181,7 +181,7 @@ def test_opencode_lane_returns_come_from_its_final_message(clean, tmp_path):
 
 
 def test_hand_back_pairs_an_opencode_lane_only_with_an_opencode_parent(clean, tmp_path):
-    loop_id, root_id = launched(clean, tmp_path)
+    _, root_id = launched(clean, tmp_path)
     block = 'Done.\n```lane-return\n{"v": 3, "lane": "L6", "status": "partial"}\n```'
     relayed = (
         '<agent-message from="o6">\n[Subagent hand-back] The text below is the final report of a subagent. '

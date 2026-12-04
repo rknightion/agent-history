@@ -11,9 +11,10 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 from urllib.parse import urlsplit
 
 CLOSEOUT_HEADER = re.compile(
@@ -269,9 +270,9 @@ def project(
         end_candidates.append(written.ended)
     if len(digests) > 1:
         return empty
-    fields["repo"] = next(iter(repos), None)
-    fields["goal_sha256"] = next(iter(digests), None)
-    if not fields["repo"] or not fields["goal_sha256"] or not end_candidates:
+    repo = fields["repo"] = next(iter(repos), None)
+    digest = fields["goal_sha256"] = next(iter(digests), None)
+    if not repo or not digest or not end_candidates:
         return Projection(fields)
     lanes = [t for t in lane_starts if inside(t)]
     ends = [at for at in end_candidates if not any(t > at for t in lanes)]
@@ -421,7 +422,7 @@ def projections(conn) -> dict[str, Projection]:
         for tool, raw, tool_cwd, started, ended, output in tool_rows:
             # Older Codex rows can say ok for explicit patch verification failures.
             if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.I
+                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
             ):
                 continue
             observed = structured_closeout(tool, raw, run.closeout, tool_cwd, started, ended) if run.closeout else None

@@ -1,8 +1,8 @@
 """Synthetic protocol shapes, independent of local agent homes."""
 
 from agent_history import load, loops
+from agent_history.model import FileContext, LinePos, PiRunResponseRow
 from agent_history.parse_pi import PiArtifactParser, lineage
-from agent_history.model import FileContext, LinePos
 
 
 def test_new_run_directory_lineage_and_inventory():
@@ -28,6 +28,7 @@ def test_new_run_directory_lineage_and_inventory():
 
 def test_path_launch_has_protocol_target_without_local_file_reads():
     hit = loops._launch("/tmp/synthetic/codex/launch-2026-10-04-loop14.txt", None, "2026-10-04T12:00:00Z")
+    assert hit is not None
     assert hit["report"] == "/tmp/synthetic/codex/closeout-2026-10-04-loop14.md"
     assert hit["mode"] == "v3"
     assert hit["loop"] == 14
@@ -56,4 +57,4 @@ def test_artifact_records_low_and_custom_agent_roles():
                 LinePos(0, 10, 1),
             )
         )
-        assert rows[0].agent_type == name
+        assert isinstance(rows[0], PiRunResponseRow) and rows[0].agent_type == name

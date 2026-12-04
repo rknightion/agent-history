@@ -6,13 +6,13 @@ import os
 import subprocess
 
 import pytest
+from test_loop_identity_v3 import AT, CLOSEOUT, CWD, DIGEST, HEADER, RUN
+from test_loop_launch_v3_pg import transcript
 
 from agent_history import collect_loop_metadata, load
 from agent_history.loop_identity_v3 import Run, _remote, project, structured_closeout
 from agent_history.memstore import MemStore, run_file
 from agent_history.model import FileContext
-from test_loop_identity_v3 import AT, CLOSEOUT, CWD, DIGEST, HEADER, RUN
-from test_loop_launch_v3_pg import transcript
 
 
 def test_real_metadata_iterator_to_projector(tmp_path):
@@ -33,7 +33,7 @@ def test_real_metadata_iterator_to_projector(tmp_path):
     run = Run("synthetic:launch", 1, 14, AT, str(charter), str(closeout))
     result = project(run, [run], collect_loop_metadata.metadata(root, "test-machine"), [])
     assert result.fields == {"repo": "example/project", "loop": "loop14", "goal_sha256": digest}
-    assert result.end.timestamp() == AT.timestamp() + 10
+    assert result.end is not None and result.end.timestamp() == AT.timestamp() + 10
 
 
 def captured_fixture(tmp_path, agent):
@@ -125,6 +125,7 @@ def test_captured_structured_closeout_through_real_parser(tmp_path, agent):
     assert observed is not None and observed.line1 == HEADER
     # Origin is explicit provenance, not a name found in a prompt/header/cwd.
     origin = _remote("git@example.org:example/project.git")
+    assert origin is not None
     result = project(RUN, [RUN], [], [observed], origins=[origin])
     assert result.end == call["ended_at"]
     assert result.fields == {"repo": "example/project", "loop": "loop14", "goal_sha256": DIGEST}
