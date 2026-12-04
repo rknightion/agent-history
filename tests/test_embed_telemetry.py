@@ -9,7 +9,12 @@ import io
 import json
 import threading
 import urllib.error
+from collections.abc import Callable
+from contextlib import nullcontext
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
+from unittest.mock import Mock
 
 import pytest
 
@@ -47,7 +52,9 @@ class FakeResponse:
 
 
 def http_error(status, body="{}"):
-    return urllib.error.HTTPError("http://provider.invalid/embeddings", status, "x", {}, io.BytesIO(body.encode()))
+    return urllib.error.HTTPError(
+        "http://provider.invalid/embeddings", status, "x", Message(), io.BytesIO(body.encode())
+    )
 
 
 def good(texts, model=MODEL, tokens=7, vector=(0.25, 0.5)):
@@ -90,13 +97,19 @@ def attrs(key_values):
 
 
 class Capture:
+    finish: Callable[[], Capture]
+
     def __init__(self):
         self.requests = []
 
     def decode(self):
         from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
-        from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+        from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+            ExportMetricsServiceRequest,
+        )
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
 
         kinds = {
             "/v1/traces": ExportTraceServiceRequest,
@@ -152,7 +165,7 @@ def otlp(monkeypatch):
             self.send_response(200)
             self.end_headers()
 
-        def log_message(self, *_):
+        def log_message(self, format, *args):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
@@ -221,7 +234,7 @@ def test_retry_count_and_attempt_spans_exclude_backoff(monkeypatch, otlp):
     assert [attrs(s.attributes).get("error.type") for s in spans] == ["503", "429", None]
     assert all(s.parent_span_id == span.span_id for s in spans)
     # Backoff sleeps between attempts: each attempt ends before the next begins.
-    assert all(a.end_time_unix_nano <= b.start_time_unix_nano for a, b in zip(spans, spans[1:]))
+    assert all(a.end_time_unix_nano <= b.start_time_unix_nano for a, b in pairwise(spans))
 
 
 def test_failure_sets_error_type_status_and_no_message(monkeypatch, otlp):
@@ -268,6 +281,23 @@ def test_unexpected_exception_is_other(monkeypatch, otlp):
         provider().embed(["alpha"])
     values = attrs(logical(otlp.finish()).attributes)
     assert values["error.type"] == "_OTHER" and values["agent_history.outcome"] == "error"
+
+
+def test_meter_failure_cannot_break_request_or_mask_provider_error(monkeypatch):
+    tracer = Mock()
+    tracer.start_as_current_span.side_effect = lambda *args, **kwargs: nullcontext(Mock())
+    meter = Mock(side_effect=RuntimeError("synthetic metrics failure"))
+    monkeypatch.setattr(telemetry, "enabled", lambda: True)
+    monkeypatch.setattr(telemetry, "tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "meter", meter)
+    monkeypatch.setattr(telemetry, "emit", Mock())
+    script(monkeypatch, good(["alpha"]), http_error(403))
+    client = provider()
+    assert len(client.embed(["alpha"])) == 1
+    with pytest.raises(embed.ProviderError) as error:
+        client.embed(["alpha"])
+    assert error.value.reason == "auth"
+    assert meter.call_count == 2
 
 
 def test_duration_and_token_histograms_follow_released_metrics(monkeypatch, otlp):

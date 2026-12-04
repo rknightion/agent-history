@@ -9,11 +9,11 @@ module, and server.address / server.port are deliberately not recorded (the endp
 from __future__ import annotations
 
 import contextvars
+import http.client
 import importlib
 import time
-import http.client
 import urllib.error
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from . import telemetry
 from .metrics.collection import public_model
@@ -25,7 +25,9 @@ DURATION_BOUNDARIES = [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.1
 TOKEN_BOUNDARIES = [1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864]
 # embed.FAILURE_REASONS plus the semantic-conventions fallback.
 _REASONS = frozenset({"auth", "billing_quota", "rate_limit", "route", "provider_error", "network", "other", "_OTHER"})
-_current = contextvars.ContextVar("agent_history_embedding_request", default=None)
+_current: contextvars.ContextVar[_Request | None] = contextvars.ContextVar(
+    "agent_history_embedding_request", default=None
+)
 
 
 def _model(value, trusted=frozenset()):
@@ -86,7 +88,8 @@ class _Request:
         if type(tokens) is int and tokens >= 0:
             self.input_tokens = tokens
             values["gen_ai.usage.input_tokens"] = tokens
-        self.span.set_attributes(values)
+        if self.span is not None:
+            self.span.set_attributes(values)
 
 
 class _Attempt:
@@ -99,7 +102,8 @@ class _Attempt:
 
 
 def _record(request, elapsed, error):
-    try:
+    # An optional metrics backend must not fail a request or replace its original exception.
+    with suppress(Exception):
         meter = telemetry.meter()
         attributes = dict(request.base)
         if request.response_model:
@@ -118,8 +122,6 @@ def _record(request, elapsed, error):
                 description="Number of input and output tokens used.",
                 explicit_bucket_boundaries_advisory=TOKEN_BOUNDARIES,
             ).record(request.input_tokens, dict(attributes, **{"gen_ai.token.type": "input"}))
-    except Exception:
-        pass
 
 
 @contextmanager

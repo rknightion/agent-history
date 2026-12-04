@@ -1,11 +1,13 @@
 """Query embedding adapters for the reader's legacy environment-file interface."""
 
 from __future__ import annotations
+
 import json
 import math
 import os
 import re
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 
 EMBED_ENV_FILE = Path(os.environ["AGENT_HISTORY_EMBED_ENV"]) if os.environ.get("AGENT_HISTORY_EMBED_ENV") else None
@@ -67,7 +69,8 @@ def query_vector(text: str, timeout: float = 3.0) -> str | None:
     env = _load_embed_env()
     if not env:
         return None
-    try:
+    # The optional legacy adapter must not take out keyword search on any provider failure.
+    with suppress(Exception):
         provider = env.get("EMBED_PROVIDER", "openai")
         model = env["EMBED_MODEL"]
         token = env["CF_AIG_TOKEN"]
@@ -105,9 +108,12 @@ def query_vector(text: str, timeout: float = 3.0) -> str | None:
                 {"Authorization": f"Bearer {token}", "cf-aig-gateway-id": env.get("CF_AIG_GATEWAY_ID", "default")},
                 timeout,
             )
-            vec = (out.get("result") or {}).get("data")[0]
+            result = out.get("result") or {}
+            vectors = result.get("data")
+            if vectors is None:
+                return None
+            vec = vectors[0]
         else:
             return None
         return _vector_literal(_normalise_vector([float(x) for x in vec][:EMBED_DIMS]))
-    except Exception:
-        return None
+    return None

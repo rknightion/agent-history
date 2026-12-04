@@ -3,13 +3,13 @@
 import json
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import psycopg
 import pytest
+from test_loop_identity_pg import clean, conn  # noqa: F401 - real disposable catalogue fixture
 
 from agent_history import litellm_usage, load
-from test_loop_identity_pg import clean, conn  # noqa: F401 - real disposable catalogue fixture
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
@@ -86,7 +86,7 @@ def usage(db, response_id):
 
 
 def test_unknown_proxied_usage_is_filled_from_spend_logs(clean, spend_logs, tmp_path):  # noqa: F811
-    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     filled, missing, complete = (f"msg_{uuid.uuid4()}" for _ in range(3))
     real = {"input_tokens": 4, "output_tokens": 9, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 0}
     transcript(
@@ -120,7 +120,7 @@ def test_unknown_proxied_usage_is_filled_from_spend_logs(clean, spend_logs, tmp_
 
 
 def test_zero_rows_indexed_before_the_unknown_rule_are_backfilled(clean, spend_logs, tmp_path):  # noqa: F811
-    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=10)
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(days=10)
     old = f"msg_{uuid.uuid4()}"
     transcript(tmp_path, at, [(old, None, None)])
     assert load.refresh(clean, sources={"claude-proxied": tmp_path}, textfile=None, log=lambda *_: None).errors == 0
@@ -163,7 +163,7 @@ def test_an_unavailable_litellm_leaves_usage_unknown_and_the_pass_succeeds(
     from agent_history.config import LiteLLM
 
     monkeypatch.delenv("AGENT_HISTORY_LITELLM_DSN", raising=False)
-    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     unknown = f"msg_{uuid.uuid4()}"
     transcript(tmp_path / "home", at, [(unknown, None, None)])
     values = {key: value.format(root=tmp_path) for key, value in section.items()}
@@ -180,7 +180,7 @@ def test_an_unavailable_litellm_leaves_usage_unknown_and_the_pass_succeeds(
 
 
 def test_an_unexpected_fill_error_never_fails_the_pass(clean, tmp_path):  # noqa: F811
-    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
     transcript(tmp_path, at, [(f"msg_{uuid.uuid4()}", None, None)])
 
     def broken(_conn):

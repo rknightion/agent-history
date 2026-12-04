@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from test_embed_pg import DSN, FakeProvider, db, qvec, run  # noqa: F401
 from test_structure_pg import msg, session_row, write
 
