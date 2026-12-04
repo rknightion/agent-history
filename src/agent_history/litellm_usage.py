@@ -18,7 +18,8 @@ as a fixed stage name and a content-free `outbound.call.failed` event, never a D
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any, Literal
 
 import psycopg
 
@@ -88,15 +89,13 @@ def usage_from_spend(prompt: Any, completion: Any, usage_object: Any) -> tuple[i
     if prompt is None or completion is None:
         return None
     usage = usage_object if isinstance(usage_object, dict) else {}
-    details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
-    cached = _count(details.get("cached_tokens"))
+    details = usage.get("prompt_tokens_details")
+    cached = _count(details.get("cached_tokens")) if isinstance(details, dict) else None
     if cached is None:
         cached = _count(usage.get("cache_read_input_tokens")) or 0
     written = _count(usage.get("cache_creation_input_tokens")) or 0
-    output_details = (
-        usage.get("completion_tokens_details") if isinstance(usage.get("completion_tokens_details"), dict) else {}
-    )
-    reasoning = _count(output_details.get("reasoning_tokens"))
+    output_details = usage.get("completion_tokens_details")
+    reasoning = _count(output_details.get("reasoning_tokens")) if isinstance(output_details, dict) else None
     if cached + written > prompt:
         return None
     return prompt - cached - written, cached, written, completion, reasoning
@@ -172,23 +171,25 @@ def connect_source(dsn: str) -> psycopg.Connection:
     return psycopg.connect(dsn, autocommit=False, connect_timeout=10, application_name="agent-history-usage")
 
 
-def _attempt(conn, config: LiteLLM, days: int, max_rows: int | None) -> tuple[dict[str, int] | None, str | None]:
-    """(stats, None) on success, else (None, the failed LiteLLM stage). Causes are dropped, not chained.
+def _attempt(
+    conn, config: LiteLLM, days: int, max_rows: int | None
+) -> dict[str, int] | Literal["config", "connect", "query"]:
+    """Stats on success, else the failed LiteLLM stage. Causes are dropped, not chained.
 
     Only failures of the LiteLLM source are staged here. A catalogue error from `conn` propagates,
     so the index pass records it as its own usage-fill failure rather than blaming the proxy."""
     try:
         dsn = config.resolve_dsn()
     except ConfigError:
-        return None, "config"
+        return "config"
     try:
         source = connect_source(dsn)
     except psycopg.Error, OSError:
-        return None, "connect"
+        return "connect"
     try:
-        return fill(conn, source, config.namespaces, days, config.batch, max_rows), None
+        return fill(conn, source, config.namespaces, days, config.batch, max_rows)
     except SpendReadFailed:
-        return None, "query"
+        return "query"
     finally:
         try:
             source.close()
@@ -207,16 +208,16 @@ def filler(config: LiteLLM, days: int | None = None, max_rows: int | None = None
         with telemetry.operation(
             "usage_fill", {"agent_history.usage_source": SOURCE, "db.system.name": "postgresql"}
         ) as span:
-            stats, stage = _attempt(conn, config, days or config.lookback_days, max_rows)
-            if stage is not None:
-                category, operation = STAGES[stage]
+            result = _attempt(conn, config, days or config.lookback_days, max_rows)
+            if isinstance(result, str):
+                category, operation = STAGES[result]
                 telemetry.fail(span, category)
                 event = {"agent_history.usage_source": SOURCE, "db.system.name": "postgresql", "error.type": category}
                 if operation:
                     event["db.operation.name"] = operation
                 telemetry.emit("outbound.call.failed", event)
-        if stage is not None:
-            raise SourceUnavailable(stage)
-        return stats
+        if isinstance(result, str):
+            raise SourceUnavailable(result)
+        return result
 
     return run

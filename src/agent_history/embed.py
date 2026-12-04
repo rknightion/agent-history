@@ -24,16 +24,16 @@ import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Any, Literal, LiteralString, cast
 
 import psycopg
 
 from . import embed_telemetry, telemetry
 from .drain import stop_requested
-
 from .load import ADVISORY_LOCK
 
 EMBED_LOCK = ADVISORY_LOCK + 2
@@ -288,11 +288,10 @@ class Provider:
         for attempt in range(6):
             req = urllib.request.Request(url, data=data, headers=base, method="POST")
             try:
-                with embed_telemetry.attempt() as tel:
-                    with urllib.request.urlopen(req, timeout=120) as resp:
-                        tel.status(getattr(resp, "status", None))
-                        self.usage["requests"] += 1
-                        return json.loads(resp.read())
+                with embed_telemetry.attempt() as tel, urllib.request.urlopen(req, timeout=120) as resp:
+                    tel.status(getattr(resp, "status", None))
+                    self.usage["requests"] += 1
+                    return json.loads(resp.read())
             except urllib.error.HTTPError as exc:
                 try:
                     detail = exc.read(65536).decode("utf-8", "replace")
@@ -367,9 +366,12 @@ def embed_resilient(call: Callable[[list[str]], list[list[float]]], texts: list[
 # --- database -------------------------------------------------------------------------------------
 
 
+type ErrorKind = Literal["tool_call", "tool_op"]
+
+
 @dataclass
 class Item:
-    kind: str                 # 'message' | 'summary' | 'tool_call' | 'tool_op'
+    kind: Literal["message", "summary"] | ErrorKind
     ref: int                  # message, summary, tool_call or tool_op id
     source_sha: str
     namespace: str
@@ -434,7 +436,11 @@ LIMIT %(lim)s
 
 
 # Failed tool calls/ops: the post-pass's error_excerpt (~500 chars), keyed by its sha256.
-ERROR_SQL = {
+_ERROR_FIELDS: tuple[tuple[ErrorKind, LiteralString, LiteralString], ...] = (
+    ("tool_call", "x.started_at, x.ended_at, s.last_event_at", "x.tool_name"),
+    ("tool_op", "x.started_at, x.completed_at, s.last_event_at", "x.item_type"),
+)
+ERROR_SQL: dict[ErrorKind, LiteralString] = {
     kind: f"""
 SELECT x.id, encode(sha256(convert_to(x.error_excerpt, 'UTF8')), 'hex'), s.namespace, x.session_id,
        COALESCE({ts}), {name}, s.cwd, x.error_excerpt, x.error_class
@@ -445,8 +451,7 @@ WHERE x.error_excerpt IS NOT NULL AND length(x.error_excerpt) >= 30
                   AND c.source_sha256 = encode(sha256(convert_to(x.error_excerpt, 'UTF8')), 'hex'))
 ORDER BY x.id DESC
 LIMIT %(lim)s
-""" for kind, ts, name in (("tool_call", "x.started_at, x.ended_at, s.last_event_at", "x.tool_name"),
-                            ("tool_op", "x.started_at, x.completed_at, s.last_event_at", "x.item_type"))}
+""" for kind, ts, name in _ERROR_FIELDS}
 
 
 def error_header(tool: str | None, error_class: str | None, cwd: str | None, namespace: str) -> str:
@@ -540,15 +545,20 @@ WHERE f.last_at < now() - make_interval(days => %s)
 FAILED_INPUTS_SQL = "SELECT count(*) FROM ah.embed_failure"
 
 
+def _singleton_row(cursor: psycopg.Cursor) -> tuple[Any, ...]:
+    """Read a SELECT without FROM or an ungrouped count, both of which always return one row."""
+    return cast("tuple[Any, ...]", cursor.fetchone())
+
+
 def prune_failures(conn: psycopg.Connection, backlog_pending: bool) -> tuple[int, int, str | None]:
     """Delete failure rows whose input now has a vector, then orphaned ones unless a chunk reset,
     rebuild or undrained backlog makes "no chunk references it" meaningless. Returns both counts and
     the orphan skip reason."""
     with conn.transaction():
         embedded = conn.execute(FAILURE_EMBEDDED_SQL).rowcount
-        now, reset, rebuilding = conn.execute(
+        now, reset, rebuilding = _singleton_row(conn.execute(
             "SELECT now(), (SELECT value FROM ah.meta WHERE key = 'chunks_reset_at'), "
-            "EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')").fetchone()
+            "EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')"))
         skipped = gc_skip_reason(now, reset, rebuilding, backlog_pending)
         orphaned = 0 if skipped else conn.execute(FAILURE_ORPHAN_SQL, (FAILURE_ORPHAN_DAYS,)).rowcount
     return embedded, orphaned, skipped
@@ -557,6 +567,7 @@ def prune_failures(conn: psycopg.Connection, backlog_pending: bool) -> tuple[int
 def _write_chunks(conn: psycopg.Connection, model: str, item: Item) -> int:
     """Replace this item's chunks, guarded against a concurrent rebuild re-using the id."""
     with conn.transaction():
+        col: LiteralString
         if item.kind == "message":
             ok = conn.execute("SELECT 1 FROM ah.message WHERE id = %s AND content_sha256 = %s FOR UPDATE",
                               (item.ref, item.source_sha)).fetchone()
@@ -585,10 +596,10 @@ def _write_chunks(conn: psycopg.Connection, model: str, item: Item) -> int:
 
 def gate(conn: psycopg.Connection) -> str | None:
     """Reason to skip this run, or None. Takes the embed singleton lock when returning None."""
-    if not conn.execute("SELECT pg_try_advisory_lock(%s)", (EMBED_LOCK,)).fetchone()[0]:
+    if not _singleton_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (EMBED_LOCK,)))[0]:
         conn.commit()
         return "embed_running"
-    busy = not conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)).fetchone()[0]
+    busy = not _singleton_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
     if not busy:
         conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK,))
     # A rebuild killed before its finally leaves the flag behind: ignore it after 3 hours.
@@ -636,7 +647,7 @@ def run(conn: psycopg.Connection, provider: Provider, cap_tokens: int = 3_000_00
         conn.commit()
         _ensure_message_queue(conn, provider.model)
         conn.commit()
-        day_key = "embed_tokens_" + datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        day_key = "embed_tokens_" + datetime.now(UTC).strftime("%Y-%m-%d")
         row = conn.execute("SELECT value FROM ah.meta WHERE key = %s", (day_key,)).fetchone()
         used_today = int(row[0]) if row else 0
         conn.commit()
@@ -712,7 +723,7 @@ def run(conn: psycopg.Connection, provider: Provider, cap_tokens: int = 3_000_00
         if orphan_skip:
             log(f"embed: orphaned failure rows kept ({orphan_skip})")
         if gc_interval_hours and not stop_requested():
-            last = conn.execute("SELECT now(), (SELECT value FROM ah.meta WHERE key = 'embed_gc_at')").fetchone()
+            last = _singleton_row(conn.execute("SELECT now(), (SELECT value FROM ah.meta WHERE key = 'embed_gc_at')"))
             conn.rollback()
             if gc_due(last[0], last[1], gc_interval_hours):
                 try:
@@ -751,6 +762,9 @@ def run(conn: psycopg.Connection, provider: Provider, cap_tokens: int = 3_000_00
 
 
 def write_metrics(conn: psycopg.Connection, stats: EmbedStats, success: bool, path: Path | None = TEXTFILE) -> None:
+    """Write a run snapshot only when a destination is configured."""
+    if path is None:
+        return
     lines = [f"agent_history_embed_run_success {int(success)}",
              f"agent_history_embed_run_duration_seconds {time.time() - stats.started:.3f}",
              f"agent_history_embed_run_items {stats.items}",
@@ -778,10 +792,10 @@ def write_metrics(conn: psycopg.Connection, stats: EmbedStats, success: bool, pa
             lines.append(f'agent_history_embed_last_failure_reason{{reason="{reason}"}} 1')
         model = conn.execute("SELECT value FROM ah.meta WHERE key = 'embedding_model'").fetchone()
         if model:
-            pending = conn.execute(PENDING_COUNT_SQL,
-                                   {"classes": list(EMBED_CLASSES), "model": model[0]}).fetchone()[0]
-            failed = conn.execute(FAILED_INPUTS_SQL).fetchone()[0]
-            vectors = conn.execute("SELECT count(*) FROM ah.embedding WHERE model = %s", (model[0],)).fetchone()[0]
+            pending = _singleton_row(conn.execute(PENDING_COUNT_SQL,
+                                                  {"classes": list(EMBED_CLASSES), "model": model[0]}))[0]
+            failed = _singleton_row(conn.execute(FAILED_INPUTS_SQL))[0]
+            vectors = _singleton_row(conn.execute("SELECT count(*) FROM ah.embedding WHERE model = %s", (model[0],)))[0]
             lines += [f"agent_history_embed_pending_messages {pending}",
                       f"agent_history_embed_failed_inputs {failed}",
                       f"agent_history_embed_vectors {vectors}"]
@@ -912,23 +926,23 @@ def gc(conn: psycopg.Connection, dry_run: bool = False, max_rows: int = GC_MAX_R
     try:
         with conn.transaction():
             # Held to commit: a rebuild cannot empty ah.chunk and a refresh cannot add messages mid-GC.
-            if not conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (ADVISORY_LOCK,)).fetchone()[0]:
+            if not _singleton_row(conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (ADVISORY_LOCK,)))[0]:
                 stats.skipped = "refresh_running"
             else:
                 conn.execute("SET LOCAL statement_timeout = '15min'")
-                now, model, reset, rebuilding = conn.execute(
+                now, model, reset, rebuilding = _singleton_row(conn.execute(
                     "SELECT now(), (SELECT value FROM ah.meta WHERE key = 'embedding_model'), "
                     "(SELECT value FROM ah.meta WHERE key = 'chunks_reset_at'), "
-                    "EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')").fetchone()
+                    "EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')"))
                 if not model:
                     stats.skipped = "no_model"
                 else:
-                    pending = conn.execute(BACKLOG_SQL, {"classes": list(EMBED_CLASSES), "model": model}
-                                           ).fetchone()[0]
+                    pending = _singleton_row(conn.execute(BACKLOG_SQL,
+                                                          {"classes": list(EMBED_CLASSES), "model": model}))[0]
                     stats.skipped = gc_skip_reason(now, reset, rebuilding, pending) or ""
                     if not stats.skipped:
                         params = {"model": model, "min_age_days": GC_MIN_AGE_DAYS, "max_rows": max_rows}
-                        stats.eligible = conn.execute(GC_COUNT_SQL, params).fetchone()[0]
+                        stats.eligible = _singleton_row(conn.execute(GC_COUNT_SQL, params))[0]
                         if not dry_run and stats.eligible:
                             stats.deleted = conn.execute(GC_DELETE_SQL, params).rowcount
                 if not dry_run and stats.skipped != "refresh_running":
@@ -966,9 +980,9 @@ def _previous_gc_lines(path: Path) -> list[str]:
         return []
 
 
-def write_gc_metrics(g: dict, path: Path = TEXTFILE) -> None:
+def write_gc_metrics(g: dict, path: Path | None = TEXTFILE) -> None:
     """Replace only the GC lines of the embed textfile (standalone `embed-gc`)."""
-    if not path.parent.is_dir():
+    if path is None or not path.parent.is_dir():
         return
     try:
         kept = [line for line in path.read_text().splitlines() if not line.startswith(GC_METRIC_PREFIX)]

@@ -11,6 +11,7 @@ import re
 import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import TypedDict
 
 import pytest
 
@@ -20,10 +21,10 @@ pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN,
 
 psycopg = pytest.importorskip("psycopg")
 
+from test_loader_pg import build_tree, refresh  # noqa: E402
+
 from agent_history import embed, load  # noqa: E402
 from agent_history.drain import Drain  # noqa: E402
-
-from test_loader_pg import build_tree, refresh  # noqa: E402
 
 MODEL = "fake-bow-1024"
 TEXTS = {
@@ -381,7 +382,7 @@ def test_chunk_completion_waits_for_a_concurrent_message_edit(db, reset):
         editor.execute("UPDATE ah.message SET text = %s, content_sha256 = %s WHERE id = %s",
                        (text, embed.sha(text), mid))
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = (pool.submit(run, worker, FakeProvider()) if reset
+            future = (pool.submit(run, worker, FakeProvider()) if item is None
                       else pool.submit(embed._write_chunks, worker, MODEL, item))
             try:
                 deadline = time.monotonic() + 3
@@ -402,6 +403,7 @@ def test_chunk_completion_waits_for_a_concurrent_message_edit(db, reset):
                 editor.commit()
             result = future.result(timeout=6)
             if reset:
+                assert isinstance(result, embed.EmbedStats)
                 assert result.items > 0
                 return
             assert result == 0
@@ -619,7 +621,11 @@ def upstream():
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-    response = {"status": 402, "body": {"error": {"code": "insufficient_quota"}}}
+    class Response(TypedDict):
+        status: int
+        body: dict | str
+
+    response: Response = {"status": 402, "body": {"error": {"code": "insufficient_quota"}}}
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -644,7 +650,7 @@ def upstream():
                                  for i in range(len(body["input"]))]}
             self.wfile.write(json.dumps(data).encode())
 
-        def log_message(self, *_args):
+        def log_message(self, format, *args):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -702,6 +708,7 @@ def test_http_run_failure_reason_and_success_clear(db, upstream, tmp_path, monke
 
 def test_embed_existing_family_exposition_matches_main(tmp_path):
     from pathlib import Path
+
     from agent_history.metrics.catalogue import RUN_METRICS
 
     lines = [name + ('{' + labels[0] + '="none"}' if labels else '') + ' 1'

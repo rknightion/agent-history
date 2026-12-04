@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+from unittest.mock import create_autospec
 
 import pytest
 
-from agent_history import embed
+from agent_history import embed, query_embedding
 
 
 def test_scrub_spans_cover_known_secret_shapes():
@@ -62,7 +64,7 @@ def test_chunks_are_raw_offsets_and_never_split_a_secret():
     for start, end in chunks:
         for s, e in spans:
             assert not (start < s < end < e) and not (s < start < e < end), "boundary inside a redaction span"
-    for (a0, a1), (b0, b1) in zip(chunks, chunks[1:]):
+    for (_, a1), (b0, b1) in pairwise(chunks):
         assert b0 < a1 and b1 > a1  # overlapping and advancing
 
 
@@ -139,7 +141,7 @@ def test_outages_stop_the_run_without_blaming_inputs(status):
 
 # --- embed-gc ------------------------------------------------------
 
-NOW = datetime(2026, 9, 26, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 9, 26, 12, 0, tzinfo=UTC)
 
 
 def pg_text(dt):
@@ -170,23 +172,29 @@ def test_gc_due_once_per_interval(last, due):
     assert embed.gc_due(NOW, last, 24) is due
 
 
-class _NoDb:
-    def execute(self, *a, **k):
-        raise embed.psycopg.OperationalError("no database in unit tests")
+def _no_db():
+    conn = create_autospec(embed.psycopg.Connection, instance=True)
+    conn.execute.side_effect = embed.psycopg.OperationalError("no database in unit tests")
+    return conn
 
-    def rollback(self):
-        pass
+
+def test_embed_metrics_without_destination_do_not_query_catalogue():
+    conn = _no_db()
+    embed.write_metrics(conn, embed.EmbedStats(), False, None)
+    embed.write_gc_metrics({}, None)
+    conn.execute.assert_not_called()
+    conn.rollback.assert_not_called()
 
 
 def test_embed_metrics_carry_gc_lines_between_daily_runs(tmp_path):
     prom = tmp_path / "agent-history-embed.prom"
     stats = embed.EmbedStats()
     stats.gc = {"dry_run": False, "eligible": 7, "deleted": 5, "skipped": "", "at": 1_790_000_000}
-    embed.write_metrics(_NoDb(), stats, True, prom)
+    embed.write_metrics(_no_db(), stats, True, prom)
     text = prom.read_text()
     assert "agent_history_embed_gc_deleted 5" in text and "agent_history_embed_gc_eligible 7" in text
     # the next ten-minute run does no GC: the last GC result survives the rewrite
-    embed.write_metrics(_NoDb(), embed.EmbedStats(), True, prom)
+    embed.write_metrics(_no_db(), embed.EmbedStats(), True, prom)
     again = prom.read_text()
     assert "agent_history_embed_gc_deleted 5" in again
     assert again.count("agent_history_embed_gc_deleted") == 1
@@ -194,11 +202,20 @@ def test_embed_metrics_carry_gc_lines_between_daily_runs(tmp_path):
 
 def test_gc_metrics_update_keeps_embed_lines(tmp_path):
     prom = tmp_path / "agent-history-embed.prom"
-    embed.write_metrics(_NoDb(), embed.EmbedStats(items=3), True, prom)
+    embed.write_metrics(_no_db(), embed.EmbedStats(items=3), True, prom)
     embed.write_gc_metrics({"dry_run": True, "eligible": 9, "deleted": 0, "skipped": "", "at": 1}, prom)
     text = prom.read_text()
     assert "agent_history_embed_run_items 3" in text
     assert "agent_history_embed_gc_eligible 9" in text and "agent_history_embed_gc_dry_run 1" in text
+
+
+@pytest.mark.parametrize("result", [{}, {"data": None}, {"data": []}, {"data": [["not numeric"]]}])
+def test_legacy_workers_query_falls_back_for_invalid_vectors(monkeypatch, result):
+    monkeypatch.setattr(query_embedding, "_load_embed_env", lambda: {
+        "EMBED_PROVIDER": "workers_ai", "EMBED_MODEL": "fake-model", "CF_AIG_TOKEN": "",
+    })
+    monkeypatch.setattr(query_embedding, "_embed_post", lambda *args: {"result": result})
+    assert query_embedding.query_vector("synthetic") is None
 
 
 def test_cli_embed_gc_and_embed_wire_gc(monkeypatch):
