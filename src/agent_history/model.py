@@ -21,10 +21,11 @@ Rules every parser must follow:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from collections.abc import Iterable
+from dataclasses import Field, dataclass, fields
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, ClassVar, Iterable, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 # Agents whose transcripts use the Claude Code line shape. antigravity-* namespaces, and the older Claude-shaped
 # files of opencode-* namespaces, reuse the Claude parser; OpenCode's native files have their own (parse_opencode).
@@ -76,8 +77,12 @@ class Row:
     POLICY: ClassVar[dict[str, str]] = {}
     DEFAULT_POLICY: ClassVar[str] = UPDATE
 
+    if TYPE_CHECKING:
+        # Concrete rows are dataclasses; do not add a field to the runtime row schema.
+        __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
+
     def columns(self) -> dict[str, Any]:
-        return {f.name: getattr(self, f.name) for f in fields(self)}  # type: ignore[arg-type]
+        return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
 # --- rows keyed on a session -------------------------------------------------------------------
@@ -271,7 +276,7 @@ class LlmCallRow(Row):
     requested_model: str | None = None        # Claude `requestedModel`, verbatim
     tool_input_stream_ms: int | None = None   # longest recorded tool input stream of the response
 
-    def unknown_if_zero(self) -> "LlmCallRow":
+    def unknown_if_zero(self) -> LlmCallRow:
         """An all-zero usage record that carries no stop reason is unknown, not a measured zero.
 
         Claude Code writes each content block with the usage of the stream's message_start, and a

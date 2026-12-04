@@ -10,10 +10,10 @@ import os
 
 import psycopg
 import pytest
-
-from agent_history import load, parse_claude
 from test_common import legacy_peer_envelope
 from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
+
+from agent_history import load, parse_claude
 
 READER_DSN = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
 pytestmark = pytest.mark.skipif(

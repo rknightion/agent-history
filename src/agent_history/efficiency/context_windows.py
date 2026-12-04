@@ -2,7 +2,6 @@
 
 import re
 
-
 # Owner policy 2026-09-30: Opus, Sonnet and Fable use 1M; Haiku 4.5 uses 200K. Haiku 5.5 is 1M (model overview, 2026-11-30).
 # Bare public identifiers (including date suffixes) do not need a [1m] marker.
 CLAUDE_CONTEXT_WINDOWS: dict[str, int] = {

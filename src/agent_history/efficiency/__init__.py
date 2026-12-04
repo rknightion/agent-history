@@ -15,14 +15,14 @@ from agent_history.model import claude_family
 _WAIT = re.compile(
     r'write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\bsleep\s+\d|tools\.sleep|setTimeout|wait_agent'
     r"|gh run watch|--watch\b|\buntil\b[^\n]{0,200}\bdo\b|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)",
-    re.S,
+    re.DOTALL,
 )
 _STATUS = re.compile(
     r"gh (run|pr) (view|list|checks|status)|gh api [^\n]*(actions/runs|check-runs|pulls)"
     r"|git (fetch|log|status|rev-parse|ls-remote|worktree list)|backlog task (list|view)|list_agents"
     r"|\b(cat|tail|head|sed -n|wc)\b[^\n]{0,160}(state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)"
     r"|\bps\b|pgrep|curr_time",
-    re.S,
+    re.DOTALL,
 )
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
 _COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
@@ -87,7 +87,8 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
     args, output = _object(arguments), _object(result)
     if agent == "pi":
         if name == "bash":
-            return classify_exec("tools." + (args.get("command") if isinstance(args.get("command"), str) else ""))
+            command = args.get("command")
+            return classify_exec("tools." + (command if isinstance(command, str) else ""))
         if name == "subagent":
             action = args.get("action")
             if action in ("list", "status"):
@@ -141,13 +142,14 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 return kind
             if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
                 return "wait"
-            metadata = output.get("metadata") if isinstance(output.get("metadata"), dict) else {}
-            return "wait" if metadata.get("timeout") else "event"
+            metadata = output.get("metadata")
+            return "wait" if isinstance(metadata, dict) and metadata.get("timeout") else "event"
         kind = _CLAUDE_TOOL.get(name)
         if kind == "wait":
             if name == "TaskOutput":
-                task = output.get("task") if isinstance(output.get("task"), dict) else output
-                return "wait" if task.get("status") in ("running", "pending") else "event"
+                task = output.get("task")
+                status = (task if isinstance(task, dict) else output).get("status")
+                return "wait" if status in ("running", "pending") else "event"
             return (
                 "wait"
                 if output.get("interrupted") or output.get("timedOutAfterMs") or output.get("backgroundTaskId")

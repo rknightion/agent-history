@@ -9,12 +9,20 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from agent_history.config import parse_config
 from agent_history.metrics.efficiency import EfficiencyCollector
+
+
+class _CollectorBudget(TypedDict, total=False):
+    budget: float
+    monotonic: Callable[[], float]
+
 
 CODEX = "codex-local"
 CLAUDE = "claude-local"
@@ -26,7 +34,7 @@ UNLOOPED = re.compile(
 
 
 def iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def codex(ts: float, kind: str, payload: dict, ordinal: int = 0) -> str:
@@ -248,7 +256,7 @@ class Harness:
         now: float,
         loop_rows: tuple[list, list] | None = None,
         loop_error: Exception | None = None,
-        **budget: object,
+        **budget: Unpack[_CollectorBudget],
     ):
         """One collection at `now`. `loop_rows` is a catalogue answer; `loop_error` an unreachable catalogue.
 
@@ -262,6 +270,7 @@ class Harness:
             def connect(*_args, **_kwargs):
                 if loop_error is not None:
                     raise loop_error
+                assert loop_rows is not None
                 yield _Connection(*loop_rows)
 
             self.monkeypatch.setattr("agent_history.metrics.efficiency.telemetry.db_connect", connect)

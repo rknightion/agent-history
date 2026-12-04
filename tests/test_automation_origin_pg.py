@@ -7,11 +7,9 @@ from __future__ import annotations
 
 import json
 import shutil
-
 from pathlib import Path
 
 import pytest
-
 from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 from test_structure_pg import db, msg, session_row, write  # noqa: F401
 
@@ -192,7 +190,7 @@ def test_reclassify_applies_and_removes_the_prefix(clean, tmp_path):  # noqa: F8
             )
         )
     )
-    quiet = lambda *_: None  # noqa: E731
+    quiet = lambda *_: None
     clean.execute("DELETE FROM ah.meta WHERE key='rebuild_in_progress'")
     clean.commit()
     assert load.refresh(clean, hot, cold, textfile=None, log=quiet).errors == 0
@@ -223,7 +221,7 @@ def test_reclassify_covers_a_stored_skill_prompt(clean, tmp_path):  # noqa: F811
     target.mkdir(parents=True)
     source = Path(__file__).parent / "fixtures" / "codex_v4" / "v4_modern.jsonl"
     shutil.copy(source, target / "rollout-2026-09-26T00-00-00-00000000-0000-4000-8000-0000000000aa.jsonl")
-    quiet = lambda *_: None  # noqa: E731
+    quiet = lambda *_: None
     clean.execute("DELETE FROM ah.meta WHERE key='rebuild_in_progress'")
     clean.commit()
     assert load.refresh(clean, hot, cold, textfile=None, log=quiet).errors == 0
@@ -288,7 +286,7 @@ def test_reclassify_matches_prefixes_with_whitespace_and_v(clean, tmp_path, pref
         },
     ]
     path.write_text("".join(json.dumps(x) + "\n" for x in lines))
-    quiet = lambda *_: None  # noqa: E731
+    quiet = lambda *_: None
     clean.execute("DELETE FROM ah.meta WHERE key='rebuild_in_progress'")
     clean.commit()
     assert load.refresh(clean, hot, cold, textfile=None, log=quiet).errors == 0
