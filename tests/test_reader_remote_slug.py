@@ -64,7 +64,8 @@ def test_find_local_checkout_finds_a_checkout_whose_origin_the_collector_accepts
 ):
     repo = tmp_path / "checkout"
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    remote = "@".join(("git", "github.com:owner/repo.git"))
+    remote_parts = ("git", "github.com:owner/repo.git")
+    remote = "@".join(remote_parts)
     subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", remote], check=True)
     config = tmp_path / "config.toml"
     config.write_text(f'[git]\nrepos=["{repo}"]\n')

@@ -41,6 +41,7 @@ pythonpath = ["src", "tests"]
 markers = ["pg: needs AGENT_HISTORY_TEST_DSN (a disposable *_test database)"]
 
 [tool.ruff]
+extend = ".github/python/ruff.toml"
 line-length = 100
 cache-dir = ".venv/ruff-cache"
 target-version = "py315"
