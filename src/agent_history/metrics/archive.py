@@ -238,14 +238,14 @@ class ArchiveCollector:
             storage, by_tier = self._storage()
             result.extend(storage)
             failed = False
-        except Exception:
+        except Exception:  # noqa: BLE001 - An opaque storage failure must not stop archive collection.
             failed = True
         self.section_health["storage"] = (time.monotonic() - started, failed)
         started = time.monotonic()
         try:
             result.extend(self._archive(by_tier))
             failed = False
-        except Exception:
+        except Exception:  # noqa: BLE001 - Keep storage metrics when archive collection fails opaquely.
             failed = True
         self.section_health["archive"] = (time.monotonic() - started, failed)
         return tuple(result)

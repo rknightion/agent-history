@@ -229,7 +229,7 @@ class CatalogueCollector:
             with conn.transaction():
                 conn.execute("SELECT set_config('statement_timeout', %s, true)", ("5s",))
                 rows = conn.execute(TOKEN_QUERY, (wanted,)).fetchall()
-        except Exception:
+        except Exception:  # noqa: BLE001 - An opaque token failure forces fresh queries, not a failed scrape.
             return {}
         per_table = {row[0]: tuple(row[1:]) for row in rows}
         return {
@@ -275,7 +275,7 @@ class CatalogueCollector:
                             and dependencies == previous.dependencies
                         ):
                             entry = _Cached(token, previous.computed_at, previous.families, dependencies)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - Defer opaque dependency failures past yield.
                         gate.reused = True
                         gate.error = exc
                 if entry is not None:
@@ -284,7 +284,7 @@ class CatalogueCollector:
                     try:
                         for table in tables:
                             conn.execute(f"SELECT 1 FROM ah.{table} WHERE false")
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - Defer opaque reuse probe failures past yield.
                         gate.error = exc
                     else:
                         result.extend(entry.families)
@@ -301,7 +301,7 @@ class CatalogueCollector:
                 elif entry is not None:
                     # Accept the new broad token without renewing the full-query age.
                     self.cache[name] = entry
-        except Exception:
+        except Exception:  # noqa: BLE001 - Drop partial results and cached data after any section rollback.
             # No partial family, stale value or false zero for an unknown section.
             del result[first:]
             self.cache.pop(name, None)

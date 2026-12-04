@@ -406,9 +406,10 @@ class Bridge:
             # Legacy snapshot instruments are only honest as cumulative values: never publish deltas.
             telemetry.emit("telemetry.configuration.invalid", {})
             return None
+        # A broken optional SDK import must leave the non-OTLP path available, without diagnostics.
         try:
             observation = importlib.import_module("opentelemetry.metrics").Observation
-        except Exception:
+        except Exception:  # noqa: BLE001
             return None
         return cls(telemetry.meter(), observation)
 
@@ -424,7 +425,8 @@ class Bridge:
                     self._announced.add(refusal)
                     # Fixed event: no family, label or value, which could carry untrusted text.
                     telemetry.emit("telemetry.export.failed", {"error.type": "config"})
-        except Exception:
+        except Exception:  # noqa: BLE001
+            # Iterator and SDK registration failures must not break collection. Report only the fixed event.
             telemetry.emit("telemetry.export.failed", {"error.type": "error"})
 
     def _register(self, index: _Index) -> None:
@@ -472,7 +474,8 @@ class Refresher(threading.Thread):
             try:
                 self.collection.metrics()
                 delay = self.collection.seconds_until_refresh()
-            except Exception:
+            except Exception:  # noqa: BLE001
+                # Keep the worker alive at the configured cadence without exposing collector errors.
                 delay = self.collection.refresh
             self._halt.wait(max(delay, 0.01))
 
