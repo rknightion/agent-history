@@ -14,7 +14,12 @@ SCHEMA = {
         {"tier": TIER},
     ),
     "admit": (
-        {"task": "str", "source": ("first-wave", "loop-created"), "owned": "owned", "accept": "str"},
+        {
+            "task": "str",
+            "source": ("first-wave", "loop-created"),
+            "owned": "owned",
+            "accept": "str",
+        },
         {"tier": TIER, "surfaces": "strlist"},
     ),
     "dispatch": (
@@ -58,7 +63,11 @@ SCHEMA = {
         {"lane": "str", "ci": "str"},
     ),
     "revert": (
-        {"sha": "str", "reverted_by": "str", "reason": ("ci-red", "ci-timeout", "composed-red", "root-decision")},
+        {
+            "sha": "str",
+            "reverted_by": "str",
+            "reason": ("ci-red", "ci-timeout", "composed-red", "root-decision"),
+        },
         {"task": "str"},
     ),
     "watch": ({"op": ("start", "stop"), "what": "str", "deadline": "str"}, {}),

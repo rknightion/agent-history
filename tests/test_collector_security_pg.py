@@ -116,7 +116,12 @@ def test_hourly_entrypoints_refuse_administrative_dsn(ingest_dsn, tmp_path, entr
     config.write_text(f'[collector]\nlock_file="{tmp_path / "collect.lock"}"\n')
     env = {**os.environ, "AGENT_HISTORY_INGEST_DSN": ADMIN_DSN}
     # Invoke the installed public commands, not a mock of main or psycopg.
-    command = [str(Path(sys.executable).parent / entrypoint[0]), "--config", str(config), *entrypoint[1:]]
+    command = [
+        str(Path(sys.executable).parent / entrypoint[0]),
+        "--config",
+        str(config),
+        *entrypoint[1:],
+    ]
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 1
     assert '"error":"UnsafeIngestRole"' in result.stdout
