@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
-from types import SimpleNamespace
 
 from agent_history.config import ConfigError, parse_config
 from agent_history.metrics import Family, Sample
 from agent_history.metrics.archive import ArchiveCollector
-from agent_history.metrics.collection import Collection, State, exposition
 from agent_history.metrics.catalogue import RunCollector
+from agent_history.metrics.collection import Collection, State, exposition
 
 
 class StubEfficiency:
@@ -344,7 +345,7 @@ def test_actual_collector_partial_cache_and_retirement(tmp_path, monkeypatch):
 def test_failed_collector_does_not_apply_stale_retirement(tmp_path):
     class Failed:
         name = "efficiency"
-        retired_loops = {"agent_example_total": {"a"}}
+        retired_loops: ClassVar[dict[str, set[str]]] = {"agent_example_total": {"a"}}
 
         def collect(self):
             raise OSError("unavailable")

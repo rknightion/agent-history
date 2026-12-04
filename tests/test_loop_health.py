@@ -3,28 +3,28 @@
 import runpy
 from pathlib import Path
 
-from agent_history.metrics.loop_health import families
 from agent_history.metrics.collection import State, exposition
+from agent_history.metrics.loop_health import families
 
 
 def test_health_unknown_is_not_zero_and_labels_are_bounded(tmp_path):
     assert families([]) == []
     rows = [
-        dict(
-            repo="example/project",
-            harness="pi",
-            completed_timestamp_seconds=123,
-            root_model_time_share=None,
-            root_model_timed_calls=0,
-            root_model_calls=2,
-            root_messages=10,
-            owner_questions_per_1k_root_messages=100,
-            owner_parks_per_1k_root_messages=0,
-            ratification_rulings=0,
-            lane_complete_rate=None,
-            tasks_done=0,
-            estimated_cost_usd=None,
-        )
+        {
+            "repo": "example/project",
+            "harness": "pi",
+            "completed_timestamp_seconds": 123,
+            "root_model_time_share": None,
+            "root_model_timed_calls": 0,
+            "root_model_calls": 2,
+            "root_messages": 10,
+            "owner_questions_per_1k_root_messages": 100,
+            "owner_parks_per_1k_root_messages": 0,
+            "ratification_rulings": 0,
+            "lane_complete_rate": None,
+            "tasks_done": 0,
+            "estimated_cost_usd": None,
+        }
     ]
     text = exposition(families(rows), State(tmp_path))
     assert 'agent_history_loop_health_tasks_done{harness="pi",repo="example/project"} 0' in text

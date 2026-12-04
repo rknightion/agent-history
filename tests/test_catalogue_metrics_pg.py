@@ -10,13 +10,13 @@ from scratch_catalogue import (  # noqa: F401 - shared guarded fixtures
     scratch_conn,
     table_fault,
 )
+from test_otlp_bridge import receiver  # noqa: F401 - loopback OTLP receiver fixture
 
 from agent_history import load, telemetry
 from agent_history.metrics import otlp, otlp_parity
 from agent_history.metrics.catalogue import CatalogueCollector
 from agent_history.metrics.collection import Collection, State
 from agent_history.metrics.self import SelfCollector
-from test_otlp_bridge import receiver  # noqa: F401 - loopback OTLP receiver fixture
 
 
 @pytest.fixture
@@ -62,6 +62,7 @@ def test_catalogue_section_fault_and_recovery(
     conn.commit()
     telemetry.setup("agent-history-index")
     bridge = otlp.Bridge.create()
+    assert bridge is not None
     health = SelfCollector()
     clock = Clock()
     collector = CatalogueCollector(scratch_catalogue.reader, clock=clock)

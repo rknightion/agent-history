@@ -35,9 +35,8 @@ def test_no_endpoint_no_import_or_callbacks(monkeypatch):
     assert instance.force_flush()
     instance.shutdown()
     instance.shutdown()
-    with pytest.raises(ValueError, match="propagated"):
-        with telemetry.pass_span("index.pass"):
-            raise ValueError("propagated")
+    with pytest.raises(ValueError, match="propagated"), telemetry.pass_span("index.pass"):
+        raise ValueError("propagated")
 
 
 def test_missing_extra_is_noop(monkeypatch):
@@ -66,7 +65,7 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
             self.send_response(200)
             self.end_headers()
 
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = ThreadingHTTPServer(("localhost", 0), Receiver)
@@ -91,9 +90,8 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
         with telemetry.pass_span("index.pass") as result:
             result.counts({"rows": 4, "unsafe": marker, "credential": secret})
             logging.getLogger("application").warning(marker)
-        with pytest.raises(ValueError):
-            with telemetry.pass_span("postpass.pass"):
-                raise ValueError(marker + secret)
+        with pytest.raises(ValueError), telemetry.pass_span("postpass.pass"):
+            raise ValueError(marker + secret)
         assert instance.force_flush()
         instance.shutdown()
         traces = [ExportTraceServiceRequest.FromString(body) for path, body in requests if path == "/v1/traces"]
@@ -128,7 +126,9 @@ def test_operator_environment_never_reaches_resource_on_cli_config_failure(monke
     """OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES are operator input, never exported."""
     pytest.importorskip("opentelemetry.sdk")
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
-    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
+        ExportMetricsServiceRequest,
+    )
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
     from agent_history import cli
@@ -141,7 +141,7 @@ def test_operator_environment_never_reaches_resource_on_cli_config_failure(monke
             self.send_response(200)
             self.end_headers()
 
-        def log_message(self, *_):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
