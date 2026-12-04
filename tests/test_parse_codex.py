@@ -6,14 +6,23 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from test_common import MALFORMED_PEER_ATTRIBUTES
 from test_structure_pg import DSN, conn, db  # noqa: F401 (existing disposable database fixtures)
 
 from agent_history.memstore import MemStore, run_file
-from agent_history.model import FileContext, LinePos, PARSER_VERSION_CODEX, SessionKey
-from agent_history.parse_codex import CodexParser, RECENT_CALLS
+from agent_history.model import (
+    PARSER_VERSION_CODEX,
+    FileContext,
+    LinePos,
+    ParseIssueRow,
+    SessionKey,
+    ToolCallRow,
+    ToolIoRow,
+)
+from agent_history.parse_codex import RECENT_CALLS, CodexParser
 
 FIX = Path(__file__).parent / "fixtures" / "codex"
 P = "11111111-1111-4111-8111-111111111111"
@@ -403,8 +412,8 @@ def test_recognised_repeat_outputs_preserve_io_and_first_outcome():
         rows.extend(parser.line(json.loads(raw), LinePos(offset, len(raw), number)))
         offset += len(raw)
     rows.extend(parser.flush())
-    outputs = [row for row in rows if row.TABLE == "tool_io" and row.output_text is not None]
-    assert [(row.io_uid, row.output_text) for row in outputs] == [
+    outputs = [cast(ToolIoRow, row) for row in rows if row.TABLE == "tool_io"]
+    assert [(row.io_uid, row.output_text) for row in outputs if row.output_text is not None] == [
         ("synthetic-custom", "Synthetic first output."),
         ("synthetic-custom", "Synthetic first output."),
         ("synthetic-custom", "Script failed: synthetic repeat."),
@@ -413,11 +422,11 @@ def test_recognised_repeat_outputs_preserve_io_and_first_outcome():
         ("synthetic-unknown", "Unknown output still retained."),
         ("synthetic-unknown", "Repeated unknown output still retained."),
     ]
-    completions = [row for row in rows if row.TABLE == "tool_call" and row.ended_at is not None]
-    assert [(row.call_uid, row.outcome, row.duration_ms) for row in completions] == [
+    calls = [cast(ToolCallRow, row) for row in rows if row.TABLE == "tool_call"]
+    assert [(row.call_uid, row.outcome, row.duration_ms) for row in calls if row.ended_at is not None] == [
         ("synthetic-custom", "ok", 1000), ("synthetic-function", "interrupted", 1000)]
-    issues = [row for row in rows if row.TABLE == "parse_issue" and row.kind == "orphan_output"]
-    assert [issue.line_number for issue in issues] == [13, 14]
+    issues = [cast(ParseIssueRow, row) for row in rows if row.TABLE == "parse_issue"]
+    assert [issue.line_number for issue in issues if issue.kind == "orphan_output"] == [13, 14]
     store, state = load(HOOK_REPEAT)
     assert one(store, "tool_io", io_uid="synthetic-custom")["output_text"] == "Script failed: synthetic repeat."
     assert one(store, "tool_call", call_uid="synthetic-custom")["outcome"] == "ok"
@@ -481,7 +490,7 @@ def test_hookprompt_catalogue_sequence_preserves_source_order(db, tmp_path, coun
     from agent_history import load as loader
 
     records = hook_repeat_records()[:3]
-    fragments = [{"text": f"Synthetic fragment {index} Ω.\n"} for index in range(count)]
+    fragments: list[dict[str, str | None]] = [{"text": f"Synthetic fragment {index} Ω.\n"} for index in range(count)]
     # Invalid entries still occupy their original positions. Valid empty/whitespace strings
     # must survive both the writer and the public timeline, not just parser emission order.
     for index in (2, 10, 100):
@@ -585,7 +594,7 @@ def test_main_session_fields_and_git_start():
 
 
 def test_legacy_fork_burst_replay_skipped_and_counted():
-    store, state = load("fork_legacy_child.jsonl")
+    store, _ = load("fork_legacy_child.jsonl")
     s = store.rows("session")[0]
     assert s["inherited_skipped"] == 8
     turns = store.rows("turn")
@@ -668,7 +677,7 @@ def test_codex_cache_write_zero_is_known_and_priced_as_the_5m_write():
 def test_user_injections_are_not_human_prompts(tmp_path, version, tag, cls, mixed):
     block = f"<{tag}>syntheticboundaryneedle</{tag}>"
     text = f"Human request before.\n{block}\nHuman request after." if mixed else block
-    records = [
+    records: list[dict[str, Any]] = [
         {"type": "session_meta", "payload": {"id": P, "cli_version": version, "source": "cli"}},
         {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "boundary-turn"}},
         {

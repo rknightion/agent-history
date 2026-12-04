@@ -6,10 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_parse_pi_progress import BASE_MS, CTX, POS, REQUEST, SID, assistant, progress
 
 from agent_history import load
-from test_parse_pi_progress import BASE_MS, CTX, POS, REQUEST, SID, assistant, progress
-from agent_history.model import SessionKey
+from agent_history.model import Row, SessionKey
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN, reason="Disposable PostgreSQL DSN required")
@@ -322,9 +322,13 @@ def test_readonly_exact_version_natural_key_recipe(conn, tmp_path):
     env = os.environ | {"AGENT_HISTORY_READER_DSN": reader_dsn}
     command = ["just", "verify-request-progress-catalogue", "pi-toy", SID, REQUEST]
     cwd = Path(__file__).resolve().parents[1]
-    wrong = subprocess.run(command + ["0" * 64], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+    wrong = subprocess.run(
+        command + ["0" * 64], check=False, cwd=cwd, env=env, capture_output=True, text=True, timeout=30
+    )
     assert wrong.returncode != 0 and "version mismatch" in wrong.stderr
-    result = subprocess.run(command + [expected], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        command + [expected], check=False, cwd=cwd, env=env, capture_output=True, text=True, timeout=30
+    )
     assert result.returncode == 0, result.stderr
     output = json.loads(result.stdout)
     assert output["schema_hash"] == expected
@@ -369,11 +373,11 @@ def test_sql_input_scan_is_limited_and_rebuild_tables_include_progress(conn, tmp
     write_checkpoint(home, progress())
     refresh(conn, home)
     source_id = conn.execute("SELECT source_id FROM ah.request_progress").fetchone()[0]
-    rows = [
-        progress_row(progress(request=f"{number:08x}-0000-4000-8000-000000000000"), SessionKey("pi", SID), POS)
-        for number in range(513)
-    ]
-    assert all(row is not None for row in rows)
+    rows: list[Row] = []
+    for number in range(513):
+        row = progress_row(progress(request=f"{number:08x}-0000-4000-8000-000000000000"), SessionKey("pi", SID), POS)
+        assert row is not None
+        rows.append(row)
     load.Writer(conn).write(rows, source_id, CTX)
     result = conn.execute(
         "SELECT requests FROM ah.request_progress_diagnostics('pi-toy',to_timestamp(%s),100)", (BASE_MS / 1000,)

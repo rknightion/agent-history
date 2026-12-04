@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +12,7 @@ from test_common import MALFORMED_PEER_ATTRIBUTES
 from agent_history import parse_claude
 from agent_history.memstore import MemStore, run_file
 from agent_history.model import FileContext, LinePos, LlmCallRow, SessionKey
-from agent_history.parse_claude import ClaudeParser, RESPONSE_SEEN_BITS, STATE_KEYS_MAX
+from agent_history.parse_claude import RESPONSE_SEEN_BITS, STATE_KEYS_MAX, ClaudeParser
 
 FIX = Path(__file__).parent / "fixtures" / "claude"
 SID = "11111111-1111-4111-8111-111111111111"
@@ -855,7 +855,7 @@ def test_artifacts_and_hooks_and_cost(main_store):
     cost = one(main_store, "cost_state")
     assert cost["total_cost_usd"] == 1.5 and cost["model_usage"]["claude-opus-5-5"]["outputTokens"] == 2
     # cost-state totals are per process: the row keeps the process start so reconciliation can split them
-    assert cost["start_time"] == datetime.fromtimestamp(1790000000, timezone.utc)
+    assert cost["start_time"] == datetime.fromtimestamp(1790000000, UTC)
 
 
 def test_request_capture_tools_used_and_session_owner_records_are_known(tmp_path):
@@ -1055,6 +1055,7 @@ def test_subagent_meta_sidecar_columns_and_unknown_keys():
                    "unknown_keys": ["anotherNewKey", "brandNewKey"]}
     # Wrong types are unknown values, never coerced; a non-object snapshot is no row.
     bad = subagent_meta({"spawnDepth": "1", "requestNonInteractive": 0, "model": 5, "finished": "yes"})
+    assert bad is not None
     assert (bad["spawn_depth"], bad["request_non_interactive"], bad["model"], bad["finished"]) == (None,) * 4
     assert subagent_meta([1, 2]) is None
 
@@ -1065,6 +1066,7 @@ def test_subagent_meta_sidecar_drops_nul_from_strings_and_key_names():
     # Parsed from JSON text, as the loader does: an escaped \u0000 decodes to a NUL PostgreSQL rejects.
     raw = '{"description": "label\\u0000x", "model": "son\\u0000net", "new\\u0000Key": 1, "\\u0000": 2}'
     row = subagent_meta(json.loads(raw))
+    assert row is not None
     assert row["model"] == "sonnet"
     assert row["unknown_keys"] == ["newKey"]
     assert not any("\x00" in v for v in row.values() if isinstance(v, str))
@@ -1432,7 +1434,7 @@ def test_virtual_record_keeps_its_text_and_thinking_but_makes_no_call_row(tmp_pa
 
 
 def test_unflagged_synthetic_record_with_content_is_a_real_call_with_its_messages(tmp_path):
-    inner, call_id = _cm_mixed(flagged=False)
+    inner, _ = _cm_mixed(flagged=False)
     store = _cm_load(tmp_path, [_cm_real(5, "toolu_repl1"), *inner])
     assert [r["response_id"] for r in store.rows("llm_call")] == ["msg_real_5", "virt-msg-10"]
     msgs = {(r["message_class"], r["text"]) for r in store.rows("message")}

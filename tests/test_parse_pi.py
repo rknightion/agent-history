@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import shutil
-from pathlib import Path
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -190,7 +191,9 @@ def test_async_launch_types_and_artifact_links_are_structural(tmp_path):
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
 
     root = base / f"{root_base}.jsonl"
-    records = [{"type": "session", "id": root_uid, "timestamp": at, "cwd": "/tmp/synthetic", "version": 3}]
+    records: list[dict[str, Any]] = [
+        {"type": "session", "id": root_uid, "timestamp": at, "cwd": "/tmp/synthetic", "version": 3}
+    ]
     for index, (run, directory, agent_type) in enumerate(zip(runs, dirs, types)):
         records += [
             {"type": "message", "id": f"a{index}", "timestamp": at,
@@ -1003,6 +1006,7 @@ def test_spawn_metadata_invalid_is_independently_null(tmp_path, recorded):
 @pytest.mark.parametrize("number_literal", ["1e999", "-1e999", "NaN"])
 def test_invalid_spawn_telemetry_does_not_poison_loader_checkpoint(tmp_path, number_literal):
     from psycopg.types.json import Jsonb, JsonbDumper
+
     from agent_history.load import adapt
 
     records = async_launch(1, ASYNC_RUN)
@@ -1021,6 +1025,7 @@ def test_invalid_spawn_telemetry_does_not_poison_loader_checkpoint(tmp_path, num
     assert one(store, "tool_io")["result_json"] == json.dumps(source, ensure_ascii=False, default=str)
     # Exercise the actual loader's JSONB adaptation, not only the projected nullable row.
     wire = JsonbDumper(Jsonb).dump(adapt(state))
+    assert wire is not None
     assert b"Infinity" not in wire and b"NaN" not in wire
     json.dumps(state, allow_nan=False)
 
@@ -1144,12 +1149,12 @@ def test_recorded_telemetry_replay_enriches_without_erasing_or_rewriting_content
 
 
 def test_all_zero_usage_without_stop_reason_is_unknown_row():
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
 
     from agent_history.model import LlmCallRow, SessionKey
 
     key = SessionKey("pi", "synthetic", "")
-    at = datetime(2026, 9, 20, tzinfo=timezone.utc)
+    at = datetime(2026, 9, 20, tzinfo=UTC)
     zero = LlmCallRow("pi", "r1", key, at, 0, input_uncached=0, cache_read=0, cache_write_5m=0,
                       cache_write_1h=0, output=0, cost_usd=0.0).unknown_if_zero()
     assert (zero.input_uncached, zero.output, zero.cost_usd) == (None, None, None)
@@ -1249,12 +1254,12 @@ def test_cost_estimate_needs_every_catalogue_component(tmp_path, parts, expected
 
 
 def test_all_zero_usage_without_stop_reason_also_forgets_the_zero_estimate_and_its_provenance():
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
 
     from agent_history.model import LlmCallRow
 
     key = SessionKey("pi", "synthetic", "")
-    at = datetime(2026, 9, 20, tzinfo=timezone.utc)
+    at = datetime(2026, 9, 20, tzinfo=UTC)
     zero = LlmCallRow("pi", "r1", key, at, 0, input_uncached=0, output=0, cost_usd=0.0,
                       cost_estimate_usd=Decimal(0), cost_from_provider=False).unknown_if_zero()
     assert (zero.cost_usd, zero.cost_estimate_usd, zero.cost_from_provider) == (None, None, None)

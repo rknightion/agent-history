@@ -146,7 +146,7 @@ def test_efficiency_session_keys_treat_both_as_claude_shaped(name):
 
 
 def test_efficiency_session_keys_use_the_namespace_agent():
-    from agent_history.efficiency.parser import build_loop_map, efficiency_session_keys, LoopMap
+    from agent_history.efficiency.parser import LoopMap, build_loop_map, efficiency_session_keys
 
     base = f"opencode-toy/projects/{PROJECT}/{SID}"
     assert efficiency_session_keys(f"{base}.jsonl", {}) == (f"opencode\t{SID}\t", None)

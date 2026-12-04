@@ -7,14 +7,15 @@ import json
 from pathlib import Path
 
 import pytest
+from test_loader_pg import DSN, clean, conn  # noqa: F401 (database fixtures)
 
 from agent_history.memstore import MemStore, run_file
 from agent_history.model import FileContext
 from agent_history.parse_pi import PiParser
-from test_loader_pg import DSN, clean, conn  # noqa: F401 (database fixtures)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pi" / "parent_wake.py"
 spec = importlib.util.spec_from_file_location("parent_wake_fixture", FIXTURE)
+assert spec is not None and spec.loader is not None
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 
