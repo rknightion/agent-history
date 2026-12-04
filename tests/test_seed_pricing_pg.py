@@ -9,6 +9,7 @@ import subprocess
 import sys
 import uuid
 from decimal import Decimal
+from typing import LiteralString, cast
 
 import psycopg
 import pytest
@@ -63,7 +64,9 @@ def priced_session(model):
     load.apply_schema(conn, force=True)
     conn.commit()
     original = conn.execute("SELECT * FROM ah.model_pricing").fetchall()
-    columns = [d.name for d in conn.execute("SELECT * FROM ah.model_pricing LIMIT 0").description]
+    description = conn.execute("SELECT * FROM ah.model_pricing LIMIT 0").description
+    assert description is not None
+    columns = [d.name for d in description]
     conn.execute("DELETE FROM ah.model_pricing")
     conn.commit()
     session = None
@@ -81,10 +84,11 @@ def priced_session(model):
         conn.execute("DELETE FROM ah.model_pricing")
         if original:
             with conn.cursor() as cur:
-                cur.executemany(
-                    f"INSERT INTO ah.model_pricing ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
-                    original,
+                query = (
+                    f"INSERT INTO ah.model_pricing ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})"
                 )
+                # Only the test catalogue's fixed schema supplies column names; row values are bound.
+                cur.executemany(cast(LiteralString, query), original)
         conn.commit()
         conn.close()
 
@@ -113,6 +117,7 @@ def run_cli(command, expected, dbname=None):
         capture_output=True,
         text=True,
         timeout=60,
+        check=False,
     )
     # Do not echo process diagnostics: a connection failure may contain the DSN.
     assert result.returncode == 0, f"{command} CLI failed"
@@ -168,7 +173,7 @@ def test_explicit_sol_seed_cost_and_operator_override(catalogue):
     assert conn.execute(
         "SELECT input_per_mtok, source FROM ah.model_pricing WHERE model = %s AND effective_from = '2000-01-01'",
         (MODEL,),
-    ).fetchone() == (Decimal("7"), "operator override")
+    ).fetchone() == (Decimal(7), "operator override")
     assert cost(conn, session) == (1, None, Decimal("17.20"), Decimal("17.20"))
 
 
@@ -322,11 +327,11 @@ def test_gpt_62_speed_tier_rates(catalogue):
     conn, _ = catalogue
     seed_pricing()
     cases = [
-        ("gpt-6.2-sol", "priority", "2026-12-02", Decimal("20")),
-        ("gpt-6.2-astra", "fast", "2026-12-02", Decimal("80")),
-        ("gpt-6.2-sol", "ultrafast", "2027-02-28", Decimal("30")),
-        ("gpt-6.2-astra", "ultrafast", "2027-03-01", Decimal("240")),
-        ("gpt-6.2-sol", None, "2026-12-02", Decimal("10")),
+        ("gpt-6.2-sol", "priority", "2026-12-02", Decimal(20)),
+        ("gpt-6.2-astra", "fast", "2026-12-02", Decimal(80)),
+        ("gpt-6.2-sol", "ultrafast", "2027-02-28", Decimal(30)),
+        ("gpt-6.2-astra", "ultrafast", "2027-03-01", Decimal(240)),
+        ("gpt-6.2-sol", None, "2026-12-02", Decimal(10)),
     ]
     for model, tier, day, expected in cases:
         assert (

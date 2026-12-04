@@ -3,10 +3,10 @@
 import shutil
 
 import pytest
+from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
+
 from agent_history import cli, load
 from agent_history.config import ConfigError, parse_config
-
-from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 
 pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN,
@@ -146,8 +146,10 @@ def test_cold_source_requires_corresponding_hot_namespace():
     [
         (
             "claude-local",
-            "projects/-home-tester-repo/11111111-1111-4111-8111-111111111111/subagents/"
-            "agent-a0000000000000099.meta.json",
+            (
+                "projects/-home-tester-repo/11111111-1111-4111-8111-111111111111/subagents/"
+                "agent-a0000000000000099.meta.json"
+            ),
         ),
         ("pi-local", "progress/synthetic-progress.json"),
     ],

@@ -5,8 +5,8 @@ import os
 import shutil
 from types import SimpleNamespace
 
-from test_loader_pg import clean, conn  # noqa: F401
-from test_loader_pg import pytestmark as pytestmark
+# Pytest finds these fixtures and the disposable database guard by name.
+from test_loader_pg import clean, conn, pytestmark  # noqa: F401
 from test_source_tails_pg import source_tree
 
 from agent_history import cli, source_availability
@@ -119,7 +119,7 @@ def test_configured_partial_source_observes_arrival_between_censuses(clean, tmp_
 
 
 def test_removed_mapping_is_not_reused_on_readdition(clean, tmp_path):  # noqa: F811
-    hot, cold, rel, _ = source_tree(tmp_path, b"")
+    hot, cold, _rel, _ = source_tree(tmp_path, b"")
     shutil.copytree(hot, cold)
     config = tmp_path / "config.toml"
     base = (
@@ -140,7 +140,7 @@ def test_removed_mapping_is_not_reused_on_readdition(clean, tmp_path):  # noqa: 
 
 
 def test_root_disappearance_discards_namespace_census(clean, tmp_path, monkeypatch):  # noqa: F811
-    hot, cold, rel, _ = source_tree(tmp_path, b"")
+    hot, cold, _rel, _ = source_tree(tmp_path, b"")
     shutil.copytree(hot, cold)
     config = tmp_path / "config.toml"
     config.write_text(
@@ -173,7 +173,7 @@ def test_root_disappearance_discards_namespace_census(clean, tmp_path, monkeypat
 
 
 def test_source_filter_preserves_other_configured_census(clean, tmp_path):  # noqa: F811
-    hot, cold, rel, _ = source_tree(tmp_path, b"")
+    hot, cold, _rel, _ = source_tree(tmp_path, b"")
     shutil.copytree(hot, cold)
     config = tmp_path / "config.toml"
     config.write_text(

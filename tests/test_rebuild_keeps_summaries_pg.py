@@ -1,9 +1,9 @@
 """Rebuild must retain journal enrichment and reconnect it to new session IDs."""
 
 import pytest
-from agent_history import load
-
 from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
+
+from agent_history import load
 
 pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN,

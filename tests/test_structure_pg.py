@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import random
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,11 +20,21 @@ pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN,
 psycopg = pytest.importorskip("psycopg")
 
 from agent_history import load, structure  # noqa: E402
+from agent_history.model import (  # noqa: E402
+    ContinuationRow,
+    FileContext,
+    LinePos,
+    MessageRow,
+    SessionKey,
+    SessionRow,
+    SubagentSpawnRow,
+    ToolCallRow,
+    ToolIoRow,
+    ToolOpRow,
+)
 from agent_history.parse_claude import ClaudeParser  # noqa: E402
-from agent_history.model import (ContinuationRow, FileContext, MessageRow, SessionKey,  # noqa: E402
-                                 LinePos, SessionRow, SubagentSpawnRow, ToolCallRow, ToolIoRow, ToolOpRow)
 
-T0 = datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(scope="module")
@@ -239,7 +249,7 @@ def test_error_class_and_excerpt(db):
                ToolOpRow(agent="claude", item_uid="op-quiet", session=k, item_type="Extension", byte_offset=4)])
     load.post_passes(db, None)
     db.commit()
-    got = dict((u, (c, e)) for u, c, e in db.execute("SELECT call_uid, error_class, error_excerpt FROM ah.tool_call"))
+    got = {u: (c, e) for u, c, e in db.execute("SELECT call_uid, error_class, error_excerpt FROM ah.tool_call")}
     assert got["e1"][0] == "not_found" and got["e1"][1].startswith("Error: ENOENT")
     assert got["e2"][0] == "denied"
     assert got["ok"] == (None, None)
@@ -294,8 +304,9 @@ def test_fake_cell_wait_class_backfill_and_views(db):
 
 
 def test_error_excerpts_are_embedded_and_searchable(db):
-    from agent_history import embed
     from test_embed_pg import FakeProvider
+
+    from agent_history import embed
     k = SessionKey("claude", "s9")
     write(db, [session_row(k),
                ToolCallRow(agent="claude", call_uid="x1", session=k, tool_name="Bash", byte_offset=1,
@@ -619,7 +630,8 @@ def test_error_queue_keeps_late_publications_and_rolls_back_consumption(db):
                     writer.execute("UPDATE ah.tool_call SET timed_out=true WHERE call_uid='changing'")
             return result
 
-    structure.classify_errors(LateSource())
+    # The connection proxy forwards every query and injects a write after the queue snapshot.
+    structure.classify_errors(LateSource())  # ty: ignore[invalid-argument-type]
     assert db.execute("SELECT count(*) FROM ah.error_classification_pending").fetchone()[0] == 1
     db.commit()
     # Queue membership is sufficient to wake the pass; no source append is required.

@@ -15,10 +15,9 @@ import os
 
 import psycopg
 import pytest
+from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 
 from agent_history import load
-
-from test_loader_pg import DSN, build_tree, clean, conn  # noqa: F401
 
 READER_DSN = os.environ.get("AGENT_HISTORY_TEST_READER_DSN", "")
 pytestmark = pytest.mark.skipif(
