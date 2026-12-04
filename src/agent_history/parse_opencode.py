@@ -18,10 +18,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
-from typing import Any, Iterable
+from typing import Any, ClassVar
 
 from .common import (
     BOUNDED_STATE_SECONDS,
@@ -127,7 +128,7 @@ def _dt(value: Any) -> datetime | None:
         return None
     if isinstance(value, (int, float)):
         try:
-            return datetime.fromtimestamp(value / 1000, timezone.utc)
+            return datetime.fromtimestamp(value / 1000, UTC)
         except OverflowError, OSError, ValueError:
             return None
     return parse_ts(value)
@@ -274,13 +275,13 @@ def _system_text(parts: Any) -> str:
 class _Base:
     """Envelope handling shared by the two OpenCode parsers."""
 
-    known: set[str] = set()
+    known: ClassVar[set[str]] = set()
 
     def __init__(self, ctx: FileContext, state: dict[str, Any]) -> None:
         self.ctx = ctx
         self.s: dict[str, Any] = {"sid": None, "last_iso": None}
         self.s.update(state or {})
-        self._types: dict[tuple[str, str], list[Any]] = {}
+        self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
         self._first: datetime | None = None
         self._last: datetime | None = None
         self._touched = False
@@ -292,13 +293,13 @@ class _Base:
         return SessionKey(AGENT, self.s["sid"] or self.ctx.rel_path.rsplit("/", 1)[-1].split(".", 1)[0], "")
 
     def _count(self, kind: str, sub: str, record: dict[str, Any], ts: datetime | None) -> None:
-        entry = self._types.get((kind, sub))
+        key = (kind, sub)
+        entry = self._types.get(key)
         if entry is None:
-            self._types[(kind, sub)] = [1, ",".join(sorted(record.keys())), ts]
+            self._types[key] = (1, ",".join(sorted(record.keys())), ts)
         else:
-            entry[0] += 1
-            if ts is not None:
-                entry[2] = ts
+            count, keys, last_ts = entry
+            self._types[key] = (count + 1, keys, ts if ts is not None else last_ts)
 
     def _seen(self, ts: datetime | None) -> None:
         if ts is None:
@@ -338,8 +339,9 @@ class _Base:
         rows: list[Row] = []
         fallback = parse_ts(self.s.get("last_iso"))
         for (kind, sub), (count, keys, ts) in self._types.items():
-            if ts or fallback:
-                rows.append(RecordTypeRow(AGENT, kind, sub, ts or fallback, count, keys, None))
+            row_ts = ts or fallback
+            if row_ts:
+                rows.append(RecordTypeRow(AGENT, kind, sub, row_ts, count, keys, None))
         self._types = {}
         return rows
 

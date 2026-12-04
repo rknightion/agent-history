@@ -91,21 +91,56 @@ unique within a file).
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import math
-from typing import Any, Iterable
+from typing import Any
 
-from .common import (BOUNDED_STATE_SECONDS, artifact_kind, as_int, as_str, cmd_verb, git_event_extras,
-                     git_from_output, git_ops_from_command, json_size, linked_paths, parse_ts, prompt_origin,
-                     split_prompt_injections, ssh_target)
-from .model import (ArtifactRow, AttachmentRow, CompactionRow, ContinuationRow, FileContext, FileTouchRow,
-                    GitEventRow, LinePos, LlmCallRow, MessageRow, ParseIssueRow, RecordTypeRow, Row,
-                    PiRunResponseRow, RequestProgressRow, RequestRecoveryRow, RequestIncidentRow,
-                    SessionEventRow, SessionKey, SessionRow, SubagentSpawnRow, ToolCallRow,
-                    ToolIoRow, TurnRow)
+from .common import (
+    BOUNDED_STATE_SECONDS,
+    artifact_kind,
+    as_int,
+    as_str,
+    cmd_verb,
+    git_event_extras,
+    git_from_output,
+    git_ops_from_command,
+    json_size,
+    linked_paths,
+    parse_ts,
+    prompt_origin,
+    split_prompt_injections,
+    ssh_target,
+)
+from .model import (
+    ArtifactRow,
+    AttachmentRow,
+    CompactionRow,
+    ContinuationRow,
+    FileContext,
+    FileTouchRow,
+    GitEventRow,
+    LinePos,
+    LlmCallRow,
+    MessageRow,
+    ParseIssueRow,
+    PiRunResponseRow,
+    RecordTypeRow,
+    RequestIncidentRow,
+    RequestProgressRow,
+    RequestRecoveryRow,
+    Row,
+    SessionEventRow,
+    SessionKey,
+    SessionRow,
+    SubagentSpawnRow,
+    ToolCallRow,
+    ToolIoRow,
+    TurnRow,
+)
 from .parse_claude import _diff_counts, _nlines
 
 AGENT = "pi"
@@ -120,10 +155,12 @@ PARSER_VERSION = "13"
 # The exact user-role wake texts pi-subagents sends after a pending subagent notice, oldest first.
 PARENT_WAKE_TEXTS = frozenset({
     "Subagent updates above.",
-    "Inspect subagent updates above. Answer pending supervisor requests within your authority. "
-    "For completed work, read saved results and resume the already-authorized parent task, or report completion. "
-    "If approval is required, explicitly ask the user. Do not silently yield, rerun completed work, "
-    "or infer new authorization.",
+    (
+        "Inspect subagent updates above. Answer pending supervisor requests within your authority. "
+        "For completed work, read saved results and resume the already-authorized parent task, or report completion. "
+        "If approval is required, explicitly ask the user. Do not silently yield, rerun completed work, "
+        "or infer new authorization."
+    ),
 })
 # Artifact metadata replay is independent of the session parser version.
 ARTIFACT_PARSER_VERSION = "6-links1"
@@ -140,15 +177,15 @@ BASH_EXIT_STATUS = re.compile(r"\n\nCommand exited with code (-?[1-9][0-9]{0,9})
 TOUCH = {"read": "read", "write": "create", "edit": "edit"}
 ARTIFACT_ACTION = {"read": "read", "write": "written", "edit": "edited"}
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-WORKFLOW_RUN_RE = re.compile(rf"^Workflow run: ({UUID})\s*$", re.M)
-CHILD_RUNS_RE = re.compile(r"^Child runs: (.+)$", re.M)
+WORKFLOW_RUN_RE = re.compile(rf"^Workflow run: ({UUID})\s*$", re.MULTILINE)
+CHILD_RUNS_RE = re.compile(r"^Child runs: (.+)$", re.MULTILINE)
 CHILD_RUN_ITEM_RE = re.compile(rf"(?:([\w.-]+)=)?({UUID})(?: \(([\w-]+)\))?")
-CHILD_RUN_RE = re.compile(rf"^Child run: ({UUID})\s*$", re.M)
-CHILD_DONE_RE = re.compile(r"^Workflow child (\w+): \*\*([^*]+)\*\*", re.M)
+CHILD_RUN_RE = re.compile(rf"^Child run: ({UUID})\s*$", re.MULTILINE)
+CHILD_DONE_RE = re.compile(r"^Workflow child (\w+): \*\*([^*]+)\*\*", re.MULTILINE)
 # a single async run's notify: "Background task completed|failed: **<agent>**", then the run's
 # "Retention-managed async directory: .../async-subagent-runs/<runId>" line
 ASYNC_DONE_RE = re.compile(r"Background task (completed|failed): \*\*([^*]+)\*\*")
-ASYNC_DIR_RE = re.compile(rf"^Retention-managed async directory: .*/async-subagent-runs/({UUID})[ \t]*$", re.M)
+ASYNC_DIR_RE = re.compile(rf"^Retention-managed async directory: .*/async-subagent-runs/({UUID})[ \t]*$", re.MULTILINE)
 # Longest header parentSession path kept in parser state for loader-side matching.
 PARENT_FILE_MAX = 1024
 # a child session path inside a notify: .../<root base>/<run dir>/run-<i>/<file>.jsonl
@@ -213,7 +250,9 @@ def progress_row(data: Any, session: SessionKey, pos: LinePos, *, response_id: s
         return timestamp if timestamp is not None and timestamp <= (end or written) else None
     fields: dict[str, Any] = {}
     for source, target in (("reasoning", "reasoning"), ("text", "text"), ("toolCalls", "tool_calls")):
-        group = data.get(source) if isinstance(data.get(source), dict) else {}
+        group = data.get(source)
+        if not isinstance(group, dict):
+            group = {}
         for name in ("started", "deltas", "completed"):
             fields[f"{target}_{name}"] = _progress_count(group.get(name))
         first, last = activity(group.get("firstAt")), activity(group.get("lastAt"))
@@ -257,14 +296,18 @@ def recovery_row(data: Any, session: SessionKey, response_id: str, observed: dat
         return None
     reason = _enum(data.get("reason"), RECOVERY_REASONS)
     status = _recorded_int(data.get("status"))
-    flags = {target: data.get(source) if type(data.get(source)) is bool else None
-             for source, target in (("outputObserved", "output_observed"), ("requestPortable", "request_portable"),
-                                    ("toolsExecuted", "tools_executed"))}
+
+    def flag(key: str) -> bool | None:
+        value = data.get(key)
+        return value if type(value) is bool else None
+
     return RequestRecoveryRow(session, response_id, observed, pos.byte_offset,
                               attempt_uid=_uuid(data.get("attemptId")), code=_enum(data.get("code"), RECOVERY_CODES),
                               status=status if status is not None and 100 <= status <= 599 else None,
                               disposition=_enum(data.get("disposition"), {"stop", "retry", "unchanged"}), reason=reason,
-                              timeout_source="recovery-episode" if reason == "episode-expired" else None, **flags)
+                              timeout_source="recovery-episode" if reason == "episode-expired" else None,
+                              output_observed=flag("outputObserved"), request_portable=flag("requestPortable"),
+                              tools_executed=flag("toolsExecuted"))
 
 
 
@@ -278,7 +321,7 @@ def _recorded_epoch_ms(value: Any, *, nonnegative: bool = True) -> datetime | No
     if type(value) not in (int, float) or (nonnegative and value < 0):
         return None
     try:
-        return datetime.fromtimestamp(value / 1000, timezone.utc) if math.isfinite(value) else None
+        return datetime.fromtimestamp(value / 1000, UTC) if math.isfinite(value) else None
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -288,8 +331,10 @@ def _recorded_iso(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt.astimezone(timezone.utc) if dt.tzinfo is not None else None
+        # Keep the historical normalisation: fromisoformat also accepts Z as a date/time separator.
+        normalized = value.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(normalized)
+        return dt.astimezone(UTC) if dt.tzinfo is not None else None
     except (OverflowError, ValueError):
         return None
 
@@ -340,7 +385,7 @@ def _recorded_cost_source(usage: Any) -> tuple[bool | None, Decimal | None]:
     cost = _cost_block(usage)
     flag = cost.get("totalFromProvider")
     parts = [_usd(cost.get(name)) for name in COST_PARTS]
-    estimate = sum(parts, Decimal(0)) if all(part is not None for part in parts) else None
+    estimate = None if None in parts else sum((part for part in parts if part is not None), Decimal(0))
     return (flag if isinstance(flag, bool) else None), estimate
 
 
@@ -465,7 +510,7 @@ class PiParser:
         self.s.pop("tiers", None)  # Legacy runtime metadata is not per-call evidence.
         self.sub = ctx.file_role != "main"
         self.lin = lineage(ctx.rel_path)
-        self._types: dict[tuple[str, str], list[Any]] = {}
+        self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
         self._unknown: dict[str, int] = {}
         self._first: datetime | None = None
         self._last: datetime | None = None
@@ -480,8 +525,10 @@ class PiParser:
 
     def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]:
         rows: list[Row] = []
-        rtype = record.get("type") if isinstance(record.get("type"), str) else "?"
-        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        kind = record.get("type")
+        rtype = kind if isinstance(kind, str) else "?"
+        raw_message = record.get("message")
+        message = raw_message if isinstance(raw_message, dict) else {}
         sub = (as_str(message.get("role")) if rtype == "message" else
                as_str(record.get("customType")) or as_str(record.get("kind")) or "")
         self._count(rtype, sub or "", message if rtype == "message" else record, pos)
@@ -556,8 +603,9 @@ class PiParser:
         rows: list[Row] = []
         fallback = parse_ts(self.s.get("last_iso"))
         for (rtype, sub), (count, keys, ts) in self._types.items():
-            if ts or fallback:
-                rows.append(RecordTypeRow(AGENT, rtype, sub, ts or fallback, count, keys, None))
+            observed = ts or fallback
+            if observed is not None:
+                rows.append(RecordTypeRow(AGENT, rtype, sub, observed, count, keys, None))
         for detail, offset in self._unknown.items():
             rows.append(ParseIssueRow(offset, "unknown_type", None, detail))
         self._types, self._unknown = {}, {}
@@ -579,11 +627,10 @@ class PiParser:
         ts = parse_ts(record.get("timestamp")) if isinstance(record.get("timestamp"), str) else None
         entry = self._types.get((rtype, sub))
         if entry is None:
-            self._types[(rtype, sub)] = [1, ",".join(sorted(record.keys())), ts]
+            self._types[(rtype, sub)] = (1, ",".join(sorted(record.keys())), ts)
         else:
-            entry[0] += 1
-            if ts is not None:
-                entry[2] = ts
+            count, keys, last = entry
+            self._types[(rtype, sub)] = (count + 1, keys, ts if ts is not None else last)
         if rtype not in KNOWN_TYPES:
             self._unknown.setdefault(rtype, pos.byte_offset)
 
@@ -691,10 +738,14 @@ class PiParser:
     # --- messages -----------------------------------------------------------------------------
 
     def _system(self, m: dict[str, Any], uid: str, ts: datetime, pos: LinePos) -> list[Row]:
-        sections = m.get("sections") if isinstance(m.get("sections"), dict) else {}
+        raw_sections = m.get("sections")
+        sections = raw_sections if isinstance(raw_sections, dict) else {}
         body = [m["content"]] if isinstance(m.get("content"), str) and m["content"].strip() else []
         body += [v for v in sections.values() if isinstance(v, str) and v.strip()]
-        names = lambda k: [t.get("name") for t in m.get(k) or [] if isinstance(t, dict)]  # noqa: E731
+
+        def names(key: str) -> list[Any]:
+            return [t.get("name") for t in m.get(key) or [] if isinstance(t, dict)]
+
         detail = {"source": "pi_system", "sections": sorted(sections), "tools_added": names("toolsAdded"),
                   "tools_removed": names("toolsRemoved")}
         return [self._msg(uid, ts, "system", "system_prompt", "\n\n".join(body), pos, self.s["cur"],
@@ -802,7 +853,8 @@ class PiParser:
         if text:
             rows.append(self._msg(uid, ts, "user", cls, text, pos, turn, detail=detail))
         recorded_at = _recorded_iso(record.get("timestamp"))
-        details = record.get("details") if isinstance(record.get("details"), dict) else {}
+        raw_details = record.get("details")
+        details = raw_details if isinstance(raw_details, dict) else {}
         if ctype == "loop-request-incident" and recorded_at is not None:
             kind = _enum(details.get("kind"), {"wall-clock", "empty-length"})
             if kind is not None:
@@ -852,7 +904,8 @@ class PiParser:
             rows.append(TurnRow(self._key(), turn, pos.byte_offset, completed_at=ts, status=TURN_STATUS[stop],
                                 duration_ms=int((ts - started).total_seconds() * 1000) if started else None,
                                 abort_reason="aborted" if stop == "aborted" else None))
-        content = m.get("content") if isinstance(m.get("content"), list) else []
+        raw_content = m.get("content")
+        content = raw_content if isinstance(raw_content, list) else []
         text = _text(content)
         if text:
             rows.append(self._msg(uid, ts, "assistant", "assistant_text", text, pos, turn, model))
@@ -890,8 +943,10 @@ class PiParser:
         if not isinstance(usage, dict):
             return []
         m = message or {}
-        timing = m.get("loopPiTiming") if isinstance(m.get("loopPiTiming"), dict) else {}
-        headers = timing.get("headers") if isinstance(timing.get("headers"), dict) else {}
+        raw_timing = m.get("loopPiTiming")
+        timing = raw_timing if isinstance(raw_timing, dict) else {}
+        raw_headers = timing.get("headers")
+        headers = raw_headers if isinstance(raw_headers, dict) else {}
         requested_tier = as_str(timing.get("requestedServiceTier"))
         tier = requested_tier if requested_tier in {"priority", "ultrafast"} else as_str(headers.get("service-tier"))
         start = _recorded_epoch_ms(m.get("timestamp"))
@@ -949,7 +1004,8 @@ class PiParser:
         name = as_str(block.get("name")) or "?"
         if not call_id:
             return [ParseIssueRow(pos.byte_offset, "missing_call_id", pos.line_number)]
-        args = block.get("arguments") if isinstance(block.get("arguments"), dict) else {}
+        raw_args = block.get("arguments")
+        args = raw_args if isinstance(raw_args, dict) else {}
         key = self._key()
         meta: dict[str, Any] = {}
         background = None
@@ -1025,7 +1081,7 @@ class PiParser:
     def _tool_result(self, m: dict[str, Any], uid: str, ts: datetime, pos: LinePos) -> list[Row]:
         call_id = as_str(m.get("toolCallId"))
         call = self.s["calls"].pop(call_id, None) if call_id else None
-        if call is None:
+        if call_id is None or call is None:
             return [ParseIssueRow(pos.byte_offset, "orphan_output", pos.line_number, as_str(m.get("toolName")))]
         key = self._key()
         content = m.get("content")
@@ -1040,9 +1096,9 @@ class PiParser:
             if (exit_code is None and is_error is True and m.get("toolName") == "bash"
                     and isinstance(content, list) and len(content) == 1):
                 block = content[0]
-                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
-                    if (match := BASH_EXIT_STATUS.search(block["text"])) is not None:
-                        exit_code = _recorded_int(int(match[1]), signed=True)
+                if (isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+                        and (match := BASH_EXIT_STATUS.search(block["text"])) is not None):
+                    exit_code = _recorded_int(int(match[1]), signed=True)
             if exit_code is not None and is_error is not True:
                 is_error = exit_code != 0
         outcome = None if is_error is None else ("error" if is_error else "ok")
@@ -1197,8 +1253,7 @@ class PiParser:
         rows: list[Row] = []
         # the header opens the text and the directory line is the trailer; the middle is agent-authored
         done, dirs = ASYNC_DONE_RE.match(text), list(ASYNC_DIR_RE.finditer(text))
-        launch = self.s["wf"].get(dirs[-1].group(1)) if done and dirs else None
-        if launch:
+        if done and dirs and (launch := self.s["wf"].get(dirs[-1].group(1))):
             # the launching call's spawn row (spawn_uid = call id) gains its completion
             rows.append(SubagentSpawnRow(AGENT, launch["c"], self._key(), launch["bo"],
                                          completion_status=done.group(1), completed_at=ts))
@@ -1230,7 +1285,8 @@ class PiArtifactParser:
             return []
         run_id = as_str(record.get("runId"))
         agent_name = as_str(record.get("agent"))
-        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        raw_message = record.get("message")
+        message = raw_message if isinstance(raw_message, dict) else {}
         response_id = as_str(message.get("responseId"))
         if not run_id or not response_id:
             return []

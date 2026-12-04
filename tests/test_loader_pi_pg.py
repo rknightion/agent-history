@@ -14,7 +14,6 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-
 from test_loader_pg import DSN, clean, conn  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.skipif(not DSN or "agent_history_test" not in DSN,
@@ -27,9 +26,7 @@ ROOT_UID = "01900000-0000-7000-8000-00000000a001"
 
 
 def test_pi_header_family_is_coherent_across_independently_arriving_parents(clean, tmp_path):  # noqa: F811
-    spec = importlib.util.spec_from_file_location("pi_lineage_fixture", FIX / "lineage.py")
-    fixture = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fixture)
+    fixture = _lineage_fixture()
     hot, cold = tmp_path / "hot", tmp_path / "cold"
     base = hot / "pi-local" / "sessions" / "-synthetic-"
     (cold / ".archive-receipts").mkdir(parents=True)
@@ -98,6 +95,7 @@ def test_pi_header_family_is_coherent_across_independently_arriving_parents(clea
 
 def _lineage_fixture():
     spec = importlib.util.spec_from_file_location("pi_lineage_fixture", FIX / "lineage.py")
+    assert spec is not None and spec.loader is not None
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)
     return fixture
@@ -201,9 +199,7 @@ def test_pi_chain_stops_at_its_root_and_stored_depth_stays_within_the_walk_bound
 
 
 def test_pi_cyclic_headers_and_ambiguous_directory_parents_do_not_invent_a_family(clean, tmp_path):  # noqa: F811
-    spec = importlib.util.spec_from_file_location("pi_lineage_fixture", FIX / "lineage.py")
-    fixture = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fixture)
+    fixture = _lineage_fixture()
     hot, cold = tmp_path / "hot", tmp_path / "cold"
     base = hot / "pi-local" / "sessions" / "-synthetic-"
     (cold / ".archive-receipts").mkdir(parents=True)

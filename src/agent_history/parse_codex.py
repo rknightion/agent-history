@@ -138,16 +138,56 @@ import json
 import mimetypes
 import re
 from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timedelta
-from typing import Any, Iterable
+from typing import Any, TypedDict, cast
 
-from .common import (BOUNDED_STATE_SECONDS, artifact_kind, as_bool, as_int, as_str, cmd_verb, ssh_target,
-                     git_event_extras, git_ops_from_command, git_from_output, json_size, linked_paths, mcp_split, parse_ts, prompt_origin,
-                     has_human_provenance, sha256_text, split_legacy_peer_injections, split_prompt_injections, text_blocks)
-from .model import (ArtifactRow, AttachmentRow, CompactionRow, ContinuationRow, FileContext, FileTouchRow,
-                    GitEventRow, LinePos, LlmCallRow, MessageRow, ParseIssueRow, RateLimitRow, RecordTypeRow,
-                    Row, SessionEventRow, SessionKey, SessionRow, SubagentSpawnRow, ToolCallRow, ToolIoRow,
-                    ToolOpRow, TurnRow)
+from .common import (
+    BOUNDED_STATE_SECONDS,
+    artifact_kind,
+    as_bool,
+    as_int,
+    as_str,
+    cmd_verb,
+    git_event_extras,
+    git_from_output,
+    git_ops_from_command,
+    has_human_provenance,
+    json_size,
+    linked_paths,
+    mcp_split,
+    parse_ts,
+    prompt_origin,
+    sha256_text,
+    split_legacy_peer_injections,
+    split_prompt_injections,
+    ssh_target,
+    text_blocks,
+)
+from .model import (
+    ArtifactRow,
+    AttachmentRow,
+    CompactionRow,
+    ContinuationRow,
+    FileContext,
+    FileTouchRow,
+    GitEventRow,
+    LinePos,
+    LlmCallRow,
+    MessageRow,
+    ParseIssueRow,
+    RateLimitRow,
+    RecordTypeRow,
+    Row,
+    SessionEventRow,
+    SessionKey,
+    SessionRow,
+    SubagentSpawnRow,
+    ToolCallRow,
+    ToolIoRow,
+    ToolOpRow,
+    TurnRow,
+)
 
 AGENT = "codex"
 BURST_GAP_S = 1.0
@@ -201,7 +241,21 @@ def _usage_sig(usage: Any) -> str | None:
     return json.dumps(usage, sort_keys=True)
 
 
-def _normalise(usage: dict[str, Any]) -> dict[str, int | None]:
+class _TokenCounts(TypedDict):
+    input_uncached: int | None
+    cache_read: int | None
+    cache_write_5m: int | None
+    cache_write_1h: int | None
+    output: int | None
+    reasoning: int | None
+
+
+class _CallLatency(TypedDict, total=False):
+    duration_ms: int
+    latency_basis: str
+
+
+def _normalise(usage: dict[str, Any]) -> _TokenCounts:
     inp = as_int(usage.get("input_tokens"))
     parts = [as_int(usage.get(k)) or 0 for k in ("input_tokens", "cached_input_tokens", "output_tokens")]
     if not any(parts) and (as_int(usage.get("total_tokens")) or 0) > 0:
@@ -252,7 +306,7 @@ def _command_text(command: Any) -> str:
 STATS: Counter = Counter()   # diagnostics for corpus sweeps only (never rows, never state)
 RECENT_CALLS = 64
 TRUNC_RE = re.compile(r"…\d+ (?:tokens|chars) truncated…")
-DATA_URL_RE = re.compile(r"^data:([\w.+-]+/[\w.+-]+)?((?:;[\w.+-]+=[^;,]*)*);base64,", re.I)
+DATA_URL_RE = re.compile(r"^data:([\w.+-]+/[\w.+-]+)?((?:;[\w.+-]+=[^;,]*)*);base64,", re.IGNORECASE)
 B64_RE = re.compile(r"[A-Za-z0-9+/\r\n]+={0,2}")
 MAGIC = (("iVBORw0KGgo", "image/png"), ("/9j/", "image/jpeg"), ("R0lGOD", "image/gif"),
          ("UklGR", "image/webp"), ("JVBERi", "application/pdf"))
@@ -267,7 +321,7 @@ TURN_EDGES = {"task_started", "task_complete", "turn_aborted"}
 USER_TAG_CLASS = {"skill": "skill_body", "turn_aborted": "interrupt_marker", "hook_prompt": "hook_output",
                   "subagent_notification": "agent_message"}
 PATCH_FILE_RE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+)$")
-PATCH_FAILED_RE = re.compile(r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", re.I)
+PATCH_FAILED_RE = re.compile(r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", re.IGNORECASE)
 
 
 def _sniff(value: str) -> str | None:
@@ -486,7 +540,7 @@ class CodexParser:
             "pu": None, "lp": None, "pr": None, "lr": None, "rc": [], "xc": {}, "lwe": None, "ws": None,
         }
         self.s.update(state or {})
-        self._types: dict[tuple[str, str], list[Any]] = {}
+        self._types: dict[tuple[str, str], tuple[int, str | None, datetime | None]] = {}
         self._unknown: dict[str, int] = {}
         self._first: datetime | None = None
         self._last: datetime | None = None
@@ -501,11 +555,16 @@ class CodexParser:
 
     def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]:
         rows: list[Row] = []
-        rtype = record.get("type") if isinstance(record.get("type"), str) else "?"
-        payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
-        ptype = payload.get("type") if isinstance(payload.get("type"), str) else ""
-        item = payload.get("item") if ptype in {"item_completed", "item_started"} and isinstance(payload.get("item"), dict) else None
-        itype = item.get("type") if item and isinstance(item.get("type"), str) else ""
+        record_type = record.get("type")
+        rtype = record_type if isinstance(record_type, str) else "?"
+        payload = record.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        payload_type = payload.get("type")
+        ptype = payload_type if isinstance(payload_type, str) else ""
+        item = payload.get("item") if ptype in {"item_completed", "item_started"} else None
+        item = item if isinstance(item, dict) else None
+        item_type = item.get("type") if item else None
+        itype = item_type if isinstance(item_type, str) else ""
         ts = parse_ts(record.get("timestamp"))
         self._record_ts = ts   # Telemetry endpoints never use the legacy last_iso fallback.
         self._count(rtype, f"{ptype}/{itype}" if itype else ptype, payload, ts, pos)
@@ -551,8 +610,8 @@ class CodexParser:
             rows.extend(self._flush_reasoning())
         if rtype == "session_meta":
             rows.append(ParseIssueRow(pos.byte_offset, "late_session_meta", pos.line_number))
-            if payload.get("id") == self.s["thread"] and ts is not None and self._key() is not None:
-                rows.append(SessionEventRow(AGENT, uid, self._key(), ts, "resume", pos.byte_offset,
+            if payload.get("id") == self.s["thread"] and ts is not None and (key := self._key()) is not None:
+                rows.append(SessionEventRow(AGENT, uid, key, ts, "resume", pos.byte_offset,
                                             self.s.get("cur"), as_str(payload.get("cli_version")),
                                             {"originator": as_str(payload.get("originator"))}))
             return rows
@@ -581,8 +640,9 @@ class CodexParser:
         key = self._key()
         fallback = parse_ts(self.s.get("last_iso"))
         for (rtype, sub), (count, keys, ts) in self._types.items():
-            if ts or fallback:
-                rows.append(RecordTypeRow(AGENT, rtype, sub, ts or fallback, count, keys, self.s.get("ver")))
+            observed_at = ts or fallback
+            if observed_at:
+                rows.append(RecordTypeRow(AGENT, rtype, sub, observed_at, count, keys, self.s.get("ver")))
         for detail, offset in self._unknown.items():
             rows.append(ParseIssueRow(offset, "unknown_type", None, detail))
         self._types, self._unknown = {}, {}
@@ -601,14 +661,14 @@ class CodexParser:
         return SessionKey(AGENT, self.s["thread"], "") if self.s["thread"] else None
 
     def _count(self, rtype: str, sub: str, payload: dict[str, Any], ts: datetime | None, pos: LinePos) -> None:
-        entry = self._types.get((rtype, sub))
+        tag = (rtype, sub)
+        entry = self._types.get(tag)
         if entry is None:
             keys = ",".join(sorted(payload.keys())) if payload else None
-            self._types[(rtype, sub)] = [1, keys, ts]
+            self._types[tag] = (1, keys, ts)
         else:
-            entry[0] += 1
-            if ts is not None:
-                entry[2] = ts
+            count, keys, previous_ts = entry
+            self._types[tag] = (count + 1, keys, ts if ts is not None else previous_ts)
         ptype, _, itype = sub.partition("/")
         unknown = rtype not in KNOWN_TOP or \
             (rtype == "response_item" and ptype not in KNOWN_RESPONSE) or \
@@ -658,7 +718,7 @@ class CodexParser:
 
     def _turn(self, turn_id: str | None, ts: datetime | None = None) -> dict[str, Any]:
         turns = self.s["turns"]
-        entry = turns.get(turn_id or "")
+        entry: dict[str, Any] | None = turns.get(turn_id or "")
         if entry is None:
             entry = turns[turn_id or ""] = {"o": False, "peer": False, "m": None, "ef": None, "cw": None}
         entry["e"] = _epoch(ts) or entry.get("e")
@@ -727,7 +787,7 @@ class CodexParser:
         opened = [tid for tid, turn in self.s["turns"].items() if turn.get("timing_open")]
         return opened[0] if len(opened) == 1 else None
 
-    def _call_latency(self, p: dict[str, Any]) -> dict[str, Any]:
+    def _call_latency(self, p: dict[str, Any]) -> _CallLatency:
         turn_id = as_str(p.get("turn_id")) or self._timing_turn()
         turn = self.s["turns"].get(turn_id) if turn_id else None
         if turn is None or not turn.get("timing_open"):
@@ -754,7 +814,8 @@ class CodexParser:
         s["ver"] = as_str(p.get("cli_version"))
         source = p.get("source")
         sub = source.get("subagent") if isinstance(source, dict) else None
-        spawn = sub.get("thread_spawn") if isinstance(sub, dict) and isinstance(sub.get("thread_spawn"), dict) else {}
+        spawn = sub.get("thread_spawn") if isinstance(sub, dict) else None
+        spawn = spawn if isinstance(spawn, dict) else {}
         thread_source = as_str(p.get("thread_source")) or (source if isinstance(source, str) else None)
         s["sub"] = bool(sub) or thread_source == "subagent"
         originator = as_str(p.get("originator"))
@@ -769,7 +830,8 @@ class CodexParser:
                 s["burst"] = {"t": _epoch(ts), "pend": None, "ctx": None, "before": 0}
         spawn_kind = "codex_fork" if forked else ("codex_spawn" if s["sub"] else
                                                  ("codex_exec" if s["exec"] else None))
-        git = p.get("git") if isinstance(p.get("git"), dict) else {}
+        git = p.get("git")
+        git = git if isinstance(git, dict) else {}
         key = self._key()
         assert key is not None
         self._seen(ts)
@@ -953,7 +1015,8 @@ class CodexParser:
         origin = None
         if self.s["sub"] and self.s["own_turns"] == 1:
             origin, turn["o"] = "subagent_brief", True
-        attribution = p.get("turn_attribution") if isinstance(p.get("turn_attribution"), dict) else {}
+        attribution = p.get("turn_attribution")
+        attribution = attribution if isinstance(attribution, dict) else {}
         trigger = as_str(attribution.get("turn_trigger"))
         return [TurnRow(key, turn_id, pos.byte_offset, origin=origin, effort=turn["ef"],
                         origin_hint=trigger[:40] if trigger else None,
@@ -1129,7 +1192,8 @@ class CodexParser:
     def _context_message(self, p: dict[str, Any], ts: datetime, pos: LinePos, uid: str,
                          turn_id: str | None) -> list[Row]:
         role = "user" if p.get("role") == "user" else as_str(p.get("role")) or "?"
-        content = p.get("content") if isinstance(p.get("content"), list) else []
+        content = p.get("content")
+        content = content if isinstance(content, list) else []
         blocks: list[list[Any]] = []
         images: list[dict[str, Any]] = []
         for n, block in enumerate(content):
@@ -1291,7 +1355,7 @@ class CodexParser:
             STATS["reasoning_repeat_dropped"] += 1
             return []
         rows: list[Row] = []
-        pr = self.s["pr"]
+        pr: dict[str, Any] | None = self.s["pr"]
         if pr is not None and pr["t"] != turn_id:
             rows.extend(self._flush_reasoning())
             pr = None
@@ -1465,7 +1529,8 @@ class CodexParser:
         if name == "spawn_agent":
             rows.extend(self._spawn(call_id, args, ts, pos, uid, turn_id))
         elif name == "update_plan":
-            plan = args.get("plan") if isinstance(args.get("plan"), list) else []
+            plan = args.get("plan")
+            plan = plan if isinstance(plan, list) else []
             statuses: dict[str, int] = {}
             for step in plan:
                 if isinstance(step, dict) and isinstance(step.get("status"), str):
@@ -1514,6 +1579,8 @@ class CodexParser:
             if key is not None and call_id in self.s["rc"]:
                 return []
             return [ParseIssueRow(pos.byte_offset, "orphan_output", pos.line_number, ptype)]
+        # A call was looked up only when the record carried a non-empty ID.
+        matched_id = cast(str, call_id)
         output = p.get("output")
         first = _first_line(output)
         outcome, is_error, interrupted, background = "ok", False, None, None
@@ -1527,7 +1594,7 @@ class CodexParser:
             outcome, is_error = "error", True
         duration = int((ts.timestamp() - call["e"]) * 1000) if call.get("e") is not None else None
         rows: list[Row] = [ToolCallRow(
-            AGENT, call_id, key, call["n"], call["bo"], turn_key=call.get("t"), ended_at=ts,
+            AGENT, matched_id, key, call["n"], call["bo"], turn_key=call.get("t"), ended_at=ts,
             duration_ms=duration if duration is None or duration >= 0 else None,
             output_bytes=json_size(output), outcome=outcome, is_error=is_error, interrupted=interrupted,
             background=background)]
@@ -1541,7 +1608,7 @@ class CodexParser:
                     launched = None
             child = as_str(launched.get("agent_id")) if launched else None
             rows.append(SubagentSpawnRow(
-                AGENT, call_id, key, call["bo"],
+                AGENT, matched_id, key, call["bo"],
                 child_session_uid=child if child and UUID_RE.match(child) else None,
                 launch_status="launched" if launched and (launched.get("task_name") or launched.get("agent_id"))
                 else "error"))
@@ -1826,13 +1893,16 @@ class CodexParser:
         if ts is None:
             return []
         if ptype == "user_message":
-            text = p.get("message").strip() if isinstance(p.get("message"), str) else ""
+            message = p.get("message")
+            text = message.strip() if isinstance(message, str) else ""
             images = sum(len(p[k]) for k in ("images", "local_images") if isinstance(p.get(k), list))
             parts: list[dict[str, Any]] = []
             for k, part_type, field in (("images", "image", "image_url"), ("local_images", "local_image", "path")):
-                for value in p.get(k) if isinstance(p.get(k), list) else []:
-                    parts.append(value if isinstance(value, dict) else {"type": part_type, field: value})
-            return self._prompt(text, images, None, ts, pos, uid, as_str(p.get("message")), parts,
+                values = p.get(k)
+                if isinstance(values, list):
+                    for value in values:
+                        parts.append(value if isinstance(value, dict) else {"type": part_type, field: value})
+            return self._prompt(text, images, None, ts, pos, uid, as_str(message), parts,
                                 legacy_peer=not human_provenance and not has_human_provenance(p))
         if ptype == "item_completed" and item is not None:
             return self._item(item, itype, p, ts, pos, uid)
@@ -1862,7 +1932,8 @@ class CodexParser:
                                   call_uid=call_id, turn_key=self.s.get("cur"),
                                   mime=mimetypes.guess_type(path)[0], file_name=path)]
         if ptype == "thread_settings_applied":
-            ts_ = p.get("thread_settings") if isinstance(p.get("thread_settings"), dict) else {}
+            ts_ = p.get("thread_settings")
+            ts_ = ts_ if isinstance(ts_, dict) else {}
             profile, collab = ts_.get("permission_profile"), ts_.get("collaboration_mode")
             detail = {"model": as_str(ts_.get("model")), "reasoning_effort": as_str(ts_.get("reasoning_effort")),
                       "approval_policy": as_str(ts_.get("approval_policy")),
@@ -1876,7 +1947,8 @@ class CodexParser:
             return [SessionEventRow(AGENT, uid, key, ts, "rollback", pos.byte_offset, self.s.get("cur"),
                                     str(as_int(p.get("num_turns"))) if as_int(p.get("num_turns")) is not None else None)]
         if ptype == "thread_goal_updated":
-            goal = p.get("goal") if isinstance(p.get("goal"), dict) else {}
+            goal = p.get("goal")
+            goal = goal if isinstance(goal, dict) else {}
             return [SessionEventRow(AGENT, uid, key, ts, "goal_update", pos.byte_offset, self.s.get("cur"),
                                     as_str(goal.get("status")),
                                     {"tokens_used": as_int(goal.get("tokensUsed")),
@@ -1887,7 +1959,8 @@ class CodexParser:
               uid: str) -> list[Row]:
         turn_id = as_str(p.get("turn_id")) or self.s.get("cur")
         if itype == "UserMessage":
-            content = item.get("content") if isinstance(item.get("content"), list) else []
+            content = item.get("content")
+            content = content if isinstance(content, list) else []
             text = text_blocks(content, {"text"})
             images = sum(1 for b in content if isinstance(b, dict) and b.get("type") in {"local_image", "image"})
             raw = "\n\n".join(b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text"

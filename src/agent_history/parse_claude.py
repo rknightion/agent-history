@@ -113,17 +113,60 @@ from __future__ import annotations
 import difflib
 import json
 import re
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any, Iterable
+from typing import Any
 
-from .common import (BOUNDED_STATE_SECONDS, as_bool, clean_text, as_int, as_str, artifact_kind, cmd_verb, ssh_target,
-                     git_ops_from_command, git_event_extras, git_from_output, json_size, key_set, linked_paths, mcp_split, parse_ts,
-                     prompt_origin, sha256_text, split_legacy_peer_injections, split_prompt_injections, text_blocks)
-from .model import (CLAUDE_FAMILY, ArtifactRow, AttachmentRow, CompactionRow, ContinuationRow, CostStateRow,
-                    FileContext, FileTouchRow, GitEventRow, HookEventRow, LinePos, LlmCallRow,
-                    MessageRow, ParseIssueRow, RateLimitRow, RecordTypeRow, Row, SessionEventRow,
-                    SessionKey, SessionRow, SubagentSpawnRow, ToolCallRow, ToolIoRow, TurnRow)
+from .common import (
+    BOUNDED_STATE_SECONDS,
+    artifact_kind,
+    as_bool,
+    as_int,
+    as_str,
+    clean_text,
+    cmd_verb,
+    git_event_extras,
+    git_from_output,
+    git_ops_from_command,
+    json_size,
+    key_set,
+    linked_paths,
+    mcp_split,
+    parse_ts,
+    prompt_origin,
+    sha256_text,
+    split_legacy_peer_injections,
+    split_prompt_injections,
+    ssh_target,
+    text_blocks,
+)
+from .model import (
+    CLAUDE_FAMILY,
+    ArtifactRow,
+    AttachmentRow,
+    CompactionRow,
+    ContinuationRow,
+    CostStateRow,
+    FileContext,
+    FileTouchRow,
+    GitEventRow,
+    HookEventRow,
+    LinePos,
+    LlmCallRow,
+    MessageRow,
+    ParseIssueRow,
+    RateLimitRow,
+    RecordTypeRow,
+    Row,
+    SessionEventRow,
+    SessionKey,
+    SessionRow,
+    SubagentSpawnRow,
+    ToolCallRow,
+    ToolIoRow,
+    TurnRow,
+)
 
 AGENT = "claude"
 
@@ -154,8 +197,8 @@ STRONG = {"human", "queued", "sdk", "task_notification", "peer", "coordinator", 
           "compaction_summary", "bash", "subagent_brief", "scheduled"}
 EXIT_CODE = re.compile(r"^(?:Error: )?Exit code (-?\d+)")
 TN_TAG = re.compile(r"<(task-id|tool-use-id|status|subagent_tokens|tool_uses|duration_ms)>\s*([^<]{0,200}?)\s*</\1>")
-TN_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
-TN_RESULT = re.compile(r"<result>(.*?)</result>", re.S)
+TN_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
+TN_RESULT = re.compile(r"<result>(.*?)</result>", re.DOTALL)
 SLASH = re.compile(r"<command-name>\s*(/?[\w:.\-]+)")
 STATE_KEYS_MAX = 512
 # Code Mode link state: REPL calls remembered, calls and records waiting for a partner, records seen.
@@ -168,7 +211,7 @@ RESPONSE_SEEN_BITS = 65536  # Fixed-size identity filter; collisions only suppre
 TOUCH_TOOLS = {"Read": "read", "NotebookRead": "read", "Write": "create", "Edit": "edit",
                "MultiEdit": "edit", "NotebookEdit": "edit"}
 DIFF_MAX_LINES = 2000
-PASTED_BLOCK = re.compile(r"<pasted_content(\s[^>]*)?>(.*?)</pasted_content>", re.S)
+PASTED_BLOCK = re.compile(r"<pasted_content(\s[^>]*)?>(.*?)</pasted_content>", re.DOTALL)
 PASTED_PLACEHOLDER = re.compile(r"\[Pasted text #(\d+)(?: \+(\d+) lines)?\]")
 PASTE_ID_ATTR = re.compile(r"""\b(?:id|name)=["']?([^"'\s>]{1,80})""")
 BINARY_PARTS = {"image", "document"}
@@ -258,7 +301,7 @@ class ClaudeParser:
     def _path_ids(ctx: FileContext) -> tuple[str, str | None, str | None]:
         parts = PurePosixPath(ctx.rel_path or ctx.path).parts
         name = parts[-1] if parts else ""
-        stem = name[:-6] if name.endswith(".jsonl") else name
+        stem = name.removesuffix(".jsonl")
         wf_id = None
         if "subagents" in parts:
             idx = len(parts) - 1 - list(reversed(parts)).index("subagents")
@@ -811,8 +854,8 @@ class ClaudeParser:
             detail = {k: a.get(k) for k in ("maxTurns", "turnCount") if isinstance(a.get(k), int)}
             self._event(out, uid, ts, "max_turns", pos, detail.get("maxTurns"), detail)
         elif sub == "model":
-            ident = a.get("identity") if isinstance(a.get("identity"), dict) else {}
-            mid = as_str(ident.get("modelId"))
+            ident = a.get("identity")
+            mid = as_str(ident.get("modelId")) if isinstance(ident, dict) else None
             if mid and self._changed("model_ident", mid):
                 self._event(out, uid, ts, "model_switch", pos, mid, {"source": "model_attachment"})
         elif sub == "model_refusal_fallback":
@@ -1016,11 +1059,11 @@ class ClaudeParser:
         ps = rec.get("promptSource")
         if rec.get("isCompactSummary"):
             return "compaction_summary", True, "compaction_summary"
-        if t.startswith("<command-name>") or t.startswith("<command-message>"):
+        if t.startswith(("<command-name>", "<command-message>")):
             return "slash_command", True, None
-        if t.startswith("<local-command-stdout>") or t.startswith("<local-command-stderr>"):
+        if t.startswith(("<local-command-stdout>", "<local-command-stderr>")):
             return "slash_command", True, None
-        if t.startswith("<bash-input>") or t.startswith("<bash-stdout>") or t.startswith("<bash-stderr>"):
+        if t.startswith(("<bash-input>", "<bash-stdout>", "<bash-stderr>")):
             return "bash", True, None
         if kind:
             if kind == "human":
@@ -1096,11 +1139,12 @@ class ClaudeParser:
             origin, strong = "meta", False
         self._start_or_join_turn(out, key, origin, strong, ts, pos, perm)
         position = rec.get("turnPosition") if isinstance(rec.get("turnPosition"), dict) else {}
-        telemetry = {"origin_hint": as_str(rec.get("turnOrigin")),
-                     "prompt_index": _telemetry_int(position.get("promptIndex")),
-                     "turn_index": _telemetry_int(position.get("turnIndex"))}
-        if any(value is not None for value in telemetry.values()):
-            out.append(TurnRow(session=self.key, turn_key=key, byte_offset=pos.byte_offset, **telemetry))
+        origin_hint = as_str(rec.get("turnOrigin"))
+        prompt_index = _telemetry_int(position.get("promptIndex"))
+        turn_index = _telemetry_int(position.get("turnIndex"))
+        if origin_hint is not None or prompt_index is not None or turn_index is not None:
+            out.append(TurnRow(session=self.key, turn_key=key, byte_offset=pos.byte_offset,
+                               origin_hint=origin_hint, prompt_index=prompt_index, turn_index=turn_index))
         if cls and text:
             if human:
                 out.append(
@@ -1260,7 +1304,7 @@ class ClaudeParser:
                               raw_record_origin=record_origin,
                               detail={"source": "task-notification"}))
         spawn = self.s["spawns"].get(call) if call else None
-        if spawn:
+        if call and spawn:
             status = tags.get("status")
             out.append(SubagentSpawnRow(
                 agent=self.agent, spawn_uid=call, session=self.key, byte_offset=pos.byte_offset,

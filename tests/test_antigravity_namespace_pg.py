@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from test_antigravity_namespace import SID, spool
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
