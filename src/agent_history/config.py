@@ -386,7 +386,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         contexts[name] = list(namespaces)
     if not contexts:
         contexts = {"default": sorted(sources)}
-    default_context = data.get("default_context") or ("default" if "default" in contexts else sorted(contexts)[0])
+    default_context = data.get("default_context") or ("default" if "default" in contexts else min(contexts))
     if default_context not in contexts:
         raise ConfigError(f"default_context {default_context!r} is not a context", key="default_context")
     ident = _table(data, "identities")

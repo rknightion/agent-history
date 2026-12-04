@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+from importlib.abc import Loader
+from importlib.machinery import ModuleSpec
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -15,9 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_rules():
-    spec = importlib.util.spec_from_file_location("build_rules", ROOT / "grafana" / "build_rules.py")
+    # The fixed .py suffix selects Python's source loader; an import failure still fails the test.
+    spec = cast(ModuleSpec, importlib.util.spec_from_file_location("build_rules", ROOT / "grafana" / "build_rules.py"))
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    cast(Loader, spec.loader).exec_module(module)
     return module
 
 

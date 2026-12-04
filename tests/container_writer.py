@@ -5,11 +5,11 @@ reached only through a disposable Unix socket volume. No host config, credential
 """
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 DATABASE_IMAGE = "paradedb/paradedb:18-v0.25.10@sha256:188591a0bc317beb2c6d6d3f9ef0cb3e859d09ecc15a71dda5e9a027876686cf"
 ROOT = Path(__file__).resolve().parents[1]
