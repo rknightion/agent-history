@@ -36,7 +36,8 @@ def test_thread_refusal_does_not_touch_callers_timer(tmp_path, monkeypatch, caps
     def invoke():
         try:
             results.append(getattr(collect_git, entrypoint)(["--dry-run", "--config", str(config)]))
-        except Exception as error:
+        # Report any worker failure in the parent thread's result assertions.
+        except Exception as error:  # noqa: BLE001
             results.append(error)
 
     signal.signal(signal.SIGALRM, previous_handler)

@@ -43,7 +43,7 @@ def test_a_real_root_commit_still_lists_its_files(history):
 
 
 def test_cut_history_is_never_proof_of_leaving_the_branch(history):
-    full, shallow, shas = history
+    _, shallow, shas = history
     # The object is present but its path from main is cut: what a truncating fetch leaves behind.
     _run(shallow, "fetch", "-q", "--depth=1", "origin", shas[1])
     reachable = subprocess.run(

@@ -1,12 +1,15 @@
 """Synthetic collector parser, git and database contracts, ported from the standalone collector."""
 
 from __future__ import annotations
+
 import json
 import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
 import pytest
+
 from agent_history import collect_git as C
 
 
@@ -140,7 +143,9 @@ def _git(repo: Path, *args: str) -> str:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_TERMINAL_PROMPT": "0",
     }
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env, timeout=30)
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, env=env, timeout=30
+    )
     if result.returncode != 0:
         raise RuntimeError(f"git {args} failed: {result.stderr}")
     return result.stdout
@@ -166,8 +171,7 @@ def _name_status(repo: Path) -> dict[str, list[tuple[str, str | None, str]]]:
     for record in out.split("\x1e")[1:]:
         nul = record.find("\0")
         sha, rest = record[:nul], record[nul + 1 :]
-        if rest.startswith("\n"):
-            rest = rest[1:]
+        rest = rest.removeprefix("\n")
         tokens = [t for t in rest.split("\0") if t]
         entries: list[tuple[str, str | None, str]] = []
         i = 0
@@ -296,7 +300,7 @@ DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 def test_git_commit_file_upsert_is_idempotent():
     """The exact upsert the collector runs: an unchanged second run must write 0 rows (migration 003)."""
     pytest.importorskip("psycopg")
-    from agent_history import load  # noqa: E402  (deferred: only this test needs a live database)
+    from agent_history import load
 
     conn = load.connect(DSN)
     load.apply_schema(conn, force=True)
@@ -374,6 +378,7 @@ id: not-frontmatter
 
 def test_frontmatter_parsing():
     fm = C.parse_frontmatter(TASK)
+    assert fm is not None
     assert fm["id"] == "SYN-91"
     assert fm["title"] == "Close the 'gap' in the parser"
     assert fm["labels"] == ["agent-history", "parser"]
@@ -386,21 +391,28 @@ def test_frontmatter_parsing():
 
 
 def test_task_row_normalises_key_and_london_dates():
-    row = C.task_row(C.parse_frontmatter(TASK), pad=4, archived=False)
+    fm = C.parse_frontmatter(TASK)
+    assert fm is not None
+    row = C.task_row(fm, pad=4, archived=False)
+    assert row is not None
     assert row["task_key"] == "SYN-0091"
     assert row["status"] == "In Progress" and row["priority"] == "high" and row["project"] == "camden"
     # Naive dates are Europe/London: 15:02 BST is 14:02 UTC; a bare date is local midnight.
-    assert row["created_at"].astimezone(timezone.utc) == datetime(2026, 9, 25, 14, 2, tzinfo=timezone.utc)
-    assert row["updated_at"].astimezone(timezone.utc) == datetime(2026, 6, 30, 23, 0, tzinfo=timezone.utc)
+    assert row["created_at"].astimezone(UTC) == datetime(2026, 9, 25, 14, 2, tzinfo=UTC)
+    assert row["updated_at"].astimezone(UTC) == datetime(2026, 6, 30, 23, 0, tzinfo=UTC)
     winter = C.london_ts("2026-01-10 09:30")
-    assert winter.astimezone(timezone.utc) == datetime(2026, 1, 10, 9, 30, tzinfo=timezone.utc)
-    assert C.london_ts("2026-09-25T10:00:00Z") == datetime(2026, 9, 25, 10, 0, tzinfo=timezone.utc)
-    assert C.task_row(C.parse_frontmatter(TASK), pad=4, archived=True)["status"] == "Archived"
+    assert winter is not None
+    assert winter.astimezone(UTC) == datetime(2026, 1, 10, 9, 30, tzinfo=UTC)
+    assert C.london_ts("2026-09-25T10:00:00Z") == datetime(2026, 9, 25, 10, 0, tzinfo=UTC)
+    archived = C.task_row(fm, pad=4, archived=True)
+    assert archived is not None and archived["status"] == "Archived"
 
 
 def test_updated_falls_back_to_created():
     fm = C.parse_frontmatter("---\nid: lab-7\ntitle: t\nstatus: To Do\ncreated_date: '2026-09-01 10:00'\n---\n")
+    assert fm is not None
     row = C.task_row(fm, pad=None, archived=False)
+    assert row is not None
     assert row["task_key"] == "LAB-7" and row["updated_at"] == row["created_at"] and row["labels"] == []
 
 
@@ -457,10 +469,12 @@ def test_permission_line_keeps_structure_never_text():
         }
     )
     row = C.permission_row(line + "\n")
-    assert row["ts"] == datetime(2026, 9, 19, 22, 2, 44, tzinfo=timezone.utc)
+    without_newline = C.permission_row(line)
+    assert row is not None and without_newline is not None
+    assert row["ts"] == datetime(2026, 9, 19, 22, 2, 44, tzinfo=UTC)
     assert row["tool_name"] == "Bash" and row["cmd_verb"] == "curl"
     assert row["reason"] == "classifier:auto" and row["is_subagent"] is True
-    assert len(row["line_hash"]) == 64 and row["line_hash"] == C.permission_row(line)["line_hash"]
+    assert len(row["line_hash"]) == 64 and row["line_hash"] == without_newline["line_hash"]
     assert "Bearer" not in json.dumps(row, default=str) and "example.test" not in json.dumps(row, default=str)
     web = C.permission_row(
         json.dumps(
@@ -473,8 +487,12 @@ def test_permission_line_keeps_structure_never_text():
             }
         )
     )
-    assert web["cmd_verb"] is None and web["is_subagent"] is False
+    assert web is not None and web["cmd_verb"] is None and web["is_subagent"] is False
     assert C.permission_row("not json") is None and C.permission_row("\n") is None
+
+
+def test_permission_line_rejects_z_as_date_time_separator():
+    assert C.permission_row(json.dumps({"ts": "2026-09-20Z10:00:00", "tool": "WebFetch"})) is None
 
 
 def _task(repo: Path, name: str, status: str, where: str = "backlog/tasks") -> None:
