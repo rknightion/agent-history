@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import pytest
 
 from agent_history import reader
@@ -16,9 +18,17 @@ def change(n: int) -> dict[str, str]:
     }
 
 
+class RecordedCalls(TypedDict):
+    run: list[str]
+    query: list[str]
+    similar: list[tuple[str, str, str, str, int, list[str] | None]]
+    changes: list[dict[str, str]]
+    rc: list[int]
+
+
 @pytest.fixture
 def calls(monkeypatch):
-    seen = {"run": [], "query": [], "similar": [], "changes": [], "rc": [0, 0]}
+    seen: RecordedCalls = {"run": [], "query": [], "similar": [], "changes": [], "rc": [0, 0]}
 
     def run(sql, variables, fmt="aligned"):
         seen["run"].append(sql)

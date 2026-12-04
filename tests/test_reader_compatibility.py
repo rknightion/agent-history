@@ -52,9 +52,9 @@ def test_reader_search_keeps_arguments_and_psql_output(monkeypatch, capsys, tmp_
 
 
 def test_reader_dsn_uses_libpq_environment_not_process_arguments(monkeypatch):
-    from agent_history import reader
-
     from psycopg.conninfo import make_conninfo
+
+    from agent_history import reader
 
     password = "synthetic-" + "password"
     monkeypatch.setenv(
@@ -86,8 +86,10 @@ def test_reader_dsn_uses_libpq_environment_not_process_arguments(monkeypatch):
 
 def test_legacy_reader_configuration_forces_real_read_only_connection(monkeypatch, tmp_path):
     import os
+
     import pytest
     from psycopg import pq
+
     from agent_history import reader
 
     dsn = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
@@ -112,8 +114,10 @@ def test_legacy_reader_configuration_forces_real_read_only_connection(monkeypatc
 
 def test_reader_explicit_dsn_overrides_service_defaults_in_real_psql(monkeypatch, tmp_path):
     import os
+
     import pytest
     from psycopg.conninfo import make_conninfo
+
     from agent_history import reader
 
     dsn = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
@@ -150,7 +154,9 @@ def test_reader_explicit_dsn_overrides_service_defaults_in_real_psql(monkeypatch
 
 def test_reader_service_keeps_explicit_default_port_over_inherited_port(monkeypatch, capsys):
     from types import SimpleNamespace
+
     from psycopg import pq
+
     from agent_history import reader
 
     monkeypatch.setenv("PGSERVICE", "synthetic-service")
@@ -198,6 +204,7 @@ def test_reader_has_no_implicit_home_environment_file(tmp_path):
         text=True,
         capture_output=True,
         timeout=30,
+        check=False,
     )
     assert result.returncode != 0
     assert "configure AGENT_HISTORY_ENV or a reader DSN" in result.stderr
