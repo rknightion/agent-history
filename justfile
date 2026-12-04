@@ -35,10 +35,17 @@ lint:
     uv run --locked --group dev ruff check .
     just --dump --dump-format json > /dev/null
 
-# Type-check the repository utilities. Application and test typing debt is tracked separately.
+# Type-check utilities and the transcript parser and efficiency classifier slices.
 [group('check')]
 typecheck-tools:
-    uv run --locked --group dev ty check bin/baseline-ledger.py grafana scripts tests/fixtures/pi
+    uv run --locked --group dev ty check bin/baseline-ledger.py grafana scripts tests/fixtures/pi \
+        src/agent_history/parse_claude.py src/agent_history/parse_codex.py \
+        src/agent_history/parse_opencode.py src/agent_history/parse_pi.py \
+        tests/opencode_native.py tests/test_antigravity_namespace.py tests/test_antigravity_namespace_pg.py \
+        tests/test_loader_pi_pg.py tests/test_loader_pi_progress_pg.py \
+        tests/test_opencode_namespace.py tests/test_opencode_namespace_pg.py \
+        tests/test_parse_claude.py tests/test_parse_codex.py tests/test_parse_pi.py tests/test_parse_pi_parent_wake.py \
+        src/agent_history/efficiency/parser.py tests/test_efficiency_contract.py
 
 # Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them)
 [group('check')]
