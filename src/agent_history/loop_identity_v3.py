@@ -147,7 +147,9 @@ def structured_closeout(
     return Write(started, ended, first, digest)
 
 
-def structured_content(tool: str, raw: str | None, target: str, cwd: str | None) -> tuple[bool, str | None]:
+def structured_content(
+    tool: str, raw: str | None, target: str, cwd: str | None
+) -> tuple[bool, str | None]:
     """(touched, content) of one structured mutation of the exact target path.
 
     `content` is the whole new file only for a complete `Write`/`write`, an `apply_patch` Add File
@@ -197,7 +199,11 @@ def project(
 ) -> Projection:
     """Fail-closed attribution for one run, independent of storage and refresh ordering."""
     empty = Projection(dict(UNKNOWN))
-    fields = {"repo": None, "loop": f"loop{run.number}" if run.number is not None else None, "goal_sha256": None}
+    fields = {
+        "repo": None,
+        "loop": f"loop{run.number}" if run.number is not None else None,
+        "goal_sha256": None,
+    }
     if run.mode != "v3" or run.number is None or not run.closeout:
         return empty
     # Both exact-path reuse on any root and a replacement in this root bound the run.
@@ -214,14 +220,22 @@ def project(
 
     rows = list(metadata)
     charters = [r for r in rows if r["kind"] == "charter" and r["path"] == run.charter]
-    closeouts = [r for r in rows if r["kind"] == "closeout" and r["path"] == run.closeout and inside(r["file_mtime"])]
+    closeouts = [
+        r
+        for r in rows
+        if r["kind"] == "closeout" and r["path"] == run.closeout and inside(r["file_mtime"])
+    ]
     # Charter snapshots overwritten after a later launch cannot describe the older run.
     charters = [r for r in charters if following is None or r["file_mtime"] < following]
     evidence = charters + ([] if tied else closeouts)
     metadata_origins = []
     for row in evidence:
         origin = row.get("repo_origin")
-        if not isinstance(origin, str) or not ORIGIN.fullmatch(origin) or not SHA256.fullmatch(row.get("sha256") or ""):
+        if (
+            not isinstance(origin, str)
+            or not ORIGIN.fullmatch(origin)
+            or not SHA256.fullmatch(row.get("sha256") or "")
+        ):
             return empty
         metadata_origins.append(origin.lower())
     # Explicit collected origins win over captured checkout metadata. Without collected
@@ -256,7 +270,9 @@ def project(
         if written.sha256 is None:
             # A partial edit hides the final bytes. Only a collected copy saved at or after it
             # (whose header was checked above) can stand in; mtimes may be whole seconds.
-            if not snapshots or any(r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts):
+            if not snapshots or any(
+                r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts
+            ):
                 return empty
         else:
             header = CLOSEOUT_HEADER.fullmatch(written.line1 or "")
@@ -288,7 +304,11 @@ def _remote(url: str | None) -> str | None:
             parsed = urlsplit(url)
             if parsed.scheme not in {"http", "https", "ssh", "git", "git+ssh", "ssh+git"}:
                 return None
-            if not re.fullmatch(r"[A-Za-z0-9.-]+", parsed.hostname or "") or parsed.query or parsed.fragment:
+            if (
+                not re.fullmatch(r"[A-Za-z0-9.-]+", parsed.hostname or "")
+                or parsed.query
+                or parsed.fragment
+            ):
                 return None
             if parsed.port is not None and not 0 < parsed.port <= 65535:
                 return None
@@ -386,7 +406,9 @@ def projections(conn) -> dict[str, Projection]:
     The watermark retains the receipt projection's two-hour overlap for concurrent collectors.
     SQL resolves windows/ties before transferring any retained structured tool input.
     """
-    saved, observed_at = conn.execute("SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)).fetchone()
+    saved, observed_at = conn.execute(
+        "SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)
+    ).fetchone()
     state = json.loads(saved) if saved else {}
     cursor, seen = state.get("cursor", ""), state.get("metadata_seen")
     historical = []
@@ -400,7 +422,10 @@ def projections(conn) -> dict[str, Projection]:
             )
         ]
     # NULL means no previous watermark: bootstrap old metadata only via the bounded cohort.
-    selected = [r[0] for r in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at, historical))]
+    selected = [
+        r[0]
+        for r in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at, historical))
+    ]
     records = conn.execute(WINDOWS_SQL, (selected,)).fetchall() if selected else []
     result = {}
     for row in records:
@@ -408,7 +433,13 @@ def projections(conn) -> dict[str, Projection]:
         cwd, remote, launch_text, following, tied, loop_id = row[7:]
         window = Window(following, tied)
         metadata = [
-            dict(zip(("path", "kind", "sha256", "line1", "file_mtime", "repo_origin"), values, strict=True))
+            dict(
+                zip(
+                    ("path", "kind", "sha256", "line1", "file_mtime", "repo_origin"),
+                    values,
+                    strict=True,
+                )
+            )
             for values in conn.execute(
                 "SELECT path,kind,sha256,line1,file_mtime,repo_origin FROM ah.loop_run_metadata "
                 "WHERE ((kind='charter' AND path=%s) OR "
@@ -418,14 +449,24 @@ def projections(conn) -> dict[str, Projection]:
             )
         ]
         writes = []
-        tool_rows = conn.execute(TOOLS_SQL, (run.root, loop_id, run.started, following, following)) if not tied else ()
+        tool_rows = (
+            conn.execute(TOOLS_SQL, (run.root, loop_id, run.started, following, following))
+            if not tied
+            else ()
+        )
         for tool, raw, tool_cwd, started, ended, output in tool_rows:
             # Older Codex rows can say ok for explicit patch verification failures.
             if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
+                r"\s*(?:apply_patch verification failed|error|failed|invalid patch)",
+                output or "",
+                re.IGNORECASE,
             ):
                 continue
-            observed = structured_closeout(tool, raw, run.closeout, tool_cwd, started, ended) if run.closeout else None
+            observed = (
+                structured_closeout(tool, raw, run.closeout, tool_cwd, started, ended)
+                if run.closeout
+                else None
+            )
             if observed:
                 writes.append(observed)
         urls = [remote]
@@ -459,11 +500,18 @@ def projections(conn) -> dict[str, Projection]:
             window=window,
         )
     following_cursor = (
-        cursor if cursor == "complete" else historical[-1] if len(historical) == HISTORY_BATCH else "complete"
+        cursor
+        if cursor == "complete"
+        else historical[-1]
+        if len(historical) == HISTORY_BATCH
+        else "complete"
     )
     conn.execute(
         "INSERT INTO ah.meta(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
-        (MARKER, json.dumps({"cursor": following_cursor, "metadata_seen": observed_at.isoformat()})),
+        (
+            MARKER,
+            json.dumps({"cursor": following_cursor, "metadata_seen": observed_at.isoformat()}),
+        ),
     )
     return result
 
@@ -500,7 +548,9 @@ def refresh_identity(conn, projected: Mapping[str, Projection] | None = None) ->
     for uid, value in projected.items():
         fields = value.fields
         conn.execute(
-            "UPDATE ah.loops SET repo=COALESCE(%s," + REPO_FALLBACK_SQL + "),loop=%s,goal_sha256=%s "
+            "UPDATE ah.loops SET repo=COALESCE(%s,"
+            + REPO_FALLBACK_SQL
+            + "),loop=%s,goal_sha256=%s "
             "WHERE launch_uid=%s AND (repo,loop,goal_sha256) IS DISTINCT FROM "
             "(COALESCE(%s," + REPO_FALLBACK_SQL + "),%s,%s)",
             (

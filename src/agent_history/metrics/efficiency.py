@@ -24,7 +24,9 @@ type _MetricKind = Literal["counter", "gauge", "histogram"]
 
 class _Series:
     def __init__(self) -> None:
-        self.values: dict[tuple[str, str, _MetricKind, str, tuple[tuple[str, str], ...]], float] = defaultdict(float)
+        self.values: dict[tuple[str, str, _MetricKind, str, tuple[tuple[str, str], ...]], float] = (
+            defaultdict(float)
+        )
 
     def add(
         self,
@@ -41,7 +43,9 @@ class _Series:
     def families(self) -> tuple[Family, ...]:
         collected: dict[tuple[str, _MetricKind, str], list[Sample]] = defaultdict(list)
         for (family, name, metric_type, help_text, labels), value in self.values.items():
-            collected[family, metric_type, help_text].append(Sample(labels, value, name if name != family else None))
+            collected[family, metric_type, help_text].append(
+                Sample(labels, value, name if name != family else None)
+            )
         return tuple(
             Family(
                 family,
@@ -114,7 +118,9 @@ class EfficiencyCollector:
                 break
             # Every metrics refresh walks every home: scandir with string paths, not rglob and
             # relative_to, which cost seconds of CPU per refresh on a large archive.
-            for rel_path, stat in scan_jsonl(str(home), prune=frozenset({"subagent-artifacts"}), budget=budget):
+            for rel_path, stat in scan_jsonl(
+                str(home), prune=frozenset({"subagent-artifacts"}), budget=budget
+            ):
                 parts = tuple(rel_path.split("/"))
                 agent = namespace.split("-", 1)[0]
                 if claude_family(agent) and not self._claude_transcript(parts):
@@ -130,12 +136,22 @@ class EfficiencyCollector:
                 # OpenCode's hooks file holds no model calls; its native export is counted instead.
                 if agent == "opencode" and rel_path.endswith(rules.OPENCODE_HOOKS_SUFFIX):
                     continue
-                sources[namespace + "/" + rel_path] = (home / rel_path, stat.st_size, stat.st_mtime_ns)
+                sources[namespace + "/" + rel_path] = (
+                    home / rel_path,
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                )
         # A legacy OpenCode file whose session has a native export is superseded, as in the loader:
         # counting both would count the session twice.
-        for rel in [r for r in sources if r.startswith("opencode-") and not r.endswith(rules.OPENCODE_NATIVE_SUFFIX)]:
+        for rel in [
+            r
+            for r in sources
+            if r.startswith("opencode-") and not r.endswith(rules.OPENCODE_NATIVE_SUFFIX)
+        ]:
             # The older plugin's <session>/subagents/ files belong to that session and go with it.
-            session = rel.split("/subagents/")[0] if "/subagents/" in rel else rel.removesuffix(".jsonl")
+            session = (
+                rel.split("/subagents/")[0] if "/subagents/" in rel else rel.removesuffix(".jsonl")
+            )
             if session + rules.OPENCODE_NATIVE_SUFFIX in sources:
                 del sources[rel]
         return sources
@@ -154,7 +170,9 @@ class EfficiencyCollector:
             # Isolate ordinary failures of the optional catalogue, including unusable rows.
             # Leave interrupts (including mixed exception groups) untouched.
             with ExitStack() as optional_catalogue:
-                optional_catalogue.push(lambda _type, error, _traceback: isinstance(error, Exception))
+                optional_catalogue.push(
+                    lambda _type, error, _traceback: isinstance(error, Exception)
+                )
                 with telemetry.db_connect(
                     self.config.efficiency.loop_dsn,
                     connect_timeout=5,
@@ -179,7 +197,10 @@ class EfficiencyCollector:
             if entry is None:
                 if mtime_ns < stale_ns:
                     continue
-                skip = max(self.config.efficiency.baseline_ts, now - self.config.efficiency.first_parse_days * 86400)
+                skip = max(
+                    self.config.efficiency.baseline_ts,
+                    now - self.config.efficiency.first_parse_days * 86400,
+                )
                 legacy = files.get(rel.removesuffix(rules.OPENCODE_NATIVE_SUFFIX) + ".jsonl")
                 if rel.endswith(rules.OPENCODE_NATIVE_SUFFIX) and legacy:
                     # What the superseded legacy file already counted is not counted again.
@@ -213,7 +234,9 @@ class EfficiencyCollector:
                 malformed[namespace] = int(malformed.get(namespace, 0)) + skipped
         rules.efficiency_close_lanes(run, files, {k: v[1:] for k, v in sources.items()}, now)
         run.commit()
-        state["recent_calls"] = [x for x in state["recent_calls"] if x[0] >= now - rules.EFFICIENCY_ACTIVE_SECONDS]
+        state["recent_calls"] = [
+            x for x in state["recent_calls"] if x[0] >= now - rules.EFFICIENCY_ACTIVE_SECONDS
+        ]
         state["recent_calls"] = state["recent_calls"][-rules.EFFICIENCY_MAX_RECENT_CALLS :]
         # A loop revived in this collection must not carry a pending retirement.
         state["retired_loops"] = {
@@ -225,7 +248,10 @@ class EfficiencyCollector:
         rendered = _Series()
         rules.efficiency_emit(rendered, state, now, run)
         labels = {
-            label for spans in (loop_map or {}).get("roots", {}).values() for span in spans for label in span[2:3]
+            label
+            for spans in (loop_map or {}).get("roots", {}).values()
+            for span in spans
+            for label in span[2:3]
         }
         labels.update((loop_map or {}).get("members", {}).values())
         rendered.add(
@@ -254,7 +280,9 @@ class EfficiencyCollector:
             )
         families = rendered.families()
         # Publish only on success, and never retire a loop revived by this collection.
-        self.retired_loops = {metric: set(loops) for metric, loops in state["retired_loops"].items()}
+        self.retired_loops = {
+            metric: set(loops) for metric, loops in state["retired_loops"].items()
+        }
         return families
 
     def acknowledge_retired_loops(self) -> None:

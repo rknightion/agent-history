@@ -36,7 +36,9 @@ STORAGE = ("tier", "namespace", "agent", "profile", "machine")
 EFFICIENCY = ("agent", "namespace")
 
 
-def _rows(kind: str, text: str, prefix: tuple[str, ...] = (), suffix: tuple[str, ...] = ()) -> dict[str, Spec]:
+def _rows(
+    kind: str, text: str, prefix: tuple[str, ...] = (), suffix: tuple[str, ...] = ()
+) -> dict[str, Spec]:
     """Rows of `name unit attributes`, where `-` is no attribute and `S` the storage attribute set."""
     result = {}
     for line in text.strip().splitlines():
@@ -339,7 +341,8 @@ def _index(snapshot: Iterable[Family]) -> _Index:
                     and len(parts["_count"]) == len(parts["_sum"]) == 1
                     and sorted(bounds, key=str) == sorted(spec.bounds)
                     and all(
-                        sorted(k for k, _ in s.labels) == sorted((*spec.attributes, "le")) for s in parts["_bucket"]
+                        sorted(k for k, _ in s.labels) == sorted((*spec.attributes, "le"))
+                        for s in parts["_bucket"]
                     )
                 )
                 if not shape:
@@ -372,7 +375,14 @@ def _index(snapshot: Iterable[Family]) -> _Index:
             elif not all(_allowed(family.name, k, v) for k, v in sample.labels):
                 rejected.add((family.name, "label_value"))
             else:
-                add(family.name, spec.kind, spec.unit, family.help, tuple(sample.labels), float(sample.value))
+                add(
+                    family.name,
+                    spec.kind,
+                    spec.unit,
+                    family.help,
+                    tuple(sample.labels),
+                    float(sample.value),
+                )
     return _Index(
         {name: tuple(values) for name, values in observations.items()},
         helps,
@@ -401,7 +411,9 @@ class Bridge:
         """A bridge only when metric export is explicitly enabled and cumulative; otherwise None."""
         if not telemetry.metrics_enabled():
             return None
-        preference = os.environ.get("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "").strip().upper()
+        preference = (
+            os.environ.get("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "").strip().upper()
+        )
         if preference not in ("", "CUMULATIVE"):
             # Legacy snapshot instruments are only honest as cumulative values: never publish deltas.
             telemetry.emit("telemetry.configuration.invalid", {})

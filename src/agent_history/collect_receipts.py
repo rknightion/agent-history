@@ -78,7 +78,9 @@ def _open_regular(path: Path, *, dir_fd: int | None = None, nofollow: bool = Fal
 
 def _utc(ns: int) -> datetime:
     """UTC time from integer nanoseconds, exact to the database's microsecond resolution."""
-    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(microseconds=ns % 1_000_000_000 // 1000)
+    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(
+        microseconds=ns % 1_000_000_000 // 1000
+    )
 
 
 def _version(stat: Any) -> tuple:
@@ -128,7 +130,9 @@ def _target(path: Path, want_line1: bool) -> tuple[bool, str | None, str | None]
     return True, hasher.hexdigest(), line1
 
 
-def _receipt(path: Path, kind: str, suffix: str, machine: str, origin: str | None) -> dict[str, Any]:
+def _receipt(
+    path: Path, kind: str, suffix: str, machine: str, origin: str | None
+) -> dict[str, Any]:
     with _open_regular(path) as handle:
         before = os.fstat(handle.fileno())
         raw = handle.read(MAX_RECEIPT_BYTES + 1)
@@ -159,7 +163,11 @@ def _receipt(path: Path, kind: str, suffix: str, machine: str, origin: str | Non
     }
 
 
-def receipts(repo: Path, machine: str, errors: list[dict[str, str]] | list[dict[str, str | int]] | None = None):
+def receipts(
+    repo: Path,
+    machine: str,
+    errors: list[dict[str, str]] | list[dict[str, str | int]] | None = None,
+):
     """Yield one row per exact receipt of `repo`; a receipt that cannot be read is skipped.
 
     A skipped receipt is retried on the next run and reported in `errors`.
@@ -174,7 +182,9 @@ def receipts(repo: Path, machine: str, errors: list[dict[str, str]] | list[dict[
                 yield _receipt(path, kind, suffix, machine, origin)
             except (OSError, ValueError) as error:  # includes Changed and UnicodeDecodeError
                 if errors is not None:
-                    errors.append({"repo": repo.name, "step": "loop_receipt", "error": type(error).__name__})
+                    errors.append(
+                        {"repo": repo.name, "step": "loop_receipt", "error": type(error).__name__}
+                    )
 
 
 def states(repo: Path, machine: str, errors: list[dict[str, str]] | None = None):
@@ -197,7 +207,9 @@ def states(repo: Path, machine: str, errors: list[dict[str, str]] | None = None)
         try:
             repo_fd = os.open(repo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                codex_fd = os.open("codex", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=repo_fd)
+                codex_fd = os.open(
+                    "codex", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=repo_fd
+                )
                 try:
                     directory = os.fstat(codex_fd)
                     with _open_regular(Path(path.name), dir_fd=codex_fd, nofollow=True) as handle:
@@ -229,7 +241,9 @@ def states(repo: Path, machine: str, errors: list[dict[str, str]] | None = None)
             }
         except (OSError, ValueError) as error:
             if errors is not None:
-                errors.append({"repo": repo.name, "step": "loop_state", "error": type(error).__name__})
+                errors.append(
+                    {"repo": repo.name, "step": "loop_state", "error": type(error).__name__}
+                )
 
 
 def collect(collector, repositories, machine: str) -> None:
@@ -243,14 +257,20 @@ def collect(collector, repositories, machine: str) -> None:
             for row in collect_loop_metadata.metadata(Path(repo), machine, collector.errors):
                 collector.check_time()
                 rows.append(row)
-            collector.write("loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, rows)
+            collector.write(
+                "loop_run_metadata", collect_loop_metadata.COLS, collect_loop_metadata.KEY, rows
+            )
         except Deadline:
             raise
         # Isolate collection and write failures for this step; deadlines still abort the pass.
         except Exception as error:  # noqa: BLE001
             collector.rollback()
             collector.errors.append(
-                {"repo": Path(repo).name, "step": "loop_run_metadata", "error": type(error).__name__}
+                {
+                    "repo": Path(repo).name,
+                    "step": "loop_run_metadata",
+                    "error": type(error).__name__,
+                }
             )
         collector.check_time()
         try:
@@ -264,4 +284,6 @@ def collect(collector, repositories, machine: str) -> None:
         # Isolate collection and write failures for this step; deadlines still abort the pass.
         except Exception as error:  # noqa: BLE001
             collector.rollback()
-            collector.errors.append({"repo": Path(repo).name, "step": "loop_state", "error": type(error).__name__})
+            collector.errors.append(
+                {"repo": Path(repo).name, "step": "loop_state", "error": type(error).__name__}
+            )

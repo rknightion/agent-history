@@ -57,7 +57,9 @@ class Drain:
             # os.write, not print: a buffered stream write is not reentrant from a signal handler,
             # and a pass may have redirected sys.stderr to a sink the operator never sees.
             try:
-                os.write(2, f"agent-history: {self.name} drain requested (signal {signum})\n".encode())
+                os.write(
+                    2, f"agent-history: {self.name} drain requested (signal {signum})\n".encode()
+                )
             except OSError:
                 pass
         if self._idle:

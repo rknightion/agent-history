@@ -13,9 +13,7 @@ from __future__ import annotations
 
 import re
 
-LANE_HEADER_PATTERN = (
-    r"^Lane: [!-~]+ · Task: ([A-Za-z][A-Za-z0-9]*-[0-9]+(?:\.[0-9]+)*) \((.+)\) · Tier: (?:routine|guarded)$"
-)
+LANE_HEADER_PATTERN = r"^Lane: [!-~]+ · Task: ([A-Za-z][A-Za-z0-9]*-[0-9]+(?:\.[0-9]+)*) \((.+)\) · Tier: (?:routine|guarded)$"
 TITLE_MAX = 500
 REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
 _HEADER = re.compile(LANE_HEADER_PATTERN)

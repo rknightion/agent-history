@@ -17,16 +17,18 @@ default:
 setup: hooks
     uv sync --locked --group dev
 
-# Format the package's own Python files and the justfile
+# Format eligible Python at 100 columns in src and the configured width elsewhere, plus the justfile
 [group('dev')]
 fmt:
-    uv run --locked --group dev ruff format .
+    uv run --locked --group dev ruff format --line-length 100 src
+    uv run --locked --group dev ruff format --extend-exclude ./src .
     just --fmt
 
-# Check formatting without changing anything
+# Check the same formatter partition without changing anything
 [group('check')]
 fmt-check:
-    uv run --locked --group dev ruff format --check .
+    uv run --locked --group dev ruff format --check --line-length 100 src
+    uv run --locked --group dev ruff format --check --extend-exclude ./src .
     just --fmt --check
 
 # Lint Python and the justfile

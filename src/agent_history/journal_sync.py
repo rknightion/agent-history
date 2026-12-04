@@ -222,7 +222,11 @@ def sync(conn: psycopg.Connection, db_path: Path = APP_DB) -> dict[str, Any]:
         try:
             with telemetry.operation("journal.read", {"db.system.name": "sqlite"}):
                 instance_ids = sorted(
-                    {row[0] for row in view.execute(f"SELECT app_instance_id FROM {VIEW}") if row[0] is not None}
+                    {
+                        row[0]
+                        for row in view.execute(f"SELECT app_instance_id FROM {VIEW}")
+                        if row[0] is not None
+                    }
                 )
         except sqlite3.Error as exc:
             result["journal_skipped_reason"] = f"cannot read {VIEW} ({type(exc).__name__})"
@@ -234,11 +238,15 @@ def sync(conn: psycopg.Connection, db_path: Path = APP_DB) -> dict[str, Any]:
             return result
         current_instance = instance_ids[0] if instance_ids else None
 
-        stored = conn.execute("SELECT value FROM ah.meta WHERE key = 'journal_app_instance_id'").fetchone()
+        stored = conn.execute(
+            "SELECT value FROM ah.meta WHERE key = 'journal_app_instance_id'"
+        ).fetchone()
         stored_instance = stored[0] if stored else None
         reset = current_instance is not None and current_instance != stored_instance
 
-        watermark = conn.execute("SELECT value FROM ah.meta WHERE key = 'journal_sync_at'").fetchone()
+        watermark = conn.execute(
+            "SELECT value FROM ah.meta WHERE key = 'journal_sync_at'"
+        ).fetchone()
         since = watermark[0] if watermark else ""
         # A daily full pass picks up rows whose session wasn't indexed yet when first seen, and
         # prunes rows the journal no longer holds. A reset always runs as a full pass.
@@ -261,7 +269,9 @@ def sync(conn: psycopg.Connection, db_path: Path = APP_DB) -> dict[str, Any]:
                 rows = view.execute(query, params).fetchall()
                 read_span.set_attribute("journal_rows", len(rows))
         except sqlite3.Error as exc:
-            result["journal_skipped_reason"] = f"cannot read rows from {VIEW} ({type(exc).__name__})"
+            result["journal_skipped_reason"] = (
+                f"cannot read rows from {VIEW} ({type(exc).__name__})"
+            )
             return result
     finally:
         view.close()
@@ -334,7 +344,9 @@ def _sync_rows(conn, rows, result, reset, full_pass, current_instance, since):
                     topics_raw,
                     app_instance_id,
                 ) = row
-                analysed_ts = _ts(analysed_at)  # all selected timestamps were validated before any mutation
+                analysed_ts = _ts(
+                    analysed_at
+                )  # all selected timestamps were validated before any mutation
                 seen_ids.add(conv)
                 result["journal_rows"] += 1
                 if not newest or analysed_ts > _ts(newest):
@@ -406,8 +418,12 @@ def _sync_rows(conn, rows, result, reset, full_pass, current_instance, since):
 
     if full_pass:
         ids = list(seen_ids)
-        conn.execute("DELETE FROM ah.session_topic WHERE NOT (journal_conversation_id = ANY(%s))", (ids,))
-        cur = conn.execute("DELETE FROM ah.session_summary WHERE NOT (journal_conversation_id = ANY(%s))", (ids,))
+        conn.execute(
+            "DELETE FROM ah.session_topic WHERE NOT (journal_conversation_id = ANY(%s))", (ids,)
+        )
+        cur = conn.execute(
+            "DELETE FROM ah.session_summary WHERE NOT (journal_conversation_id = ANY(%s))", (ids,)
+        )
         result["journal_deleted"] += cur.rowcount
 
     conn.execute(

@@ -115,7 +115,9 @@ def _record(entry, agent, record):
             isinstance(block, dict) and block.get("type") == "tool_result" for block in content
         )
         if not results:
-            candidate = content if isinstance(content, str) else parser.efficiency_block_text(content)
+            candidate = (
+                content if isinstance(content, str) else parser.efficiency_block_text(content)
+            )
             if parser.efficiency_claude_human(record, candidate):
                 text = candidate
     if isinstance(text, str) and not entry.get("child"):
@@ -217,7 +219,11 @@ def observe(
             break
         configured.add(path.resolve())
     count = 0
-    roots = {entry["root_cwd"] for entry in entries.values() if entry.get("root_cwd") and not entry.get("child")}
+    roots = {
+        entry["root_cwd"]
+        for entry in entries.values()
+        if entry.get("root_cwd") and not entry.get("child")
+    }
     checked = set()
 
     def git(cwd, *args):
@@ -337,7 +343,10 @@ def summary_fields(config):
     """Read a local metadata snapshot for diagnostics, preserving unknown/stale semantics."""
     try:
         summary = json.loads((config.exporter.state_dir / "loop-checkout-summary.json").read_text())
-        if summary["config"] != fingerprint(config) or not 0 <= time.time() - summary["at"] <= MAX_AGE:
+        if (
+            summary["config"] != fingerprint(config)
+            or not 0 <= time.time() - summary["at"] <= MAX_AGE
+        ):
             raise ValueError("stale observation")
         count = summary["count"]
         if type(count) is not int or count < 0 or type(summary["complete"]) is not bool:

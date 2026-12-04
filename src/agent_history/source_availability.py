@@ -101,7 +101,9 @@ def reconcile(conn, entries, existing, sources, cold_sources, log=print):
         root = cold_sources.get(ns)
         observed = {}
         if root is not None:
-            fingerprint = hashlib.sha256(json.dumps((str(sources[ns]), str(root))).encode()).hexdigest()
+            fingerprint = hashlib.sha256(
+                json.dumps((str(sources[ns]), str(root))).encode()
+            ).hexdigest()
             previous = cached.get(ns, {})
             try:
                 age = now - float(previous.get("checked_at", 0))
@@ -134,7 +136,9 @@ def reconcile(conn, entries, existing, sources, cold_sources, log=print):
                 available = False
             elif observed.get(rel) is not None:
                 available = observed[rel]
-            entry.cold = root / Path(rel).relative_to(ns) if available and root is not None else None
+            entry.cold = (
+                root / Path(rel).relative_to(ns) if available and root is not None else None
+            )
             if prior is not None and prior["available_cold"] != available:
                 changes.append((prior["id"], available))
     # A first census can update the whole catalogue. Avoid per-file parser transactions and reads.

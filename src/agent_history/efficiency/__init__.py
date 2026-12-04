@@ -95,7 +95,11 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 return "status"
             if action == "wait":
                 return "event" if output.get("results") else "wait"
-            if args.get("workflowScript") is not None or action in ("run", "start", "spawn") or args.get("tasks"):
+            if (
+                args.get("workflowScript") is not None
+                or action in ("run", "start", "spawn")
+                or args.get("tasks")
+            ):
                 return "orchestrate"
         if name in ("watch_start", "wake_at"):
             return "orchestrate"
@@ -107,12 +111,15 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             if tool == "wait_agent":
                 return (
                     "event"
-                    if output.get("timed_out") is False or re.search(r'"?timed_out"?\s*:\s*false', str(result))
+                    if output.get("timed_out") is False
+                    or re.search(r'"?timed_out"?\s*:\s*false', str(result))
                     else "wait"
                 )
             return (
                 "event"
-                if re.search(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result))
+                if re.search(
+                    r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result)
+                )
                 else "wait"
             )
         if kind:
@@ -122,10 +129,16 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             if isinstance(arguments, str) and not args:
                 command = arguments
             kind = classify_exec(str(command))
-            if kind == "wait" and "tools.sleep" not in str(command) and "setTimeout" not in str(command):
+            if (
+                kind == "wait"
+                and "tools.sleep" not in str(command)
+                and "setTimeout" not in str(command)
+            ):
                 return (
                     "event"
-                    if re.search(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result))
+                    if re.search(
+                        r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result)
+                    )
                     else "wait"
                 )
             return kind
@@ -152,7 +165,9 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 return "wait" if status in ("running", "pending") else "event"
             return (
                 "wait"
-                if output.get("interrupted") or output.get("timedOutAfterMs") or output.get("backgroundTaskId")
+                if output.get("interrupted")
+                or output.get("timedOutAfterMs")
+                or output.get("backgroundTaskId")
                 else "event"
             )
         if kind:
@@ -167,7 +182,10 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             return (
                 "event"
                 if kind == "wait"
-                and not any(output.get(key) for key in ("interrupted", "timedOutAfterMs", "backgroundTaskId"))
+                and not any(
+                    output.get(key)
+                    for key in ("interrupted", "timedOutAfterMs", "backgroundTaskId")
+                )
                 else kind
             )
         return "work"

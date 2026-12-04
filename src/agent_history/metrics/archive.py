@@ -23,7 +23,10 @@ _DEFAULT_LABELS = MetricsLabels()
 
 def family(name: str, help_text: str, values: list[tuple[dict[str, str], float]]) -> Family:
     return Family(
-        name, "gauge", help_text, tuple(Sample(tuple(sorted(labels.items())), value) for labels, value in values)
+        name,
+        "gauge",
+        help_text,
+        tuple(Sample(tuple(sorted(labels.items())), value) for labels, value in values),
     )
 
 
@@ -179,7 +182,11 @@ def walk_jsonl(root: Path | None, *, exclude_admin: bool = False) -> dict[str, t
             if entry.is_symlink():
                 continue
             # Root-level JSONL files also contribute to archive totals, but not namespace labels.
-            if entry.name.endswith(".jsonl") and len(entry.name) > len(".jsonl") and entry.is_file():
+            if (
+                entry.name.endswith(".jsonl")
+                and len(entry.name) > len(".jsonl")
+                and entry.is_file()
+            ):
                 stat = entry.stat()
                 files[entry.name] = (stat.st_size, stat.st_mtime_ns)
                 continue
@@ -290,7 +297,9 @@ class ArchiveCollector:
                 ),
             )
         )
-        groups = {key: [] for key in ("files", "bytes", "oldest_mtime_seconds", "newest_mtime_seconds")}
+        groups = {
+            key: [] for key in ("files", "bytes", "oldest_mtime_seconds", "newest_mtime_seconds")
+        }
         namespaces = sorted(
             set(self.namespaces)
             | {path.split("/", 1)[0] for files in by_tier.values() for path in files if "/" in path}
@@ -304,7 +313,9 @@ class ArchiveCollector:
         )[:64]  # Hard cap even if an untrusted mount grows arbitrary namespace directories.
         for tier, files in by_tier.items():
             # One pass over the files, not one per namespace: a namespace name holds no "/".
-            by_namespace: dict[str, list[tuple[int, int]]] = {namespace: [] for namespace in namespaces}
+            by_namespace: dict[str, list[tuple[int, int]]] = {
+                namespace: [] for namespace in namespaces
+            }
             for path, value in files.items():
                 head, slash, _ = path.partition("/")
                 if slash and head in by_namespace:
@@ -320,8 +331,14 @@ class ArchiveCollector:
         for suffix, help_text in (
             ("files", "JSONL files in the main agent session storage tree."),
             ("bytes", "JSONL bytes in the main agent session storage tree."),
-            ("oldest_mtime_seconds", "Oldest JSONL modification time in an agent session namespace."),
-            ("newest_mtime_seconds", "Newest JSONL modification time in an agent session namespace."),
+            (
+                "oldest_mtime_seconds",
+                "Oldest JSONL modification time in an agent session namespace.",
+            ),
+            (
+                "newest_mtime_seconds",
+                "Newest JSONL modification time in an agent session namespace.",
+            ),
         ):
             merged = {}
             for labels, value in groups[suffix]:
@@ -335,7 +352,11 @@ class ArchiveCollector:
                 else:
                     merged[key] += value
             result.append(
-                family("agent_sessions_storage_" + suffix, help_text, [(dict(k), v) for k, v in merged.items()])
+                family(
+                    "agent_sessions_storage_" + suffix,
+                    help_text,
+                    [(dict(k), v) for k, v in merged.items()],
+                )
             )
         hot_files, cold_files = by_tier["hot"], by_tier["cold"]
         pending = [
@@ -344,7 +365,9 @@ class ArchiveCollector:
             if size > cold_files.get(path, (0, 0))[0]
         ]
         eligible = [
-            size for size, mtime in hot_files.values() if mtime < (time.time() - self.retention_days * 86400) * 1e9
+            size
+            for size, mtime in hot_files.values()
+            if mtime < (time.time() - self.retention_days * 86400) * 1e9
         ]
         result.extend(
             (
@@ -387,7 +410,11 @@ class ArchiveCollector:
             else []
         )
         result.append(
-            gauge("agent_sessions_archive_receipts", "Archive receipt files retained on the cold tier.", len(receipts))
+            gauge(
+                "agent_sessions_archive_receipts",
+                "Archive receipt files retained on the cold tier.",
+                len(receipts),
+            )
         )
         archived = [p for p in receipts if RECEIPT.fullmatch(p.name)]
         if archived:
@@ -490,7 +517,14 @@ class ArchiveCollector:
                 gauge(
                     "agent_history_cold_tier_available",
                     "Cold archive has fresh receipts.",
-                    int(bool(cold and cold.is_dir() and receipt_mtimes and time.time() - newest_receipt < 48 * 3600)),
+                    int(
+                        bool(
+                            cold
+                            and cold.is_dir()
+                            and receipt_mtimes
+                            and time.time() - newest_receipt < 48 * 3600
+                        )
+                    ),
                 ),
             )
         )

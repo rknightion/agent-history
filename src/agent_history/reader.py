@@ -148,7 +148,9 @@ def _service_connection_settings(dsn: str) -> dict[str, str]:
         if (
             not isinstance(effective, dict)
             or "password" not in effective
-            or not all(isinstance(key, str) and isinstance(value, str) for key, value in effective.items())
+            or not all(
+                isinstance(key, str) and isinstance(value, str) for key, value in effective.items()
+            )
         ):
             raise ValueError
     except ValueError, UnicodeError, RecursionError:
@@ -169,7 +171,9 @@ def _service_connection_child(settings_fd: int) -> None:
         # Keep compiled defaults too: omitting port 5432, for example, would
         # revive an inherited wrong PGPORT when settings are passed to psql.
         effective = {
-            option.keyword.decode(): option.val.decode() for option in connection.info if option.val is not None
+            option.keyword.decode(): option.val.decode()
+            for option in connection.info
+            if option.val is not None
         }
         effective["password"] = connection.password.decode()
     finally:
@@ -203,12 +207,16 @@ def load_env() -> dict[str, str]:
             options = pq.Conninfo.parse(dsn.encode())
         except Exception:  # noqa: BLE001 - Never let an opaque DSN parse failure expose connection details.
             sys.exit("agent-history: invalid reader DSN")
-        service = os.environ.get("PGSERVICE") or any(option.keyword == b"service" and option.val for option in options)
+        service = os.environ.get("PGSERVICE") or any(
+            option.keyword == b"service" and option.val for option in options
+        )
         if service:
             # Resolve effective settings through libpq without overriding service
             # policy. The child runs no SQL; credentials travel only through pipes.
             effective = _service_connection_settings(dsn)
-            environment_names = {option.keyword.decode(): option.envvar for option in pq.Conninfo.get_defaults()}
+            environment_names = {
+                option.keyword.decode(): option.envvar for option in pq.Conninfo.get_defaults()
+            }
             for key, value in effective.items():
                 name = environment_names.get(key)
                 if name is not None:
@@ -218,10 +226,13 @@ def load_env() -> dict[str, str]:
             for option in options:
                 if option.val is not None:
                     if option.envvar is None:
-                        sys.exit("agent-history: reader DSN contains an option without a PG environment variable")
+                        sys.exit(
+                            "agent-history: reader DSN contains an option without a PG environment variable"
+                        )
                     env[option.envvar.decode()] = option.val.decode()
         env["PGOPTIONS"] = (
-            env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on -c statement_timeout=60000"
+            env.get("PGOPTIONS", "")
+            + " -c default_transaction_read_only=on -c statement_timeout=60000"
         ).strip()
         env["PAGER"] = ""
         return env
@@ -230,7 +241,9 @@ def load_env() -> dict[str, str]:
     for line in ENV_FILE.read_text().splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             key, value = line.split("=", 1)
-            env[key.strip()] = value.strip()  # the reader file wins over any PG* already in the shell
+            env[key.strip()] = (
+                value.strip()
+            )  # the reader file wins over any PG* already in the shell
     env["PGOPTIONS"] = (
         env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on -c statement_timeout=60000"
     ).strip()
@@ -294,7 +307,9 @@ def query(sql: str, variables: dict[str, str]) -> list[dict[str, str]]:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--csv"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
-    proc = subprocess.run(cmd, input=sql, text=True, env=load_env(), capture_output=True, check=False)
+    proc = subprocess.run(
+        cmd, input=sql, text=True, env=load_env(), capture_output=True, check=False
+    )
     if proc.returncode:
         sys.exit(f"agent-history: {proc.stderr.strip()}")
     return list(csv.DictReader(io.StringIO(proc.stdout)))
@@ -313,8 +328,12 @@ def resume_command(row: dict[str, str]) -> tuple[str | None, list[str]]:
     """
     warnings: list[str] = []
     agent, _, ctx = row["namespace"].partition("-")
-    if (agent not in ("claude", "codex") or ctx not in ("personal", "work")) and row["namespace"] != "codex-flash":
-        return None, [f"namespace {row['namespace']} has no live home (retired or standalone); cannot resume"]
+    if (agent not in ("claude", "codex") or ctx not in ("personal", "work")) and row[
+        "namespace"
+    ] != "codex-flash":
+        return None, [
+            f"namespace {row['namespace']} has no live home (retired or standalone); cannot resume"
+        ]
     var = "CLAUDE_CONFIG_DIR" if agent == "claude" else "CODEX_HOME"
     native_ctx = os.environ.get("AGENT_HISTORY_NATIVE_CONTEXT", context())
     native, named = Path.home() / f".{agent}", Path.home() / f".{agent}-{ctx}"
@@ -324,7 +343,9 @@ def resume_command(row: dict[str, str]) -> tuple[str | None, list[str]]:
     elif named.is_dir():
         env = f"{var}={shlex.quote(str(named))}"
     else:
-        return None, [f"no local home for {row['namespace']} on {host_short()} (looked for {named})"]
+        return None, [
+            f"no local home for {row['namespace']} on {host_short()} (looked for {named})"
+        ]
     tool = (
         f"claude --resume {shlex.quote(row['session_uid'])}"
         if agent == "claude"
@@ -336,7 +357,9 @@ def resume_command(row: dict[str, str]) -> tuple[str | None, list[str]]:
         env, tool = "", tool.replace(agent, launcher, 1)
     cwd = row.get("cwd") or ""
     if row.get("machine") and row["machine"].lower() != host_short():
-        warnings.append(f"session ran on {row['machine']}, this is {host_short()}: its transcript may not be here")
+        warnings.append(
+            f"session ran on {row['machine']}, this is {host_short()}: its transcript may not be here"
+        )
     if cwd and not Path(cwd).is_dir():
         warnings.append(f"cwd {cwd} does not exist on this machine")
     prefix = f"cd {shlex.quote(cwd)} && " if cwd else ""
@@ -423,14 +446,24 @@ def narrow_rule_similarity(
         )
         return
     proc = subprocess.run(
-        ["git", "-C", str(checkout), "show", f"{sha}:{path}"], capture_output=True, text=True, timeout=15, check=False
+        ["git", "-C", str(checkout), "show", f"{sha}:{path}"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
     )
     if proc.returncode != 0 or not proc.stdout.strip():
-        print(f"agent-history: git show {sha[:12]}:{path} failed in {checkout}; skipping --similar", file=sys.stderr)
+        print(
+            f"agent-history: git show {sha[:12]}:{path} failed in {checkout}; skipping --similar",
+            file=sys.stderr,
+        )
         return
     qvec = query_vector(proc.stdout)
     if qvec is None:
-        print("agent-history: vector search unavailable; skipping --similar narrowing", file=sys.stderr)
+        print(
+            "agent-history: vector search unavailable; skipping --similar narrowing",
+            file=sys.stderr,
+        )
         return
     variables = {"qvec": qvec, "committed_at": committed_at}
     before = query(
@@ -477,7 +510,9 @@ def rule_effects_sql(
         "tool_errors": "signal = 'error'",
         "interrupts": "signal = 'interrupt'",
     }
-    running = [f"count(*) FILTER (WHERE {test}) OVER upto AS {name}" for name, test in measures.items()]
+    running = [
+        f"count(*) FILTER (WHERE {test}) OVER upto AS {name}" for name, test in measures.items()
+    ]
     counts, rates = [], []
     for side, first, last in (("before", -1, 0), ("after", 0, 1)):
         counts += [
@@ -567,7 +602,9 @@ def print_wrapped(w: dict) -> None:
         )
     loop = w.get("longest_loop") or {}
     if loop:
-        print(f"Longest loop: run {loop.get('loop_run_id')} in {loop.get('repo_slug')} ({loop.get('wall_s')}s)")
+        print(
+            f"Longest loop: run {loop.get('loop_run_id')} in {loop.get('repo_slug')} ({loop.get('wall_s')}s)"
+        )
     denied = w.get("most_denied_command_verb") or {}
     if denied:
         print(f"Most denied command: {denied.get('cmd_verb')} ({denied.get('denials')} denials)")
@@ -585,7 +622,9 @@ def print_wrapped(w: dict) -> None:
     if tm:
         print("Tokens & cost by model:")
         for row in tm:
-            print(f"  {row.get('model')}: output={row.get('output')} cost=${row.get('priced_cost_usd')}")
+            print(
+                f"  {row.get('model')}: output={row.get('output')} cost=${row.get('priced_cost_usd')}"
+            )
 
 
 def loop_id_array(ids: list[int]) -> str:
@@ -606,7 +645,10 @@ def resolve_loop(value: str) -> list[int]:
     if not os.path.isabs(value):
         sys.exit("agent-history: loop takes a numeric id or an absolute closeout path")
     path = os.path.normpath(value)
-    rows = query("SELECT id FROM ah.loop_run WHERE report_path = :'path' ORDER BY launch_ts, id;", {"path": path})
+    rows = query(
+        "SELECT id FROM ah.loop_run WHERE report_path = :'path' ORDER BY launch_ts, id;",
+        {"path": path},
+    )
     if not rows:
         sys.exit(f"agent-history: no loop run has closeout path {path}")
     return [int(row["id"]) for row in rows]
@@ -877,7 +919,15 @@ def ledger_landings(events: list[dict]) -> list[dict]:
         else:
             continue
         row = landings.setdefault(
-            key, {"key": key, "head": "", "landed": False, "issues": [], "fix_forward": False, "slot_seconds": None}
+            key,
+            {
+                "key": key,
+                "head": "",
+                "landed": False,
+                "issues": [],
+                "fix_forward": False,
+                "slot_seconds": None,
+            },
         )
         row["outcome"] = event["outcome"] if event["outcome"] is not None else event["event"]
         row["head"] = head or row["head"]
@@ -992,7 +1042,9 @@ def usage_detail_lines(
     if missing_denials and not session_agents & RECORDS_TIMEOUTS:
         bullets.append(f"- Denials by class: not recorded for {', '.join(missing_denials)}")
     elif missing_denials:
-        bullets.append(f"- Denials by class: recorded for claude sessions only, not for {', '.join(missing_denials)}")
+        bullets.append(
+            f"- Denials by class: recorded for claude sessions only, not for {', '.join(missing_denials)}"
+        )
     if ledger and ledger["too_large"]:
         bullets.append("- Landing ledger: too large to read")
     elif ledger:
@@ -1011,7 +1063,9 @@ def usage_detail_lines(
     calls: dict[str, int] = {}
     unpriced: dict[str, int] = {}
     for r in rows:
-        cost[r["role"]] = cost.get(r["role"], Decimal(0)) + (Decimal(r["cost"]) if r["cost"] else Decimal(0))
+        cost[r["role"]] = cost.get(r["role"], Decimal(0)) + (
+            Decimal(r["cost"]) if r["cost"] else Decimal(0)
+        )
         calls[r["role"]] = calls.get(r["role"], 0) + int(r["calls"])
         unpriced[r["role"]] = unpriced.get(r["role"], 0) + int(r["unpriced"])
     total = sum(cost.values(), Decimal(0))
@@ -1020,9 +1074,15 @@ def usage_detail_lines(
         # A role with an unpriced call is flagged: its figure is a floor, and every share is of
         # the priced cost only.
         flagged = any(unpriced.values())
-        spend = ["| Role | Cost | Share of priced cost |" if flagged else "| Role | Cost | Share of cost |"]
+        spend = [
+            "| Role | Cost | Share of priced cost |"
+            if flagged
+            else "| Role | Cost | Share of cost |"
+        ]
         spend.append("| --- | ---: | ---: |")
-        for role, value in sorted(cost.items(), key=lambda item: (item[0] != "root", -item[1], item[0])):
+        for role, value in sorted(
+            cost.items(), key=lambda item: (item[0] != "root", -item[1], item[0])
+        ):
             share = f"{value / total:.1%}" if total else "n/a"
             if unpriced[role] == calls[role]:
                 figures = ["unpriced", "unpriced"]
@@ -1050,12 +1110,16 @@ def usage_detail_lines(
                 label = f"PR {x['key'][1]}" + (f" ({x['head'][:7]})" if x["head"] else "")
             else:
                 label = f"direct {x['key'][1][:12]}"
-            table.append(f"| {_cell(label)} | {_cell(x.get('outcome'))} | {_slot(x['slot_seconds'])} |")
+            table.append(
+                f"| {_cell(label)} | {_cell(x.get('outcome'))} | {_slot(x['slot_seconds'])} |"
+            )
         tables.append(table)
     return bullets, [line for table in tables for line in ["", *table]]
 
 
-def usage_markdown(summary: dict[str, str], rows: list[dict[str, str]], runs: int, detail: dict | None = None) -> str:
+def usage_markdown(
+    summary: dict[str, str], rows: list[dict[str, str]], runs: int, detail: dict | None = None
+) -> str:
     """The closeout Notes block: totals, the v4 numbers when `detail` is given, and a role/model
     table, with no prompt text or lane names."""
     from decimal import Decimal
@@ -1081,7 +1145,9 @@ def usage_markdown(summary: dict[str, str], rows: list[dict[str, str]], runs: in
         lines.append(f"- Synthetic records: {synthetic:,} (written by the client, not model calls)")
     heuristic = int(summary.get("heuristic_sessions") or 0)
     if heuristic:
-        lines.append(f"- Heuristic-linked sessions: {heuristic:,} (attributed by timing, not by an explicit link)")
+        lines.append(
+            f"- Heuristic-linked sessions: {heuristic:,} (attributed by timing, not by an explicit link)"
+        )
     more: list[str] = []
     if detail is not None:
         bullets, more = usage_detail_lines(summary, rows, runs, detail)
@@ -1126,7 +1192,11 @@ def spend_by_role_markdown(rows: list[dict[str, str]]) -> str:
         role = "unknown" if r["role"] in ("", "unattributed") else r["role"]
         n_calls, n_unpriced = int(r["calls"]), int(r["unpriced"])
         value = Decimal(r["cost"]) if r["cost"] not in (None, "") else None
-        sessions, calls, unpriced = sessions + int(r["sessions"]), calls + n_calls, unpriced + n_unpriced
+        sessions, calls, unpriced = (
+            sessions + int(r["sessions"]),
+            calls + n_calls,
+            unpriced + n_unpriced,
+        )
         if value is not None:
             cost = (cost or Decimal(0)) + value
         for key in columns:
@@ -1137,7 +1207,9 @@ def spend_by_role_markdown(rows: list[dict[str, str]]) -> str:
             f"| {_cell(role)} | {int(r['sessions']):,} | {n_calls:,} | {figures} | {money(value, n_calls, n_unpriced)} |"
         )
     figures = " | ".join("-" if totals[key] is None else f"{totals[key]:,}" for key in columns)
-    lines.append(f"| Total | {sessions:,} | {calls:,} | {figures} | {money(cost, calls, unpriced)} |")
+    lines.append(
+        f"| Total | {sessions:,} | {calls:,} | {figures} | {money(cost, calls, unpriced)} |"
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -1174,7 +1246,12 @@ def live_loops(repo: str | None, fmt: str) -> int:
         return 0
     for loop in document["loops"]:
         label = f"loop{loop['loop']}" if loop["loop"] is not None else "loop?"
-        fields = [label, loop["status"], loop["launched_at"], f"active lanes {loop['active_lanes']}"]
+        fields = [
+            label,
+            loop["status"],
+            loop["launched_at"],
+            f"active lanes {loop['active_lanes']}",
+        ]
         if loop.get("waiting_until"):
             fields.append(f"waiting until {loop['waiting_until']}")
         print("\t".join(str(field) for field in fields))
@@ -1186,9 +1263,13 @@ def live_loops(repo: str | None, fmt: str) -> int:
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="agent-history", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="agent-history",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--format", choices=["aligned", "csv", "json", "expanded"], default="aligned")
+    parser.add_argument(
+        "--format", choices=["aligned", "csv", "json", "expanded"], default="aligned"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     def scoped(p: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -1196,7 +1277,11 @@ def build_parser():
         p.add_argument("--ns", action="append", help="explicit namespace (repeatable)")
         return p
 
-    p = scoped(sub.add_parser("search", help="hybrid (BM25 + vector) search over prompts, replies, briefs, reports"))
+    p = scoped(
+        sub.add_parser(
+            "search", help="hybrid (BM25 + vector) search over prompts, replies, briefs, reports"
+        )
+    )
     p.add_argument("query")
     p.add_argument(
         "--mode",
@@ -1207,23 +1292,32 @@ def build_parser():
     p.add_argument("--since")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--class", dest="classes", action="append")
-    p.add_argument("--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP)
+    p.add_argument(
+        "--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP
+    )
     p.add_argument(
         "--w-vec",
         type=float,
         default=None,
         help="override the vector RRF weight (default: 0.35 short/identifier-shaped, 0.7 otherwise)",
     )
-    p = sub.add_parser("loops", help="recent loop runs, or with --live the open loops of --repo and their live tasks")
+    p = sub.add_parser(
+        "loops",
+        help="recent loop runs, or with --live the open loops of --repo and their live tasks",
+    )
     p.add_argument("--repo", help="owner/repo; required with --live")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument(
-        "--live", action="store_true", help="open loops of --repo and their live lanes' tasks (ah.live_loop_tasks)"
+        "--live",
+        action="store_true",
+        help="open loops of --repo and their live lanes' tasks (ah.live_loop_tasks)",
     )
     p = sub.add_parser("loop", help="one loop: summary and lanes, or --usage for its closeout")
     p.add_argument("id", help="numeric loop_run_id, or the run's absolute closeout path")
     p.add_argument(
-        "--usage", action="store_true", help="print a Markdown usage and list-price cost block for a closeout"
+        "--usage",
+        action="store_true",
+        help="print a Markdown usage and list-price cost block for a closeout",
     )
     p.add_argument(
         "--spend-by-role",
@@ -1246,26 +1340,42 @@ def build_parser():
     p = scoped(sub.add_parser("commits", help="git commits/pushes made by agents"))
     p.add_argument("--since", default="7d")
     p.add_argument("--limit", type=int, default=100)
-    p.add_argument("--quality", action="store_true", help="resolve to git_commit/ci_run ground truth")
+    p.add_argument(
+        "--quality", action="store_true", help="resolve to git_commit/ci_run ground truth"
+    )
     p.add_argument("--weekly", action="store_true", help="with --quality: per repo/week summary")
     p = scoped(sub.add_parser("hooks", help="hook latency per event/name (Claude only)"))
     p.add_argument("--since", default="7d")
-    p = scoped(sub.add_parser("denials", help="user rejections, auto-mode blocks, permission-log prompts"))
+    p = scoped(
+        sub.add_parser("denials", help="user rejections, auto-mode blocks, permission-log prompts")
+    )
     p.add_argument("--since", default="7d")
-    p = scoped(sub.add_parser("unused", help="installed skills/plugins/MCP servers and whether used"))
+    p = scoped(
+        sub.add_parser("unused", help="installed skills/plugins/MCP servers and whether used")
+    )
     p.add_argument("--days", type=int, default=30)
-    p.add_argument("--status", choices=["used", "unused", "new", "unknown"], help="only this status")
+    p.add_argument(
+        "--status", choices=["used", "unused", "new", "unknown"], help="only this status"
+    )
     p = sub.add_parser("why", help="the session, prompt and CI behind a commit sha")
     p.add_argument("sha")
-    p = scoped(sub.add_parser("resume", help="find a session by phrase and print its resume command"))
+    p = scoped(
+        sub.add_parser("resume", help="find a session by phrase and print its resume command")
+    )
     p.add_argument("query")
     p.add_argument("--pick", type=int, default=1, help="resume the Nth match (default 1)")
     p.add_argument("--limit", type=int, default=5, help="matches to list")
-    p.add_argument("--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP)
+    p.add_argument(
+        "--automation", choices=AUTOMATION_MODES, default="include", help=AUTOMATION_HELP
+    )
     p = sub.add_parser("task", help="effort on one backlog task (sessions mentioning it)")
     p.add_argument("key")
     p = scoped(sub.add_parser("limits", help="rate-limit forecast per window"))
-    p = scoped(sub.add_parser("summaries", help="hybrid (BM25 + vector) search over journal session summaries"))
+    p = scoped(
+        sub.add_parser(
+            "summaries", help="hybrid (BM25 + vector) search over journal session summaries"
+        )
+    )
     p.add_argument("query")
     p.add_argument("--since")
     p.add_argument("--limit", type=int, default=20)
@@ -1283,11 +1393,15 @@ def build_parser():
     )
     p = scoped(sub.add_parser("week", help="per day/project summary of the last week"))
     p.add_argument("--since", default="7d")
-    p = scoped(sub.add_parser("digest", help="correction digest: interrupts, rejections, what followed"))
+    p = scoped(
+        sub.add_parser("digest", help="correction digest: interrupts, rejections, what followed")
+    )
     p.add_argument("--since", default="7d")
     p = scoped(sub.add_parser("cost", help="daily priced cost per namespace/agent/model"))
     p.add_argument("--days", type=int, default=14)
-    p = scoped(sub.add_parser("rules", help="policy-file changes with a before/after effect summary"))
+    p = scoped(
+        sub.add_parser("rules", help="policy-file changes with a before/after effect summary")
+    )
     p.add_argument(
         "path_like",
         nargs="?",
@@ -1300,7 +1414,9 @@ def build_parser():
         action="store_true",
         help="embed the rule text at each commit and compare similar human prompts before/after",
     )
-    p.add_argument("--default-branch", action="store_true", help="only commits on the default branch")
+    p.add_argument(
+        "--default-branch", action="store_true", help="only commits on the default branch"
+    )
     p = scoped(sub.add_parser("permissions", help="denial patterns worth a permission rule"))
     p.add_argument("--since", default="7d")
     p = scoped(sub.add_parser("routing", help="model routing / subagent spawn outcome report"))
@@ -1311,9 +1427,15 @@ def build_parser():
     p.add_argument("--window", default="2h")
     p = scoped(sub.add_parser("ps", help="what's running right now (active root sessions)"))
     p.add_argument("--minutes", type=int, default=15)
-    p = scoped(sub.add_parser("threads", help="open threads: unfinished journals, unmerged edits, stale tasks"))
+    p = scoped(
+        sub.add_parser(
+            "threads", help="open threads: unfinished journals, unmerged edits, stale tasks"
+        )
+    )
     p.add_argument("--since", default="30d")
-    p = scoped(sub.add_parser("lessons", help="belief-correction phrases worth turning into a lesson"))
+    p = scoped(
+        sub.add_parser("lessons", help="belief-correction phrases worth turning into a lesson")
+    )
     p.add_argument("--since", default="30d")
     p.add_argument("--limit", type=int, default=50)
     p = scoped(sub.add_parser("wrapped", help="a fun year(ish)-in-review report"))
@@ -1409,7 +1531,9 @@ def execute(args) -> int:
     if args.cmd == "compare":
         ids = ",".join(str(int(i)) for i in args.ids)
         return run(
-            f"SELECT * FROM ah.loop_compare(ARRAY[{ids}]::bigint[]);", {}, "expanded" if fmt == "aligned" else fmt
+            f"SELECT * FROM ah.loop_compare(ARRAY[{ids}]::bigint[]);",
+            {},
+            "expanded" if fmt == "aligned" else fmt,
         )
     if args.cmd == "session":
         return run(
@@ -1419,7 +1543,11 @@ def execute(args) -> int:
         )
     if args.cmd == "tools":
         since = since_sql(args.since) or "now() - interval '30 days'"
-        return run(f"SELECT * FROM ah.tool_reliability({since}, {ns_literal(namespaces(args))}) LIMIT 60;", {}, fmt)
+        return run(
+            f"SELECT * FROM ah.tool_reliability({since}, {ns_literal(namespaces(args))}) LIMIT 60;",
+            {},
+            fmt,
+        )
     if args.cmd == "usage":
         ns = namespaces(args)
         where = "" if ns is None else f"AND namespace = ANY({ns_literal(ns)})"
@@ -1431,7 +1559,9 @@ def execute(args) -> int:
             fmt,
         )
     if args.cmd == "touched":
-        return run(f"SELECT * FROM ah.who_touched(:'p', {int(args.limit)});", {"p": args.path_like}, fmt)
+        return run(
+            f"SELECT * FROM ah.who_touched(:'p', {int(args.limit)});", {"p": args.path_like}, fmt
+        )
     if args.cmd == "commits":
         since = since_sql(args.since) or "now() - interval '7 days'"
         ns = namespaces(args)
@@ -1472,7 +1602,11 @@ def execute(args) -> int:
         )
     if args.cmd == "hooks":
         since = since_sql(args.since) or "now() - interval '7 days'"
-        return run(f"SELECT * FROM ah.hook_latency({since}, {ns_literal(namespaces(args))}) LIMIT 80;", {}, fmt)
+        return run(
+            f"SELECT * FROM ah.hook_latency({since}, {ns_literal(namespaces(args))}) LIMIT 80;",
+            {},
+            fmt,
+        )
     if args.cmd == "denials":
         since = since_sql(args.since) or "now() - interval '7 days'"
         return run(f"SELECT * FROM ah.denials({since}, {ns_literal(namespaces(args))});", {}, fmt)
@@ -1491,7 +1625,11 @@ def execute(args) -> int:
     if args.cmd == "why":
         if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.sha):
             sys.exit("agent-history: why takes a 7-40 character hex sha prefix")
-        return run("SELECT * FROM ah.why(:'sha');", {"sha": args.sha.lower()}, "expanded" if fmt == "aligned" else fmt)
+        return run(
+            "SELECT * FROM ah.why(:'sha');",
+            {"sha": args.sha.lower()},
+            "expanded" if fmt == "aligned" else fmt,
+        )
     if args.cmd == "resume":
         rows = query(
             f"SELECT * FROM ah.find_sessions(:'q', {ns_literal(namespaces(args))}, "
@@ -1600,7 +1738,9 @@ def execute(args) -> int:
         return run(f"SELECT * FROM ah.week({since}, {ns_literal(namespaces(args))});", {}, fmt)
     if args.cmd == "digest":
         since = since_sql(args.since) or "now() - interval '7 days'"
-        return run(f"SELECT * FROM ah.correction_digest({since}, {ns_literal(namespaces(args))});", {}, fmt)
+        return run(
+            f"SELECT * FROM ah.correction_digest({since}, {ns_literal(namespaces(args))});", {}, fmt
+        )
     if args.cmd == "cost":
         ns = namespaces(args)
         where = "" if ns is None else f"AND namespace = ANY({ns_literal(ns)})"
@@ -1645,13 +1785,22 @@ def execute(args) -> int:
         # policy_changes itself is git-commit based and has no namespace to filter on.
         ns = namespaces(args)
         print("\n-- rule effects --", file=sys.stderr)
-        rc = run(rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch), path_vars, fmt)
+        rc = run(
+            rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch),
+            path_vars,
+            fmt,
+        )
         if rc:
             return rc
         if args.similar:
             for row in changed:
                 narrow_rule_similarity(
-                    row["repo_slug"], row["path"], row["sha"], row["committed_at"], int(args.days), ns
+                    row["repo_slug"],
+                    row["path"],
+                    row["sha"],
+                    row["committed_at"],
+                    int(args.days),
+                    ns,
                 )
         return 0
     if args.cmd == "permissions":
@@ -1661,10 +1810,16 @@ def execute(args) -> int:
             "this is denials, retries and the prompt-log only.",
             file=sys.stderr,
         )
-        return run(f"SELECT * FROM ah.permission_candidates({since}, {ns_literal(namespaces(args))});", {}, fmt)
+        return run(
+            f"SELECT * FROM ah.permission_candidates({since}, {ns_literal(namespaces(args))});",
+            {},
+            fmt,
+        )
     if args.cmd == "routing":
         since = since_sql(args.since) or "now() - interval '30 days'"
-        return run(f"SELECT * FROM ah.routing_report({since}, {ns_literal(namespaces(args))});", {}, fmt)
+        return run(
+            f"SELECT * FROM ah.routing_report({since}, {ns_literal(namespaces(args))});", {}, fmt
+        )
     if args.cmd == "changes":
         host = _normalise_host(args.host)
         m = DURATION.match(args.window)
@@ -1678,7 +1833,11 @@ def execute(args) -> int:
         else:
             variables["around"] = args.around
             around_expr = ":'around'::timestamptz"
-        return run(f"SELECT * FROM ah.infra_actions(:'host', {around_expr}, {window_expr});", variables, fmt)
+        return run(
+            f"SELECT * FROM ah.infra_actions(:'host', {around_expr}, {window_expr});",
+            variables,
+            fmt,
+        )
     if args.cmd == "ps":
         ns = namespaces(args)
         where = "" if ns is None else f"WHERE namespace = ANY({ns_literal(ns)})"
@@ -1707,7 +1866,9 @@ def execute(args) -> int:
     if args.cmd == "lessons":
         since = since_sql(args.since) or "now() - interval '30 days'"
         return run(
-            f"SELECT * FROM ah.lesson_candidates({since}, {ns_literal(namespaces(args))}, {int(args.limit)});", {}, fmt
+            f"SELECT * FROM ah.lesson_candidates({since}, {ns_literal(namespaces(args))}, {int(args.limit)});",
+            {},
+            fmt,
         )
     if args.cmd == "wrapped":
         ns = namespaces(args)

@@ -64,7 +64,9 @@ CODES = {
 # substitutions. A final merge of stderr into stdout does not introduce another command.
 _EXEC = r"(?:[A-Za-z0-9_./-]*/)?run-(?:check|drive|coordinator)"
 _ARG = r"(?:[A-Za-z0-9_./@%+=,:-]+|'[^'\r\n]*'|\"[^\"\\$`\r\n]*\")"
-COMMAND = re.compile(rf"[ \t]*(?P<exe>{_EXEC}|'{_EXEC}'|\"{_EXEC}\")(?:[ \t]+{_ARG})*(?:[ \t]+2>&1)?[ \t]*")
+COMMAND = re.compile(
+    rf"[ \t]*(?P<exe>{_EXEC}|'{_EXEC}'|\"{_EXEC}\")(?:[ \t]+{_ARG})*(?:[ \t]+2>&1)?[ \t]*"
+)
 REFUSAL = re.compile(r"refused: ([a-z][a-z0-9-]{0,48}): \S")
 CODEX_FRAME = re.compile(
     r"Chunk ID: [A-Za-z0-9]+\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\n"

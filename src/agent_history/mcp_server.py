@@ -52,7 +52,9 @@ def _config():
         raise ToolError(f"config: {exc}") from exc
 
 
-def _ns(context: str | list[str] | None, namespaces: list[str] | None = None) -> tuple[list[str], str]:
+def _ns(
+    context: str | list[str] | None, namespaces: list[str] | None = None
+) -> tuple[list[str], str]:
     if namespaces:
         return list(namespaces), "explicit"
     if isinstance(context, list):
@@ -97,8 +99,14 @@ def _query_vector(text: str) -> str | None:
         return query_vector(text)
     # Provider failures must not prevent the caller from using BM25.
     with suppress(Exception):
-        body = json.dumps({"model": emb.model, "input": [text[:12000]], "dimensions": emb.dimensions}).encode()
-        headers = {"Content-Type": "application/json", "User-Agent": "agent-history-mcp/1", **emb.headers}
+        body = json.dumps(
+            {"model": emb.model, "input": [text[:12000]], "dimensions": emb.dimensions}
+        ).encode()
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "agent-history-mcp/1",
+            **emb.headers,
+        }
         token = emb.token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -156,7 +164,9 @@ FROM pg_roles r WHERE r.rolname = current_user
 """
 
 
-def check_role(conn: psycopg.Connection[tuple[Any, ...]] | psycopg.Connection[dict[str, Any]]) -> None:
+def check_role(
+    conn: psycopg.Connection[tuple[Any, ...]] | psycopg.Connection[dict[str, Any]],
+) -> None:
     """Raise UnsafeRole unless the connected role is a read-only, non-owner, non-superuser reader."""
     row = conn.execute(GUARD_SQL).fetchone()
     conn.rollback()
@@ -207,7 +217,11 @@ def check_role(conn: psycopg.Connection[tuple[Any, ...]] | psycopg.Connection[di
 
 
 def _dsn() -> str:
-    dsn = os.environ.get("AGENT_HISTORY_READER_DSN") or os.environ.get("AGENT_HISTORY_MCP_DSN") or _config().reader_dsn
+    dsn = (
+        os.environ.get("AGENT_HISTORY_READER_DSN")
+        or os.environ.get("AGENT_HISTORY_MCP_DSN")
+        or _config().reader_dsn
+    )
     if not dsn:
         raise ToolError("no reader DSN: set AGENT_HISTORY_READER_DSN or reader_dsn in the config")
     return dsn
@@ -282,7 +296,12 @@ def _automation_sql(automation: str) -> LiteralString:
 
 
 def search_impl(
-    query: str, mode: str, since: str | None, limit: int, context: str | list[str] | None, automation: str = "include"
+    query: str,
+    mode: str,
+    since: str | None,
+    limit: int,
+    context: str | list[str] | None,
+    automation: str = "include",
 ) -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
@@ -293,12 +312,18 @@ def search_impl(
         "round(score::numeric, 3) AS score, bm25_rank, vec_rank, snippet, cwd, title "
         f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})"
     )
-    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + ((automation,) if extra else ())
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + (
+        (automation,) if extra else ()
+    )
     try:
         rows = _run(statement, (query, qvec, *scope))
     except ToolError as exc:
         cause = exc.__cause__
-        if qvec is None or not isinstance(cause, psycopg.errors.QueryCanceled) or "statement timeout" not in str(cause):
+        if (
+            qvec is None
+            or not isinstance(cause, psycopg.errors.QueryCanceled)
+            or "statement timeout" not in str(cause)
+        ):
             raise
         rows = _run(statement, (query, None, *scope))
         note = "hybrid search timed out, BM25 only"
@@ -323,11 +348,14 @@ def search(
     return search_impl(query, mode, since, limit, namespaces or context, automation)
 
 
-def find_sessions_impl(query: str, context: str | list[str] | None, automation: str = "include") -> str:
+def find_sessions_impl(
+    query: str, context: str | list[str] | None, automation: str = "include"
+) -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
     rows = _run(
-        f"SELECT * FROM ah.find_sessions(%s, %s, %s{extra})", (query, ns, 10) + ((automation,) if extra else ())
+        f"SELECT * FROM ah.find_sessions(%s, %s, %s{extra})",
+        (query, ns, 10) + ((automation,) if extra else ()),
     )
     return _header(ctx, ns) + "\n" + _json(rows)
 
@@ -352,7 +380,9 @@ def _in_context(rows: list[dict[str, Any]], ns: list[str]) -> list[dict[str, Any
 def session_impl(session_uid: str, agent_id: str, context: str | None = None) -> str:
     ns, ctx = _ns(context)
     if context is None:
-        rows = _run("SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200))
+        rows = _run(
+            "SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200)
+        )
         return _header(ctx) + "\n" + _json(rows)
     found = _run(
         "SELECT namespace FROM ah.session WHERE session_uid = %s AND agent_id = %s AND NOT is_stub",
@@ -360,7 +390,9 @@ def session_impl(session_uid: str, agent_id: str, context: str | None = None) ->
     )
     if not found or found[0]["namespace"] not in ns:
         raise ToolError(f"no session {session_uid!r} in context {ctx!r}")
-    rows = _run("SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200))
+    rows = _run(
+        "SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200)
+    )
     return _header(ctx, ns) + "\n" + _json(rows)
 
 
@@ -403,7 +435,9 @@ def touched(path: str, context: str | None = None) -> str:
 def loops_impl(limit: int, context: str | None = None) -> str:
     ns, ctx = _ns(context)
     lim = _clamp(limit, 1, 100)
-    rows = _run("SELECT * FROM ah.recent_loops(%s, %s)", (None, 100 if context is not None else lim))
+    rows = _run(
+        "SELECT * FROM ah.recent_loops(%s, %s)", (None, 100 if context is not None else lim)
+    )
     if context is not None:
         rows = _in_context(rows, ns)[:lim]
     return _header(ctx, ns if context is not None else None) + "\n" + _json(rows)
@@ -423,15 +457,22 @@ def active_sessions_impl(minutes: int, context: str | list[str] | None) -> str:
 
 
 @mcp.tool()
-def active_sessions(minutes: int = 15, context: str | None = None, namespaces: list[str] | None = None) -> str:
+def active_sessions(
+    minutes: int = 15, context: str | None = None, namespaces: list[str] | None = None
+) -> str:
     """Root sessions with events in the last `minutes` minutes."""
     return active_sessions_impl(minutes, namespaces or context)
 
 
-def infra_actions_impl(host: str, around: str | None, window: str, context: str | list[str] | None) -> str:
+def infra_actions_impl(
+    host: str, around: str | None, window: str, context: str | list[str] | None
+) -> str:
     ns, ctx = _ns(context)
     around_ts = _parse_when(around) or datetime.now(UTC)
-    rows = _run("SELECT * FROM ah.infra_actions(%s, %s, %s::interval)", (_normalise_host(host), around_ts, window))
+    rows = _run(
+        "SELECT * FROM ah.infra_actions(%s, %s, %s::interval)",
+        (_normalise_host(host), around_ts, window),
+    )
     rows = [r for r in rows if r.get("namespace") in ns]
     return _header(ctx, ns) + "\n" + _json(rows)
 
@@ -448,7 +489,9 @@ def infra_actions(
     return infra_actions_impl(host, around, window, namespaces or context)
 
 
-def efficiency_impl(session_uid: str | None, agent_id: str | None, calls: bool, context: str | list[str] | None) -> str:
+def efficiency_impl(
+    session_uid: str | None, agent_id: str | None, calls: bool, context: str | list[str] | None
+) -> str:
     ns, ctx = _ns(context)
     if calls:
         if not session_uid:
@@ -460,7 +503,8 @@ def efficiency_impl(session_uid: str | None, agent_id: str | None, calls: bool, 
         )
     else:
         rows = _run(
-            "SELECT * FROM ah.efficiency(%s, %s, %s) ORDER BY calls DESC LIMIT 200", (ns, session_uid, agent_id)
+            "SELECT * FROM ah.efficiency(%s, %s, %s) ORDER BY calls DESC LIMIT 200",
+            (ns, session_uid, agent_id),
         )
     return _header(ctx, ns) + "\n" + _json(rows)
 
@@ -539,7 +583,11 @@ def schema(table: str | None = None) -> str:
 
 
 def search_summaries_impl(
-    query: str, since: str | None, limit: int, namespaces: list[str] | None = None, context: str | None = None
+    query: str,
+    since: str | None,
+    limit: int,
+    namespaces: list[str] | None = None,
+    context: str | None = None,
 ) -> str:
     ns, ctx = _ns(context, namespaces)
     qvec = _query_vector(query)
@@ -549,7 +597,11 @@ def search_summaries_impl(
         "bm25_rank, vec_rank, cwd FROM ah.hybrid_search_summaries(%s, %s::halfvec, %s, %s, %s::integer, %s::real)",
         (query, qvec, ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)),
     )
-    return _header(ctx, ns, "" if qvec else "vector unavailable, BM25-only fallback") + "\n" + _json(rows)
+    return (
+        _header(ctx, ns, "" if qvec else "vector unavailable, BM25-only fallback")
+        + "\n"
+        + _json(rows)
+    )
 
 
 @mcp.tool()
