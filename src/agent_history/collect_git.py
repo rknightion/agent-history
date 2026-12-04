@@ -19,14 +19,15 @@ import sys
 import threading
 import time
 import tomllib
+from collections.abc import Iterable
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, LiteralString, cast
 from zoneinfo import ZoneInfo
 
-from .common import cmd_verb
 from . import telemetry
+from .common import cmd_verb
 
 HOME = Path.home()
 ENV_FILE = Path(os.environ["AGENT_HISTORY_INGEST_ENV"]) if os.environ.get("AGENT_HISTORY_INGEST_ENV") else None
@@ -115,8 +116,7 @@ def parse_remote(remote: str | None) -> tuple[str, str, str] | None:
     if not m:
         return None
     host, owner, name = (m.group(part).lower() for part in ("host", "owner", "name"))
-    if name.endswith(".git"):
-        name = name[:-4]
+    name = name.removesuffix(".git")
     if not name or {owner, name} & {".", ".."}:
         return None
     return host, owner, name
@@ -203,8 +203,7 @@ def parse_commit_files(repo_slug: str, text: str) -> list[dict[str, Any]]:
         if nul < 0:
             continue
         sha, rest = record[:nul], record[nul + 1 :]
-        if rest.startswith("\n"):
-            rest = rest[1:]
+        rest = rest.removeprefix("\n")
         tokens = rest.split("\0")
         if tokens and tokens[-1] == "":
             tokens.pop()
@@ -420,13 +419,14 @@ def permission_row(line: str) -> dict[str, Any] | None:
         return None
     if not isinstance(d, dict):
         return None
-    ts = d.get("ts")
     try:
-        when = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        # Keep the input grammar: fromisoformat alone also accepts Z as a date/time separator.
+        timestamp = str(d.get("ts")).replace("Z", "+00:00")
+        when = datetime.fromisoformat(timestamp)
     except ValueError:
         return None
     if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
+        when = when.replace(tzinfo=UTC)
     tool = d.get("tool") if isinstance(d.get("tool"), str) else None
     mode = d.get("mode") if isinstance(d.get("mode"), str) else None
     return {
@@ -444,9 +444,9 @@ def permission_row(line: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------------------------
 
 
-def _outbound_run(name, *args, **kwargs):
+def _outbound_run(name, *args, check=False, **kwargs):
     with telemetry.operation(name, client=True) as span:
-        result = subprocess.run(*args, **kwargs)
+        result = subprocess.run(*args, check=check, **kwargs)
         span.set_attribute("process.exit.code", result.returncode)
         if result.returncode:
             span.set_attributes({"agent_history.outcome": "error", "error.type": "status"})
@@ -458,6 +458,7 @@ def git(repo: Path, *args: str, timeout: int = 60, check: bool = True) -> str:
     with telemetry.operation("git.read") as span:
         result = subprocess.run(
             ["git", "-C", str(repo), *args],
+            check=False,
             capture_output=True,
             text=True,
             env=GIT_ENV,
@@ -592,6 +593,7 @@ def off_branch(repo: Path, sha: str, ref: str) -> bool:
     if (
         subprocess.run(
             ["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
+            check=False,
             capture_output=True,
             env=GIT_ENV,
             timeout=30,
@@ -602,6 +604,7 @@ def off_branch(repo: Path, sha: str, ref: str) -> bool:
     return (
         subprocess.run(
             ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, ref],
+            check=False,
             capture_output=True,
             env=GIT_ENV,
             timeout=30,
@@ -655,7 +658,7 @@ def github_forks() -> set[str] | None:
 
 # A public commit's neutral `Task: loop<N>-<lane>` alias. The private commit that consumes the work
 # carries the tracker IDs, so an alias is never a landed task even when its lane is numeric.
-LOOP_ALIAS = re.compile(r"loop[0-9]+-", re.I)
+LOOP_ALIAS = re.compile(r"loop[0-9]+-", re.IGNORECASE)
 
 
 class SnapshotMismatch(RuntimeError):
@@ -722,7 +725,7 @@ def _git_commits_one(info: dict[str, Any], days: int) -> list[dict[str, Any]]:
                 "repo_slug": info["slug"],
                 "sha": sha,
                 "context": repo_context(info["slug"]),
-                "committed_at": datetime.fromtimestamp(int(ct), tz=timezone.utc),
+                "committed_at": datetime.fromtimestamp(int(ct), tz=UTC),
                 "author_is_owner": is_owner(email, info["emails"]),
                 "subject": subject[:1000],
                 "task_ids": task_ids[sha],
@@ -799,7 +802,11 @@ def ci_runs(slug: str) -> list[dict[str, Any]]:
         raise CICollectionError(reason, out.returncode)
 
     def ts(v: str | None) -> datetime | None:
-        return datetime.fromisoformat(v.replace("Z", "+00:00")) if v and not v.startswith("0001") else None
+        if not v or v.startswith("0001"):
+            return None
+        # Preserve the existing timestamp grammar, including rejection of an interior Z.
+        timestamp = v.replace("Z", "+00:00")
+        return datetime.fromisoformat(timestamp)
 
     return [
         {
@@ -825,6 +832,7 @@ def cat_files(repo: Path, specs: list[str]) -> dict[str, str]:
         return {}
     proc = subprocess.run(
         ["git", "-C", str(repo), "cat-file", "--batch"],
+        check=False,
         input=("\n".join(specs) + "\n").encode(),
         capture_output=True,
         env=GIT_ENV,
@@ -856,10 +864,11 @@ def backlog(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str,
         if prefix is not None and current != prefix:
             raise RuntimeError("conflicting tracker configuration across read branches")
         prefix = current
+        assert when is not None  # A branch with a tracker prefix always has a tip timestamp.
         tip = max(tip, when) if tip else when
         for row in rows:
             previous = tasks.get(row["task_key"])
-            minimum = datetime.min.replace(tzinfo=timezone.utc)
+            minimum = datetime.min.replace(tzinfo=UTC)
             if previous is None or (row["updated_at"] or minimum) > (previous["updated_at"] or minimum):
                 tasks[row["task_key"]] = row
     return prefix, list(tasks.values()), tip
@@ -882,7 +891,7 @@ def _backlog_one(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict
     ]
     blobs = cat_files(repo, [f"{branch}:{p}" for p in paths])
     rank = {d: i for i, d in enumerate(TASK_DIRS)}
-    chosen: dict[str, tuple[int, dict[str, Any]]] = {}
+    chosen: dict[str, tuple[tuple[datetime, int], dict[str, Any]]] = {}
     for p in paths:
         fm = parse_frontmatter(blobs.get(f"{branch}:{p}", ""))
         if not fm:
@@ -892,11 +901,11 @@ def _backlog_one(info: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict
         if not row:
             continue
         prev = chosen.get(row["task_key"])
-        order = (row["updated_at"] or datetime.min.replace(tzinfo=timezone.utc), -rank[where])
+        order = (row["updated_at"] or datetime.min.replace(tzinfo=UTC), -rank[where])
         if prev is None or order > prev[0]:
             chosen[row["task_key"]] = (order, row)
     tasks = [dict(r, repo_slug=info["slug"], context=repo_context(info["slug"])) for _, r in chosen.values()]
-    tip = datetime.fromtimestamp(int(git(repo, "log", "-1", "--format=%ct", branch).strip()), tz=timezone.utc)
+    tip = datetime.fromtimestamp(int(git(repo, "log", "-1", "--format=%ct", branch).strip()), tz=UTC)
     return (
         {"prefix": prefix, "repo_slug": info["slug"], "context": repo_context(info["slug"]), "zero_pad": pad},
         tasks,
@@ -959,7 +968,7 @@ def done_events_from(
                 "task_key": key,
                 "sha": sha,
                 "context": context,
-                "done_at": datetime.fromtimestamp(ct, tz=timezone.utc),
+                "done_at": datetime.fromtimestamp(ct, tz=UTC),
                 "from_status": old[:60],
             }
     return list(rows.values())
@@ -1040,7 +1049,7 @@ def claude_features(home: Path) -> list[dict[str, Any]]:
             continue
         for skill in _skills_in(path / "skills"):
             rows.append({"kind": "skill", "name": plugin_skill_name(key, skill), "source": key, "enabled": enabled})
-        for server in sorted(((_json(path / ".mcp.json") or {}).get("mcpServers") or {})):
+        for server in sorted((_json(path / ".mcp.json") or {}).get("mcpServers") or {}):
             rows.append(
                 {
                     "kind": "mcp_server",
@@ -1224,7 +1233,8 @@ def upsert(
     data = [c for c in names if c not in key]
     # unnest() flattens a text[][], so array-valued columns travel as jsonb and are rebuilt per row;
     # a None value stays SQL NULL rather than becoming an empty array.
-    arg_types = ["jsonb" if t == "text[]" else t for _, t in cols]
+    # The SQL types and optional condition are code-owned fragments supplied by callers.
+    arg_types = ["jsonb" if t == "text[]" else cast(LiteralString, t) for _, t in cols]
     unnest = sql.SQL(", ").join(sql.SQL("{}::{}").format(sql.Placeholder(), sql.SQL(t + "[]")) for t in arg_types)
     select = sql.SQL(", ").join(
         sql.SQL("CASE WHEN u.{0} IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(u.{0})) END").format(
@@ -1261,7 +1271,7 @@ def upsert(
         sets=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(c), incoming[c]) for c in data),
         old=sql.SQL(", ").join(sql.SQL("{}.{}").format(tbl, sql.Identifier(c)) for c in data),
         new=sql.SQL(", ").join(incoming[c] for c in data),
-        guard=sql.SQL(" AND (" + guard + ")") if guard else sql.SQL(""),
+        guard=sql.SQL(" AND (" + cast(LiteralString, guard) + ")") if guard else sql.SQL(""),
     )
     from psycopg.types.json import Jsonb
 
@@ -1362,7 +1372,7 @@ class Collector:
         self.conn, self.dry_run, self.deadline, self.rescan_days = conn, dry_run, deadline, rescan_days
         self.counts: dict[str, dict[str, int]] = {}
         self.skipped: list[dict[str, str]] = []
-        self.errors: list[dict[str, str]] = []
+        self.errors: list[dict[str, str | int]] = []
         self.repos = 0
 
     def rollback(self) -> None:
@@ -1415,6 +1425,7 @@ class Collector:
                 if reason != "not_git":
                     self.skipped.append({"repo": repo.name, "reason": reason})
                 continue
+            assert info is not None  # classify_repo supplies a skip reason for every missing checkout.
             if info["slug"] in slugs_seen:
                 self.skipped.append({"repo": repo.name, "reason": "duplicate_slug"})
                 continue
@@ -1448,7 +1459,7 @@ class Collector:
                 self.write("ci_run", CI_COLS, ["run_id"], ci_runs(slug))
             except Exception as error:
                 self.rollback()
-                failure = {"repo": slug, "step": "ci_run", "error": type(error).__name__}
+                failure: dict[str, str | int] = {"repo": slug, "step": "ci_run", "error": type(error).__name__}
                 if isinstance(error, CICollectionError):
                     failure.update(reason=error.reason, exit=error.exit_code)
                 self.errors.append(failure)
@@ -1541,7 +1552,7 @@ class Collector:
             if not has_files:
                 oldest = self.scalar("SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,))
                 if oldest is not None:
-                    file_days = max(file_days, (datetime.now(timezone.utc) - oldest).days + 1)
+                    file_days = max(file_days, (datetime.now(UTC) - oldest).days + 1)
         self.write("git_commit_file", GIT_FILE_COLS, ["repo_slug", "sha", "path"], git_commit_files(info, file_days))
 
     def _backlog(self, info: dict[str, Any], prefixes_seen: dict[str, str]) -> None:
@@ -1584,7 +1595,7 @@ class Collector:
             widened = True
             oldest = self.scalar("SELECT min(committed_at) FROM ah.git_commit WHERE repo_slug = %s", (slug,))
             if oldest is not None:
-                days = max(days, (datetime.now(timezone.utc) - oldest).days + 1)
+                days = max(days, (datetime.now(UTC) - oldest).days + 1)
         rows = backlog_done_events(info, days, pad)
         self.write("backlog_done_event", DONE_COLS, ["repo_slug", "task_key", "sha"], rows)
         self._reconcile_off_branch(info, "backlog_done_event", days, [r["sha"] for r in rows])
@@ -1718,7 +1729,7 @@ def collect(conn, config, context=None):
 def machine_name() -> tuple[str, str]:
     try:
         local = subprocess.run(
-            ["/usr/sbin/scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=10
+            ["/usr/sbin/scutil", "--get", "LocalHostName"], check=False, capture_output=True, text=True, timeout=10
         ).stdout.strip()
     except OSError, subprocess.TimeoutExpired:
         local = ""
@@ -1727,12 +1738,11 @@ def machine_name() -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None, dsn=None) -> int:
-    with telemetry.lifecycle("agent-history-collect"):
-        with telemetry.pass_span("collect.pass") as span:
-            result = _main(argv, dsn)
-            if result:
-                span.counts({"errors": 1})
-            return result
+    with telemetry.lifecycle("agent-history-collect"), telemetry.pass_span("collect.pass") as span:
+        result = _main(argv, dsn)
+        if result:
+            span.counts({"errors": 1})
+        return result
 
 
 @contextmanager
@@ -1834,7 +1844,7 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
             with telemetry.pass_span("collect.pass") as span:
                 span.counts({"repositories": summary.get("repos", 0)})
             summary["duration_s"] = round(time.monotonic() - started, 1)
-            summary["ts"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            summary["ts"] = datetime.now(UTC).isoformat(timespec="seconds")
             print(json.dumps(summary, separators=(",", ":")), flush=True)
             return 0 if summary["ok"] else 1
 

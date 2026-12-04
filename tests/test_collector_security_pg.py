@@ -8,13 +8,15 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Literal
 
 import psycopg
-from psycopg.conninfo import make_conninfo
-from psycopg.pq import TransactionStatus
 import pytest
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.pq import TransactionStatus
 
-from agent_history import collect_git as collector, load
+from agent_history import collect_git as collector
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 ADMIN_DSN = os.environ.get("AGENT_HISTORY_TEST_ADMIN_DSN", "")
@@ -35,7 +37,7 @@ def ingest_dsn():
         admin.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ah.git_commit_file TO ah_ingest")
     # Role passwords are ephemeral and derived from the actual just-ci admin fixture,
     # not an invented selector or a checked-in credential-bearing URI.
-    password = psycopg.conninfo.conninfo_to_dict(ADMIN_DSN).get("password")
+    password = conninfo_to_dict(ADMIN_DSN).get("password")
     if password:
         with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
             from psycopg import sql
@@ -55,7 +57,7 @@ def test_hourly_connect_rejects_admin_writer_and_reader(ingest_dsn):
 
 
 @pytest.mark.parametrize("privilege", ["SUPERUSER", "BYPASSRLS", "CREATEROLE"])
-def test_named_ingest_role_is_not_sufficient(ingest_dsn, privilege):
+def test_named_ingest_role_is_not_sufficient(ingest_dsn, privilege: Literal["SUPERUSER", "BYPASSRLS", "CREATEROLE"]):
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(f"ALTER ROLE ah_ingest {privilege}")
         try:
@@ -122,7 +124,7 @@ def test_hourly_entrypoints_refuse_administrative_dsn(ingest_dsn, tmp_path, entr
         str(config),
         *entrypoint[1:],
     ]
-    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(command, check=False, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 1
     assert '"error":"UnsafeIngestRole"' in result.stdout
     assert ADMIN_DSN not in result.stdout + result.stderr

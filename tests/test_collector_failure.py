@@ -160,7 +160,7 @@ def offline(monkeypatch):
 )
 def test_repository_with_owner_remote_is_collected(tmp_path, offline, remote):
     info, reason = C.classify_repo(checkout(tmp_path / "widget", remote), set())
-    assert reason is None
+    assert reason is None and info is not None
     assert (info["slug"], info["branch"]) == ("github.com/example-org/widget", "main")
 
 
@@ -188,7 +188,7 @@ def test_fork_and_worktree_rules_are_unchanged(tmp_path, offline):
     # Fork status is a GitHub question: another allowlisted host is collected without it.
     other = checkout(tmp_path / "tools", "ssh://git@git.example.net:2222/team/tools.git")
     info, reason = C.classify_repo(other, None)
-    assert reason is None and info["slug"] == "git.example.net/team/tools"
+    assert reason is None and info is not None and info["slug"] == "git.example.net/team/tools"
     subprocess.run(
         ["git", "-C", str(github), "worktree", "add", "-q", str(tmp_path / "linked"), "-b", "side"],
         check=True,
@@ -196,6 +196,25 @@ def test_fork_and_worktree_rules_are_unchanged(tmp_path, offline):
     )
     assert C.classify_repo(tmp_path / "linked", set()) == (None, "worktree")
     assert C.classify_repo(tmp_path, set()) == (None, "not_git")
+
+
+def test_repository_probe_timeout_is_skipped_without_stopping_collection(tmp_path, monkeypatch):
+    repo = tmp_path / "slow"
+    (repo / ".git").mkdir(parents=True)
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / ".git").touch()
+
+    def timed_out(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(C, "repo_roots", lambda: [repo, tmp_path / "missing", linked])
+    monkeypatch.setattr(C, "github_forks", set)
+    monkeypatch.setattr(C.subprocess, "run", timed_out)
+    collector = C.Collector(None, True, time.monotonic() + 30)
+    collector.repositories()
+    assert collector.skipped == [{"repo": "slow", "reason": "git_error"}, {"repo": "linked", "reason": "worktree"}]
+    assert collector.repos == 0 and collector.errors == []
 
 
 class Connection:

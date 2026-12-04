@@ -31,7 +31,9 @@ def _run(repo: Path, *args: str, committed_at: int | None = None) -> str:
     }
     if committed_at is not None:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"@{committed_at} +0000"
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env, timeout=30)
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, env=env, timeout=30
+    )
     if result.returncode != 0:
         raise RuntimeError(f"git {args} failed: {result.stderr}")
     return result.stdout

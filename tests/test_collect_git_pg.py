@@ -87,9 +87,10 @@ def test_commits_are_ingested_with_owner_flag_and_no_email(clean, repo):  # noqa
 
 
 def test_writer_entrypoint_publishes_aliases_but_hourly_does_not(clean):  # noqa: F811
-    from agent_history import collect_git as C
     import json
     import time
+
+    from agent_history import collect_git as C
 
     config = parse_config({"git": {"repo_aliases": {"example/project": "new-team/project"}}})
     try:
