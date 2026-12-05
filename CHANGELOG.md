@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/rknightion/agent-history/compare/v0.16.1...v0.17.0) (2026-12-05)
+
+
+### Features
+
+* **run-refusals:** attribute refusal codes inside command sequences ([#262](https://github.com/rknightion/agent-history/issues/262)) ([cd8d509](https://github.com/rknightion/agent-history/commit/cd8d509cd2864b7a2ae3ac00b99e47d7b872eb12))
+
 ## [0.16.1](https://github.com/rknightion/agent-history/compare/v0.16.0...v0.16.1) (2026-12-05)
 
 
