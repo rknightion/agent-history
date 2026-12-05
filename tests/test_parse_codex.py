@@ -66,8 +66,8 @@ def snapshot(store: MemStore) -> dict:
 # --- nullable transcript telemetry --------------------------------------------------------------
 
 
-# The pi-only cost provenance columns are never set by the Codex parser (asserted below).
-PI_ONLY = {"cost_from_provider", "cost_estimate_usd"}
+# Pi-only cost and lane-usage provenance must stay unset in Codex rows (asserted below).
+PI_ONLY = {"cost_from_provider", "cost_estimate_usd", "pi_lane_run_id", "pi_lane_step"}
 # Later additive fields (Claude-only on llm_call, unset by this fixture on turn) are outside the frozen surface.
 LATER = {"llm_call": {"requested_model", "tool_input_stream_ms"}, "turn": {"parent_turn_key", "initiating_agent_path"}}
 TELEMETRY = {"llm_call": {"duration_ms", "latency_basis", "service_tier", *PI_ONLY, *LATER["llm_call"]},

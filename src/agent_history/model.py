@@ -275,6 +275,8 @@ class LlmCallRow(Row):
     processing_ms: int | None = None
     requested_model: str | None = None        # Claude `requestedModel`, verbatim
     tool_input_stream_ms: int | None = None   # longest recorded tool input stream of the response
+    pi_lane_run_id: str | None = None         # the attempt named by a pi usage summary, not a session id
+    pi_lane_step: int | None = None
 
     def unknown_if_zero(self) -> LlmCallRow:
         """An all-zero usage record that carries no stop reason is unknown, not a measured zero.

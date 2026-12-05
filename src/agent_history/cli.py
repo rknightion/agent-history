@@ -1,8 +1,9 @@
 """agent-history: index agent transcripts into ParadeDB and query them.
 
-Writer commands (init, index, rebuild, reclassify-prompts, create-indexes, postpass, embed, collect-git) connect with
-the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn` in the config file. Reader commands
-(search, efficiency) use the reader DSN when one is configured, else the writer DSN.
+Writer commands (init, index, rebuild, reclassify-prompts, backfill-pi-lane-usage, create-indexes,
+postpass, embed, collect-git) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
+in the config file. Reader commands (search, efficiency) use the reader DSN when one is configured,
+else the writer DSN.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ WORKER_COMMANDS = frozenset(
         "seed-pricing",
         "rebuild",
         "reclassify-prompts",
+        "backfill-pi-lane-usage",
         "create-indexes",
         "embed-gc",
         "create-vector-index",
@@ -230,6 +232,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     recl.add_argument("--source", action="append", metavar="NAMESPACE=DIR")
     recl.add_argument("--dry-run", action="store_true", help="report counts only; write nothing")
+    lane_usage = sub.add_parser(
+        "backfill-pi-lane-usage",
+        help="restore missing pi lane summary identity for one indexed session",
+    )
+    lane_usage.add_argument("--namespace", required=True, help="configured pi source namespace")
+    lane_usage.add_argument("--session", required=True, help="owning pi session UID")
+    lane_usage.add_argument("--source", action="append", metavar="NAMESPACE=DIR")
+    lane_usage.add_argument(
+        "--dry-run", action="store_true", help="report counts only; write nothing"
+    )
     check = sub.add_parser(
         "rebuild-check", help="read-only source-tier counts and rebuild refusal decision"
     )
@@ -648,6 +660,15 @@ def _dispatch(args, parser, argv, reader_commands):
                 dry_run=args.dry_run,
             )
             return 0
+        if args.command == "backfill-pi-lane-usage":
+            result = load.backfill_pi_lane_usage(
+                conn,
+                _sources(config, args.source),
+                args.namespace,
+                args.session,
+                dry_run=args.dry_run,
+            )
+            return 1 if result["refused_sources"] else 0
         if args.command == "stats":
             print(json.dumps(load.stats_report(conn), indent=2, default=str))
             return 0

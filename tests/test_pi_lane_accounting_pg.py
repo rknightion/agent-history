@@ -1,0 +1,333 @@
+"""pi lane accounting through normal indexing and the real read-only exporter."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark  # noqa: F401
+
+from agent_history import cli, load, reader
+
+AT = datetime(2026, 10, 4, 23, 55, tzinfo=UTC)
+RUN = "20000000-0000-4000-8000-000000000001"
+REVIVAL = "20000000-0000-4000-8000-000000000002"
+OWNER = "10000000-0000-4000-8000-000000000001"
+OTHER = "10000000-0000-4000-8000-000000000002"
+CHILD = "10000000-0000-4000-8000-000000000003"
+NAMESPACE = "pi-synthetic"
+LAUNCH = "/synthetic/project/codex/launch-accounting-loop1.txt"
+
+
+def append(path, *rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as out:
+        for row in rows:
+            out.write(json.dumps(row) + "\n")
+
+
+def entry(record_type, uid, minutes, **fields):
+    return {
+        "type": record_type,
+        "id": uid,
+        "timestamp": (AT + timedelta(minutes=minutes)).isoformat(),
+        **fields,
+    }
+
+
+def summary(uid, run, step, minutes=6):
+    return entry(
+        "usage",
+        uid,
+        minutes,
+        kind="subagent",
+        note=f"run {run} step {step}",
+        model=PRICED,
+        provider="synthetic-provider",
+        usage={
+            "input": 2_000_000,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "cost": {"total": 17},
+        },
+    )
+
+
+def launch(uid, minutes):
+    return entry("message", uid, minutes, message={"role": "user", "content": LAUNCH})
+
+
+def detail(uid, minutes):
+    return entry(
+        "message",
+        uid,
+        minutes,
+        message={
+            "role": "assistant",
+            "model": PRICED,
+            "stopReason": "stop",
+            "loopPiTiming": {"requestedServiceTier": "priority"},
+            "usage": {"input": 1_000_000, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        },
+    )
+
+
+def test_exact_pi_lane_detail_wins_on_arrival_and_fallback_returns_on_rewrite(
+    clean,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    capfd,
+):
+    db = clean
+    sources = {NAMESPACE: tmp_path}
+    base = tmp_path / "sessions" / "-synthetic-"
+    root, other = base / f"session_{OWNER}.jsonl", base / f"session_{OTHER}.jsonl"
+    child = root.with_suffix("") / RUN / "run-0" / "session.jsonl"
+    header = entry("session", CHILD, 1)
+    append(
+        root,
+        entry("session", OWNER, 0),
+        launch("first", 0),
+        detail("root-call", 1),
+        launch("second", 5),
+        summary("matched", RUN, 0),
+        summary("wrong-step", RUN, 1),
+        summary("revived", REVIVAL, 0),
+        entry("session_info", "tail", 15, name="synthetic"),
+    )
+    append(other, entry("session", OTHER, 0), summary("wrong-owner", RUN, 0))
+    db.execute(
+        "INSERT INTO ah.model_pricing (model,effective_from,input_per_mtok,output_per_mtok) "
+        "VALUES (%s,'2026-01-01',1,2)",
+        (PRICED,),
+    )
+    db.commit()
+
+    def refresh():
+        stats = load.refresh(
+            db, sources=sources, cold_sources={}, textfile=None, log=lambda *_: None
+        )
+        assert stats.errors == 0
+        return stats.files_parsed
+
+    def stored():
+        return db.execute(
+            "SELECT r.llm_calls,r.input_uncached,r.priced_cost_usd FROM ah.session_rollup r "
+            "JOIN ah.session s ON s.id=r.session_id WHERE s.session_uid=%s",
+            (OWNER,),
+        ).fetchone()
+
+    def tree():
+        return db.execute(
+            "SELECT llm_calls,input_uncached FROM ah.v_session_tree WHERE session_uid=%s", (OWNER,)
+        ).fetchone()
+
+    assert refresh() == 2
+    assert stored() == (4, 7_000_000, Decimal(8))
+    first, second = (row[0] for row in db.execute("SELECT id FROM ah.loop_run ORDER BY launch_ts"))
+    db.rollback()
+
+    # Even the right path is not sufficient when the child's explicit lineage names another owner.
+    append(child, header | {"parentSession": str(other)}, detail("child-wrong-parent", 2))
+    assert refresh() == 1
+    assert stored() == (4, 7_000_000, Decimal(8))
+    db.rollback()
+
+    # The earlier member arrives with only one of the two calls in its summary. No more owner
+    # bytes arrive. The indexer must accept the producer's direct child path via configured sources.
+    child.write_text("")
+    append(child, header, detail("child-first", 2))
+    assert refresh() == 1
+    assert stored() == (3, 5_000_000, Decimal(6))
+    assert tree() == (4, 6_000_000)
+    assert db.execute(
+        "SELECT r.llm_calls,r.input_uncached,r.priced_cost_usd FROM ah.session_rollup r "
+        "JOIN ah.session s ON s.id=r.session_id WHERE s.session_uid=%s",
+        (OTHER,),
+    ).fetchone() == (1, 2_000_000, Decimal(2))
+    assert db.execute(
+        "SELECT count(*) FROM ah.llm_call WHERE stop_reason='usage:subagent'"
+    ).fetchone() == (4,)
+    assert db.execute(
+        "SELECT day::date, llm_calls,input_uncached,priced_cost_usd FROM ah.v_daily_usage "
+        "WHERE model=%s ORDER BY day",
+        (PRICED,),
+    ).fetchall() == [
+        (AT.date(), 2, 2_000_000, Decimal(4)),
+        ((AT + timedelta(days=1)).date(), 3, 6_000_000, Decimal(6)),
+    ]
+
+    def selected(loop_id):
+        view = db.execute(
+            "SELECT llm_calls,input_uncached,priced_cost_usd FROM ah.v_loop_summary "
+            "WHERE loop_run_id=%s",
+            (loop_id,),
+        ).fetchone()
+        progress = db.execute(
+            "SELECT p.llm_calls,p.input_uncached,p.priced_cost_usd FROM ah.loops p "
+            "JOIN ah.loop_run l USING (launch_uid) WHERE l.id=%s",
+            (loop_id,),
+        ).fetchone()
+        assert progress == view
+        return view
+
+    assert db.execute(
+        "SELECT loop_run_id FROM ah.session WHERE session_uid=%s", (CHILD,)
+    ).fetchone() == (first,)
+    assert selected(first) == (2, 2_000_000, Decimal(4))
+    assert selected(second) == (3, 6_000_000, Decimal(6))  # this window does not select the child
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
+    assert reader.main(["loop", str(second), "--usage"]) == 0
+    assert "- LLM calls: 3" in capfd.readouterr().out.splitlines()
+    closeout = db.execute("SELECT report_path FROM ah.loop_run WHERE id=%s", (second,)).fetchone()[
+        0
+    ]
+    assert reader.main(["loop", closeout, "--usage"]) == 0
+    output = capfd.readouterr().out.splitlines()
+    assert "- LLM calls: 4" in output and "- List-price cost: $8.00" in output
+    assert reader.main(["--format", "json", "cost", "--ns", NAMESPACE, "--days", "3650"]) == 0
+    daily = json.loads(capfd.readouterr().out, parse_float=Decimal)
+    assert [(row["llm_calls"], row["priced_usd"]) for row in daily if row["model"] == PRICED] == [
+        (3, Decimal(6)),
+        (2, Decimal(4)),
+    ]
+    assert reader.main(["--format", "json", "usage", "--ns", NAMESPACE, "--days", "3650"]) == 0
+    daily = json.loads(capfd.readouterr().out)
+    assert [(row["llm_calls"], row["input_uncached"]) for row in daily] == [
+        (3, 6_000_000),
+        (2, 2_000_000),
+    ]
+    spend = reader.query(
+        reader.SPEND_BY_ROLE_SQL.format(ids=reader.loop_id_array([first, second])), {}
+    )
+    assert sum(int(row["input_uncached"]) for row in spend) == 6_000_000
+
+    append(child, detail("child-second", 7))
+    assert refresh() == 1
+    assert tree() == (5, 7_000_000)
+    assert selected(first) == (3, 3_000_000, Decimal(6))  # lane sessions count whole
+    assert refresh() == 0
+    assert tree() == (5, 7_000_000)
+
+    # No recognised model request in the exact child after this rewrite. A header alone is not
+    # sufficient, and the already indexed owner must regain its fallback without a source replay.
+    child.write_text(json.dumps(header) + "\n")
+    assert refresh() == 1
+    assert stored() == (4, 7_000_000, Decimal(8))
+    assert tree() == (4, 7_000_000)
+    assert selected(first) == (1, 1_000_000, Decimal(2))
+    assert selected(second) == (3, 6_000_000, Decimal(6))
+    assert db.execute(
+        "SELECT count(*) FROM ah.llm_call WHERE stop_reason='usage:subagent'"
+    ).fetchone() == (4,)
+    db.rollback()
+
+
+def test_scoped_pi_lane_backfill_repairs_legacy_rows_without_replay(
+    clean,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    db = clean
+    base = tmp_path / "sessions" / "synthetic"
+    root, other = base / f"session_{OWNER}.jsonl", base / f"session_{OTHER}.jsonl"
+    child = root.with_suffix("") / RUN / "run-0" / "session.jsonl"
+    append(
+        root,
+        entry("session", OWNER, 0),
+        launch("first", 0),
+        detail("root-call", 1),
+        summary("matched", RUN, 0, minutes=3),
+        summary("wrong-step", RUN, 1, minutes=4),
+        entry("session_info", "tail", 15, name="synthetic"),
+    )
+    append(other, entry("session", OTHER, 0), summary("outside-scope", RUN, 0))
+    append(child, entry("session", CHILD, 1), detail("child-first", 2))
+    db.execute(
+        "INSERT INTO ah.model_pricing (model,effective_from,input_per_mtok,output_per_mtok) "
+        "VALUES (%s,'2026-01-01',1,2)",
+        (PRICED,),
+    )
+    db.commit()
+    assert (
+        load.refresh(db, sources={NAMESPACE: tmp_path}, textfile=None, log=lambda *_: None).errors
+        == 0
+    )
+    # Reproduce pre-upgrade storage: the source was indexed but its run, step and provider were lost.
+    db.execute(
+        "UPDATE ah.llm_call SET pi_lane_run_id=NULL,pi_lane_step=NULL,provider=NULL "
+        "WHERE stop_reason='usage:subagent'"
+    )
+    root_id = db.execute("SELECT id FROM ah.session WHERE session_uid=%s", (OWNER,)).fetchone()[0]
+    db.execute("INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (root_id,))
+    load.post_passes(db)
+    db.commit()
+
+    def custody():
+        return (
+            db.execute(
+                "SELECT to_jsonb(c)-'provider'-'pi_lane_run_id'-'pi_lane_step' "
+                "FROM ah.llm_call c ORDER BY id"
+            ).fetchall(),
+            db.execute("SELECT * FROM ah.source_file ORDER BY id").fetchall(),
+            db.execute(
+                "SELECT id, event_uid, source_id, byte_offset, seq FROM ah.message ORDER BY id"
+            ).fetchall(),
+        )
+
+    def projected():
+        return [
+            db.execute(query).fetchone()
+            for query in (
+                "SELECT llm_calls,input_uncached,priced_cost_usd FROM ah.v_loop_summary",
+                "SELECT llm_calls,input_uncached,priced_cost_usd FROM ah.loops",
+            )
+        ]
+
+    before = custody()
+    assert projected() == [(4, 6_000_000, Decimal(8))] * 2
+    db.rollback()
+    monkeypatch.setenv("AGENT_HISTORY_DSN", DSN)
+    args = [
+        "backfill-pi-lane-usage",
+        "--namespace",
+        NAMESPACE,
+        "--session",
+        OWNER,
+        "--source",
+        f"{NAMESPACE}={tmp_path}",
+    ]
+    assert cli.main([*args, "--dry-run"]) == 0
+    assert json.loads(capsys.readouterr().out)["eligible_rows"] == 2
+    assert projected() == [(4, 6_000_000, Decimal(8))] * 2
+    assert custody() == before
+    db.rollback()
+
+    saved = root.with_suffix(".saved")
+    root.rename(saved)
+    assert cli.main(args) == 1
+    assert json.loads(capsys.readouterr().out)["refused_sources"] == 1
+    assert custody() == before
+    db.rollback()
+    saved.rename(root)
+
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["updated_rows"] == 2
+    assert projected() == [(3, 4_000_000, Decimal(6))] * 2
+    assert custody() == before
+    assert db.execute(
+        "SELECT s.session_uid,c.pi_lane_run_id,c.pi_lane_step,c.provider FROM ah.llm_call c "
+        "JOIN ah.session s ON s.id=c.session_id WHERE c.stop_reason='usage:subagent' "
+        "ORDER BY s.session_uid,c.pi_lane_step"
+    ).fetchall() == [
+        (OWNER, RUN, 0, "synthetic-provider"),
+        (OWNER, RUN, 1, "synthetic-provider"),
+        (OTHER, None, None, None),
+    ]
+    db.rollback()
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["updated_rows"] == 0
+    assert projected() == [(3, 4_000_000, Decimal(6))] * 2
+    assert custody() == before
+    db.rollback()

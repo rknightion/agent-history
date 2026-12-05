@@ -408,7 +408,7 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
     return {"loop_roots": len(roots), "launches": found}
 
 
-def refresh_live(conn: psycopg.Connection) -> dict[str, int]:
+def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -> dict[str, int]:
     """Refresh lifecycle state even without dirty transcripts (silence ages on every pass).
 
     A completion receipt or replacement launch is terminal evidence. Otherwise, root activity
@@ -453,7 +453,7 @@ def refresh_live(conn: psycopg.Connection) -> dict[str, int]:
     _refresh_identity(conn, finished, v3_projected)
     loop_identity_run.refresh_identity(conn, run_projected)
     loop_identity_run.refresh_protocol(conn)
-    _refresh_progress(conn, _refresh_lane_returns(conn))
+    _refresh_progress(conn, list(previous_loops) + _refresh_lane_returns(conn))
     _refresh_state_counts(conn)
     conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
     from .loop_live import refresh as refresh_phase
@@ -892,7 +892,7 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                 SELECT l.id, l.root_session_id, l.launch_ts,
                        CASE WHEN live.status = 'finished' THEN l.end_ts END AS end_ts
                 FROM ah.loop_run l JOIN ah.loops live USING (launch_uid) WHERE l.launch_uid = %s
-            ), members AS (
+            ), members AS MATERIALIZED (
                 SELECT s.id, s.last_event_at, s.agent, s.namespace,
                        (s.id = l.root_session_id OR s.loop_link_method = 'relaunch') AS is_root,
                        l.launch_ts, l.end_ts
@@ -900,7 +900,10 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                     (s.loop_run_id = l.id AND s.id <> l.root_session_id)
             ), calls AS (
                 SELECT c.*, s.namespace FROM members s JOIN ah.llm_call c ON c.session_id = s.id
-                WHERE NOT s.is_root OR (c.ts >= s.launch_ts AND c.ts < COALESCE(s.end_ts, 'infinity'))
+                WHERE (NOT s.is_root OR (c.ts >= s.launch_ts AND c.ts < COALESCE(s.end_ts, 'infinity')))
+                  AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM ah.v_pi_lane_usage_detail d JOIN members detail ON detail.id = d.detail_session_id
+                      WHERE d.summary_id = c.id AND NOT detail.is_root))
             ), usage AS (
                 -- Claude Code's client-written '<synthetic>' records are not model calls: they are left
                 -- out of the call count and the token totals (r), but an API error they record counts.

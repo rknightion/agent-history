@@ -78,6 +78,7 @@ REPLAYED = (
     "066_review_carry_view.sql",
     # Requeues uncoded refusal candidates; a fresh catalogue has none, so replaying it is a no-op.
     "067_run_refusal_sequences.sql",
+    "068_pi_lane_usage_identity.sql",
 )
 
 

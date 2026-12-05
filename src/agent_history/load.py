@@ -12,11 +12,13 @@ import json
 import math
 import os
 import re
+import stat as stat_mode
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from itertools import groupby
 from pathlib import Path
 from typing import Any, LiteralString, cast
 
@@ -1616,7 +1618,7 @@ LEFT JOIN LATERAL (
                               AND model IS DISTINCT FROM '<synthetic>') AS snapshot_calls,
            count(*) FILTER (WHERE model = '<synthetic>') AS synthetic_calls,
            array_agg(DISTINCT model) FILTER (WHERE model IS NOT NULL AND model <> '<synthetic>') AS models
-    FROM ah.llm_call WHERE session_id = s.id) l ON true
+    FROM ah.v_accounted_llm_call WHERE session_id = s.id) l ON true
 LEFT JOIN LATERAL (
     SELECT count(*) AS calls, count(*) FILTER (WHERE outcome = 'error') AS errors,
            count(*) FILTER (WHERE outcome = 'denied') AS denials,
@@ -1715,6 +1717,29 @@ def task_refs(conn: psycopg.Connection) -> str:
     return mode
 
 
+def _queue_pi_lane_usage_owners(conn: psycopg.Connection) -> None:
+    # The indexed path still identifies the owner to invalidate after a child is rewritten
+    # to zero calls, or its header or resolved parent changes. Do not require a positive match
+    # here: the change can be either the gain or the loss of that match.
+    conn.execute("""
+        INSERT INTO dirty_now (session_id)
+        SELECT summary.session_id
+        FROM dirty_now d JOIN ah.session child ON child.id = d.session_id
+        JOIN ah.source_file child_source ON child_source.logical_uid = child.agent_path
+          AND child_source.namespace = child.namespace AND child_source.agent = 'pi'
+          AND child_source.file_role = 'subagent'
+        JOIN ah.source_file own_source ON own_source.rel_path =
+             regexp_replace(child_source.rel_path, '/[^/]+/run-[0-9]+/session[.]jsonl$', '.jsonl')
+          AND own_source.id <> child_source.id
+        JOIN ah.llm_call summary ON summary.source_id = own_source.id
+          AND summary.agent = 'pi' AND summary.stop_reason = 'usage:subagent'
+          AND child_source.rel_path = ah.pi_lane_child_path(
+              own_source.rel_path, summary.pi_lane_run_id, summary.pi_lane_step)
+        WHERE child.agent = 'pi' AND child.is_subagent
+        ON CONFLICT DO NOTHING
+    """)
+
+
 @telemetry.instrument_pass("postpass.pass")
 def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict[str, Any]:
     """Link, roll up and loop-tag the sessions dirty at the start; marks added meanwhile survive.
@@ -1786,10 +1811,15 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         _link_opencode_lineage(conn)
         for statement in LINK_SQL:
             conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
+        _queue_pi_lane_usage_owners(conn)
         conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
         result["task_refs"] = task_refs(conn)
+        previous_loops = [row[0] for row in conn.execute("""
+            SELECT DISTINCT l.launch_uid FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
+            JOIN ah.loop_run l ON l.id = s.loop_run_id WHERE s.agent = 'pi'
+        """)]
         result.update(loops.run(conn))
-        result.update(loops.refresh_live(conn))
+        result.update(loops.refresh_live(conn, previous_loops))
         result.update(structure.run(conn, refresh_id))
         conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
         if standalone:
@@ -2195,6 +2225,183 @@ def backfill_cost_start(conn: psycopg.Connection, hot: Path | None = HOT_ROOT,
         conn.commit()
     stats["updated"] = len(updates)
     return stats
+
+
+def _pi_lane_summary_metadata(
+    entry: SourceEntry, source: dict[str, Any], uid: str, rows: list[tuple[int, str, int]]
+) -> list[tuple[int, str, int, str | None]]:
+    """Read only the exact indexed summary records, through the normal pi parser."""
+    path = entry.path
+    offset = source["indexed_offset"]
+    parser_cls, version = parser_for(entry.agent, entry.role)
+    if (
+        entry.agent != "pi"
+        or entry.role not in PI_REPARSE_ROLES
+        or source["parser_version"] != version
+    ):
+        raise ValueError("not an indexed pi transcript")
+    ctx = FileContext(
+        str(path),
+        entry.rel_path,
+        entry.namespace,
+        entry.agent,
+        entry.profile,
+        entry.machine,
+        entry.role,
+    )
+
+    def identity(st: os.stat_result) -> tuple[int, ...]:
+        return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+    def read_record(handle, pos: int) -> tuple[dict[str, Any], LinePos]:
+        if not 0 <= pos < offset:
+            raise ValueError("offset outside indexed prefix")
+        if pos:
+            handle.seek(pos - 1)
+            if handle.read(1) != b"\n":
+                raise ValueError("offset not at a record boundary")
+        else:
+            handle.seek(0)
+        raw = handle.readline(min(BATCH_BYTES, offset - pos))
+        if not raw.endswith(b"\n"):
+            raise ValueError("incomplete record")
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise TypeError("record is not an object")
+        return value, LinePos(pos, len(raw), 0)
+
+    patched = []
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if (
+            not stat_mode.S_ISREG(st.st_mode)
+            or st.st_size != offset
+            or st.st_mtime_ns != source["mtime_ns"]
+            or identity(st) != identity(path.lstat())
+            or not prefix_verified(source, path)
+        ):
+            raise ValueError("source differs from indexed observation")
+        header, hpos = read_record(handle, 0)
+        if header.get("type") != "session" or header.get("id") != uid:
+            raise ValueError("source does not own this session")
+        parser = parser_cls(ctx, {})
+        list(parser.line(header, hpos))
+        for call_id, response_id, pos in rows:
+            record, record_pos = read_record(handle, pos)
+            if (
+                record.get("type") != "usage"
+                or record.get("kind") != "subagent"
+                or not parse_ts(record.get("timestamp"))
+            ):
+                raise ValueError("not a dated lane summary")
+            parsed = [r for r in parser.line(record, record_pos) if isinstance(r, model.LlmCallRow)]
+            if len(parsed) != 1 or parsed[0].response_id != response_id:
+                raise ValueError("stored summary key differs")
+            row = parsed[0]
+            if row.pi_lane_run_id is not None and row.pi_lane_step is not None:
+                patched.append((call_id, row.pi_lane_run_id, row.pi_lane_step, row.provider))
+        if identity(st) != identity(os.fstat(handle.fileno())) or identity(st) != identity(
+            path.lstat()
+        ):
+            raise ValueError("source changed during read")
+    return patched
+
+
+def backfill_pi_lane_usage(
+    conn: psycopg.Connection,
+    sources: dict[str, Path],
+    namespace: str,
+    uid: str,
+    *,
+    dry_run: bool = False,
+    log=print,
+) -> dict[str, int | bool]:
+    """Fill missing lane-summary identity for one existing pi session, without replay or new sources."""
+    if not namespace.startswith("pi-") or namespace not in sources:
+        raise SystemExit("pi lane usage repair needs one configured pi namespace")
+    if not try_lock(conn):
+        raise SystemExit("pi lane usage repair refused: another index run holds the lock")
+    try:
+        if _one_row(
+            conn.execute("SELECT EXISTS (SELECT 1 FROM ah.meta WHERE key='rebuild_in_progress')")
+        )[0]:
+            raise SystemExit("pi lane usage repair refused: catalogue rebuild in progress")
+        columns = (
+            "id",
+            "rel_path",
+            "indexed_offset",
+            "checkpoint_start",
+            "checkpoint_sha256",
+            "head_sha256",
+            "mtime_ns",
+            "parser_version",
+        )
+        candidates = conn.execute(
+            """
+            SELECT f.id, f.rel_path, f.indexed_offset, f.checkpoint_start, f.checkpoint_sha256,
+                   f.head_sha256, f.mtime_ns, f.parser_version, c.id, c.response_id, c.byte_offset
+            FROM ah.session s JOIN ah.llm_call c ON c.session_id = s.id
+            JOIN ah.source_file f ON f.id = c.source_id AND f.namespace = s.namespace
+            WHERE s.agent='pi' AND s.agent_id='' AND s.namespace=%s AND s.session_uid=%s AND NOT s.is_stub
+              AND c.agent='pi' AND c.stop_reason='usage:subagent'
+              AND c.pi_lane_run_id IS NULL AND c.pi_lane_step IS NULL
+            ORDER BY f.id, c.byte_offset
+        """,
+            (namespace, uid),
+        ).fetchall()
+        entries = inventory_map({namespace: sources[namespace]}) if candidates else {}
+        report: dict[str, int | bool] = {
+            "candidate_rows": len(candidates),
+            "eligible_rows": 0,
+            "refused_sources": 0,
+            "updated_rows": 0,
+            "dry_run": dry_run,
+        }
+        plan = []
+        for key, group in groupby(candidates, key=lambda r: r[: len(columns)]):
+            source = dict(zip(columns, key))
+            entry = entries.get(source["rel_path"])
+            rows = [r[len(columns) :] for r in group]
+            try:
+                if entry is None:
+                    raise ValueError("source is not in the hot inventory")
+                found = _pi_lane_summary_metadata(entry, source, uid, rows)
+            except OSError, TypeError, ValueError:
+                report["refused_sources"] += 1
+                continue
+            report["eligible_rows"] += len(found)
+            plan.extend(
+                (run, step, provider, call_id, source["id"])
+                for call_id, run, step, provider in found
+            )
+        if plan and not dry_run and not report["refused_sources"]:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    """
+                    UPDATE ah.llm_call SET pi_lane_run_id=%s, pi_lane_step=%s, provider=COALESCE(provider,%s)
+                    WHERE id=%s AND source_id=%s AND agent='pi' AND stop_reason='usage:subagent'
+                      AND pi_lane_run_id IS NULL AND pi_lane_step IS NULL
+                """,
+                    plan,
+                )
+                if cur.rowcount != len(plan):
+                    raise ValueError("lane usage changed during repair")
+            conn.execute(
+                """
+                INSERT INTO ah.dirty_session (session_id)
+                SELECT id FROM ah.session WHERE agent='pi' AND agent_id='' AND namespace=%s AND session_uid=%s
+                ON CONFLICT DO NOTHING
+            """,
+                (namespace, uid),
+            )
+            post_passes(conn)
+            conn.commit()
+            report["updated_rows"] = len(plan)
+        log(json.dumps(report))
+        return report
+    finally:
+        conn.rollback()
+        unlock(conn)
 
 
 def now_utc() -> datetime:

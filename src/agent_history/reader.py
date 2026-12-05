@@ -693,17 +693,25 @@ runs AS (
 )
 """
 
+# Select actual detail in the union of all requested windows, not separately per launch.
+USAGE_CALLS = """, calls AS (
+    SELECT DISTINCT ON (c.id) c.id, m.role, c.model, c.ts, c.input_uncached, c.cache_read,
+           c.cache_write_5m, c.cache_write_1h, c.output, c.service_tier, c.cost_usd, s.namespace
+    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id JOIN ah.session s ON s.id = c.session_id
+    WHERE (NOT m.windowed OR (c.ts >= m.launch_ts AND c.ts < COALESCE(m.end_ts, 'infinity')))
+      AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM ah.v_pi_lane_usage_detail d JOIN members detail ON detail.session_id = d.detail_session_id
+          WHERE d.summary_id = c.id AND NOT detail.windowed))
+    ORDER BY c.id, m.role
+)
+"""
+
 # Prices as ah.v_session_cost: one ah.cost_usd per model, day and service tier. Relaunch sessions are root.
 USAGE_ROWS_SQL = (
     "WITH "
     + USAGE_SCOPE
-    + """, calls AS (
-    SELECT DISTINCT ON (c.id) c.id, m.role, c.model, c.ts, c.input_uncached, c.cache_read,
-           c.cache_write_5m, c.cache_write_1h, c.output, c.service_tier, c.cost_usd, s.namespace
-    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id JOIN ah.session s ON s.id = c.session_id
-    WHERE NOT m.windowed OR (c.ts >= m.launch_ts AND c.ts < COALESCE(m.end_ts, 'infinity'))
-    ORDER BY c.id, m.role
-), priced AS (
+    + USAGE_CALLS
+    + """, priced AS (
     -- Claude Code's '<synthetic>' records are written by the client: never a call, counted apart.
     SELECT role, model, count(*) FILTER (WHERE model IS DISTINCT FROM '<synthetic>') AS calls,
            count(*) FILTER (WHERE model = '<synthetic>') AS synthetic,
@@ -762,13 +770,8 @@ SELECT (SELECT peak_context FROM peak) AS peak_context,
 SPEND_BY_ROLE_SQL = (
     "WITH "
     + USAGE_SCOPE
-    + """, calls AS (
-    SELECT DISTINCT ON (c.id) c.id, m.role, c.model, c.ts, c.input_uncached, c.cache_read, c.cache_write_5m,
-           c.cache_write_1h, c.output, c.service_tier, c.cost_usd, s.namespace
-    FROM members m JOIN ah.llm_call c ON c.session_id = m.session_id JOIN ah.session s ON s.id = c.session_id
-    WHERE NOT m.windowed OR (c.ts >= m.launch_ts AND c.ts < COALESCE(m.end_ts, 'infinity'))
-    ORDER BY c.id, m.role
-), priced AS (
+    + USAGE_CALLS
+    + """, priced AS (
     -- Claude Code's '<synthetic>' records are no model call: left out of every figure here.
     SELECT role, count(*) AS calls, sum(input_uncached) AS input_uncached, sum(output) AS output,
            sum(cache_read) AS cache_read,
