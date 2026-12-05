@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 
-DATABASE_IMAGE = "paradedb/paradedb:18-v0.25.10@sha256:188591a0bc317beb2c6d6d3f9ef0cb3e859d09ecc15a71dda5e9a027876686cf"
+DATABASE_IMAGE = "paradedb/paradedb:18-v0.27.1@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3"
 ROOT = Path(__file__).resolve().parents[1]
 
 
