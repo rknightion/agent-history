@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/rknightion/agent-history/compare/v0.17.0...v0.17.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* count indexed pi lane usage once ([#270](https://github.com/rknightion/agent-history/issues/270)) ([c7faee7](https://github.com/rknightion/agent-history/commit/c7faee719cef2dbc957f8fc1853fb4788a27c08e))
+
 ## [0.17.0](https://github.com/rknightion/agent-history/compare/v0.16.1...v0.17.0) (2026-12-05)
 
 
