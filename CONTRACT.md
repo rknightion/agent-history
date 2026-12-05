@@ -339,7 +339,9 @@ on `;`, `&&`, `||`, pipes and newlines. Every command before the tool must be si
 variable assignment, `cd`, `set`, `export`, `test`, `mkdir` and similar, or one that writes its
 standard output to a file). The tool may sit behind one `timeout`, `env`, `time` or `command`
 wrapper and a `~/` or `$HOME/` path, and may head a pipeline; it may not be a pipeline sink, sit in a
-loop, group, subshell or substitution, or run in the background. In a sequence the call's status
+loop, group, subshell or substitution, or run in the background. A tool that is not the last command
+must have run: only `;` or a newline may precede it, and no other command may mention `refused:`. A `>` inside
+quotes is output text, not a redirection. In a sequence the call's status
 is the last command's, so the status is ignored unless the tool is the last command: the producers
 print `refused:` only on a failing path, and the anchored first line is the evidence. It accepts
 captured first lines in stderr, stdout and combined output,

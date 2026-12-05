@@ -266,11 +266,32 @@ def _head(words):
     return words[k] if k < len(words) else ""
 
 
+def _unquoted(text):
+    """The text with quoted strings, substitutions and escaped characters blanked out."""
+    out, i = [], 0
+    while i < len(text):
+        end = -1
+        if text[i] in "'\"":
+            end = _skip_quote(text, i, 0)
+        elif text.startswith("$(", i):
+            end = _skip_paren(text, i + 2, 0)
+        elif text[i] == "\\":
+            end = i + 2
+        if end > 0:
+            out.append("_")
+            i = end
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
 def _silent(text):
     words = _WORD.findall(text)
     head = _head(words)
     only_assignments = all(_ASSIGNMENT.match(word) for word in words)
-    return only_assignments or head in _SILENT or bool(_STDOUT_TO_FILE.search(text))
+    # A > inside quotes is text the command may print, so only a real redirection makes it silent.
+    return only_assignments or head in _SILENT or bool(_STDOUT_TO_FILE.search(_unquoted(text)))
 
 
 def _sequence(command):
@@ -280,19 +301,31 @@ def _sequence(command):
     Anywhere else the status is another command's, and the producer's own first output line is the
     evidence. A tool that is a pipeline sink, runs inside a loop, group or substitution, or follows a
     command that could have printed output is not attributed.
+
+    A tool that is not last must also have run: every separator up to it is `;` or a newline, so no
+    `||` or `&&` can have skipped it. Otherwise a later command's refusal-shaped line would be read as
+    the tool's. The same applies if any other command mentions `refused:`, which a tool that printed
+    nothing could leave as the first line. A tool that is last owns the status, which a skipped tool
+    cannot have failed with output of its own.
     """
     if len(RUN_WORD.findall(command)) != 1 or not (parts := _split(command)):
         return None
     for index, (separator, text) in enumerate(parts):
         if not (match := _EXE_WORD.fullmatch(_head(_WORD.findall(text)))):
             continue
+        last = index == len(parts) - 1
         if (
             separator == "|"
             or "$(" in text
             or not all(_silent(before) for _, before in parts[:index])
         ):
             return None
-        return match[1], index == len(parts) - 1
+        if not last and (
+            any(sep in ("&&", "||") for sep, _ in parts[: index + 1])
+            or any("refused:" in other for i, (_, other) in enumerate(parts) if i != index)
+        ):
+            return None
+        return match[1], last
     return None
 
 
