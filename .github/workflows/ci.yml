@@ -93,7 +93,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check out (full history, shared by both scans)
+      - name: Check out (full history for the leak scan)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -110,13 +110,12 @@ jobs:
         run: |
           python3 bin/leak-scan --history --public-only
           python3 bin/leak-scan --path . --public-only
-      - name: Scan every commit for verified or unverifiable secrets
-        env:
-          # renovate: datasource=docker depName=ghcr.io/trufflesecurity/trufflehog
-          TRUFFLEHOG_IMAGE: ghcr.io/trufflesecurity/trufflehog:3.97.9@sha256:52e67fef4d054ecff5c2ce4b4ae376626d1ef54aa0898b53cac19c25e92e14db
-        run: |
-          docker run --rm -v "${GITHUB_WORKSPACE}:/repo" "${TRUFFLEHOG_IMAGE}" \
-            git file:///repo --results=verified,unknown --fail --no-update
+
+  secret-scan:
+    name: secret-scan
+    permissions:
+      contents: read
+    uses: rknightion/.github/.github/workflows/secret-scan.yml@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
 
   # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
@@ -139,14 +138,14 @@ jobs:
     # Aggregate gate: the one name a ruleset needs to require. It runs even when a
     # leaf fails or is skipped, and fails unless every leaf succeeded.
     if: ${{ always() }}
-    needs: [check, pg-test, alerts-test, history-scans, actionlint, zizmor]
+    needs: [check, pg-test, alerts-test, history-scans, secret-scan, actionlint, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Require every leaf job to have succeeded
         env:
-          NEEDS_RESULTS: ${{ needs.check.result }} ${{ needs.pg-test.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.zizmor.result }}
+          NEEDS_RESULTS: ${{ needs.check.result }} ${{ needs.pg-test.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.secret-scan.result }} ${{ needs.zizmor.result }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
