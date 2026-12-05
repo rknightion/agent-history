@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from importlib import resources
 
 import opencode_native as oc
 import pytest
@@ -69,6 +70,9 @@ def test_pi_combined_first_line_and_null_boundaries(clean, tmp_path):  # noqa: F
         "other-tool-code": ("bash", command, NO_LEASE, True, T0),
         "later-line": ("bash", command, "diagnostic\n" + BUSY, True, T0),
         "compound": ("bash", "run-drive status; printf something", BUSY, True, T0),
+        # pi records no error when a later command succeeds: the first line is the evidence.
+        "compound-masked": ("bash", "run-drive status; printf something", BUSY, False, T0),
+        "compound-later-line": ("bash", "printf something; run-drive status", BUSY, False, T0),
         "substitution": ("bash", 'run-drive status "$(printf something)"', BUSY, True, T0),
         "unrelated-command": ("bash", "printf run-drive", BUSY, True, T0),
         "unrelated-tool": ("read", command, BUSY, True, T0),
@@ -79,7 +83,11 @@ def test_pi_combined_first_line_and_null_boundaries(clean, tmp_path):  # noqa: F
         records.extend(pi_pair(uid, tool, {"command": cmd}, output, error=error, at=at))
     write(tmp_path / "sessions" / "synthetic" / "root.jsonl", records)
     index(clean, **{"pi-native": tmp_path})
-    assert codes(clean) == dict.fromkeys(cases) | {"first-combined": "lock-held"}
+    assert codes(clean) == dict.fromkeys(cases) | {
+        "first-combined": "lock-held",
+        "compound": "lock-held",
+        "compound-masked": "lock-held",
+    }
     stored_args, stored_output = clean.execute(
         "SELECT input_text,output_text FROM ah.tool_io WHERE io_uid='first-combined'"
     ).fetchone()
@@ -234,3 +242,31 @@ def test_opencode_shell_native_failure(clean, tmp_path):  # noqa: F811
     )
     index(clean, **{"opencode-native": tmp_path})
     assert codes(clean) == {"native-shell": "lock-held"}
+
+
+def test_migration_requeues_uncoded_refusal_candidates(clean, tmp_path):  # noqa: F811
+    command = "run-drive status; printf something"
+    records = [stamp(header(ROOT), T0 - timedelta(minutes=1))]
+    for uid, output in (("uncoded", BUSY), ("coded", BUSY), ("no-refusal", "all clear")):
+        records.extend(pi_pair(uid, "bash", {"command": command}, output, error=False))
+    write(tmp_path / "sessions" / "synthetic" / "root.jsonl", records)
+    index(clean, **{"pi-native": tmp_path})
+    assert codes(clean) == {"uncoded": "lock-held", "coded": "lock-held", "no-refusal": None}
+
+    # Rows indexed before sequences were attributed have a NULL code and an empty queue.
+    clean.execute("UPDATE ah.tool_call SET refusal_code=NULL WHERE call_uid='uncoded'")
+    clean.execute("DELETE FROM ah.error_classification_pending")
+    migration = resources.files("agent_history").joinpath(
+        "sql/migrations/067_run_refusal_sequences.sql"
+    )
+    clean.execute(migration.read_text())
+    queued = {
+        uid
+        for (uid,) in clean.execute(
+            "SELECT c.call_uid FROM ah.error_classification_pending q"
+            " JOIN ah.tool_call c ON q.row_type=1 AND c.id=q.row_id"
+        )
+    }
+    assert queued == {"uncoded"}
+    load.post_passes(clean)
+    assert codes(clean) == {"uncoded": "lock-held", "coded": "lock-held", "no-refusal": None}

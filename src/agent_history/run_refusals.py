@@ -62,11 +62,46 @@ CODES = {
 
 # A deliberately literal single-command grammar. No shell evaluation, wrappers, pipelines, or
 # substitutions. A final merge of stderr into stdout does not introduce another command.
+# Command sequences are a second, separate path: see _sequence.
 _EXEC = r"(?:[A-Za-z0-9_./-]*/)?run-(?:check|drive|coordinator)"
 _ARG = r"(?:[A-Za-z0-9_./@%+=,:-]+|'[^'\r\n]*'|\"[^\"\\$`\r\n]*\")"
 COMMAND = re.compile(
     rf"[ \t]*(?P<exe>{_EXEC}|'{_EXEC}'|\"{_EXEC}\")(?:[ \t]+{_ARG})*(?:[ \t]+2>&1)?[ \t]*"
 )
+# A run tool named anywhere in a command, as a word. A sequence is only read when this is exactly one.
+RUN_WORD = re.compile(r"(?<![\w-])run-(?:check|drive|coordinator)(?![\w-])")
+# The tool as a command word: any path prefix, a leading ~ or $HOME, optionally quoted. Nothing is expanded.
+_EXE_WORD = re.compile(
+    r"""['"]?(?:(?:~|\$HOME|\$\{HOME\}|[A-Za-z0-9_./-])*/)?(run-(?:check|drive|coordinator))['"]?"""
+)
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+_WORD = re.compile(r"""(?:[^\s'"]|'[^']*'|"(?:[^"\\]|\\.)*")+""")
+_HEREDOC = re.compile(r"""<<-?\s*(?:'(\w+)'|"(\w+)"|(\w+))""")
+# Commands that print nothing a refusal line could be mistaken for. A command that writes its standard
+# output to a file is silent too. Standard error is not covered: a redirect of it hides nothing the
+# harness would not also have captured.
+_SILENT = frozenset(
+    [
+        "cd",
+        "set",
+        "export",
+        "umask",
+        "test",
+        "[",
+        ":",
+        "true",
+        "mkdir",
+        "cp",
+        "mv",
+        "rm",
+        "touch",
+        "unset",
+        "shopt",
+    ]
+)
+_STDOUT_TO_FILE = re.compile(r"(?:^|\s)(?:1|&)?>>?\s*[^\s&>]")
+# Quotes and substitutions nest only this deep. Beyond it the line is not understood.
+_MAX_NEST = 8
 REFUSAL = re.compile(r"refused: ([a-z][a-z0-9-]{0,48}): \S")
 CODEX_FRAME = re.compile(
     r"Chunk ID: [A-Za-z0-9]+\r?\nWall time: [0-9]+(?:\.[0-9]+)? seconds\r?\n"
@@ -96,15 +131,178 @@ def _object(raw):
     return obj if isinstance(obj, dict) else None
 
 
-def _tool(agent, args):
+def _command(agent, args):
     field = "cmd" if agent == "codex" else "command"
     other = "command" if field == "cmd" else "cmd"
     if not args or other in args:
         return None
     command = args.get(field)
-    if not isinstance(command, str) or not (match := COMMAND.fullmatch(command)):
+    return command if isinstance(command, str) else None
+
+
+def _tool(command):
+    if not (match := COMMAND.fullmatch(command)):
         return None
     return match["exe"].strip("\"'").rsplit("/", 1)[-1]
+
+
+def _skip_quote(text, i, depth):
+    """The index after the quote that opens at i, or -1. Double quotes may hold a substitution."""
+    quote, i = text[i], i + 1
+    while i < len(text):
+        if text[i] == quote:
+            return i + 1
+        if quote == '"' and text[i] == "\\":
+            i += 2
+        elif quote == '"' and text.startswith("$(", i):
+            if (i := _skip_paren(text, i + 2, depth + 1)) < 0:
+                return -1
+        else:
+            i += 1
+    return -1
+
+
+def _skip_paren(text, i, depth):
+    """The index after the parenthesis that closes a substitution already opened, or -1."""
+    if depth > _MAX_NEST:
+        return -1
+    level = 1
+    while i < len(text):
+        if text[i] in "'\"":
+            if (i := _skip_quote(text, i, depth)) < 0:
+                return -1
+            continue
+        level += (text[i] == "(") - (text[i] == ")")
+        i += 1
+        if not level:
+            return i
+    return -1
+
+
+def _split(command):
+    """Top-level commands as (separator before it, text), split on ; && || | and newlines.
+
+    Quotes, substitutions, comments and heredoc bodies are skipped over. None when the shape is not
+    understood: a background job, a subshell or group, a backtick, or an unterminated quote.
+    """
+    parts, current, separator, tags, i = [], [], "", [], 0
+
+    def close(next_separator):
+        nonlocal current, separator
+        parts.append((separator, "".join(current)))
+        current, separator = [], next_separator
+
+    while i < len(command):
+        char = command[i]
+        if char == "\\":
+            current.append(command[i : i + 2])
+            i += 2
+        elif char in "'\"":
+            if (end := _skip_quote(command, i, 0)) < 0:
+                return None
+            current.append(command[i:end])
+            i = end
+        elif command.startswith("$(", i):
+            if (end := _skip_paren(command, i + 2, 0)) < 0:
+                return None
+            current.append(command[i:end])
+            i = end
+        elif char == "`":
+            return None
+        elif char == "#" and (not current or current[-1][-1:].isspace()):
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
+        elif (heredoc := _HEREDOC.match(command, i)) and command[i : i + 3] != "<<<":
+            tags.append(next(group for group in heredoc.groups() if group))
+            current.append(heredoc[0])
+            i = heredoc.end()
+        elif char == "\n":
+            i += 1
+            for tag in tags:
+                while i < len(command):
+                    end = command.find("\n", i)
+                    end = len(command) if end < 0 else end
+                    line, i = command[i:end], end + 1
+                    if line.strip() == tag:
+                        break
+            tags = []
+            close("\n")
+        elif char == ";":
+            close(";")
+            i += 1
+        elif command.startswith(("&&", "||"), i):
+            close(command[i : i + 2])
+            i += 2
+        elif char == "|":
+            close("|")
+            i += 1
+        elif char in "()" or (
+            char == "&"
+            and command[i + 1 : i + 2] != ">"
+            and not "".join(current).endswith((">", "<"))
+        ):
+            return None
+        else:
+            current.append(char)
+            i += 1
+    close("")
+    return [(separator, text) for separator, text in parts if text.strip()]
+
+
+def _head(words):
+    """The command word after assignments and one timeout, env, time or command wrapper."""
+    k = 0
+    while k < len(words) and _ASSIGNMENT.match(words[k]):
+        k += 1
+    if words[k : k + 1] == ["timeout"]:
+        k += 1
+        while k < len(words) and words[k].startswith("-"):
+            k += 1
+        k += 1
+    elif words[k : k + 1] in (["env"], ["time"], ["command"]):
+        k += 1
+        while k < len(words) and _ASSIGNMENT.match(words[k]):
+            k += 1
+    return words[k] if k < len(words) else ""
+
+
+def _silent(text):
+    words = _WORD.findall(text)
+    head = _head(words)
+    only_assignments = all(_ASSIGNMENT.match(word) for word in words)
+    return only_assignments or head in _SILENT or bool(_STDOUT_TO_FILE.search(text))
+
+
+def _sequence(command):
+    """(program, owns_status) for a line that invokes exactly one run tool after only silent commands.
+
+    The tool owns the call's status only as the last command, so a refusal there still needs a failure.
+    Anywhere else the status is another command's, and the producer's own first output line is the
+    evidence. A tool that is a pipeline sink, runs inside a loop, group or substitution, or follows a
+    command that could have printed output is not attributed.
+    """
+    if len(RUN_WORD.findall(command)) != 1 or not (parts := _split(command)):
+        return None
+    for index, (separator, text) in enumerate(parts):
+        if not (match := _EXE_WORD.fullmatch(_head(_WORD.findall(text)))):
+            continue
+        if (
+            separator == "|"
+            or "$(" in text
+            or not all(_silent(before) for _, before in parts[:index])
+        ):
+            return None
+        return match[1], index == len(parts) - 1
+    return None
+
+
+def _invocation(agent, args):
+    """(program, owns_status) for a directly attributable run-tool command, else None."""
+    if (command := _command(agent, args)) is None:
+        return None
+    if program := _tool(command):
+        return program, True
+    return _sequence(command)
 
 
 def _line(text):
@@ -113,9 +311,9 @@ def _line(text):
 
 def refusal_code(agent, tool, exit_code, failed, raw_args, combined, stdout, stderr, result):
     args = _object(raw_args)
-    program = _tool(agent, args)
-    if program is None:
+    if (invocation := _invocation(agent, args)) is None:
         return None
+    program, owns_status = invocation
     combined = combined or ""
     extra_output = None
     statuses = {exit_code} if exit_code is not None else set()
@@ -155,10 +353,16 @@ def refusal_code(agent, tool, exit_code, failed, raw_args, combined, stdout, std
         combined = combined[match.end() :]
     elif agent in {"claude", "antigravity", "opencode"} and tool == "Bash" and exit_code:
         combined = CLAUDE_FRAME.sub("", combined, count=1)
-    if statuses:
-        if len(statuses) != 1 or min(statuses) <= 0:
+    if len(statuses) > 1:
+        return None
+    if owns_status:
+        if statuses:
+            if min(statuses) <= 0:
+                return None
+        elif not failed or agent == "codex":
             return None
-    elif not failed or agent == "codex":
+    elif not statuses and agent == "codex":
+        # Another command ended the line, so only a recorded process status shows this is a command result.
         return None
 
     # Independent captured streams can have their own first line. Do not prefer a convenient

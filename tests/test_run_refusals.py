@@ -1,0 +1,324 @@
+"""Run-tool refusal attribution for compound commands, without a database."""
+
+import json
+
+import pytest
+
+from agent_history.run_refusals import refusal_code
+
+BIN = "/opt/tools/"
+BUSY = "refused: lock-held: synthetic reason with /tmp/example and --sample"
+FINDINGS = "refused: folder-findings: 1 finding(s)\nrun folder: NOTES.md is over the limit"
+NEED_SIGNOFF = "refused: needs-signed-off: 2 hit(s); a merge needs --signed-off"
+CLOSED = "Exit code 1\nrefused: closed: the run is closed"
+
+PI = ("pi", "bash")
+CLAUDE = ("claude", "Bash")
+
+# (id, harness, exit code, failed, command, combined output, expected code)
+CASES = [
+    # The single-command path is unchanged: it still needs a failed result.
+    ("single-failed", PI, None, True, f'"{BIN}run-drive" status --run "x" 2>&1', BUSY, "lock-held"),
+    ("single-exit-zero", PI, None, False, "run-drive status", BUSY, None),
+    ("substitution", PI, None, True, 'run-drive status "$(printf something)"', BUSY, None),
+    ("unrelated-command", PI, None, True, "printf run-drive", BUSY, None),
+    ("later-line", PI, None, True, "run-drive status", "diagnostic\n" + BUSY, None),
+    # A sequence: the first line is the evidence, because the call's status belongs to another command.
+    (
+        "tool-then-command-failed",
+        PI,
+        None,
+        True,
+        "run-drive status; printf something",
+        BUSY,
+        "lock-held",
+    ),
+    (
+        "tail-succeeds-pi",
+        PI,
+        None,
+        False,
+        f'd=/x; {BIN}run-check folder --run "$d"; wc -c "$d/NOTES.md"; date -u',
+        FINDINGS + "\n12185 /x/NOTES.md\n2026-12-02T21:57:00Z",
+        "folder-findings",
+    ),
+    (
+        "tail-succeeds-claude",
+        CLAUDE,
+        0,
+        False,
+        f"{BIN}run-check folder --run '/x'; wc -c /x/A.md; date -u",
+        FINDINGS,
+        "folder-findings",
+    ),
+    (
+        "tilde-path",
+        CLAUDE,
+        1,
+        True,
+        "~/tools/run-coordinator renew --run '/x' --json",
+        CLOSED,
+        "closed",
+    ),
+    (
+        "home-variable-quoted",
+        PI,
+        None,
+        False,
+        'set -eu; p=/x; "$HOME/tools/run-check" folder --run "$p" --json; date -u',
+        FINDINGS,
+        "folder-findings",
+    ),
+    (
+        "timeout-wrapper",
+        CLAUDE,
+        1,
+        True,
+        f"timeout 60 '{BIN}run-coordinator' renew --run '/x'",
+        CLOSED,
+        "closed",
+    ),
+    (
+        "cd-then-tool",
+        CLAUDE,
+        1,
+        True,
+        "cd '/tmp/s' && ~/tools/run-coordinator renew --run '/x'",
+        CLOSED,
+        "closed",
+    ),
+    (
+        "tool-first-in-pipeline",
+        CLAUDE,
+        0,
+        False,
+        f"{BIN}run-coordinator decision --run '/x' --id D7 --json | head -4",
+        "refused: decision-missing: D7 is recorded 0 times",
+        "decision-missing",
+    ),
+    (
+        "silent-redirect-prefix",
+        PI,
+        None,
+        False,
+        f"ls /x > /tmp/listing.txt; {BIN}run-check folder --run /x; date -u",
+        FINDINGS,
+        "folder-findings",
+    ),
+    # The tool owns the status only as the last unpiped command: a zero there is not a refusal.
+    (
+        "last-command-exit-zero",
+        CLAUDE,
+        0,
+        False,
+        "cd /x && ~/tools/run-coordinator renew --run '/x'",
+        "refused: closed: the run is closed",
+        None,
+    ),
+    (
+        "last-command-no-error-pi",
+        PI,
+        None,
+        False,
+        "cd /x && run-drive status",
+        BUSY,
+        None,
+    ),
+    # Sequences that must stay NULL.
+    (
+        "two-tools",
+        PI,
+        None,
+        True,
+        f"{BIN}run-check folder --run /x; {BIN}run-drive status --run /x",
+        FINDINGS,
+        None,
+    ),
+    (
+        "tool-name-as-argument",
+        CLAUDE,
+        0,
+        False,
+        f"{BIN}run-check folder --run /x 2>&1 | head -20; grep -n LEDGER {BIN}run-check",
+        FINDINGS,
+        None,
+    ),
+    ("prose-mention", PI, None, True, "printf 'ran run-check land'; ls", BUSY, None),
+    (
+        "later-line-after-output",
+        PI,
+        None,
+        False,
+        f"wc -c /x/NOTES.md; {BIN}run-check folder --run /x",
+        "12185 /x/NOTES.md\n" + FINDINGS,
+        None,
+    ),
+    (
+        "log-tail-first",
+        PI,
+        None,
+        False,
+        f"tail -3 /x/old.log; {BIN}run-check folder --run /x",
+        NEED_SIGNOFF + "\nclear: run folder",
+        None,
+    ),
+    ("pipeline-sink", PI, None, True, f"printf x | {BIN}run-drive status", BUSY, None),
+    (
+        "loop",
+        CLAUDE,
+        0,
+        False,
+        f"for i in D1 D2; do {BIN}run-coordinator decision --run /x --id $i; done",
+        "refused: decision-missing: D1 is recorded 0 times",
+        None,
+    ),
+    ("background-job", PI, None, True, f"{BIN}run-drive status & wait", BUSY, None),
+    (
+        "code-of-another-tool",
+        PI,
+        None,
+        True,
+        "run-check folder; date",
+        "refused: lock-held: x",
+        None,
+    ),
+    ("unknown-code", PI, None, True, "run-check folder; date", "refused: future-code: x", None),
+    # Not silent: stderr or a substitution can print, and an appended stream is not a file.
+    (
+        "stderr-merge-is-not-silent",
+        PI,
+        None,
+        False,
+        f"wc -c /x/NOTES.md 2>&1; {BIN}run-check folder --run /x; date -u",
+        FINDINGS,
+        None,
+    ),
+    (
+        "substitution-prefix",
+        PI,
+        None,
+        False,
+        f"sha=$(git rev-parse HEAD); {BIN}run-check folder --run /x; date -u",
+        FINDINGS,
+        None,
+    ),
+    (
+        "substitution-in-tool-segment",
+        PI,
+        None,
+        False,
+        f'{BIN}run-check folder --run "$(pwd)"; date -u',
+        FINDINGS,
+        None,
+    ),
+    (
+        "unterminated-quote",
+        PI,
+        None,
+        False,
+        f"echo 'x; {BIN}run-check folder; date -u",
+        FINDINGS,
+        None,
+    ),
+    (
+        "backtick",
+        PI,
+        None,
+        False,
+        f"x=\x60pwd\x60; {BIN}run-check folder --run $x; date -u",
+        FINDINGS,
+        None,
+    ),
+    ("subshell", PI, None, False, f"({BIN}run-check folder --run /x); date -u", FINDINGS, None),
+    (
+        "heredoc-prefix-prints",
+        PI,
+        None,
+        False,
+        f"cat <<'EOF'\nrun folder\nEOF\n{BIN}run-check folder --run /x; date -u",
+        FINDINGS,
+        None,
+    ),
+    (
+        "mention-inside-heredoc",
+        PI,
+        None,
+        False,
+        f"{BIN}run-check folder --run /x; cat <<'EOF'\nrun-check\nEOF\n",
+        FINDINGS,
+        None,
+    ),
+    (
+        "deeply-nested-quotes",
+        PI,
+        None,
+        False,
+        '"$(' * 5000 + f"; {BIN}run-check folder",
+        FINDINGS,
+        None,
+    ),
+]
+
+
+def code(harness, exit_code, failed, command, combined, *, stdout="", stderr=""):
+    agent, tool = harness
+    field = "cmd" if agent == "codex" else "command"
+    return refusal_code(
+        agent, tool, exit_code, failed, json.dumps({field: command}), combined, stdout, stderr, None
+    )
+
+
+@pytest.mark.parametrize(
+    ("harness", "exit_code", "failed", "command", "combined", "expected"),
+    [case[1:] for case in CASES],
+    ids=[case[0] for case in CASES],
+)
+def test_refusal_attribution(harness, exit_code, failed, command, combined, expected):
+    assert code(harness, exit_code, failed, command, combined) == expected
+
+
+def test_claude_frame_is_removed_before_the_first_line_is_read():
+    command = f"{BIN}run-check folder --run /x; date -u"
+    assert code(CLAUDE, 1, True, command, "Exit code 1\n" + FINDINGS) == "folder-findings"
+    assert code(CLAUDE, 1, True, command, "Exit code 1\n\n" + FINDINGS) == "folder-findings"
+
+
+def test_sequence_reads_each_captured_stream_and_rejects_disagreement():
+    command = f"{BIN}run-check land; date -u"
+    assert code(CLAUDE, 0, False, command, "", stderr=NEED_SIGNOFF) == "needs-signed-off"
+    assert (
+        code(
+            CLAUDE,
+            0,
+            False,
+            command,
+            "",
+            stdout="refused: head-mismatch: moved",
+            stderr=NEED_SIGNOFF,
+        )
+        is None
+    )
+
+
+def test_sequence_with_conflicting_exit_statuses_is_not_attributed():
+    command = f"{BIN}run-drive status; date -u"
+    frame = "Chunk ID: ab12\nWall time: 0.1 seconds\nProcess exited with code 0\nOriginal token count: 1\nOutput:\n"
+    result = json.dumps({"exit_code": 3})
+    args = json.dumps({"cmd": command})
+    assert (
+        refusal_code("codex", "exec_command", None, False, args, frame + BUSY, "", "", result)
+        is None
+    )
+
+
+def test_codex_sequence_still_needs_a_recorded_process_status():
+    args = json.dumps({"cmd": f"{BIN}run-drive status; date -u"})
+    assert refusal_code("codex", "exec_command", None, False, args, BUSY, "", "", None) is None
+    framed = (
+        "Chunk ID: ab12\nWall time: 0.1 seconds\nProcess exited with code 0\nOriginal token count: 1\nOutput:\n"
+        + BUSY
+    )
+    assert (
+        refusal_code("codex", "exec_command", None, False, args, framed, "", "", None)
+        == "lock-held"
+    )
