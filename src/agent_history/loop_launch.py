@@ -113,7 +113,7 @@ def _single_target(tokens, base, legacy):
     targets = {}
     for token in tokens:
         if not token.startswith("/"):
-            rel = token[2:] if token.startswith("./") else token
+            rel = token.removeprefix("./")
             if any(a.endswith("/" + rel) for a in absolutes):
                 continue
         targets.setdefault(_resolve_token(token, base), token)
@@ -164,7 +164,7 @@ def _resolve_token(token, base):
     """
     if token.startswith("/"):
         return os.path.normpath(token)
-    rel = token[2:] if token.startswith("./") else token
+    rel = token.removeprefix("./")
     if not base:
         return rel
     return os.path.normpath(os.path.join(base, rel))
@@ -257,7 +257,9 @@ def report_lane_counts(text):
     """
     pattern = r"# Loop: ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) (loop[0-9]+) · Goal: ([0-9a-f]{64})"
     first = re.fullmatch(pattern, re.split(r"\r\n|\r|\n", text, maxsplit=1)[0])
-    data = _identity_data(text) if first else None
+    if first is None:
+        return None
+    data = _identity_data(text)
     if not data or any(data.get(k) != v for k, v in zip(("repo", "loop", "goal_sha256"), first.groups())):
         return None
     lanes = data.get("lanes")
@@ -303,7 +305,7 @@ def _identity_data(text):
     while lines and not lines[-1].strip():
         lines.pop()
     section = "\n".join(lines)
-    match = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*json[ \t]*\n(.*?)\n {0,3}([`~]{3,})[ \t]*", section, re.S)
+    match = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*json[ \t]*\n(.*?)\n {0,3}([`~]{3,})[ \t]*", section, re.DOTALL)
     if (
         not match
         or len(set(match.group(3))) != 1

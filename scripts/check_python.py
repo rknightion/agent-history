@@ -8,16 +8,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HELD = {
-    # The loader's bytes feed the reader/rebuild code digest.
-    "src/agent_history/load.py",
-    # Shared layout and historical protocol; release needs a source-owner comparison.
-    "src/agent_history/loops.py",
-    "src/agent_history/loop_launch.py",
-    # Shared verbatim with their upstream owner.
+    # Shared verbatim with a sibling repository; keep portable Python fallback for git hooks.
     "bin/leak-scan",
     "bin/leak-terms-hash",
     "bin/test_leak_scan.py",
-    # Managed standalone privacy tool with its own exact-byte guard.
+    # Managed standalone privacy tool pinned by exact SHA-256 in tests/test_python_floor.py.
     ".github/privacy/sweep",
 }
 
