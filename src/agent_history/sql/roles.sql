@@ -15,6 +15,10 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ah_writer') \gexec
 SELECT format('CREATE ROLE ah_reader LOGIN PASSWORD %L', :'reader_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ah_reader') \gexec
 
+-- ParadeDB's aggregate custom scan prices non-search DISTINCT lookups on BM25-indexed tables at
+-- zero, taking over writer lookups on ah.tool_io and ah.message. Disable it for the writer role
+-- while leaving it enabled for ah_reader (which needs it for pdb.agg).
+ALTER ROLE ah_writer SET paradedb.enable_aggregate_custom_scan = off;
 ALTER ROLE ah_reader SET default_transaction_read_only = on;
 ALTER ROLE ah_reader SET statement_timeout = '60s';
 

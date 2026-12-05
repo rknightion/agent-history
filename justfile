@@ -4,7 +4,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 python := "uv run --locked python"
 
 # renovate: datasource=docker depName=paradedb/paradedb
-paradedb_image := "paradedb/paradedb:18-v0.25.10@sha256:188591a0bc317beb2c6d6d3f9ef0cb3e859d09ecc15a71dda5e9a027876686cf"
+paradedb_image := "paradedb/paradedb:18-v0.27.1@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3"
 
 # renovate: datasource=docker depName=prom/prometheus
 prometheus_image := "prom/prometheus:v3.15.0@sha256:efd719c99d83b060d9daefdcf00360461adf279f45ef5391f8d111892118753e"

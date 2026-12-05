@@ -151,7 +151,8 @@ row-level security or table-level partitioning, neither of which this package im
 
 ## Roles
 
-`sql/roles.sql` creates `ah_writer` (owns schema `ah`, runs the indexer) and `ah_reader`
+`sql/roles.sql` creates `ah_writer` (owns schema `ah`, runs the indexer,
+`paradedb.enable_aggregate_custom_scan = off`) and `ah_reader`
 (SELECT only, `default_transaction_read_only = on`, a 60 s statement timeout). The MCP server checks
 the role on every connection and refuses a superuser, the owner or a member of the owner of the
 schema or any of its tables, a role with INSERT/UPDATE/DELETE/TRUNCATE on any `ah` table or CREATE
