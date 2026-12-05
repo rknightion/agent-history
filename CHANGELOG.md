@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.1](https://github.com/rknightion/agent-history/compare/v0.16.0...v0.16.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* accept both receipt error list types ([#245](https://github.com/rknightion/agent-history/issues/245)) ([85968fc](https://github.com/rknightion/agent-history/commit/85968fc8341c8ad43b738d7a70a5e50f0eb354ca))
+* disable writer aggregate custom scan and bump ParadeDB to 0.27.1 ([#258](https://github.com/rknightion/agent-history/issues/258)) ([8bf80b3](https://github.com/rknightion/agent-history/commit/8bf80b3fb1e8a0dd1402074ddb9b86d397ad9b3d))
+* keep optional embedding snapshots disabled when no destination is set ([#237](https://github.com/rknightion/agent-history/issues/237)) ([4084b23](https://github.com/rknightion/agent-history/commit/4084b23b9cfcce7f3a915e28fcd1b60d0da11afb))
+
 ## [0.16.0](https://github.com/rknightion/agent-history/compare/v0.15.1...v0.16.0) (2026-12-02)
 
 
