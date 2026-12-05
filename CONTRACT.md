@@ -332,13 +332,29 @@ only a code listed in the invoked tool's help at adoption, for `run-check`, `run
 `run-coordinator`. It does not hold arguments, output or refusal text. The normal unredacted
 `ah.tool_io` payload and the existing error classification are unchanged.
 
-The projection needs a directly attributable, single literal invocation with a bare name or
-path and a failed result. It accepts captured first lines in stderr, stdout and combined output,
+The projection needs a directly attributable invocation. The first form is a single literal
+invocation with a bare name or path and a failed result. The second is a command sequence that
+names exactly one run tool as a command word, with a quote, heredoc and substitution aware split
+on `;`, `&&`, `||`, pipes and newlines. Every command before the tool must be silent (a
+variable assignment, `cd`, `set`, `export`, `test`, `mkdir` and similar, or one that writes its
+standard output to a file). The tool may sit behind one `timeout`, `env`, `time` or `command`
+wrapper and a `~/` or `$HOME/` path, and may head a pipeline; it may not be a pipeline sink, sit in a
+loop, group, subshell or substitution, or run in the background. A tool that is not the last command
+must have run: only `;` or a newline may precede it, and no other command may mention `refused:`.
+Every command after it must be silent or be `date`, `wc`, `pwd`, `sleep`, `echo`, `printf`, `true` or `:`;
+a `head` with no file operand may also trim the tool's own pipe. Anything else (`cat`, `tail`, `grep`, a script)
+could print an older refusal line, so the row is left uncoded. A command that runs a substitution
+(`$(`, a backtick or `<(`, `>(` outside single quotes) is never silent, before or after the tool. A `>` inside
+quotes is output text, not a redirection. In a sequence the call's status
+is the last command's, so the status is ignored unless the tool is the last command: the producers
+print `refused:` only on a failing path, and the anchored first line is the evidence. It accepts
+captured first lines in stderr, stdout and combined output,
 removing only known harness framing. Each line must start `refused: <code>: <text>`; no search
 through later lines is performed. First-line refusals that disagree, are uncoded, or have a code
 unknown to that executable cannot produce a value. Truncated I/O, a successful or non-terminal
-result and a timeout, interruption or denial do not supply a code. Shell wrappers, compound
-commands, substitutions and unsupported command forms are not inferred.
+result and a timeout, interruption or denial do not supply a code. Command substitutions in the
+tool's own command, scripts that call a run tool internally and other unsupported command forms
+are not inferred.
 
 Supported evidence is Claude-shaped `Bash`, pi `bash` / `functions.bash`, a pi `watch_process`
 whose native result proves its tail is complete, Codex `exec_command` with a recorded nonzero
@@ -347,7 +363,8 @@ process exit (framed output or matched native end event), and native OpenCode `s
 means no attributable, recognised code, not success and not evidence that no refusal occurred.
 
 The migration queues retained candidate calls starting at `2026-12-02 17:13:57 UTC`, the
-producer landing, for the next successful refresh. The transactional work queue recomputes
+producer landing, for the next successful refresh. Migration `067_run_refusal_sequences.sql`
+queues the still uncoded candidates again, so history is reclassified for command sequences. The transactional work queue recomputes
 appends and I/O changes, and a rebuild reprojects retained source evidence with the same cutoff.
 No parser version changes or transcript replay are required to backfill stored I/O. Missing
 calls and unsupported or uncaptured result shapes cannot be recovered. Coverage reports should
