@@ -64,9 +64,9 @@ BUCKET = "$__timeGroupAlias({col}, $bucket, NULL)"  # an empty bucket is a gap, 
 DAYS = f"greatest(1, ceil(extract(epoch FROM ({UNTIL} - {SINCE}))/86400))::int"
 # join a table carrying session_id to its session for the namespace/agent filter
 JS = "JOIN ah.session s ON s.id = {a}.session_id"
-# Cost and token panels read ah.llm_call directly, not the day-grain ah.v_daily_usage view: a daily
-# row is stamped at local midnight, so any range that does not contain a midnight shows nothing.
-LLM = f"FROM ah.llm_call l {JS.format(a='l')} WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
+# Accounted calls keep timestamp resolution; day-grain usage misses ranges between midnights.
+LLM = f"FROM ah.v_accounted_llm_call l {JS.format(a='l')} WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
+RAW_LLM = f"FROM ah.llm_call l {JS.format(a='l')} WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
 
 
 def priced(dims="", where="", src=None):
@@ -813,7 +813,7 @@ stat(
 stat(
     "ov_calls",
     "LLM calls",
-    "API responses recorded (ah.llm_call), not counting Claude Code's client-written <synthetic> records.",
+    "Accounted calls, including unmatched pi lane summaries but not Claude Code's <synthetic> records.",
     [sql(f"SELECT count(*) {LLM} AND l.model IS DISTINCT FROM '<synthetic>'")],
 )
 stat(
@@ -839,13 +839,13 @@ stat(
 stat(
     "ov_tokens",
     "Tokens",
-    "Uncached input + cache read + cache write + output (ah.llm_call).",
+    "Uncached input + cache read + cache write + output from accounted calls.",
     [sql(f"SELECT coalesce(sum({TOK}),0) {LLM}")],
 )
 stat(
     "ov_cost",
     "Priced cost",
-    "ah.llm_call priced through ah.cost_usd: ah.model_pricing list prices times any ah.price_adjustment for the namespace, priority tier doubled.",
+    "Accounted calls priced through ah.cost_usd: list prices times any namespace adjustment, priority tier doubled.",
     [sql(f"SELECT coalesce(sum({GUSD}),0) FROM {priced()}")],
     unit="currencyUSD",
     decimals=2,
@@ -892,7 +892,7 @@ stat(
 bars(
     "ov_cost_model",
     "Priced cost by model",
-    "Priced cost per bucket and model (ah.llm_call x ah.model_pricing).",
+    "Priced cost per bucket and model from accounted calls.",
     [
         sql(
             f"SELECT g.time, coalesce(g.model,'(none)') AS metric, sum({GUSD}) AS value FROM {priced(BUCKET.format(col='l.ts') + ',')} GROUP BY 1,2 ORDER BY 1",
@@ -921,7 +921,7 @@ bars(
 bars(
     "ov_tokens_type",
     "Tokens by type",
-    "Token mix per bucket (ah.llm_call). Cache reads usually dominate.",
+    "Token mix per bucket from accounted calls. Cache reads usually dominate.",
     [
         sql(
             f'SELECT {BUCKET.format(col="l.ts")}, sum(l.input_uncached) AS "input (uncached)", sum(l.cache_read) AS "cache read", sum(coalesce(l.cache_write_5m,0) + coalesce(l.cache_write_1h,0)) AS "cache write", sum(l.output) AS output {LLM} GROUP BY 1 ORDER BY 1',
@@ -1470,7 +1470,7 @@ stat(
     "p50 of context_tokens / context_window over calls that report a window.",
     [
         sql(
-            f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) {LLM} AND l.context_window > 0"
+            f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) {RAW_LLM} AND l.context_window > 0"
         )
     ],
     unit="percentunit",
@@ -1491,7 +1491,7 @@ stat(
     "tk_web",
     "Web search + fetch",
     "Server-side web_search and web_fetch requests (Claude).",
-    [sql(f"SELECT coalesce(sum(l.web_search_requests+l.web_fetch_requests),0) {LLM}")],
+    [sql(f"SELECT coalesce(sum(l.web_search_requests+l.web_fetch_requests),0) {RAW_LLM}")],
 )
 bars(
     "tk_class",
@@ -1576,7 +1576,7 @@ timeseries(
     "context_tokens / context_window per call, per bucket, split by session kind.",
     [
         sql(
-            f"SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END || ' p50' AS metric, percentile_cont(0.5) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) AS value {LLM} AND l.context_window > 0 GROUP BY 1,2 UNION ALL SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END || ' p90', percentile_cont(0.9) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) {LLM} AND l.context_window > 0 GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END || ' p50' AS metric, percentile_cont(0.5) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) AS value {RAW_LLM} AND l.context_window > 0 GROUP BY 1,2 UNION ALL SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END || ' p90', percentile_cont(0.9) WITHIN GROUP (ORDER BY l.context_tokens::float/l.context_window) {RAW_LLM} AND l.context_window > 0 GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -1590,7 +1590,7 @@ pie(
     "llm_call.effort (Codex reasoning effort, Claude effort level).",
     [
         sql(
-            f"SELECT coalesce(l.effort,'(none)') AS effort, count(*) AS calls {LLM} GROUP BY 1 ORDER BY 2 DESC"
+            f"SELECT coalesce(l.effort,'(none)') AS effort, count(*) AS calls {RAW_LLM} GROUP BY 1 ORDER BY 2 DESC"
         )
     ],
 )
@@ -1600,7 +1600,7 @@ pie(
     "stop_reason on Claude responses: tool_use, end_turn, max_tokens (truncated), refusal.",
     [
         sql(
-            f"SELECT coalesce(l.stop_reason,'(none)') AS stop_reason, count(*) AS calls {LLM} AND l.agent='claude' GROUP BY 1 ORDER BY 2 DESC"
+            f"SELECT coalesce(l.stop_reason,'(none)') AS stop_reason, count(*) AS calls {RAW_LLM} AND l.agent='claude' GROUP BY 1 ORDER BY 2 DESC"
         )
     ],
 )
@@ -1759,10 +1759,10 @@ bars(
 table(
     "co_sessions",
     "Most expensive session trees",
-    "Root sessions started in range with their whole subagent tree priced from ah.llm_call. Click a session to drill down.",
+    "Root sessions started in range with their whole subagent tree priced from accounted calls. Click a session to drill down.",
     [
         sql(
-            f"WITH t AS (SELECT r.id AS root, l.session_id, l.model, l.ts::date AS d, s.namespace AS ns, l.service_tier AS tier, CASE WHEN count(l.cost_usd) = count(*) THEN sum(l.cost_usd) END AS rc, count(*) FILTER (WHERE l.model IS DISTINCT FROM '<synthetic>') AS calls, sum(l.output) AS output, sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o FROM ah.session r JOIN ah.session s ON coalesce(s.root_session_id, s.id) = r.id JOIN ah.llm_call l ON l.session_id = s.id WHERE $__timeFilter(r.first_event_at) AND NOT r.is_subagent AND {NSAG('r')} GROUP BY 1,2,3,4,5,6), c AS (SELECT root, count(DISTINCT session_id) AS sessions, sum(calls) AS llm_calls, sum(output) AS output, sum(ah.cost_usd(ns, model, d, tier, i, cr, w5, w1, o, rc)) AS cost_usd FROM t GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 30) SELECT r.namespace, r.agent, r.session_uid, {RP('ah.project_of(r.cwd)')} AS project, {TX('coalesce(r.custom_title, r.title)')} AS title, r.first_event_at AS started, c.sessions, c.llm_calls, c.output, c.cost_usd FROM c JOIN ah.session r ON r.id = c.root ORDER BY c.cost_usd DESC NULLS LAST"
+            f"WITH t AS (SELECT r.id AS root, l.session_id, l.model, l.ts::date AS d, s.namespace AS ns, l.service_tier AS tier, CASE WHEN count(l.cost_usd) = count(*) THEN sum(l.cost_usd) END AS rc, count(*) FILTER (WHERE l.model IS DISTINCT FROM '<synthetic>') AS calls, sum(l.output) AS output, sum(l.input_uncached) AS i, sum(l.cache_read) AS cr, sum(l.cache_write_5m) AS w5, sum(l.cache_write_1h) AS w1, sum(l.output) AS o FROM ah.session r JOIN ah.session s ON coalesce(s.root_session_id, s.id) = r.id JOIN ah.v_accounted_llm_call l ON l.session_id = s.id WHERE $__timeFilter(r.first_event_at) AND NOT r.is_subagent AND {NSAG('r')} GROUP BY 1,2,3,4,5,6), c AS (SELECT root, count(DISTINCT session_id) AS sessions, sum(calls) AS llm_calls, sum(output) AS output, sum(ah.cost_usd(ns, model, d, tier, i, cr, w5, w1, o, rc)) AS cost_usd FROM t GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 30) SELECT r.namespace, r.agent, r.session_uid, {RP('ah.project_of(r.cwd)')} AS project, {TX('coalesce(r.custom_title, r.title)')} AS title, r.first_event_at AS started, c.sessions, c.llm_calls, c.output, c.cost_usd FROM c JOIN ah.session r ON r.id = c.root ORDER BY c.cost_usd DESC NULLS LAST"
         )
     ],
     cols=[
@@ -1788,7 +1788,7 @@ table(
     ],
     sort="cost_usd",
 )
-PROJ_SRC = f"FROM ah.llm_call l {JS.format(a='l')} LEFT JOIN ah.session r ON r.id = s.root_session_id WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
+PROJ_SRC = f"FROM ah.v_accounted_llm_call l {JS.format(a='l')} LEFT JOIN ah.session r ON r.id = s.root_session_id WHERE $__timeFilter(l.ts) AND {NSAG('s')}"
 bars(
     "co_project",
     "Priced cost by project",
@@ -2364,7 +2364,7 @@ timeseries(
     "Distinct sessions making LLM calls per bucket: root vs subagent.",
     [
         sql(
-            f"SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END AS metric, count(DISTINCT l.session_id) AS value {LLM} GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='l.ts')}, CASE WHEN s.is_subagent THEN 'subagent' ELSE 'root' END AS metric, count(DISTINCT l.session_id) AS value {RAW_LLM} GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -2376,7 +2376,7 @@ timeseries(
     "Subagent LLM calls per root LLM call, per bucket. Higher = more work delegated.",
     [
         sql(
-            f'SELECT {BUCKET.format(col="l.ts")}, count(*) FILTER (WHERE s.is_subagent)::float / nullif(count(*) FILTER (WHERE NOT s.is_subagent),0) AS "subagent calls per root call" {LLM} GROUP BY 1 ORDER BY 1',
+            f'SELECT {BUCKET.format(col="l.ts")}, count(*) FILTER (WHERE s.is_subagent)::float / nullif(count(*) FILTER (WHERE NOT s.is_subagent),0) AS "subagent calls per root call" {RAW_LLM} GROUP BY 1 ORDER BY 1',
             ts=True,
         )
     ],
@@ -2400,7 +2400,7 @@ bars(
     "Aborted/errored turns by abort reason plus API errors by error_kind, per bucket.",
     [
         sql(
-            f"SELECT {BUCKET.format(col='t.started_at')}, 'turn ' || t.status || coalesce(' ' || t.abort_reason,'') AS metric, count(*) AS value FROM ah.turn t {JS.format(a='t')} WHERE $__timeFilter(t.started_at) AND t.status IN ('error','aborted') AND {NSAG('s')} GROUP BY 1,2 UNION ALL SELECT {BUCKET.format(col='l.ts')}, 'api ' || coalesce(l.error_kind,'unknown'), count(*) {LLM} AND l.is_api_error GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='t.started_at')}, 'turn ' || t.status || coalesce(' ' || t.abort_reason,'') AS metric, count(*) AS value FROM ah.turn t {JS.format(a='t')} WHERE $__timeFilter(t.started_at) AND t.status IN ('error','aborted') AND {NSAG('s')} GROUP BY 1,2 UNION ALL SELECT {BUCKET.format(col='l.ts')}, 'api ' || coalesce(l.error_kind,'unknown'), count(*) {RAW_LLM} AND l.is_api_error GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -2975,7 +2975,7 @@ bars(
     "llm_call rows flagged is_api_error per bucket (rate_limit, server_error, authentication_failed, ...).",
     [
         sql(
-            f"SELECT {BUCKET.format(col='l.ts')}, l.agent || ' ' || coalesce(l.error_kind,'unknown') AS metric, count(*) AS value {LLM} AND l.is_api_error GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='l.ts')}, l.agent || ' ' || coalesce(l.error_kind,'unknown') AS metric, count(*) AS value {RAW_LLM} AND l.is_api_error GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -3006,14 +3006,14 @@ stat(
     "li_api_n",
     "API errors",
     "llm_call is_api_error in range.",
-    [sql(f"SELECT count(*) {LLM} AND l.is_api_error")],
+    [sql(f"SELECT count(*) {RAW_LLM} AND l.is_api_error")],
     steps_=steps("green", (1, "yellow"), (50, "red")),
 )
 stat(
     "li_rl_n",
     "Rate-limit errors",
     "API errors of kind rate_limit.",
-    [sql(f"SELECT count(*) {LLM} AND l.error_kind='rate_limit'")],
+    [sql(f"SELECT count(*) {RAW_LLM} AND l.error_kind='rate_limit'")],
     steps_=steps("green", (1, "yellow"), (20, "red")),
 )
 stat(
@@ -3022,7 +3022,7 @@ stat(
     "authentication_failed / oauth_org_not_allowed.",
     [
         sql(
-            f"SELECT count(*) {LLM} AND l.error_kind IN ('authentication_failed','oauth_org_not_allowed')"
+            f"SELECT count(*) {RAW_LLM} AND l.error_kind IN ('authentication_failed','oauth_org_not_allowed')"
         )
     ],
     steps_=steps("green", (1, "red")),
@@ -4023,7 +4023,7 @@ stat(
     "LLM calls across the selected session and its descendants, not counting <synthetic> records.",
     [
         sql(
-            f"SELECT count(*) FROM ah.llm_call WHERE session_id IN {TREE} AND model IS DISTINCT FROM '<synthetic>'"
+            f"SELECT count(*) FROM ah.v_accounted_llm_call WHERE session_id IN {TREE} AND model IS DISTINCT FROM '<synthetic>'"
         )
     ],
 )
@@ -4056,7 +4056,7 @@ timeseries(
     "llm_call tokens per interval across the whole tree.",
     [
         sql(
-            f'SELECT $__timeGroupAlias(ts, $__interval), sum(output) AS output, sum(input_uncached) AS "input (uncached)", sum(coalesce(cache_write_5m,0) + coalesce(cache_write_1h,0)) AS "cache write" FROM ah.llm_call WHERE session_id IN {TREE} AND $__timeFilter(ts) GROUP BY 1 ORDER BY 1',
+            f'SELECT $__timeGroupAlias(ts, $__interval), sum(output) AS output, sum(input_uncached) AS "input (uncached)", sum(coalesce(cache_write_5m,0) + coalesce(cache_write_1h,0)) AS "cache write" FROM ah.v_accounted_llm_call WHERE session_id IN {TREE} AND $__timeFilter(ts) GROUP BY 1 ORDER BY 1',
             ts=True,
         )
     ],
@@ -5084,7 +5084,7 @@ CALL_FILTER = " AND ".join(
     f"('__all__' IN (${{{name}:sqlstring}}) OR {expr} IN (${{{name}:sqlstring}}))"
     for name, expr in (("model", CALL_MODEL), ("service_tier", CALL_TIER), ("effort", CALL_EFFORT))
 )
-CALLS = f"{LLM} AND {CALL_FILTER}"
+CALLS = f"{RAW_LLM} AND {CALL_FILTER}"
 TIMED_CALLS = (
     f"{CALLS} AND l.duration_ms > 0 AND l.output IS NOT NULL AND l.latency_basis IS NOT NULL"
 )
@@ -5357,13 +5357,15 @@ VARIABLES = [
         "SELECT DISTINCT namespace FROM ah.session WHERE namespace IS NOT NULL ORDER BY 1 LIMIT 100",
     ),
     sqlvar("agent", "Agent", "SELECT DISTINCT agent FROM ah.session ORDER BY 1"),
-    sqlvar("model", "Call model", f"SELECT DISTINCT {CALL_MODEL} AS model {LLM} ORDER BY 1"),
+    sqlvar("model", "Call model", f"SELECT DISTINCT {CALL_MODEL} AS model {RAW_LLM} ORDER BY 1"),
     sqlvar(
         "service_tier",
         "Call service tier",
-        f"SELECT DISTINCT {CALL_TIER} AS service_tier {LLM} ORDER BY 1",
+        f"SELECT DISTINCT {CALL_TIER} AS service_tier {RAW_LLM} ORDER BY 1",
     ),
-    sqlvar("effort", "Call effort", f"SELECT DISTINCT {CALL_EFFORT} AS effort {LLM} ORDER BY 1"),
+    sqlvar(
+        "effort", "Call effort", f"SELECT DISTINCT {CALL_EFFORT} AS effort {RAW_LLM} ORDER BY 1"
+    ),
     sqlvar(
         "repo",
         "Repo",
