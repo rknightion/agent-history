@@ -393,6 +393,41 @@ def test_usage_entry_is_an_llm_call(tmp_path):
         ("pi:u1:f6g7h8i9", "usage:cache_warm", "claude-sonnet-4-5", 50000)
 
 
+@pytest.mark.parametrize("kind,note,run_id,step", [
+    ("subagent", "run Run-Exact_1 step 0", "Run-Exact_1", 0),
+    ("subagent", "run Run-Exact_1 step 17", "Run-Exact_1", 17),
+    ("subagent", "run Run-Exact_1 step 9007199254740992", None, None),
+    ("subagent", "run Run-Exact_1 step 01", None, None),
+    ("subagent", "run Run-Exact_1 step 1\n", None, None),
+    ("subagent", {"run": "Run-Exact_1"}, None, None),
+    ("subagent", None, None, None),
+    ("cache_warm", "run Run-Exact_1 step 0", None, None),
+])
+def test_pi_usage_keeps_exact_lane_attempt_and_step(tmp_path, kind, note, run_id, step):
+    at = "2024-01-02T03:04:05Z"
+    path = tmp_path / "session.jsonl"
+    records = [
+        {"type": "session", "version": 3, "id": "usage-example", "timestamp": at},
+        {"type": "usage", "id": "ledger-entry", "timestamp": at, "kind": kind,
+         "note": note, "provider": "example-provider", "model": "example-model",
+         "usage": {"input": 21, "cacheRead": 30, "cacheWrite": 4, "output": 5, "cost": {"total": 0.25}}},
+    ]
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    store = MemStore()
+    run_file(PiParser, FileContext(str(path), "pi-test/sessions/slug/session.jsonl", "pi-test", "pi",
+                                   "test", None, "main"), store, batch_lines=1)
+    call = one(store, "llm_call")
+    assert (call["response_id"], call["stop_reason"], call["model"], call["service_tier"]) == (
+        "pi:usage-example:ledger-entry", f"usage:{kind}", "example-model", None,
+    )
+    assert (call["input_uncached"], call["cache_read"], call["cache_write_5m"], call["output"], call["cost_usd"]) == (
+        21, 30, 4, 5, Decimal("0.25"),
+    )
+    assert (call.get("pi_lane_run_id"), call.get("pi_lane_step"), call["provider"]) == (
+        run_id, step, "example-provider",
+    )
+
+
 @pytest.mark.parametrize("recorded,expected", [
     (600000, 600000), (0, 0), (None, None), (-1, None), (True, None), (False, None),
     (12.5, None), (12.0, None), ("12", None), ({"tokens": 12}, None), ([12], None),

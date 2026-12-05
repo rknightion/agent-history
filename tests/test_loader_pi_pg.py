@@ -662,6 +662,40 @@ def test_pi_parser_upgrade_keeps_rows_when_the_source_cannot_be_read(clean, tmp_
     clean.rollback()
 
 
+def test_pi_lane_usage_metadata_survives_incremental_load(clean, tmp_path):  # noqa: F811
+    home = tmp_path / "pi"
+    path = home / "sessions" / "synthetic" / f"{ROOT_UID}.jsonl"
+    path.parent.mkdir(parents=True)
+    at = "2024-01-02T03:04:05Z"
+    path.write_text(json.dumps({"type": "session", "version": 3, "id": ROOT_UID, "timestamp": at}) + "\n")
+
+    def refresh():
+        stats = load.refresh(clean, None, None, sources={"pi-local": home}, textfile=None, log=lambda *_: None)
+        assert stats.errors == 0
+        return stats
+
+    assert refresh().files_parsed == 1
+    with path.open("a") as f:
+        for step in (0, 2):
+            f.write(json.dumps({
+                "type": "usage", "kind": "subagent", "id": f"summary-{step}", "timestamp": at,
+                "note": f"run example-attempt step {step}", "provider": "example-provider", "model": "example-model",
+                "usage": {"input": 30, "output": 20, "cacheRead": 15, "cacheWrite": 1, "cost": {"total": 0.25}},
+            }) + "\n")
+    assert refresh().files_parsed == 1
+    assert refresh().files_parsed == 0
+    assert clean.execute(
+        "SELECT response_id, pi_lane_run_id, pi_lane_step, provider, service_tier, "
+        "input_uncached, output, cache_read, cache_write_5m, cost_usd "
+        "FROM ah.llm_call WHERE agent = 'pi' AND stop_reason = 'usage:subagent' ORDER BY response_id"
+    ).fetchall() == [
+        (f"pi:{ROOT_UID}:summary-{step}", "example-attempt", step, "example-provider", None,
+         30, 20, 15, 1, Decimal("0.25"))
+        for step in (0, 2)
+    ]
+    clean.rollback()
+
+
 def test_pi_speed_metrics_from_indexed_calls(clean, tmp_path):  # noqa: F811
     home = tmp_path / "pi"
     path = home / "sessions" / "synthetic" / f"{ROOT_UID}.jsonl"
