@@ -340,7 +340,11 @@ variable assignment, `cd`, `set`, `export`, `test`, `mkdir` and similar, or one 
 standard output to a file). The tool may sit behind one `timeout`, `env`, `time` or `command`
 wrapper and a `~/` or `$HOME/` path, and may head a pipeline; it may not be a pipeline sink, sit in a
 loop, group, subshell or substitution, or run in the background. A tool that is not the last command
-must have run: only `;` or a newline may precede it, and no other command may mention `refused:`. A `>` inside
+must have run: only `;` or a newline may precede it, and no other command may mention `refused:`.
+Every command after it must be silent or be `date`, `wc`, `pwd`, `sleep`, `echo`, `printf`, `true` or `:`;
+a `head` with no file operand may also trim the tool's own pipe. Anything else (`cat`, `tail`, `grep`, a script)
+could print an older refusal line, so the row is left uncoded. A command that runs a substitution
+(`$(`, a backtick or `<(`, `>(` outside single quotes) is never silent, before or after the tool. A `>` inside
 quotes is output text, not a redirection. In a sequence the call's status
 is the last command's, so the status is ignored unless the tool is the last command: the producers
 print `refused:` only on a failing path, and the anchored first line is the evidence. It accepts

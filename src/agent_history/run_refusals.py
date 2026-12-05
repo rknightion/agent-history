@@ -100,6 +100,9 @@ _SILENT = frozenset(
     ]
 )
 _STDOUT_TO_FILE = re.compile(r"(?:^|\s)(?:1|&)?>>?\s*[^\s&>]")
+# Commands that may follow the tool: they print a fixed or computed value, never a stored line.
+# echo and printf could print a refusal line, so a sequence that mentions `refused:` is not attributed.
+_HARMLESS = frozenset(["date", "wc", "pwd", "true", ":", "sleep", "echo", "printf"])
 # Quotes and substitutions nest only this deep. Beyond it the line is not understood.
 _MAX_NEST = 8
 REFUSAL = re.compile(r"refused: ([a-z][a-z0-9-]{0,48}): \S")
@@ -286,12 +289,61 @@ def _unquoted(text):
     return "".join(out)
 
 
+def _substitutes(text):
+    """Whether a command runs another: a `$(`, backtick or process substitution outside single quotes.
+
+    A command substitution still runs inside double quotes. Single-quoted text is literal.
+    """
+    quote, i = "", 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            elif quote == '"' and (char == "`" or text.startswith("$(", i)):
+                return True
+        elif char in "'\"":
+            quote = char
+        elif char == "`" or text.startswith(("$(", "<(", ">("), i):
+            return True
+        i += 1
+    return False
+
+
 def _silent(text):
+    if _substitutes(text):
+        return False
     words = _WORD.findall(text)
     head = _head(words)
     only_assignments = all(_ASSIGNMENT.match(word) for word in words)
     # A > inside quotes is text the command may print, so only a real redirection makes it silent.
     return only_assignments or head in _SILENT or bool(_STDOUT_TO_FILE.search(_unquoted(text)))
+
+
+def _stdin_filter(text):
+    """Whether a command is a `head` that only trims what is piped into it, with no file operand."""
+    words = _WORD.findall(text)
+    return _head(words) == "head" and all(
+        re.fullmatch(r"-\w+|\d+", word) for word in words[words.index("head") + 1 :]
+    )
+
+
+def _quiet_after(text):
+    """Whether a command that runs after the tool cannot print an older line that looks like its output."""
+    return _silent(text) or (not _substitutes(text) and _head(_WORD.findall(text)) in _HARMLESS)
+
+
+def _quiet_tail(parts):
+    """Whether every command after the tool is quiet; `head` may trim the tool's own pipe."""
+    piped = True
+    for separator, text in parts:
+        piped = piped and separator == "|"
+        if not (piped and not _substitutes(text) and _stdin_filter(text) or _quiet_after(text)):
+            return False
+    return True
 
 
 def _sequence(command):
@@ -305,7 +357,10 @@ def _sequence(command):
     A tool that is not last must also have run: every separator up to it is `;` or a newline, so no
     `||` or `&&` can have skipped it. Otherwise a later command's refusal-shaped line would be read as
     the tool's. The same applies if any other command mentions `refused:`, which a tool that printed
-    nothing could leave as the first line. A tool that is last owns the status, which a skipped tool
+    nothing could leave as the first line. Every later command must also be silent or one of a few
+    that cannot print a stored line (`date`, `wc`, `pwd`, `sleep`, `echo`, `printf`, `true`, `:`), and
+    none may run a substitution, so a tool that printed nothing cannot have an older refusal from
+    `cat`, `tail` or a script read as its own. A tool that is last owns the status, which a skipped tool
     cannot have failed with output of its own.
     """
     if len(RUN_WORD.findall(command)) != 1 or not (parts := _split(command)):
@@ -323,6 +378,7 @@ def _sequence(command):
         if not last and (
             any(sep in ("&&", "||") for sep, _ in parts[: index + 1])
             or any("refused:" in other for i, (_, other) in enumerate(parts) if i != index)
+            or not _quiet_tail(parts[index + 1 :])
         ):
             return None
         return match[1], last
