@@ -148,15 +148,51 @@ BEGIN
     RETURN left(txt, width) || CASE WHEN length(txt) > width THEN '...' ELSE '' END;
 END $$;
 
--- Cost per session from llm_call through ah.cost_usd (all agents): priced_cost_usd carries the
+CREATE OR REPLACE FUNCTION ah.pi_lane_child_path(owner_path text, run_id text, step bigint)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT CASE WHEN right(owner_path, 6) = '.jsonl' THEN
+        left(owner_path, -6) || '/' || run_id || '/run-' || step || '/session.jsonl' END
+$$;
+
+-- Positive identity only: the native direct child file for this owning transcript, attempt and
+-- step. A revival reusing a different run's file, an artifact copy or a merely linked lane is
+-- not proof. Check actual row custody as well as lineage: an indexed header alone is not detail.
+CREATE OR REPLACE VIEW ah.v_pi_lane_usage_detail AS
+SELECT summary.id AS summary_id, child.id AS detail_session_id
+FROM ah.llm_call summary
+JOIN ah.source_file own_source ON own_source.id = summary.source_id AND own_source.agent = 'pi'
+  AND own_source.file_role IN ('main', 'subagent')
+JOIN ah.session owner ON owner.id = summary.session_id AND owner.agent = 'pi' AND NOT owner.is_stub
+  AND owner.namespace = own_source.namespace AND owner.session_uid = own_source.parser_state->>'sid'
+JOIN ah.source_file child_source ON child_source.rel_path =
+     ah.pi_lane_child_path(own_source.rel_path, summary.pi_lane_run_id, summary.pi_lane_step)
+  AND child_source.agent = 'pi' AND child_source.file_role = 'subagent'
+  AND child_source.namespace = own_source.namespace
+JOIN ah.session child ON child.agent = 'pi' AND child.agent_id = '' AND child.is_subagent AND NOT child.is_stub
+  AND child.session_uid = child_source.parser_state->>'sid' AND child.namespace = child_source.namespace
+  AND child.parent_session_id = owner.id AND child.root_session_id = owner.root_session_id
+WHERE summary.agent = 'pi' AND summary.stop_reason = 'usage:subagent'
+  AND summary.pi_lane_run_id IS NOT NULL AND summary.pi_lane_step IS NOT NULL
+  AND EXISTS (SELECT 1 FROM ah.llm_call c WHERE c.session_id = child.id AND c.source_id = child_source.id
+              AND c.agent = 'pi' AND c.model IS DISTINCT FROM '<synthetic>'
+              AND COALESCE(c.stop_reason, '') NOT LIKE 'usage:%'
+              AND COALESCE(c.stop_reason, '') NOT IN ('compaction', 'branch_summary'));
+
+-- Global accounting keeps detail on its original session, day, namespace and service tier.
+-- A selected loop instead tests the same positive relation against its whole-session members.
+CREATE OR REPLACE VIEW ah.v_accounted_llm_call AS
+SELECT c.* FROM ah.llm_call c
+WHERE c.pi_lane_run_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM ah.v_pi_lane_usage_detail d WHERE d.summary_id = c.id);
+
+-- Cost per session from accounted calls through ah.cost_usd (all agents): priced_cost_usd carries the
 -- namespace's price adjustment and service tier, list_cost_usd is the same tokens at list price
 -- (ah.priced_usd, no fallback). Filter by session_id: the
 -- predicate is pushed into the aggregate, so a lookup reads only that session's calls.
 -- snapshot_calls (Claude only, NULL for Codex): calls with no stop_reason carry just the streamed
 -- usage snapshot (anthropics/claude-code#84223), so output is a lower bound when it is above zero.
 -- A row whose model is Claude Code's '<synthetic>' marker is written by the client, not returned by
--- a model: it is counted in synthetic_calls and in no other call count (llm_calls + synthetic_calls
--- is every llm_call row of the session).
+-- a model: it is counted in synthetic_calls and in no other call count.
 CREATE OR REPLACE VIEW ah.v_session_cost AS
 SELECT x.session_id, sum(x.calls) AS llm_calls,
        sum(x.calls) FILTER (WHERE x.cost IS NULL AND x.calls > 0) AS unpriced_calls,
@@ -179,7 +215,7 @@ FROM (SELECT g.*, ah.cost_usd(s.namespace, g.model, g.day, g.service_tier, g.inp
                                       AND c.model IS DISTINCT FROM '<synthetic>') AS snapshot,
                    bool_or(c.agent = 'claude') AS claude,
                    CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END AS recorded
-            FROM ah.llm_call c GROUP BY 1, 2, 3, 4) g
+            FROM ah.v_accounted_llm_call c GROUP BY 1, 2, 3, 4) g
       JOIN ah.session s ON s.id = g.session_id) x
 GROUP BY x.session_id;
 
@@ -244,16 +280,11 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        1 + COALESCE(m.sessions, 0) AS sessions,
        COALESCE(m.heuristic_sessions, 0) AS heuristic_sessions,
        COALESCE(rw.turns_human, 0) + COALESCE(m.turns_human, 0) AS turns_human,
-       COALESCE(rw.llm_calls, 0) + COALESCE(m.llm_calls, 0) AS llm_calls,
-       COALESCE(rw.synthetic_calls, 0) + COALESCE(m.synthetic_calls, 0) AS synthetic_calls,
-       COALESCE(rw.input_uncached, 0) + COALESCE(m.input_uncached, 0) AS input_uncached,
-       COALESCE(rw.cache_read, 0) + COALESCE(m.cache_read, 0) AS cache_read,
-       COALESCE(rw.cache_write, 0) + COALESCE(m.cache_write, 0) AS cache_write,
-       COALESCE(rw.output, 0) + COALESCE(m.output, 0) AS output,
-       COALESCE(rw.reasoning, 0) + COALESCE(m.reasoning, 0) AS reasoning,
-       COALESCE(rw.output, 0) AS root_output,
-       COALESCE(m.claude_output, 0) + CASE WHEN root.agent = 'claude' THEN COALESCE(rw.output, 0) ELSE 0 END AS claude_output,
-       COALESCE(m.codex_output, 0) + CASE WHEN root.agent = 'codex' THEN COALESCE(rw.output, 0) ELSE 0 END AS codex_output,
+       COALESCE(u.llm_calls, 0) AS llm_calls, COALESCE(u.synthetic_calls, 0) AS synthetic_calls,
+       COALESCE(u.input_uncached, 0) AS input_uncached, COALESCE(u.cache_read, 0) AS cache_read,
+       COALESCE(u.cache_write, 0) AS cache_write, COALESCE(u.output, 0) AS output,
+       COALESCE(u.reasoning, 0) AS reasoning, COALESCE(u.root_output, 0) AS root_output,
+       COALESCE(u.claude_output, 0) AS claude_output, COALESCE(u.codex_output, 0) AS codex_output,
        COALESCE(rw.tool_calls, 0) + COALESCE(m.tool_calls, 0) AS tool_calls,
        COALESCE(rw.tool_errors, 0) + COALESCE(m.tool_errors, 0) AS tool_errors,
        COALESCE(rw.tool_denials, 0) + COALESCE(m.tool_denials, 0) AS tool_denials,
@@ -269,28 +300,54 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        COALESCE(rw.compactions, 0) + COALESCE(m.compactions, 0) AS compactions,
        COALESCE(rw.commits, 0) + COALESCE(m.commits, 0) AS commits,
        COALESCE(rw.pushes, 0) + COALESCE(m.pushes, 0) AS pushes,
-       COALESCE(rw.api_errors, 0) + COALESCE(m.api_errors, 0) AS api_errors,
-       GREATEST(rw.peak_context_tokens, m.peak_context_tokens) AS peak_context_tokens,
-       -- Priced through ah.cost_usd: root activity inside the window plus member sessions whole.
-       COALESCE(rw.priced_cost_usd, 0) + COALESCE(m.priced_cost_usd, 0) AS priced_cost_usd
+       COALESCE(u.api_errors, 0) AS api_errors, u.peak_context_tokens,
+       COALESCE(u.priced_cost_usd, 0) AS priced_cost_usd
 FROM ah.loop_run l
 LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
 LEFT JOIN ah.session root ON root.id = l.root_session_id
 LEFT JOIN LATERAL (
     SELECT count(*) AS sessions, count(*) FILTER (WHERE s.loop_link_method = 'heuristic') AS heuristic_sessions,
-           sum(r.turns_human) AS turns_human, sum(r.llm_calls) AS llm_calls, sum(r.synthetic_calls) AS synthetic_calls,
-           sum(r.input_uncached) AS input_uncached, sum(r.cache_read) AS cache_read,
-           sum(r.cache_write) AS cache_write, sum(r.output) AS output, sum(r.reasoning) AS reasoning,
-           sum(r.output) FILTER (WHERE s.agent = 'claude') AS claude_output,
-           sum(r.output) FILTER (WHERE s.agent = 'codex') AS codex_output,
-           sum(r.tool_calls) AS tool_calls, sum(r.tool_errors) AS tool_errors,
+           sum(r.turns_human) AS turns_human, sum(r.tool_calls) AS tool_calls, sum(r.tool_errors) AS tool_errors,
            sum(r.tool_denials) AS tool_denials, sum(r.tool_interrupts) AS tool_interrupts,
-           sum(r.subagents) AS subagents, sum(r.compactions) AS compactions, sum(r.commits) AS commits,
-           sum(r.pushes) AS pushes, sum(r.api_errors) AS api_errors, max(r.peak_context_tokens) AS peak_context_tokens,
-           sum(sc.priced_cost_usd) AS priced_cost_usd
+           sum(r.compactions) AS compactions, sum(r.commits) AS commits, sum(r.pushes) AS pushes
     FROM ah.session s JOIN ah.session_rollup r ON r.session_id = s.id
-    LEFT JOIN LATERAL (SELECT ah.session_cost(s.id) AS priced_cost_usd) sc ON true
     WHERE s.loop_run_id = l.id AND s.id <> l.root_session_id) m ON true
+LEFT JOIN LATERAL (
+    -- A late summary can land in a different window from its child. Match only detail that
+    -- this selection actually reads. Price in the same session/model/day/tier groups as before.
+    WITH members AS MATERIALIZED (
+        SELECT root.id, root.namespace, root.agent, true AS windowed WHERE root.id IS NOT NULL
+        UNION ALL
+        SELECT s.id, s.namespace, s.agent, false FROM ah.session s
+        JOIN ah.session_rollup r ON r.session_id = s.id
+        WHERE s.loop_run_id = l.id AND s.id <> l.root_session_id
+    ), grouped AS (
+        SELECT s.id, s.agent, s.windowed, s.namespace, c.model, c.ts::date AS day, c.service_tier,
+               count(*) FILTER (WHERE c.model IS DISTINCT FROM '<synthetic>') AS llm_calls,
+               count(*) FILTER (WHERE c.model = '<synthetic>') AS synthetic_calls,
+               sum(c.input_uncached) AS input_uncached, sum(c.cache_read) AS cache_read,
+               sum(c.cache_write_5m) AS w5, sum(c.cache_write_1h) AS w1,
+               sum(COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0)) AS cache_write,
+               sum(c.output) AS output, sum(c.reasoning) AS reasoning,
+               count(*) FILTER (WHERE c.is_api_error) AS api_errors, max(c.context_tokens) AS peak_context_tokens,
+               CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END AS recorded
+        FROM members s JOIN ah.llm_call c ON c.session_id = s.id
+        WHERE (NOT s.windowed OR (c.ts >= l.launch_ts AND c.ts < COALESCE(l.end_ts, 'infinity')))
+          AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM ah.v_pi_lane_usage_detail d JOIN members detail ON detail.id = d.detail_session_id
+              WHERE d.summary_id = c.id AND NOT detail.windowed))
+        GROUP BY s.id, s.agent, s.windowed, s.namespace, c.model, c.ts::date, c.service_tier
+    )
+    SELECT sum(llm_calls)::bigint AS llm_calls, sum(synthetic_calls)::bigint AS synthetic_calls,
+           sum(input_uncached) AS input_uncached, sum(cache_read) AS cache_read,
+           sum(cache_write) AS cache_write, sum(output) AS output, sum(reasoning) AS reasoning,
+           sum(output) FILTER (WHERE windowed) AS root_output,
+           sum(output) FILTER (WHERE agent = 'claude') AS claude_output,
+           sum(output) FILTER (WHERE agent = 'codex') AS codex_output,
+           sum(api_errors)::bigint AS api_errors, max(peak_context_tokens) AS peak_context_tokens,
+           sum(ah.cost_usd(namespace, model, day, service_tier, input_uncached, cache_read, w5, w1, output, recorded))
+               AS priced_cost_usd
+    FROM grouped) u ON true
 LEFT JOIN LATERAL (
     -- Human prompts, not turn starts: a turn record can start seconds before its prompt is logged.
     -- A lane hand-back or message relayed into the root is an agent message, not an owner turn.
@@ -299,31 +356,14 @@ LEFT JOIN LATERAL (
               AND mm.prompt_origin IS DISTINCT FROM 'agent_message'
               AND left(mm.text, 15) <> '<agent-message '
               AND mm.ts >= l.launch_ts AND mm.ts < COALESCE(l.end_ts, 'infinity')) AS turns_human,
-           c.llm_calls, c.synthetic_calls, c.input_uncached, c.cache_read, c.cache_write, c.output, c.reasoning, c.api_errors,
-           c.peak_context_tokens, tc.tool_calls, tc.tool_errors, tc.tool_denials, tc.tool_interrupts,
-           (SELECT count(*) FROM ah.subagent_spawn x WHERE x.parent_session_id = l.root_session_id
-              AND x.spawned_at >= l.launch_ts AND x.spawned_at < COALESCE(l.end_ts, 'infinity')) AS subagents,
+           tc.tool_calls, tc.tool_errors, tc.tool_denials, tc.tool_interrupts,
            (SELECT count(*) FROM ah.compaction x WHERE x.session_id = l.root_session_id
               AND x.ts >= l.launch_ts AND x.ts < COALESCE(l.end_ts, 'infinity')) AS compactions,
            (SELECT count(*) FROM ah.git_event g WHERE g.session_id = l.root_session_id AND g.op IN ('commit','cherry_pick')
               AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS commits,
            (SELECT count(*) FROM ah.git_event g WHERE g.session_id = l.root_session_id AND g.op = 'push'
-              AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS pushes,
-           (SELECT sum(ah.cost_usd(root.namespace, z.model, z.day, z.tier, z.i, z.cr, z.w5, z.w1, z.o, z.rc))
-            FROM (SELECT model, ts::date AS day, service_tier AS tier, sum(input_uncached) AS i,
-                         sum(cache_read) AS cr, sum(cache_write_5m) AS w5, sum(cache_write_1h) AS w1,
-                         sum(output) AS o, CASE WHEN count(cost_usd) = count(*) THEN sum(cost_usd) END AS rc
-                  FROM ah.llm_call WHERE session_id = l.root_session_id
-                    AND ts >= l.launch_ts AND ts < COALESCE(l.end_ts, 'infinity') GROUP BY 1, 2, 3) z) AS priced_cost_usd
-    FROM (SELECT count(*) FILTER (WHERE model IS DISTINCT FROM '<synthetic>') AS llm_calls,
-                 count(*) FILTER (WHERE model = '<synthetic>') AS synthetic_calls,
-                 sum(input_uncached) AS input_uncached, sum(cache_read) AS cache_read,
-                 sum(COALESCE(cache_write_5m,0) + COALESCE(cache_write_1h,0)) AS cache_write, sum(output) AS output,
-                 sum(reasoning) AS reasoning, count(*) FILTER (WHERE is_api_error) AS api_errors,
-                 max(context_tokens) AS peak_context_tokens
-          FROM ah.llm_call WHERE session_id = l.root_session_id
-            AND ts >= l.launch_ts AND ts < COALESCE(l.end_ts, 'infinity')) c,
-         (SELECT count(*) AS tool_calls, count(*) FILTER (WHERE outcome = 'error') AS tool_errors,
+              AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS pushes
+    FROM (SELECT count(*) AS tool_calls, count(*) FILTER (WHERE outcome = 'error') AS tool_errors,
                  count(*) FILTER (WHERE outcome = 'denied') AS tool_denials,
                  count(*) FILTER (WHERE outcome = 'interrupted') AS tool_interrupts
           FROM ah.tool_call WHERE session_id = l.root_session_id
@@ -568,7 +608,7 @@ FROM (SELECT t.day, t.namespace, t.agent, t.model, sum(t.llm_calls) AS llm_calls
              sum(c.cache_write_5m) AS cache_write_5m, sum(c.cache_write_1h) AS cache_write_1h,
              sum(c.output) AS output, sum(c.reasoning) AS reasoning,
              CASE WHEN count(c.cost_usd) = count(*) THEN sum(c.cost_usd) END AS recorded
-      FROM ah.llm_call c
+      FROM ah.v_accounted_llm_call c
       JOIN ah.session s ON s.id = c.session_id
       GROUP BY 1, 2, 3, 4, 5) u) t
       GROUP BY 1, 2, 3, 4) d;
@@ -1738,7 +1778,7 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
                sum(c.output) AS output,
                sum(ah.cost_usd(ss.namespace, c.model, c.ts::date, c.service_tier, c.input_uncached, c.cache_read,
                                c.cache_write_5m, c.cache_write_1h, c.output, c.cost_usd)) AS priced_cost_usd
-        FROM ah.llm_call c JOIN ss ON ss.id = c.session_id
+        FROM ah.v_accounted_llm_call c JOIN ss ON ss.id = c.session_id
         WHERE c.ts >= since AND c.ts < until
         GROUP BY c.model),
     mx AS (

@@ -64,7 +64,8 @@ LLM calls
   never the parser's inherited timestamp. stopReason 'error' -> is_api_error, error_kind from
   errorMessage ("upstream_request_timeout: ..." -> upstream_request_timeout; "(400)" -> status 400).
   `usage` entries and compaction/branch_summary `usage` -> rows "pi:<uid>:<entry id>" with
-  stop_reason "usage:<kind>" / "compaction" / "branch_summary".
+  stop_reason "usage:<kind>" / "compaction" / "branch_summary". A lane usage summary retains
+  the exact attempt and step from its canonical note. This is not proof of indexed child coverage.
 
 Subagents
   The `subagent` tool call's meta carries its action, async flag and (from the result) mode and
@@ -151,7 +152,7 @@ AGENT = "pi"
 # Version 11 reclassifies the current pi-subagents parent wake text as a task notification.
 # Version 12 records the tools a codemode script ran (`nestedCalls`) as their own tool_call and tool_io rows.
 # Version 13 replays tool results to distinguish unknown outcomes and recover retained bash exit codes.
-PARSER_VERSION = "13"
+PARSER_VERSION = "13"  # Additive lane usage identity does not invalidate indexed sources or parser state.
 # The exact user-role wake texts pi-subagents sends after a pending subagent notice, oldest first.
 PARENT_WAKE_TEXTS = frozenset({
     "Subagent updates above.",
@@ -166,6 +167,8 @@ PARENT_WAKE_TEXTS = frozenset({
 ARTIFACT_PARSER_VERSION = "6-links1"
 # Resolved agent-file names are evidence, including custom agents and route suffixes such as -low.
 PI_AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+# loop-pi's async completion ledger emits `run ${runId} step ${index}`.
+LANE_USAGE_NOTE = re.compile(r"run ([A-Za-z0-9][A-Za-z0-9_.-]*) step (0|[1-9][0-9]{0,15})")
 KNOWN_TYPES = {"session", "message", "model_change", "thinking_level_change", "usage", "compaction",
                "branch_summary", "custom", "custom_message", "label", "session_info", "context_edit"}
 TERMINAL = {"stop", "length", "error", "aborted"}
@@ -574,7 +577,8 @@ class PiParser:
             rows.extend(self._thinking(record, uid, ts, pos))
         elif rtype == "usage":
             rows.extend(self._usage_row(record.get("usage"), f"pi:{uid}", as_str(record.get("model")),
-                                        f"usage:{as_str(record.get('kind')) or 'unknown'}", ts, pos))
+                                        f"usage:{as_str(record.get('kind')) or 'unknown'}", ts, pos,
+                                        usage_entry=record))
         elif rtype in {"compaction", "branch_summary"}:
             rows.extend(self._compaction(rtype, record, uid, ts, pos))
         elif rtype == "custom" and record.get("customType") == "loop-pi-speed":
@@ -939,10 +943,18 @@ class PiParser:
 
     def _usage_row(self, usage: Any, response_id: str, model: str | None, stop: str | None, ts: datetime,
                    pos: LinePos, turn: str | None = None, error: str | None = None,
-                   message: dict[str, Any] | None = None, entry_ts: datetime | None = None) -> list[Row]:
+                   message: dict[str, Any] | None = None, entry_ts: datetime | None = None, *,
+                   usage_entry: dict[str, Any] | None = None) -> list[Row]:
         if not isinstance(usage, dict):
             return []
         m = message or {}
+        run_id, step = None, None
+        if usage_entry is not None and stop == "usage:subagent":
+            note = as_str(usage_entry.get("note"))
+            if note is not None and (match := LANE_USAGE_NOTE.fullmatch(note)):
+                index = _progress_count(int(match[2]))
+                if index is not None:
+                    run_id, step = match[1], index
         raw_timing = m.get("loopPiTiming")
         timing = raw_timing if isinstance(raw_timing, dict) else {}
         raw_headers = timing.get("headers")
@@ -967,7 +979,9 @@ class PiParser:
                            duration_ms=duration, latency_basis="pi_request_to_entry" if duration is not None else None,
                            cost_usd=_recorded_cost(usage), cost_from_provider=provider_cost,
                            cost_estimate_usd=estimate, raw_stop_reason=as_str(m.get("rawStopReason")),
-                           api=as_str(m.get("api")), provider=as_str(m.get("provider")),
+                           api=as_str(m.get("api")),
+                           provider=as_str((usage_entry if usage_entry is not None else m).get("provider")),
+                           pi_lane_run_id=run_id, pi_lane_step=step,
                            ttft_ms=_interval_ms(start, _recorded_epoch_ms(timing.get("firstTokenAt"))),
                            attempts=_recorded_int(timing.get("attempts")),
                            processing_ms=_recorded_int(timing.get("processingMs")),

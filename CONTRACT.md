@@ -824,6 +824,36 @@ Migration `054_requeue_synthetic_rollups.sql` marks those sessions once more wit
 so a catalogue that applied 053 before its rollup wrote `synthetic_calls` is recomputed without a
 manual step or a rebuild; on any other catalogue it only recomputes them again.
 
+### pi lane usage summaries
+
+A pi `usage` entry retains its recorded provider on the `ah.llm_call` row. For a `subagent`
+entry the canonical `run <id> step <index>` note supplies `pi_lane_run_id` and `pi_lane_step`
+(migration 068). The run id is case-sensitive and is not a child session id. Missing or
+unrecognised notes leave both fields NULL without removing the summary. Applying the migration
+leaves existing rows NULL; the parser version is unchanged and existing offsets are not replayed.
+
+The raw row is kept. Combined accounting uses the lane's indexed calls instead of the summary
+once the native `<owner transcript stem>/<run id>/run-<step>/session.jsonl` has a model call in
+that file's custody and resolves to the exact owner and root in the same namespace. Tokens, cost,
+models and timestamps never establish identity. `ah.v_pi_lane_usage_detail` exposes the positive
+matches and `ah.v_accounted_llm_call` applies them across the catalogue. Selected loop totals and
+exports suppress only if they include the exact child as a whole member. Detail keeps its own day,
+model, namespace and service tier. The first indexed call can replace an entire summary; totals
+can read low temporarily or permanently if the rest is never indexed. An unproven association,
+such as a revival recorded under a different run id from its reused file, keeps the summary even if
+some detail might overlap. Artifact copies, generic spawn links and summary-only child files are not
+positive matches.
+
+After the migration, `agent-history backfill-pi-lane-usage --namespace <namespace> --session <uid>`
+can recover missing summary identity for one existing owner from its configured hot source. Start
+with `--dry-run`. The command takes the writer lock and refuses a marked rebuild. It checks the
+source's indexed size, mtime, checkpoints, header and exact summary response key at the indexed
+byte offset. An unavailable, changed or unreadable source aborts writes for that owner. An
+unrecognised note stays unmatched. Only the additive identity and missing provider are filled;
+raw usage, custody, offsets and parser state are unchanged. The normal post-pass refreshes the
+stored aggregates in the same transaction. There is no implicit historical reparse or archive
+admission.
+
 ### Pricing
 
 `ah.priced_usd(model, day, ...)` is the list price of a token bundle from `ah.model_pricing`.
