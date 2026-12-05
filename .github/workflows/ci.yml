@@ -115,7 +115,7 @@ jobs:
     name: secret-scan
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/secret-scan.yml@37f59996481ddf71715b3c9f0dddd01bd286447c # main
+    uses: rknightion/.github/.github/workflows/secret-scan.yml@1fdc4c4815f201294b83e6be34932db5e9f1ecd0 # v1.43.0
 
   # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
