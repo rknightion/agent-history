@@ -20,9 +20,10 @@ import json
 import os
 import re
 import shlex
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any, Sequence
+from typing import Any
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -34,12 +35,12 @@ from .model import CLAUDE_FAMILY
 
 ACTIVATED_AT = "1970-01-01T00:00:00Z"  # launches before this instant are ignored
 BARE_LAUNCH = re.compile(r"^`?\s*(\S*launch-[^\s`/]*\.(?:txt|md))\s*`?$")
-LANE_LINE = re.compile(r"^\s*Lane:\s*(\S+)", re.M)
+LANE_LINE = re.compile(r"^\s*Lane:\s*(\S+)", re.MULTILINE)
 # A lane-return block opens on a line of its own. Its JSON is decoded, so a fence quoted in a field's
 # text (a gate tail) never ends it early; the closing fence may follow the JSON on the same line.
-LANE_OPEN = re.compile(r"^ {0,3}```lane-return[ \t]*\r?\n", re.M)
+LANE_OPEN = re.compile(r"^ {0,3}```lane-return[ \t]*\r?\n", re.MULTILINE)
 LANE_CLOSE = re.compile(r"\s*```")
-FENCE_LINE_END = re.compile(r"```[ \t]*\r?$", re.M)
+FENCE_LINE_END = re.compile(r"```[ \t]*\r?$", re.MULTILINE)
 UNPARSED = object()
 LANE_STATUS_V2 = ("complete", "partial", "blocked", "failed")
 # The plain return a lane gives without a fenced block: its first non-empty line, exactly this.
@@ -61,7 +62,14 @@ START_SKEW = timedelta(seconds=120)  # a start ping may be stamped slightly befo
 FINISHED_EVIDENCE = ("completion_receipt", "next_launch", "report_write", "closeout")
 
 
-def _no_read(path: Any) -> str:  # noqa: ARG001
+def _one_row(cursor: psycopg.Cursor) -> tuple[Any, ...]:
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("expected a single database row")
+    return row
+
+
+def _no_read(path: Any) -> str:
     raise OSError("the indexer does not read launch files")
 
 
@@ -89,7 +97,7 @@ def _launch(text: str, cwd: str | None, ts_iso: str) -> dict[str, Any] | None:
         }
     try:
         found = parse_launch(text, cwd, ts_iso, ACTIVATED_AT, read_file=_no_read)
-    except Exception:
+    except Exception:  # noqa: BLE001 - Untrusted transcript text must never abort loop tagging.
         found = None
     if found:
         found["status"] = "resolved"
@@ -186,7 +194,7 @@ def _captured_launch(
         return None
     from .parse_pi import source_output_truncated
 
-    cwd = conn.execute("SELECT cwd FROM ah.session WHERE id = %s", (root_id,)).fetchone()[0]
+    cwd = _one_row(conn.execute("SELECT cwd FROM ah.session WHERE id = %s", (root_id,)))[0]
     texts = set()
     for raw, output, result in conn.execute(
         "SELECT i.input_text, i.output_text, i.result_json FROM ah.tool_io i JOIN ah.tool_call t "
@@ -500,8 +508,10 @@ def _valid_completions(conn: psycopg.Connection, uid: str | None = None) -> dict
     """
     if uid is None:
         scope, params = (
-            "l.mode IS DISTINCT FROM 'v3' AND l.mode IS DISTINCT FROM 'run' "
-            "AND NOT COALESCE(l.end_evidence = ANY(%s), false)",
+            (
+                "l.mode IS DISTINCT FROM 'v3' AND l.mode IS DISTINCT FROM 'run' "
+                "AND NOT COALESCE(l.end_evidence = ANY(%s), false)"
+            ),
             (list(FINISHED_EVIDENCE),),
         )
     else:
@@ -706,13 +716,15 @@ def _refresh_identity(
     Report contents come from completed successful structured writes of the exact report path.
     Shell command strings are not interpreted. Keep this independent of terminal-evidence tagging.
     """
-    initial = conn.execute(
-        "SELECT (SELECT count(*) FROM ah.meta WHERE key IN "
-        "('loops_identity_projection_v1', 'loops_lanes_projection_v1')) < 2"
-    ).fetchone()[0]
+    initial = _one_row(
+        conn.execute(
+            "SELECT (SELECT count(*) FROM ah.meta WHERE key IN "
+            "('loops_identity_projection_v1', 'loops_lanes_projection_v1')) < 2"
+        )
+    )[0]
     # Start receipts first seen since the last pass re-project their launch even when it is finished.
     mark = conn.execute("SELECT value FROM ah.meta WHERE key = 'loops_receipt_identity_seen'").fetchone()
-    newest = conn.execute("SELECT max(seen_at) FROM ah.loop_receipt WHERE kind = 'started'").fetchone()[0]
+    newest = _one_row(conn.execute("SELECT max(seen_at) FROM ah.loop_receipt WHERE kind = 'started'"))[0]
     rows = conn.execute(
         """
         WITH ordered_launches AS (
@@ -1198,7 +1210,7 @@ def _state_body_valid(event, *, schema=None) -> bool:
     return True
 
 
-class _StateEvents(list):
+class _StateEvents(list[dict[str, Any]]):
     """Projected observations with a complete pre-filter framed-event fingerprint ledger."""
 
     def __init__(self, events=(), *, ledger=None, dialect="v1"):
@@ -1284,7 +1296,7 @@ def _read_state_progress(content: str, *, identity_only: bool = False):
         ):
             return None
         try:
-            at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            at = datetime.fromisoformat(ts)
         except ValueError:
             return None
         previous = seq
@@ -1312,7 +1324,7 @@ def _read_state_progress(content: str, *, identity_only: bool = False):
             ):
                 continue
             try:
-                activity_at = datetime.fromisoformat(activity.replace("Z", "+00:00"))
+                activity_at = datetime.fromisoformat(activity)
             except ValueError:
                 continue
             events.append({**event, "at": activity_at, "_observed_at": at})
@@ -1321,10 +1333,9 @@ def _read_state_progress(content: str, *, identity_only: bool = False):
         elif ev in ("return", "watch", "judgement", "gate"):
             # Live structure only (lanes, watches, the latest judgement); no outcome counts these.
             events.append({**event, "at": at})
-        elif ev == "close":
+        elif ev == "close" and opened is not None and event["by"] in ("root", "dispatcher"):
             # Neither a pre-open close nor a worker/daemon observation establishes an end.
-            if opened is not None and event["by"] in ("root", "dispatcher"):
-                events.append({**event, "at": at})
+            events.append({**event, "at": at})
     return (*opened, events) if opened and valid_frames() else None
 
 
@@ -1404,7 +1415,7 @@ def state_cohorts(
         if started is not None:
             windows.setdefault((repo, label, goal), []).append((uid, started - START_SKEW, following))
     snapshots = {}
-    result = {}
+    result: dict[str, list[tuple[datetime, list[dict[str, Any]]]]] = {}
     for uid, repo, label, goal, started, following, tied in rows:
         if tied or started is None or launch_uid is not None and uid != launch_uid:
             continue
@@ -1431,7 +1442,7 @@ def state_cohorts(
                             _StateEvents([{"ev": "invalid", "seq": 0, "at": opened}], dialect=prefix_events.dialect),
                         )
                     )
-        cohorts = []
+        cohorts: list[tuple[datetime, list[dict[str, Any]]]] = []
         for digest, opened, events in snapshots[key]:
             if digest != goal:
                 continue
@@ -1496,7 +1507,7 @@ def state_outcomes(cohorts: list[tuple[datetime, list[dict[str, Any]]]]) -> tupl
                 and (kind != "land" or event["by"] in ("root", "dispatcher"))
             }
             result.append(len(tasks))
-    return tuple(result)
+    return result[0], result[1], result[2]
 
 
 def _refresh_state_counts(conn: psycopg.Connection) -> None:
@@ -1628,34 +1639,36 @@ def _tag_root(conn: psycopg.Connection, root_id: int) -> int:
             end_ts, evidence = next_ts, "next_launch"
         if end_ts is None:
             end_ts, evidence = root_last, "root_last_event"
-        loop_id = conn.execute(
-            "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, campaign_slug, loop_number, "
-            "naming, mode, report_path, goal_path, launch_path, launch_sha256, launch_ts, end_ts, end_evidence, budget_s) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-            "ON CONFLICT (launch_uid) DO UPDATE SET end_ts = EXCLUDED.end_ts, end_evidence = EXCLUDED.end_evidence, "
-            "status = EXCLUDED.status, report_path = EXCLUDED.report_path, loop_number = EXCLUDED.loop_number, "
-            "repo_slug = EXCLUDED.repo_slug, campaign_slug = EXCLUDED.campaign_slug, naming = EXCLUDED.naming, "
-            "goal_path = EXCLUDED.goal_path, launch_path = EXCLUDED.launch_path, "
-            "launch_sha256 = EXCLUDED.launch_sha256, mode = EXCLUDED.mode, budget_s = EXCLUDED.budget_s RETURNING id",
-            (
-                f"{root_key}:{event_uid}",
-                root_id,
-                hit["status"],
-                meta.get("repo_slug"),
-                meta.get("campaign_slug"),
-                hit.get("loop"),
-                meta.get("naming"),
-                hit.get("mode"),
-                hit.get("report"),
-                meta.get("goal_path"),
-                hit.get("launch_path"),
-                hit.get("launch_sha256"),
-                ts,
-                end_ts,
-                evidence,
-                hit.get("budget"),
-            ),
-        ).fetchone()[0]
+        loop_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, campaign_slug, loop_number, "
+                "naming, mode, report_path, goal_path, launch_path, launch_sha256, launch_ts, end_ts, end_evidence, budget_s) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (launch_uid) DO UPDATE SET end_ts = EXCLUDED.end_ts, end_evidence = EXCLUDED.end_evidence, "
+                "status = EXCLUDED.status, report_path = EXCLUDED.report_path, loop_number = EXCLUDED.loop_number, "
+                "repo_slug = EXCLUDED.repo_slug, campaign_slug = EXCLUDED.campaign_slug, naming = EXCLUDED.naming, "
+                "goal_path = EXCLUDED.goal_path, launch_path = EXCLUDED.launch_path, "
+                "launch_sha256 = EXCLUDED.launch_sha256, mode = EXCLUDED.mode, budget_s = EXCLUDED.budget_s RETURNING id",
+                (
+                    f"{root_key}:{event_uid}",
+                    root_id,
+                    hit["status"],
+                    meta.get("repo_slug"),
+                    meta.get("campaign_slug"),
+                    hit.get("loop"),
+                    meta.get("naming"),
+                    hit.get("mode"),
+                    hit.get("report"),
+                    meta.get("goal_path"),
+                    hit.get("launch_path"),
+                    hit.get("launch_sha256"),
+                    ts,
+                    end_ts,
+                    evidence,
+                    hit.get("budget"),
+                ),
+            )
+        )[0]
         _tag_tree(conn, loop_id, root_id, ts, next_ts)
     return len(launches) + _tag_runs(conn, root_id, root_key, root_last)
 
@@ -1693,7 +1706,7 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
     starts: dict[str, tuple[str, Any]] = {}
     for io_uid, tool, raw, cwd, ts, output in conn.execute(RUN_WRITES_SQL, (root_id,)):
         if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-            r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.I
+            r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
         ):
             continue
         for authority in loop_identity_run.authority_targets(tool, raw, cwd):
@@ -1789,9 +1802,9 @@ def _bind_run_executors(conn: psycopg.Connection) -> None:
     # and each run's end and lanes depend on the others already being its own.
     handed: list[tuple[int, int, Any, Any]] = []
     for loop_id, (started, session_id) in chosen.items():
-        planner, report = conn.execute(
-            "SELECT root_session_id, report_path FROM ah.loop_run WHERE id = %s", (loop_id,)
-        ).fetchone()
+        planner, report = _one_row(
+            conn.execute("SELECT root_session_id, report_path FROM ah.loop_run WHERE id = %s", (loop_id,))
+        )
         # What the planner's own tree tagged onto the run (its scouts, heuristic matches) is not the
         # executor's work: detach it, and the executor's tree is tagged on below.
         detached = [
@@ -1821,11 +1834,13 @@ def _refresh_executor_run(conn: psycopg.Connection, loop_id: int, owner_id: int,
     executor, so a run that still carries one of those is recomputed from the executor's own next
     run or last event. Closeout and receipt evidence belongs to the passes that set it.
     """
-    following = conn.execute(
-        "SELECT min(n.launch_ts) FROM ah.loop_run n WHERE n.mode = %s AND n.launch_ts > %s AND n.id <> %s "
-        "AND (n.report_path = %s OR n.root_session_id = %s)",
-        (loop_identity_run.MODE, started, loop_id, report, owner_id),
-    ).fetchone()[0]
+    following = _one_row(
+        conn.execute(
+            "SELECT min(n.launch_ts) FROM ah.loop_run n WHERE n.mode = %s AND n.launch_ts > %s AND n.id <> %s "
+            "AND (n.report_path = %s OR n.root_session_id = %s)",
+            (loop_identity_run.MODE, started, loop_id, report, owner_id),
+        )
+    )[0]
     if following is not None:
         conn.execute(
             "UPDATE ah.loop_run SET end_ts = %s, end_evidence = 'next_launch' WHERE id = %s "
@@ -2054,7 +2069,7 @@ def _refresh_lane_returns(conn: psycopg.Connection) -> list[str]:
     changed = []
     for lane_id, loop_id, session_id, method, uid, status in lanes:
         _lane(conn, loop_id, session_id, method)
-        if conn.execute("SELECT return_status FROM ah.lane WHERE id = %s", (lane_id,)).fetchone()[0] != status:
+        if _one_row(conn.execute("SELECT return_status FROM ah.lane WHERE id = %s", (lane_id,)))[0] != status:
             changed.append(uid)
     following = str(lanes[-1][0]) if len(lanes) == LANE_RETURNS_BATCH else "complete"
     conn.execute(

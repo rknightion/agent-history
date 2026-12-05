@@ -13,19 +13,37 @@ import math
 import os
 import re
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from . import model, telemetry
 from .common import clean_text, parse_ts
-from .model import (KEEP, MAX, MERGE, MIN, NOTHING, OR, UPDATE, AttachmentRow, FileContext, LinePos, MessageRow,
-                    ParseIssueRow, RecordTypeRow, Row, SessionKey, SessionRow, ToolIoRow)
+from .model import (
+    KEEP,
+    MAX,
+    MERGE,
+    MIN,
+    NOTHING,
+    OR,
+    UPDATE,
+    AttachmentRow,
+    FileContext,
+    LinePos,
+    MessageRow,
+    ParseIssueRow,
+    RecordTypeRow,
+    Row,
+    SessionKey,
+    SessionRow,
+    ToolIoRow,
+)
 
 HOT_ROOT: Path | None = None    # archive layout: <root>/<namespace>/... (optional)
 COLD_ROOT: Path | None = None   # second archive tier, checked for fresh receipts (optional)
@@ -134,7 +152,10 @@ class SourceEntry:
 
     @property
     def path(self) -> Path:
-        return self.hot or self.cold  # type: ignore[return-value]
+        found = self.hot or self.cold
+        if found is None:
+            raise ValueError(f"source entry {self.rel_path!r} has neither hot nor cold path")
+        return found
 
     @property
     def tier(self) -> str:
@@ -441,13 +462,20 @@ TOOL_IO_TEXT = {"input_text": "input", "output_text": "output", "stdout_text": "
                 "stderr_text": "stderr", "result_json": "result"}
 
 
+def _one_row(cursor: psycopg.Cursor) -> tuple[Any, ...]:
+    row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("expected a single database row")
+    return row
+
+
 class Writer:
     """Turns row objects into upserts inside the caller's transaction."""
 
     def __init__(self, conn: psycopg.Connection) -> None:
         self.conn = conn
         self.session_ids: dict[SessionKey, int] = {}
-        self._sql: dict[tuple[type[Row], tuple[str, ...]], str] = {}
+        self._sql: dict[tuple[type[Row], tuple[str, ...]], LiteralString] = {}
 
     def session_id(self, key: SessionKey) -> int:
         cached = self.session_ids.get(key)
@@ -468,13 +496,13 @@ class Writer:
         return row[0]
 
     @staticmethod
-    def key_columns(cls: type[Row]) -> tuple[str, ...]:
-        if cls is ParseIssueRow:
+    def key_columns(row_cls: type[Row]) -> tuple[str, ...]:
+        if row_cls is ParseIssueRow:
             return ("source_id", "byte_offset", "kind")
-        ref = SESSION_REF_COLUMN.get(cls.TABLE, "session_id")
-        return tuple(ref if k == "session" else k for k in cls.KEY)
+        ref = SESSION_REF_COLUMN.get(row_cls.TABLE, "session_id")
+        return tuple(ref if k == "session" else k for k in row_cls.KEY)
 
-    def _statement(self, cls: type[Row], columns: tuple[str, ...]) -> str:
+    def _statement(self, cls: type[Row], columns: tuple[str, ...]) -> LiteralString:
         cache_key = (cls, columns)
         sql = self._sql.get(cache_key)
         if sql:
@@ -537,8 +565,8 @@ class Writer:
             sql = head + "DO UPDATE SET " + ", ".join(updates) + guard
         else:
             sql = head + ("DO UPDATE SET " + ", ".join(updates) if updates else "DO NOTHING")
-        self._sql[cache_key] = sql
-        return sql
+        self._sql[cache_key] = cast(LiteralString, sql)
+        return self._sql[cache_key]
 
     def write(self, rows: list[Row], source_id: int, ctx: FileContext) -> set[int]:
         """Upsert rows; return the session ids they touched."""
@@ -619,7 +647,7 @@ class Writer:
                 sets.append(f"{name} = %s")
             params.append(adapt(value))
         params.append(sid)
-        self.conn.execute(f"UPDATE ah.session SET {', '.join(sets)} WHERE id = %s", params)
+        self.conn.execute(cast(LiteralString, f"UPDATE ah.session SET {', '.join(sets)} WHERE id = %s"), params)
 
     def _write_record_type(self, row: RecordTypeRow) -> None:
         self.conn.execute(
@@ -641,7 +669,12 @@ class Writer:
 
 def parser_for(agent: str, role: str | None = None) -> tuple[type, str]:
     if agent == "opencode" and role in ("opencode_v2", "opencode_hooks"):
-        from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION, OpenCodeHooksParser, OpenCodeParser
+        from .parse_opencode import (
+            HOOKS_PARSER_VERSION,
+            PARSER_VERSION,
+            OpenCodeHooksParser,
+            OpenCodeParser,
+        )
         if role == "opencode_hooks":
             return OpenCodeHooksParser, HOOKS_PARSER_VERSION
         return OpenCodeParser, PARSER_VERSION
@@ -740,7 +773,7 @@ def process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry,
     """Index one source. Any failure is contained to this file: rolled back, recorded, skipped."""
     try:
         _process_source(conn, writer, entry, existing, stats)
-    except Exception as exc:  # one bad file must never stop the run
+    except Exception as exc:  # noqa: BLE001 - One bad file must never stop the run.
         conn.rollback()
         writer.session_ids.clear()
         stats.errors += 1
@@ -800,13 +833,15 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
     tier_cols = (entry.tier, entry.hot is not None, entry.cold is not None, stat.st_size, stat.st_mtime_ns)
 
     if existing is None:
-        source_id = conn.execute(
-            "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
-            "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-            (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
-             entry.logical_uid, *tier_cols, parser_version),
-        ).fetchone()[0]
+        source_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
+                "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
+                 entry.logical_uid, *tier_cols, parser_version),
+            )
+        )[0]
         conn.commit()
         offset, line_base, state = 0, 0, {}
     else:
@@ -958,12 +993,14 @@ def _process_superseded_source(conn: psycopg.Connection, entry: SourceEntry, exi
         return
     with conn.transaction():
         if existing is None:
-            source_id = conn.execute(
-                "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
-                "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
-                 entry.logical_uid, *tier_cols, OPENCODE_SUPERSEDED)).fetchone()[0]
+            source_id = _one_row(
+                conn.execute(
+                    "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
+                    "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                    (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
+                     entry.logical_uid, *tier_cols, OPENCODE_SUPERSEDED))
+            )[0]
             prior = OPENCODE_SUPERSEDED
         else:
             source_id, prior = existing["id"], existing["parser_version"]
@@ -993,7 +1030,7 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
                 continue
             try:
                 rows.extend(parser.line(record, pos))
-            except Exception as exc:  # parser bug on one record must not stop the file
+            except Exception as exc:  # noqa: BLE001 - Parser bug on one record must not stop the file.
                 rows.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="parser_exception",
                                           line_number=pos.line_number, detail=type(exc).__name__))
         rows.extend(parser.flush())
@@ -1056,6 +1093,7 @@ def _process_progress_source(conn: psycopg.Connection, writer: Writer, entry: So
     read, never a lookup in a different home. The source hash describes the exact opened snapshot.
     """
     import stat as stat_module
+
     from .parse_pi import PROGRESS_PARSER_VERSION, progress_row
     try:
         fd = os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -1078,17 +1116,19 @@ def _process_progress_source(conn: psycopg.Connection, writer: Writer, entry: So
     ctx = FileContext(str(entry.path), entry.rel_path, entry.namespace, entry.agent, entry.profile,
                       entry.machine, entry.role)
     with conn.transaction():
-        source_id = conn.execute(
-            "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
-            "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version, indexed_offset, "
-            "line_count, head_sha256, status, indexed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,'indexed',now()) "
-            "ON CONFLICT (rel_path) DO UPDATE SET size_bytes=EXCLUDED.size_bytes, mtime_ns=EXCLUDED.mtime_ns, "
-            "head_sha256=EXCLUDED.head_sha256, indexed_offset=EXCLUDED.indexed_offset, indexed_at=now(), "
-            "tier=EXCLUDED.tier, available_hot=EXCLUDED.available_hot, available_cold=EXCLUDED.available_cold, "
-            "status='indexed' RETURNING id",
-            (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
-             entry.logical_uid, entry.tier, entry.hot is not None, entry.cold is not None, len(raw), after.st_mtime_ns,
-             PROGRESS_PARSER_VERSION, len(raw), hashlib.sha256(raw).hexdigest())).fetchone()[0]
+        source_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
+                "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version, indexed_offset, "
+                "line_count, head_sha256, status, indexed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,'indexed',now()) "
+                "ON CONFLICT (rel_path) DO UPDATE SET size_bytes=EXCLUDED.size_bytes, mtime_ns=EXCLUDED.mtime_ns, "
+                "head_sha256=EXCLUDED.head_sha256, indexed_offset=EXCLUDED.indexed_offset, indexed_at=now(), "
+                "tier=EXCLUDED.tier, available_hot=EXCLUDED.available_hot, available_cold=EXCLUDED.available_cold, "
+                "status='indexed' RETURNING id",
+                (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
+                 entry.logical_uid, entry.tier, entry.hot is not None, entry.cold is not None, len(raw), after.st_mtime_ns,
+                 PROGRESS_PARSER_VERSION, len(raw), hashlib.sha256(raw).hexdigest()))
+        )[0]
         touched = writer.write([row], source_id, ctx)
         for sid in touched:
             # A checkpoint can precede the session file. Identify its stub without fabricating
@@ -1116,6 +1156,7 @@ def _process_subagent_meta_source(conn: psycopg.Connection, writer: Writer, entr
     unchanged file is skipped on its stat alone, and a changed one replaces its session's row.
     spawnDepth is also copied to the session; no other session column is touched."""
     import stat as stat_module
+
     from .parse_claude import subagent_meta
     try:
         current = entry.path.stat()
@@ -1144,17 +1185,19 @@ def _process_subagent_meta_source(conn: psycopg.Connection, writer: Writer, entr
     if row is None or not session_uid or not agent_id:
         return
     with conn.transaction():
-        source_id = conn.execute(
-            "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
-            "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version, indexed_offset, "
-            "line_count, head_sha256, status, indexed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,'indexed',now()) "
-            "ON CONFLICT (rel_path) DO UPDATE SET size_bytes=EXCLUDED.size_bytes, mtime_ns=EXCLUDED.mtime_ns, "
-            "head_sha256=EXCLUDED.head_sha256, indexed_offset=EXCLUDED.indexed_offset, indexed_at=now(), "
-            "parser_version=EXCLUDED.parser_version, tier=EXCLUDED.tier, available_hot=EXCLUDED.available_hot, "
-            "available_cold=EXCLUDED.available_cold, status='indexed' RETURNING id",
-            (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
-             entry.logical_uid, entry.tier, entry.hot is not None, entry.cold is not None, len(raw), after.st_mtime_ns,
-             SUBAGENT_META_PARSER_VERSION, len(raw), hashlib.sha256(raw).hexdigest())).fetchone()[0]
+        source_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, logical_uid, "
+                "tier, available_hot, available_cold, size_bytes, mtime_ns, parser_version, indexed_offset, "
+                "line_count, head_sha256, status, indexed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,1,%s,'indexed',now()) "
+                "ON CONFLICT (rel_path) DO UPDATE SET size_bytes=EXCLUDED.size_bytes, mtime_ns=EXCLUDED.mtime_ns, "
+                "head_sha256=EXCLUDED.head_sha256, indexed_offset=EXCLUDED.indexed_offset, indexed_at=now(), "
+                "parser_version=EXCLUDED.parser_version, tier=EXCLUDED.tier, available_hot=EXCLUDED.available_hot, "
+                "available_cold=EXCLUDED.available_cold, status='indexed' RETURNING id",
+                (entry.rel_path, entry.namespace, entry.agent, entry.profile, entry.machine, entry.role,
+                 entry.logical_uid, entry.tier, entry.hot is not None, entry.cold is not None, len(raw), after.st_mtime_ns,
+                 SUBAGENT_META_PARSER_VERSION, len(raw), hashlib.sha256(raw).hexdigest()))
+        )[0]
         sid = writer.session_id(SessionKey(entry.agent, session_uid, agent_id))
         values = [row[c] for c in SUBAGENT_META_COLUMNS]
         conn.execute(
@@ -1178,7 +1221,7 @@ def _process_subagent_meta_source(conn: psycopg.Connection, writer: Writer, entr
 # --- post passes -------------------------------------------------------------------------------
 
 
-LINK_SQL = [
+LINK_SQL: list[LiteralString] = [
     # Claude-family subagents (claude, opencode, antigravity; parent and child share the agent): root = the main session with the same sessionId; parent = the session
     # that spawned it (nested agents), else the main session. Runs over every unresolved row so a
     # parent that arrives in a later run still links its children.
@@ -1625,11 +1668,13 @@ _KNOWN = ("EXISTS (SELECT 1 FROM ah.backlog_task b WHERE b.task_key = {k}.task_k
 TASK_REF_SYNC_SQL = (
     "DELETE FROM ah.task_ref r WHERE r.session_id IN {scope} AND NOT (" + _KNOWN.format(k="r") + " AND EXISTS ("
     "SELECT 1 FROM ah.task_mention k WHERE k.session_id = r.session_id AND k.task_key = r.task_key))",
-    "UPDATE ah.task_ref r SET first_ts = k.first_ts, last_ts = k.last_ts, mentions = k.mentions, "
-    "in_human = k.in_human, in_brief = k.in_brief FROM ah.task_mention k "
-    "WHERE r.session_id IN {scope} AND k.session_id = r.session_id AND k.task_key = r.task_key "
-    "AND (r.first_ts, r.last_ts, r.mentions, r.in_human, r.in_brief) "
-    "IS DISTINCT FROM (k.first_ts, k.last_ts, k.mentions, k.in_human, k.in_brief)",
+    (
+        "UPDATE ah.task_ref r SET first_ts = k.first_ts, last_ts = k.last_ts, mentions = k.mentions, "
+        "in_human = k.in_human, in_brief = k.in_brief FROM ah.task_mention k "
+        "WHERE r.session_id IN {scope} AND k.session_id = r.session_id AND k.task_key = r.task_key "
+        "AND (r.first_ts, r.last_ts, r.mentions, r.in_human, r.in_brief) "
+        "IS DISTINCT FROM (k.first_ts, k.last_ts, k.mentions, k.in_human, k.in_brief)"
+    ),
     "INSERT INTO ah.task_ref (session_id, task_key, first_ts, last_ts, mentions, in_human, in_brief) "
     "SELECT k.session_id, k.task_key, k.first_ts, k.last_ts, k.mentions, k.in_human, k.in_brief "
     "FROM ah.task_mention k WHERE k.session_id IN {scope} AND " + _KNOWN.format(k="k") + " "
@@ -1644,10 +1689,12 @@ def task_refs(conn: psycopg.Connection) -> str:
     re-derives task_ref from the stored mentions. Returns "full" for a message rescan, else
     "incremental".
     """
-    prefixes, tasks = conn.execute(
-        "SELECT md5(COALESCE((SELECT string_agg(prefix || ':' || COALESCE(zero_pad, 0), ',' ORDER BY prefix) "
-        "FROM ah.task_prefix), '')), md5(COALESCE((SELECT string_agg(task_key, ',' ORDER BY task_key) "
-        "FROM ah.backlog_task WHERE status IS DISTINCT FROM 'removed'), ''))").fetchone()
+    prefixes, tasks = _one_row(
+        conn.execute(
+            "SELECT md5(COALESCE((SELECT string_agg(prefix || ':' || COALESCE(zero_pad, 0), ',' ORDER BY prefix) "
+            "FROM ah.task_prefix), '')), md5(COALESCE((SELECT string_agg(task_key, ',' ORDER BY task_key) "
+            "FROM ah.backlog_task WHERE status IS DISTINCT FROM 'removed'), ''))")
+    )
     stored = dict(conn.execute(
         "SELECT key, value FROM ah.meta WHERE key IN ('task_mention_hash', 'task_ref_hash')").fetchall())
     dirty = "(SELECT session_id FROM dirty_now)"
@@ -1669,13 +1716,13 @@ def task_refs(conn: psycopg.Connection) -> str:
 
 
 @telemetry.instrument_pass("postpass.pass")
-def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict[str, int]:
+def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict[str, Any]:
     """Link, roll up and loop-tag the sessions dirty at the start; marks added meanwhile survive.
 
     Also runs the v4 structure passes (structure.py) and appends one change_log row per changed
     session under refresh_id (allocated here when the caller did not)."""
     from . import loops, structure
-    result: dict[str, int] = {}
+    result: dict[str, Any] = {}
     with conn.transaction():
         standalone = refresh_id is None
         if refresh_id is None:
@@ -1726,11 +1773,11 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         # Retract disproven relaunch projections before resolving physical lineage; valid
         # relaunch roots retain their existing orchestration-root projection in the chain.
         _link_pi_lineage(conn)
-        dirty = conn.execute("SELECT count(*) FROM dirty_now").fetchone()[0]
+        dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:
             result.update(loops.refresh_live(conn))
-            result["task_refs"] = task_refs(conn)  # type: ignore[assignment]  (prefix changes rescan)
+            result["task_refs"] = task_refs(conn)
             result.update(structure.session_embeddings(conn))
             if standalone:
                 finish_refresh(conn, refresh_id, True)
@@ -1740,7 +1787,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         for statement in LINK_SQL:
             conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
         conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
-        result["task_refs"] = task_refs(conn)  # type: ignore[assignment]
+        result["task_refs"] = task_refs(conn)
         result.update(loops.run(conn))
         result.update(loops.refresh_live(conn))
         result.update(structure.run(conn, refresh_id))
@@ -1752,7 +1799,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
 
 def new_refresh(conn: psycopg.Connection, kind: str) -> int:
     """Allocate a refresh id (ah.refresh_id_seq, never reset) and open its refresh_log row."""
-    refresh_id = conn.execute("SELECT nextval('ah.refresh_id_seq')").fetchone()[0]
+    refresh_id = _one_row(conn.execute("SELECT nextval('ah.refresh_id_seq')"))[0]
     conn.execute("INSERT INTO ah.refresh_log (refresh_id, kind) VALUES (%s, %s)", (refresh_id, kind))
     return refresh_id
 
@@ -1772,7 +1819,7 @@ def finish_refresh(conn: psycopg.Connection, refresh_id: int, ok: bool) -> None:
 
 
 def write_metrics(conn: psycopg.Connection | None, stats: RunStats, cold_ok: bool, success: bool,
-                  path: Path = TEXTFILE, previous_success: float | None = None) -> None:
+                  path: Path | None = TEXTFILE, previous_success: float | None = None) -> None:
     lines = [
         "# HELP agent_history_run_success Whether the last index run succeeded.",
         "# TYPE agent_history_run_success gauge",
@@ -1802,38 +1849,48 @@ def write_metrics(conn: psycopg.Connection | None, stats: RunStats, cold_ok: boo
             lines += ["# TYPE agent_history_sources gauge"]
             for status, count in conn.execute("SELECT status, count(*) FROM ah.source_file GROUP BY 1"):
                 lines.append(f'agent_history_sources{{status="{status}"}} {count}')
-            lag = conn.execute("SELECT COALESCE(sum(GREATEST(size_bytes - indexed_offset, 0)),0) FROM ah.source_file "
-                               "WHERE status <> 'unavailable'").fetchone()[0]
+            lag = _one_row(
+                conn.execute("SELECT COALESCE(sum(GREATEST(size_bytes - indexed_offset, 0)),0) FROM ah.source_file "
+                             "WHERE status <> 'unavailable'")
+            )[0]
             lines += ["# TYPE agent_history_lag_bytes gauge", f"agent_history_lag_bytes {lag}"]
             lines += ["# TYPE agent_history_parse_issues_total gauge"]
             for kind, count in conn.execute("SELECT kind, count(*) FROM ah.parse_issue GROUP BY 1"):
                 lines.append(f'agent_history_parse_issues_total{{kind="{kind}"}} {count}')
-            unresolved = conn.execute(
-                "SELECT count(*) FROM ah.subagent_spawn WHERE child_session_id IS NULL "
-                "AND (child_agent_id IS NOT NULL OR child_task_name IS NOT NULL)").fetchone()[0]
-            orphans = conn.execute(
-                "SELECT count(*) FROM ah.session WHERE NOT is_stub AND root_session_id IS NULL").fetchone()[0]
+            unresolved = _one_row(
+                conn.execute(
+                    "SELECT count(*) FROM ah.subagent_spawn WHERE child_session_id IS NULL "
+                    "AND (child_agent_id IS NOT NULL OR child_task_name IS NOT NULL)")
+            )[0]
+            orphans = _one_row(
+                conn.execute(
+                    "SELECT count(*) FROM ah.session WHERE NOT is_stub AND root_session_id IS NULL")
+            )[0]
             lines += ["# TYPE agent_history_unresolved_links gauge",
                       f'agent_history_unresolved_links{{kind="spawn_child"}} {unresolved}',
                       f'agent_history_unresolved_links{{kind="session_root"}} {orphans}']
-            dirty = conn.execute("SELECT count(*) FROM ah.dirty_session").fetchone()[0]
+            dirty = _one_row(conn.execute("SELECT count(*) FROM ah.dirty_session"))[0]
             lines += ["# TYPE agent_history_dirty_sessions gauge", f"agent_history_dirty_sessions {dirty}"]
             lines += ["# TYPE agent_history_rows gauge"]
             for table in ("session", "turn", "message", "llm_call", "tool_call", "tool_op", "subagent_spawn",
                           "git_event", "loop_run", "lane", "tool_io", "attachment", "file_touch"):
-                est = conn.execute("SELECT reltuples::bigint FROM pg_class WHERE oid = %s::regclass",
-                                   (f"ah.{table}",)).fetchone()[0]
+                est = _one_row(
+                    conn.execute("SELECT reltuples::bigint FROM pg_class WHERE oid = %s::regclass",
+                                 (f"ah.{table}",))
+                )[0]
                 lines.append(f'agent_history_rows{{table="{table}"}} {max(est, 0)}')
             conn.rollback()
         except psycopg.Error:
             conn.rollback()
-    if path.parent.is_dir():
+    if path is not None and path.parent.is_dir():
         tmp = path.with_suffix(".prom.tmp")
         tmp.write_text("\n".join(lines) + "\n")
         os.replace(tmp, path)
 
 
-def previous_success_timestamp(path: Path = TEXTFILE) -> float | None:
+def previous_success_timestamp(path: Path | None = TEXTFILE) -> float | None:
+    if path is None:
+        return None
     try:
         for line in path.read_text().splitlines():
             if line.startswith("agent_history_last_success_timestamp_seconds "):
@@ -1884,7 +1941,8 @@ def schema_hash() -> str:
     digest = hashlib.sha256()
     for path in schema_sources():
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
-    from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION as OPENCODE_PARSER_VERSION
+    from .parse_opencode import HOOKS_PARSER_VERSION
+    from .parse_opencode import PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
     digest.update(f"{SCHEMA_VERSION}:{model.PARSER_VERSION_CLAUDE}:{model.PARSER_VERSION_CODEX}:{PI_PARSER_VERSION}".encode())
     digest.update(f":opencode:{OPENCODE_PARSER_VERSION}:{HOOKS_PARSER_VERSION}".encode())
@@ -1899,7 +1957,8 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
     The baseline is the squashed schema, applied only to a database without schema `ah`.
     Migrations after it are numbered and recorded in ah.meta as `migration:<file>`.
     """
-    from .parse_opencode import HOOKS_PARSER_VERSION, PARSER_VERSION as OPENCODE_PARSER_VERSION
+    from .parse_opencode import HOOKS_PARSER_VERSION
+    from .parse_opencode import PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
     wanted = schema_hash()
     if not force:
@@ -1913,9 +1972,9 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK + 1,))
         conn.execute("SET LOCAL lock_timeout = '30s'")
-        present = conn.execute("SELECT to_regclass('ah.meta') IS NOT NULL").fetchone()[0]
+        present = _one_row(conn.execute("SELECT to_regclass('ah.meta') IS NOT NULL"))[0]
         if not present:
-            conn.execute((SQL_DIR / "baseline.sql").read_text())
+            conn.execute(cast(LiteralString, (SQL_DIR / "baseline.sql").read_text()))
             conn.execute("SET LOCAL search_path = ah, public")
         applied = {r[0] for r in conn.execute("SELECT key FROM ah.meta WHERE key LIKE 'migration:%%'")}
         migrations = SQL_DIR / "migrations"
@@ -1923,12 +1982,12 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
             for script in sorted(migrations.glob("*.sql")):
                 key = f"migration:{script.name}"
                 if key not in applied:
-                    conn.execute(script.read_text())
+                    conn.execute(cast(LiteralString, script.read_text()))
                     conn.execute("INSERT INTO ah.meta VALUES (%s, now()::text)", (key,))
         for name in ANALYTICS_FILES:
             script = SQL_DIR / name
             if script.exists():
-                conn.execute(script.read_text())
+                conn.execute(cast(LiteralString, script.read_text()))
         for key, value in (("schema_version", SCHEMA_VERSION),
                            ("parser_version_claude", model.PARSER_VERSION_CLAUDE),
                            ("parser_version_codex", model.PARSER_VERSION_CODEX),
@@ -1948,7 +2007,7 @@ def create_post_load_indexes(conn: psycopg.Connection) -> None:
         conn.execute("SET max_parallel_maintenance_workers = 4")
         for table in ("message", "llm_call", "tool_call", "session", "turn", "tool_io"):
             conn.execute(f"ANALYZE ah.{table}")
-        conn.execute((SQL_DIR / "indexes_post_load.sql").read_text())
+        conn.execute(cast(LiteralString, (SQL_DIR / "indexes_post_load.sql").read_text()))
     finally:
         conn.autocommit = False
 
@@ -1967,7 +2026,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
     a stored zero), is recorded as `stats.usage_fill_failed`, and never fails the pass."""
     stats = RunStats()
     previous = previous_success_timestamp(textfile) if textfile else None
-    got = conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)).fetchone()[0]
+    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
     conn.commit()
     if not got:
         stats.lock_held = True
@@ -2026,7 +2085,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
             try:
                 filled = usage_fill(conn)
                 conn.commit()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - Optional usage fill failures must not fail the pass.
                 # An optional external source: whatever went wrong, its writes are dropped and the
                 # pass goes on. Only fixed names are logged, never the exception's text.
                 from .litellm_usage import SourceUnavailable
@@ -2075,7 +2134,7 @@ def stats_report(conn: psycopg.Connection) -> dict[str, Any]:
                   "subagent_spawn", "hook_event", "compaction", "git_event", "artifact", "session_event",
                   "rate_limit_sample", "cost_state", "loop_run", "lane", "parse_issue", "tool_io", "attachment",
                   "file_touch", "session_continuation", "session_embedding", "change_log"):
-        out[table] = conn.execute(f"SELECT count(*) FROM ah.{table}").fetchone()[0]
+        out[table] = _one_row(conn.execute(f"SELECT count(*) FROM ah.{table}"))[0]
     out["meta"] = dict(conn.execute("SELECT key, value FROM ah.meta WHERE key NOT LIKE 'migration:%%'").fetchall())
     out["sources"] = dict(conn.execute("SELECT status, count(*) FROM ah.source_file GROUP BY 1").fetchall())
     conn.rollback()
@@ -2139,7 +2198,7 @@ def backfill_cost_start(conn: psycopg.Connection, hot: Path | None = HOT_ROOT,
 
 
 def now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # Progress observations survive source rewrites (multiple independent sources can observe a
@@ -2153,7 +2212,7 @@ POST_LOAD_INDEXES = ("message_search_idx", "tool_io_search_idx")
 
 
 def try_lock(conn: psycopg.Connection) -> bool:
-    got = conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)).fetchone()[0]
+    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
     conn.commit()
     return bool(got)
 
@@ -2301,8 +2360,13 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
     Read-only. A cheap text prefilter bounds the scan; the classifier itself decides. The
     stored text carries no record provenance, so this may over-select a typed prompt: its
     reparse is then a no-op. The reparse, not this selection, is authoritative."""
-    from .common import (LEGACY_PEER_PREFIX, PROMPT_INJECTION_CLASSES, automation_prefixes, prompt_origin,
-                         split_prompt_injections)
+    from .common import (
+        LEGACY_PEER_PREFIX,
+        PROMPT_INJECTION_CLASSES,
+        automation_prefixes,
+        prompt_origin,
+        split_prompt_injections,
+    )
 
     tags = "|".join(re.escape(tag) for tag in PROMPT_INJECTION_CLASSES)
     sessions: set[int] = set()
@@ -2335,8 +2399,10 @@ def reclassify_candidates(conn: psycopg.Connection) -> list[int]:
 
 
 def _prompt_rows(conn: psycopg.Connection, sessions: list[int]) -> int:
-    return conn.execute("SELECT count(*) FROM ah.message WHERE session_id = ANY(%s) "
-                        "AND message_class IN ('human_prompt', 'queued_prompt')", (sessions,)).fetchone()[0]
+    return _one_row(
+        conn.execute("SELECT count(*) FROM ah.message WHERE session_id = ANY(%s) "
+                     "AND message_class IN ('human_prompt', 'queued_prompt')", (sessions,))
+    )[0]
 
 
 def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | None = COLD_ROOT,
@@ -2352,14 +2418,14 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
     new fingerprint. Refuses before any write while a rebuild is marked, when another run holds the
     lock, or when any required source is missing, unreadable or no longer matches its indexed
     prefix. Session human-activity bounds are reset first so they are recomputed, not merged."""
-    if conn.execute("SELECT EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')").fetchone()[0]:
+    if _one_row(conn.execute("SELECT EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')"))[0]:
         conn.rollback()
         raise SystemExit("reclassify refused: catalogue rebuild in progress")
     conn.commit()
     if not try_lock(conn):
         raise SystemExit("reclassify refused: another index run holds the lock")
     try:
-        if conn.execute("SELECT EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')").fetchone()[0]:
+        if _one_row(conn.execute("SELECT EXISTS (SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress')"))[0]:
             raise SystemExit("reclassify refused: catalogue rebuild in progress")
         sessions = reclassify_candidates(conn)
         union = " UNION ".join(f"SELECT source_id FROM ah.{t} WHERE session_id = ANY(%(s)s)"
@@ -2432,8 +2498,9 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
             post_passes(conn, refresh_id)
             finish_refresh(conn, refresh_id, True)
             report["prompt_rows_after"] = _prompt_rows(conn, sessions)
-            report["change_log_rows"] = conn.execute(
-                "SELECT count(*) FROM ah.change_log WHERE refresh_id = %s", (refresh_id,)).fetchone()[0]
+            report["change_log_rows"] = _one_row(
+                conn.execute("SELECT count(*) FROM ah.change_log WHERE refresh_id = %s", (refresh_id,))
+            )[0]
             report["refresh_id"] = refresh_id
         conn.commit()
         log(json.dumps(report))
