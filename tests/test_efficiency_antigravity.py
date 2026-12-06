@@ -3,7 +3,10 @@
 import json
 import subprocess
 
+import pytest
+
 from agent_history.config import parse_config
+from agent_history.efficiency import classify_tool_result
 from agent_history.efficiency import parser as rules
 from agent_history.metrics import checkout
 from agent_history.metrics.efficiency import EfficiencyCollector
@@ -165,6 +168,67 @@ def test_raw_steps_are_counted_once_by_their_folded_meaning(tmp_path):
     assert value(families, "agent_efficiency_malformed_records_total") == 0
     # A second collection with nothing new changes nothing.
     assert value(collect(tmp_path, home), "agent_efficiency_llm_calls_total") == 2
+
+
+# (tool, args, result status, tool class, trigger of the next model call)
+NATIVE_TOOLS = [
+    ("send_message", {"Recipient": "lane", "Message": "x"}, "DONE", "orchestrate", "orchestrate"),
+    (
+        "invoke_subagent",
+        {"Prompt": "x", "TypeName": "worker"},
+        "DONE",
+        "orchestrate",
+        "orchestrate",
+    ),
+    ("manage_task", {"Action": "status", "TaskId": "c/task-1"}, "DONE", "status", "status"),
+    ("manage_task", {"Action": "kill", "TaskId": "c/task-1"}, "DONE", "orchestrate", "orchestrate"),
+    ("manage_task", {"Action": "send_input", "Input": "y"}, "DONE", "work", "work"),
+    ("manage_subagents", {"Action": "list"}, "DONE", "status", "status"),
+    ("manage_subagents", {"Action": "delete"}, "DONE", "orchestrate", "orchestrate"),
+    ("schedule", {"DurationSeconds": 600, "Prompt": "check"}, "DONE", "wait", "wait"),
+    ("ask_question", {"Question": "which?"}, "DONE", "human", "human"),
+    ("read_file", {"Path": "/tmp/a"}, "DONE", "work", "work"),
+    ("run_command", {"CommandLine": "git status"}, "DONE", "status", "status"),
+    ("run_command", {"CommandLine": "sleep 10"}, "DONE", "wait", "wait"),
+    # A poll that finished delivered something; a cancelled one only waited.
+    ("run_command", {"CommandLine": "gh run watch 7"}, "DONE", "wait", "event"),
+    ("run_command", {"CommandLine": "gh run watch 7"}, "CANCELED", "wait", "wait"),
+    # agy moved the command to the background: the next call follows a launch.
+    ("run_command", {"CommandLine": "gh run watch 7"}, "RUNNING", "wait", "work"),
+    ("run_command", {"CommandLine": "git status"}, "RUNNING", "status", "work"),
+]
+
+
+@pytest.mark.parametrize("name,args,status,cls,trigger", NATIVE_TOOLS)
+def test_native_tools_classify_as_the_catalogue_does(tmp_path, name, args, status, cls, trigger):
+    # The streaming collector and ah.eff_result / classify_tool_result read the same names.
+    assert classify_tool_result("antigravity", name, args, {"status": status}) == trigger
+    home = tmp_path / "home"
+    records = [
+        step(
+            ROOT, 0, "USER_INPUT", source="USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"
+        ),
+        step(
+            ROOT,
+            1,
+            "PLANNER_RESPONSE",
+            model="m-one",
+            input_tokens=10,
+            output_tokens=1,
+            tool_calls=[{"name": name, "args": args}],
+        ),
+        step(ROOT, 2, "GENERIC", status=status, content="result"),
+        step(ROOT, 3, "PLANNER_RESPONSE", model="m-one", input_tokens=10, output_tokens=1),
+    ]
+    write(home / f"projects/-x/{ROOT}.agy.jsonl", lines(*records))
+    families = collect(tmp_path, home)
+    assert value(families, "agent_efficiency_tool_calls_total") == 1
+    assert value(families, "agent_efficiency_tool_calls_total", **{"class": cls}) == 1
+    assert value(families, "agent_efficiency_llm_calls_total") == 2
+    assert value(families, "agent_efficiency_llm_calls_total", trigger="user") == 1
+    assert value(families, "agent_efficiency_llm_calls_total", trigger=trigger) == (
+        2 if trigger == "user" else 1
+    )
 
 
 def test_a_subagent_conversation_is_a_worker_naming_its_parent(tmp_path):

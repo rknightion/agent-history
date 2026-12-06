@@ -7,6 +7,7 @@ index runs, plus the lineage, spawn and cwd post-pass.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -303,3 +304,55 @@ def test_rebuild_reproduces_the_raw_rows_and_ignores_superseded_legacy(conn, tmp
     assert stats.errors == 0
     assert counts(conn) == expected
     shutil.rmtree(hot)
+
+
+def test_efficiency_triggers_read_the_raw_message_shapes(conn, tmp_path):
+    # Each model call's trigger is the event before it: a human prompt (the second one too), a
+    # subagent report or parent message (agent_msg), a harness message (event) or a tool result.
+    hot = tmp_path / "hot"
+    prompt = "<USER_REQUEST>{}</USER_REQUEST>"
+    spawn = {
+        "name": "invoke_subagent",
+        "args": {"Prompt": "Do lane one work", "TypeName": "worker"},
+    }
+    ag.write(
+        hot,
+        ag.ROOT,
+        [
+            ag.step(ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content=prompt.format("first")),
+            ag.planner(ag.ROOT, 1, [spawn]),
+            ag.result(ag.ROOT, 2, json.dumps({"conversationId": ag.CHILD})),
+            ag.planner(ag.ROOT, 3, []),
+            ag.step(ag.ROOT, 4, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.CHILD, "done")),
+            ag.planner(ag.ROOT, 5, []),
+            ag.step(
+                ag.ROOT, 6, "SYSTEM_MESSAGE", "SYSTEM_SDK", content=ag.message("system", "tick")
+            ),
+            ag.planner(ag.ROOT, 7, []),
+            ag.step(ag.ROOT, 8, "USER_INPUT", "USER_EXPLICIT", content=prompt.format("second")),
+            ag.planner(ag.ROOT, 9, []),
+        ],
+    )
+    ag.write(
+        hot,
+        ag.CHILD,
+        [
+            ag.step(ag.CHILD, 0, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.ROOT, "brief")),
+            ag.planner(ag.CHILD, 1, []),
+            ag.step(ag.CHILD, 2, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.ROOT, "more")),
+            ag.planner(ag.CHILD, 3, []),
+        ],
+        ag.UNKNOWN_PROJECT,
+    )
+    index(conn, hot)
+
+    def triggers(uid: str) -> list[str]:
+        return [
+            row[0]
+            for row in conn.execute(
+                "SELECT trigger FROM ah.efficiency_calls(NULL, %s) ORDER BY byte_offset", (uid,)
+            )
+        ]
+
+    assert triggers(ag.ROOT) == ["user", "orchestrate", "agent_msg", "event", "user"]
+    assert triggers(ag.CHILD) == ["agent_msg", "agent_msg"]
