@@ -41,6 +41,15 @@ _CODEX_TOOL = {
 }
 # OpenCode's native tool names, beside the Claude-shaped ones its older plugin recorded.
 _OPENCODE_TOOL = {"subagent": "orchestrate", "question": "human"}
+# Antigravity's raw tool names (parse_antigravity keeps agy's names). run_command, manage_task and
+# manage_subagents depend on their arguments; read_file, write_file, edit_file, update_steps,
+# search_web and call_mcp_tool are ordinary work.
+_AGY_TOOL = {
+    "invoke_subagent": "orchestrate",
+    "send_message": "orchestrate",
+    "ask_question": "human",
+    "schedule": "wait",
+}
 _CLAUDE_TOOL = {
     "TaskOutput": "wait",
     "BashOutput": "wait",
@@ -80,6 +89,29 @@ def classify_exec(text: str) -> str:
         return "wait"
     commands = _COMMAND.findall(text) or [text]
     return "status" if all(_STATUS.search(command) for command in commands) else "work"
+
+
+def _classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str | None:
+    """agy's own tool names; None for a name the Claude rules should classify."""
+    if name in _AGY_TOOL:
+        return _AGY_TOOL[name]
+    if name in ("manage_task", "manage_subagents"):
+        action = args.get("Action")
+        if action in ("list", "status"):
+            return "status"
+        return "orchestrate" if name == "manage_subagents" or action == "kill" else "work"
+    if name == "run_command":
+        if output.get("status") == "RUNNING":
+            return "work"  # agy moved it to the background: the next call follows a launch
+        command = args.get("CommandLine")
+        command = command if isinstance(command, str) else ""
+        kind = classify_exec("tools." + command)
+        if kind != "wait":
+            return kind
+        if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+            return "wait"
+        return "wait" if output.get("status") == "CANCELED" else "event"
+    return None
 
 
 def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> str:
@@ -144,6 +176,10 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             return kind
         return "work"
     if claude_family(agent):
+        if agent == "antigravity":
+            native = _classify_agy(name, args, output)
+            if native:
+                return native
         if agent == "opencode" and name in _OPENCODE_TOOL:
             return _OPENCODE_TOOL[name]
         if agent == "opencode" and name == "shell":

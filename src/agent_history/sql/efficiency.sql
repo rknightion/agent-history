@@ -142,6 +142,26 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                          THEN 'wait'
                          WHEN ah.eff_truthy(result -> 'metadata' -> 'timeout') THEN 'wait' ELSE 'event' END
                 ELSE ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) END
+            -- Antigravity's raw tool names (parse_antigravity keeps agy's names; the retired
+            -- Claude-shaped converter's names above and below still apply to legacy rows).
+            WHEN agent = 'antigravity' AND tool IN ('invoke_subagent', 'send_message') THEN 'orchestrate'
+            WHEN agent = 'antigravity' AND tool = 'ask_question' THEN 'human'
+            WHEN agent = 'antigravity' AND tool = 'schedule' THEN 'wait'
+            WHEN agent = 'antigravity' AND tool IN ('manage_task', 'manage_subagents') THEN CASE
+                WHEN jsonb_typeof(args -> 'Action') = 'string' AND args ->> 'Action' IN ('list', 'status') THEN 'status'
+                WHEN tool = 'manage_subagents' OR (jsonb_typeof(args -> 'Action') = 'string' AND args ->> 'Action' = 'kill')
+                     THEN 'orchestrate'
+                ELSE 'work' END
+            WHEN agent = 'antigravity' AND tool = 'run_command' THEN CASE
+                -- RUNNING: agy moved the command to the background, so the next call follows a launch.
+                WHEN result ->> 'status' = 'RUNNING' THEN 'work'
+                WHEN ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
+                                                      THEN args ->> 'CommandLine' ELSE '' END) = 'wait' THEN
+                    CASE WHEN lower(args ->> 'CommandLine') ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                         THEN 'wait'
+                         WHEN result ->> 'status' = 'CANCELED' THEN 'wait' ELSE 'event' END
+                ELSE ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
+                                                      THEN args ->> 'CommandLine' ELSE '' END) END
             WHEN tool = 'Bash' THEN CASE
                 WHEN ah.eff_truthy(args -> 'run_in_background') THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN

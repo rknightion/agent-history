@@ -685,7 +685,7 @@ class Writer:
         for name, value in cols.items():
             if value is None:
                 continue
-            policy = SessionRow.POLICY.get(name, SessionRow.DEFAULT_POLICY)
+            policy = type(row).POLICY.get(name, type(row).DEFAULT_POLICY)
             if policy == KEEP:
                 sets.append(f"{name} = COALESCE({name}, %s)")
             elif policy == MAX:
@@ -1620,8 +1620,10 @@ def _link_native_lineage(conn: psycopg.Connection) -> None:
     Parent, root and depth are resolved here, after every source of the pass is loaded, so a child
     indexed before its parent (or a grandchild before its grandparent) links once the missing
     session arrives. Root and depth are written only when the whole chain up to a top-level session
-    is known, and are corrected if an earlier pass saw less. An Antigravity lane has no workspace of
-    its own: it takes the cwd of its nearest ancestor that has one. Changed sessions join the pass.
+    is known, and are corrected if an earlier pass saw less. An Antigravity lane with no workspace of
+    its own (its raw file's parser state holds an empty `ws`) takes the cwd of its nearest ancestor
+    that has one of its own, and follows it when that ancestor's cwd changes in a later pass, so an
+    incremental load agrees with a fresh one. Changed sessions join the pass.
     """
     conn.execute("""
         WITH changed AS (
@@ -1657,21 +1659,32 @@ def _link_native_lineage(conn: psycopg.Connection) -> None:
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """, (NATIVE_LINEAGE_AGENTS,))
     conn.execute("""
-        WITH RECURSIVE up AS (
+        WITH RECURSIVE inheriting AS (
+            -- lanes whose own raw file names no workspace: their cwd, if any, was inherited here
+            SELECT s.id
+            FROM ah.session s
+            JOIN ah.source_file f ON f.logical_uid = s.session_uid AND f.agent = 'antigravity'
+                AND f.file_role = 'antigravity_raw'
+            WHERE s.agent = 'antigravity' AND s.agent_id = '' AND s.parent_session_id IS NOT NULL
+              AND f.parser_state -> 'ws' = '{}'::jsonb
+        ), up AS (
             SELECT c.id AS child_id, c.parent_session_id AS current_id, ARRAY[c.id] AS seen, 1 AS depth
             FROM ah.session c
-            WHERE c.agent = 'antigravity' AND c.agent_id = '' AND c.cwd IS NULL AND c.parent_session_id IS NOT NULL
+            WHERE c.agent = 'antigravity' AND c.agent_id = '' AND c.parent_session_id IS NOT NULL
+              AND (c.cwd IS NULL OR c.id IN (SELECT id FROM inheriting))
             UNION ALL
             SELECT up.child_id, p.parent_session_id, up.seen || p.id, up.depth + 1
             FROM up JOIN ah.session p ON p.id = up.current_id
-            WHERE p.cwd IS NULL AND p.parent_session_id IS NOT NULL AND NOT p.id = ANY(up.seen) AND up.depth < 16
+            WHERE (p.cwd IS NULL OR p.id IN (SELECT id FROM inheriting))
+              AND p.parent_session_id IS NOT NULL AND NOT p.id = ANY(up.seen) AND up.depth < 16
         ), found AS (
             SELECT DISTINCT ON (up.child_id) up.child_id, p.cwd
             FROM up JOIN ah.session p ON p.id = up.current_id
-            WHERE p.cwd IS NOT NULL
+            WHERE p.cwd IS NOT NULL AND p.id NOT IN (SELECT id FROM inheriting)
             ORDER BY up.child_id, up.depth
         ), changed AS (
-            UPDATE ah.session c SET cwd = f.cwd FROM found f WHERE c.id = f.child_id AND c.cwd IS NULL
+            UPDATE ah.session c SET cwd = f.cwd FROM found f
+            WHERE c.id = f.child_id AND c.cwd IS DISTINCT FROM f.cwd
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """)

@@ -18,9 +18,10 @@ pytestmark = pytest.mark.skipif(
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
+from test_efficiency_classifier import AGY_CASES  # noqa: E402
+
 from agent_history import load  # noqa: E402
 from agent_history.efficiency import classify_tool_result  # noqa: E402
-from test_efficiency_classifier import AGY_CASES  # noqa: E402
 
 
 @pytest.mark.parametrize(

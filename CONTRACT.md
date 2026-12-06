@@ -503,6 +503,16 @@ message type.
   (`<session>:system:<sha>`), so a repeat adds nothing; a context's tool listing is
   `context_injection`. `blob` records are `attachment_record` attachments (`<session>:blob:<hash>`),
   `job` records are `job` session events.
+- `inbox` (a prompt admitted but not yet delivered, so outside the model-visible history) is an
+  `inbox` session event holding structure only (`type`, `delivery`, `enqueued_seq`,
+  `wake_on_restart` and `message`, the uid of its content row) plus, when the payload is not empty,
+  a `context_injection` message `<session>:inbox:<id>` (role `user`, no turn, `detail.source`
+  `inbox` with its `type` and `delivery`) holding the whole payload: a string as it is, anything else
+  as JSON. It is never a prompt: delivery writes the visible message, which the export carries.
+  `blob_v2` records are `attachment_record` attachments (`<session>:blob_v2:<id>`).
+  `instruction_entry` values are `system_prompt` rows keyed by content like `instructions`
+  (`detail.source` `instruction_entry`, its `key` and `removed`), so an entry added and later removed,
+  which neither resolved state holds, keeps its text.
 - `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
   `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
   Without a hooks file the inner list stays in the `execute` call's `result_json`.
@@ -568,7 +578,11 @@ session row until a rebuild, as OpenCode's legacy lanes do.
   `sender=<id>` is a subagent of `<id>` (`is_subagent`, `parent_session_uid`, `spawn_kind`
   `subagent`). Parent, root, depth, the spawn link and, for a lane with no workspace, the nearest
   ancestor's `cwd` are resolved after each pass with OpenCode's native lineage, so a child indexed
-  before its parent (at any depth) links when the parent arrives.
+  before its parent (at any depth) links when the parent arrives. The `cwd` precedence holds across
+  passes, so an incremental load agrees with a fresh one: the session row's `cwd` is the latest the
+  parser emitted (always its best source so far), so a `hook` workspace arriving after a `history`
+  one replaces it, and a lane whose file names no workspace (an empty `ws` in its parser state)
+  takes the `cwd` of its nearest ancestor that has a workspace of its own, again after every pass.
 - `USER_INPUT` opens a turn (origin `human`): a `human_prompt` holding the `<USER_REQUEST>` body
   (with the shared prompt origin) and a `context_injection` (`:context`) holding the rest of the
   step's text. Its `media` items are `prompt` attachments (mime, file name, `detail.uri`; never the
@@ -1803,7 +1817,13 @@ the conversation and are excluded.
 
 Supported today: Claude Code, Codex, pi and OpenCode sessions (OpenCode's native tools: `subagent`
 orchestrates, `question` waits on a human, `shell` follows the `Bash` rules with `background` and a
-recorded timeout). The classifier uses tool-result byte offsets
+recorded timeout), and Antigravity raw sessions under agy's own tool names: `invoke_subagent` and
+`send_message` orchestrate, `ask_question` waits on a human, `schedule` is a wait, `manage_task` and
+`manage_subagents` are `status` for the `Action` `list` or `status` (`kill`, and any other
+`manage_subagents` action, orchestrate; other `manage_task` actions are work), and `run_command`
+follows the `Bash` rules on its `CommandLine`, a `RUNNING` result (moved to the background) counting
+as a launch and a `CANCELED` one as an interrupted wait. File, step, web and MCP tools are work, and
+the Claude names of the retired converter keep their rules. The classifier uses tool-result byte offsets
 and Claude raw-record origin to order events where recorded timestamps tie or disagree with their
 physical position. Existing catalogue rows do not acquire these fields merely by applying the
 migrations: rebuild from retained transcripts before relying on exact per-call parity. A rebuild

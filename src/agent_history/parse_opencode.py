@@ -473,7 +473,6 @@ MESSAGES_MAX = (
     4096  # retraction offsets kept per file; older than a day of transcript time are dropped first
 )
 SPAWNS_MAX = 512
-INBOX_PAYLOAD_MAX = 2000  # characters of an inbox payload kept on its event; the raw file has all
 REASONING_SECRET_KEYS = ("encrypt", "signature", "redact")
 
 
@@ -996,6 +995,8 @@ class OpenCodeParser(_Base):
             rows.extend(self._job(record, ts, pos))
         elif kind == "inbox":
             rows.extend(self._inbox(record, ts, pos))
+        elif kind == "instruction_entry":
+            rows.extend(self._instruction_entry(record, ts, pos))
         elif kind == "blob_v2":
             rows.extend(self._blob_v2(record, ts, pos))
         elif kind == "removed":
@@ -2087,26 +2088,73 @@ class OpenCodeParser(_Base):
             return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "inbox.id")]
         payload = item.get("payload")
         text = payload if isinstance(payload, str) else _dumps(payload)
+        when = _dt(item.get("time_created")) or ts
+        kind, delivery = as_str(item.get("type")), as_str(item.get("delivery"))
+        rows: list[Row] = []
+        uid = None
+        if text:
+            # An inbox row is work admitted but not yet delivered: outside the model-visible
+            # history, so it is not a prompt (delivery writes the visible message). Its whole
+            # payload is content, kept on a message row; the event holds structure only.
+            uid = f"{self._key().session_uid}:inbox:{iid}"
+            shape = {"source": "inbox", "type": kind, "delivery": delivery}
+            rows.append(
+                MessageRow(
+                    AGENT,
+                    uid,
+                    self._key(),
+                    when,
+                    "user",
+                    "context_injection",
+                    text,
+                    pos.byte_offset,
+                    pos.byte_length,
+                    pos.line_number,
+                    None,
+                    None,
+                    bool(self.s.get("child")),
+                    None,
+                    {k: v for k, v in shape.items() if v is not None},
+                )
+            )
         detail: dict[str, Any] = {
-            "type": as_str(item.get("type")),
-            "delivery": as_str(item.get("delivery")),
+            "type": kind,
+            "delivery": delivery,
             "enqueued_seq": as_int(item.get("enqueued_seq")),
             "wake_on_restart": item.get("wake_on_restart"),
-            "payload": text[:INBOX_PAYLOAD_MAX] if text else None,
+            "message": uid,
         }
-        return [
+        rows.append(
             SessionEventRow(
                 AGENT,
                 f"inbox:{iid}",
                 self._key(),
-                _dt(item.get("time_created")) or ts,
+                when,
                 "inbox",
                 pos.byte_offset,
                 self.s["turn"],
-                as_str(item.get("delivery")),
+                delivery,
                 {k: v for k, v in detail.items() if v is not None},
             )
-        ]
+        )
+        return rows
+
+    def _instruction_entry(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        """One instruction's value. Keyed by content like `instructions`, so a value the resolved
+        state already holds adds nothing; an entry added and later removed is kept here only."""
+        item = self._body(record, "instruction_entry")
+        value = item.get("value")
+        text = value if isinstance(value, str) else _dumps(value)
+        if not text:
+            return []
+        detail: dict[str, Any] = {
+            "source": "instruction_entry",
+            "removed": bool(item.get("removed")),
+        }
+        key = as_str(item.get("key"))
+        if key:
+            detail["key"] = key[:200]
+        return [self._system_message(text, ts, pos, "system_prompt", detail)]
 
     def _blob_v2(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
         item = self._body(record, "blob_v2")

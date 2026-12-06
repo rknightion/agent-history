@@ -24,7 +24,7 @@ import re
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import unquote, urlparse
 
 from .common import (
@@ -41,6 +41,7 @@ from .common import (
     prompt_origin,
     ssh_target,
 )
+from .model import UPDATE as LATEST
 from .model import (
     ArtifactRow,
     AttachmentRow,
@@ -75,6 +76,18 @@ PARSER_VERSION = "1"
 RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
 # Workspace sources, most trusted first: the Stop hook's workspacePaths, history.jsonl, the CLI log.
 WORKSPACE_KEYS = ("hook", "history", "cli_log")
+
+
+class AgySessionRow(SessionRow):
+    """A conversation's session row. The parser keeps every workspace source in its state and
+    always emits the best one, so its `cwd` replaces the stored one (the latest non-null wins)
+    instead of the first observation winning: a hook workspace that arrives in a later pass
+    replaces a history or CLI-log one, and an ancestor's cwd a lane inherited in the lineage
+    post-pass. A lane with no workspace emits no cwd and keeps what it inherited."""
+
+    POLICY: ClassVar[dict[str, str]] = {**SessionRow.POLICY, "cwd": LATEST}
+
+
 # What agy 1.5.25 writes (6 December 2026). Anything else is a parse issue, and the step still
 # fills what rows it can.
 STEP_TYPES = {
@@ -289,7 +302,7 @@ class AntigravityParser:
         if self._touched:
             parent = self.s["parent"]
             rows.append(
-                SessionRow(
+                AgySessionRow(
                     session=self.key,
                     is_subagent=parent is not None,
                     parent_session_uid=parent,
