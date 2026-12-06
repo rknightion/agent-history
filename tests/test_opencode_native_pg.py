@@ -414,15 +414,13 @@ def test_mcp_calls_are_found_by_server_and_backfilled_by_the_parser_version(conn
     hot = tmp_path / "hot"
     oc.write(hot, oc.MCP_SESSION, oc.mcp_records())
     index(conn, hot)
-    firecrawl = (
-        "SELECT call_uid, mcp_tool FROM ah.tool_call WHERE mcp_server = 'firecrawl' ORDER BY 1"
-    )
+    firecrawl = "SELECT call_uid, mcp_tool FROM ah.tool_call WHERE mcp_server = 'firecrawl'"
     want = [
-        (f"{oc.EXEC_MCP}/0", "firecrawl_scrape"),
         ("call_direct_after", "firecrawl_map"),
         ("call_direct_fc", "firecrawl_search"),
+        (f"{oc.EXEC_MCP}/0", "firecrawl_scrape"),
     ]
-    assert conn.execute(firecrawl).fetchall() == want
+    assert sorted(conn.execute(firecrawl).fetchall()) == want
     assert one(
         conn,
         "SELECT meta->>'nested_in', tool_family FROM ah.tool_call WHERE call_uid = %s",
@@ -438,4 +436,4 @@ def test_mcp_calls_are_found_by_server_and_backfilled_by_the_parser_version(conn
     assert conn.execute(firecrawl).fetchall() == []
     stats = index(conn, hot)
     assert stats.files_rewritten == 1
-    assert conn.execute(firecrawl).fetchall() == want
+    assert sorted(conn.execute(firecrawl).fetchall()) == want

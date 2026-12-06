@@ -354,7 +354,13 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
     assert _samples(families, "agent_efficiency_llm_calls_total") == 3
     # failures agree with the catalogue, whichever way OpenCode recorded them (state, exit, error flag, timeout)
     catalogue = parse(oc.write(tmp_path / "catalogue", oc.ROOT, oc.root_records()))
-    failed = [c for c in catalogue.rows("tool_call") if c["is_error"]]
+    # Code Mode inner calls are catalogue rows but not calls the model made; the collector counts
+    # the model's calls, whose execute call already fails with its inner call
+    failed = [
+        c
+        for c in catalogue.rows("tool_call")
+        if c["is_error"] and not (c["meta"] or {}).get("nested_in")
+    ]
     assert len(failed) > 2
     assert _samples(families, "agent_efficiency_tool_failures_total") == len(failed)
     assert _samples(families, "agent_efficiency_output_tokens_total") == 20 + 30 + 10 + 15

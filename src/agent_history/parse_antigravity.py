@@ -70,7 +70,8 @@ FORMAT = "agy.raw.v1"
 SUFFIX = ".agy.jsonl"
 # Bump when a change must reach rows already indexed: the loader purges and reparses each raw file
 # whose stored version differs (the files own all their rows).
-PARSER_VERSION = "1"
+# 2: call_mcp_tool records its MCP server and tool.
+PARSER_VERSION = "2"
 
 # Record kind -> the envelope field that carries its body.
 RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
@@ -121,6 +122,8 @@ TOOL_CALL_FIELDS = {"name", "args"}
 SPAWN_TOOL = "invoke_subagent"
 COLLAB_TOOLS = {SPAWN_TOOL, "send_message"}
 SHELL_TOOLS = {"run_command"}
+# agy's one MCP tool: args {"ServerName", "ToolName", "Arguments"}.
+MCP_TOOL = "call_mcp_tool"
 ARTIFACT_ACTION = {"read_file": "read", "write_file": "written", "edit_file": "edited"}
 # A tool result's status -> (outcome, is_error, interrupted). RUNNING has no outcome yet.
 RESULT_OUTCOME = {
@@ -633,6 +636,12 @@ class AntigravityParser:
                     meta["remote_verb"] = remote[1]
         elif name == SPAWN_TOOL and as_str(inp.get("TypeName")):
             meta["subagent_type"] = inp["TypeName"].strip()[:120]
+        family = "collaboration" if name in COLLAB_TOOLS else "builtin"
+        mcp_server = mcp_tool = None
+        if name == MCP_TOOL:
+            mcp_server, mcp_tool = as_str(inp.get("ServerName")), as_str(inp.get("ToolName"))
+            if mcp_server:
+                family = "mcp"
         rows.append(
             ToolCallRow(
                 AGENT,
@@ -642,7 +651,9 @@ class AntigravityParser:
                 pos.byte_offset,
                 turn_key=turn,
                 response_id=response_id,
-                tool_family="collaboration" if name in COLLAB_TOOLS else "builtin",
+                tool_family=family,
+                mcp_server=mcp_server,
+                mcp_tool=mcp_tool if mcp_server else None,
                 started_at=ts,
                 input_bytes=json_size(args) if args is not None else None,
                 meta=meta or None,
