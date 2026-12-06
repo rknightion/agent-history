@@ -189,3 +189,6 @@ def test_review_carry_reads_antigravity_run_command(clean, tmp_path):  # noqa: F
         "SELECT pr, agent, session_uid, old_sha, new_sha, reason FROM ah.v_review_carry"
     )
     assert rows.fetchall() == [(8, "antigravity", ag.ROOT, OLD, NEW, REASON)]
+    # Replacing the view kept its description.
+    comment = clean.execute("SELECT obj_description('ah.v_review_carry'::regclass)").fetchone()[0]
+    assert comment.startswith("Retained run-drive carry-review attestations")

@@ -91,8 +91,11 @@ def classify_exec(text: str) -> str:
     return "status" if all(_STATUS.search(command) for command in commands) else "work"
 
 
-def _classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str | None:
-    """agy's own tool names; None for a name the Claude rules should classify."""
+def classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str | None:
+    """agy's own tool names; None for a name the Claude rules should classify.
+
+    The streaming collector reads the same rules with an empty output for the call's class.
+    """
     if name in _AGY_TOOL:
         return _AGY_TOOL[name]
     if name in ("manage_task", "manage_subagents"):
@@ -177,7 +180,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
         return "work"
     if claude_family(agent):
         if agent == "antigravity":
-            native = _classify_agy(name, args, output)
+            native = classify_agy(name, args, output)
             if native:
                 return native
         if agent == "opencode" and name in _OPENCODE_TOOL:

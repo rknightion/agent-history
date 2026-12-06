@@ -376,7 +376,9 @@ old prose or unobserved calls to the refusal count.
 
 ### Review carry attestations
 
-`ah.v_review_carry` (migration `066_review_carry_view.sql`) reads retained `run-drive carry-review`
+`ah.v_review_carry` (migration `066_review_carry_view.sql`, replaced by
+`071_review_carry_agy_run_command.sql` to read Antigravity's `run_command` and its `CommandLine`
+beside the legacy `Bash` shape) reads retained `run-drive carry-review`
 results in place. It returns `repo`, `pr`, `old_sha`, `new_sha`, `reason`, the natural session key
 (`agent`, `session_uid`, `agent_id`) and `ts` (recorded call completion). The reason is a decoded
 producer-attested string, not independently verified or redacted. The view exposes no raw tool I/O,
@@ -1823,7 +1825,10 @@ recorded timeout), and Antigravity raw sessions under agy's own tool names: `inv
 `manage_subagents` action, orchestrate; other `manage_task` actions are work), and `run_command`
 follows the `Bash` rules on its `CommandLine`, a `RUNNING` result (moved to the background) counting
 as a launch and a `CANCELED` one as an interrupted wait. File, step, web and MCP tools are work, and
-the Claude names of the retired converter keep their rules. The classifier uses tool-result byte offsets
+the Claude names of the retired converter keep their rules. In a raw session every `USER_INPUT` prompt
+sets the trigger `user`; a `SYSTEM_MESSAGE` from another conversation (a lane's brief or report, a
+parent's message) sets `agent_msg` and one from the harness (a timer, an idle lane) `event`. The
+streaming collector applies the same rules. The classifier uses tool-result byte offsets
 and Claude raw-record origin to order events where recorded timestamps tie or disagree with their
 physical position. Existing catalogue rows do not acquire these fields merely by applying the
 migrations: rebuild from retained transcripts before relying on exact per-call parity. A rebuild

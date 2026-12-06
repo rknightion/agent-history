@@ -83,6 +83,8 @@ REPLAYED = (
     "069_antigravity_raw_role.sql",
     # Replaces ah.in_run_refusal_scope from 065 (which replays) to add Antigravity's run_command.
     "070_run_refusal_scope_agy_run_command.sql",
+    # Replaces ah.v_review_carry from 066 (which replays) to add Antigravity's run_command.
+    "071_review_carry_agy_run_command.sql",
 )
 
 

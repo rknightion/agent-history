@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from agent_history.efficiency import classify_agy
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
 
@@ -2681,28 +2682,37 @@ class EfficiencyParser:
         if step.get("error"):
             self.turn_error(ts, "api_error")
         calls = step.get("tool_calls")
-        blocks = []
-        for number, call in enumerate(calls if isinstance(calls, list) else []):
+        calls = calls if isinstance(calls, list) else []
+        for number, call in enumerate(calls):
             call = _as_object(call)
             name = call.get("name")
+            name = name if isinstance(name, str) else ""
             args = _as_object(call.get("args"))
+            # The catalogue's rules (classify_tool_result) with no result yet: "event" is a poll
+            # whose result decides between event and timed_out, "wait" one that only elapses.
+            kind = classify_agy(name, args, {}) or "work"
+            cls = "wait" if kind == "event" else kind
+            target, rule, extra = "other", "agy", None
             if name == "run_command":
                 command = args.get("CommandLine")
-                name, args = "Bash", {"command": command if isinstance(command, str) else ""}
+                command = command if isinstance(command, str) else ""
+                # agy_cmd marks a shell call: a RUNNING result moves it to the background.
+                rule = "agy_sleep" if kind == "wait" else "agy_cmd"
+                if cls == "wait":
+                    target = efficiency_poll_target(command)
+                kinds = efficiency_delivery_kinds(command)
+                if kinds:
+                    extra = ["=" + kinds]
+            elif name == "schedule":
+                target, rule = "sleep", "sleep"
             elif name == "invoke_subagent":
-                name = "Agent"
+                self.spawn(ts)
                 # agy names the lane type TypeName and the model override Model.
-                args = {"subagent_type": args.get("TypeName"), "model": args.get("Model")}
-            blocks.append(
-                {
-                    "type": "tool_use",
-                    "id": f"{s['tid']}:{index}:{number}",
-                    "name": name if isinstance(name, str) else "",
-                    "input": args,
-                }
-            )
-        self.claude_tool_uses(ts, blocks)
-        if not blocks and not s["pending"]:
+                extra = self.claude_route(
+                    {"subagent_type": args.get("TypeName"), "model": args.get("Model")}
+                )
+            self.tool_call(ts, f"{s['tid']}:{index}:{number}", cls, target, None, rule, None, extra)
+        if not calls and not s["pending"]:
             s["in_task"] = False
 
     def agy_result(self, ts: float | None, step: dict[str, Any]) -> None:
@@ -2713,9 +2723,23 @@ class EfficiencyParser:
         s["in_task"] = True
         if not s["pending"]:
             return
-        entry = self.tool_output(ts, s["pending"][0][0], lambda _rule: "event")
-        is_error = step.get("status") == "ERROR" or bool(step.get("error"))
-        self.claude_result(ts, entry, {"is_error": is_error, "content": step.get("content")}, None)
+        status = step.get("status")
+        oldest = s["pending"][0]
+        if status == "RUNNING" and len(oldest) > 5 and oldest[5] in ("agy_cmd", "agy_sleep"):
+            oldest[1] = (
+                "work"  # agy moved the command to the background: the next call follows a launch
+            )
+        entry = self.tool_output(
+            ts,
+            oldest[0],
+            lambda rule: "timed_out" if rule == "agy_sleep" or status == "CANCELED" else "event",
+        )
+        is_error = status == "ERROR" or bool(step.get("error"))
+        # A backgrounded command's exit is not in this result.
+        background = {"backgroundTaskId": "agy"} if status == "RUNNING" else None
+        self.claude_result(
+            ts, entry, {"is_error": is_error, "content": step.get("content")}, background
+        )
 
     # -- Claude project transcript -------------------------------------------
     def claude_line(self, raw: bytes) -> None:
