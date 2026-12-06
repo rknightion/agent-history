@@ -81,6 +81,8 @@ REPLAYED = (
     "068_pi_lane_usage_identity.sql",
     # Widens the file role check for the Antigravity raw role; the baseline dump has the older check.
     "069_antigravity_raw_role.sql",
+    # Replaces ah.in_run_refusal_scope from 065 (which replays) to add Antigravity's run_command.
+    "070_run_refusal_scope_agy_run_command.sql",
 )
 
 

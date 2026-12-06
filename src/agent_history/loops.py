@@ -1682,7 +1682,7 @@ RUN_WRITES_SQL = """
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
     LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
     WHERE i.session_id = %s AND position('AUTHORITY.md' in i.input_text) > 0
-      AND lower(i.tool_name) ~ '(^|[.])(write|apply_patch|filechange)$'
+      AND lower(i.tool_name) ~ '(^|[.])(write|write_file|apply_patch|filechange)$'
       AND NOT COALESCE(i.input_truncated, false) AND NOT COALESCE(i.output_truncated, false)
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
            (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL

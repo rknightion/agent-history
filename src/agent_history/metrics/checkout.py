@@ -34,6 +34,7 @@ MAX_INVENTORY_DIRS = 256
 MAX_INVENTORY_FILES = 1024
 MAX_INVENTORY_MEMORY = 1024 * 1024
 MAX_CACHED_FILES = 2048
+AGY_WORKSPACE_RANK = {"hook": 0, "history": 1, "cli_log": 2}
 
 
 def local_config(config):
@@ -90,6 +91,21 @@ def _record(entry, agent, record):
             session = record.get("session")
             session = session if isinstance(session, dict) else {}
             entry["child"] = bool(session.get("parent_id")) or entry.get("child", False)
+    elif agent == "antigravity" and record.get("format") == "agy.raw.v1":
+        # Antigravity's raw capture: workspace records carry the cwd (the hook's word outranks the
+        # history file's, which outranks the process log's); a subagent's first step names its parent.
+        if kind is None and record.get("record") == "workspace":
+            paths = record.get("paths")
+            rank = AGY_WORKSPACE_RANK.get(record.get("key"), len(AGY_WORKSPACE_RANK))
+            if paths and isinstance(paths, list) and rank <= entry.get("cwd_rank", rank):
+                entry["cwd"] = paths[0] if isinstance(paths[0], str) else entry.get("cwd")
+                entry["cwd_rank"] = rank
+        elif kind is None and record.get("record") == "step":
+            step = record.get("step")
+            step = step if isinstance(step, dict) else {}
+            if step.get("step_index") == 0 and step.get("type") == "SYSTEM_MESSAGE":
+                sender = parser.agy_sender(step.get("content"))
+                entry["child"] = bool(sender and sender != "system") or entry.get("child", False)
     elif claude_family(agent):
         entry["cwd"] = record.get("cwd", entry.get("cwd"))
         entry["child"] = bool(record.get("agentId")) or entry.get("child", False)
@@ -109,6 +125,11 @@ def _record(entry, agent, record):
         data = data if isinstance(data, dict) else {}
         if message.get("type") == "user" and isinstance(data.get("text"), str):
             text = data["text"]
+    elif agent == "antigravity" and record.get("format") == "agy.raw.v1":
+        step = record.get("step")
+        step = step if isinstance(step, dict) else {}
+        if record.get("record") == "step" and step.get("type") == "USER_INPUT":
+            text = parser.agy_user_text(step.get("content"))
     elif claude_family(agent) and kind == "user":
         content = message.get("content")
         results = isinstance(content, list) and any(
