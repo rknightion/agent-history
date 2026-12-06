@@ -27,8 +27,8 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
-# Agents whose transcripts use the Claude Code line shape. antigravity-* namespaces, and the older Claude-shaped
-# files of opencode-* namespaces, reuse the Claude parser; OpenCode's native files have their own (parse_opencode).
+# Agents whose transcripts use the Claude Code line shape. The older Claude-shaped files of antigravity-* and
+# opencode-* namespaces reuse the Claude parser; their native files have their own (parse_opencode, parse_antigravity).
 CLAUDE_FAMILY = ("claude", "opencode", "antigravity")
 
 
@@ -61,7 +61,7 @@ class FileContext:
     profile: str
     machine: str | None
     file_role: str        # main | subagent | workflow_agent | workflow_journal | pi_artifact | pi_progress |
-                          # claude_subagent_meta | opencode_v2 | opencode_hooks
+                          # claude_subagent_meta | opencode_v2 | opencode_hooks | antigravity_raw
 
 
 @dataclass(frozen=True)

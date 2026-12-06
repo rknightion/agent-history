@@ -1,0 +1,1050 @@
+"""Antigravity raw transcripts: the capture's `<conversationId>.agy.jsonl` (format "agy.raw.v1").
+
+The client copies agy's own records and interprets nothing; this parser does the interpretation.
+Every line is an envelope `{"format": "agy.raw.v1", "record", "key", "uuid", "capturedAt",
+"conversationId", <body>}` around one record:
+
+- `step` (key the step index, body `step`): one line of agy's `transcript_full.jsonl`, unchanged;
+- `workspace` (key `hook`, `history` or `cli_log`, body `paths`): workspace paths a client-side
+  source names for this conversation;
+- `capture` (key `capture`, body `capture`): `{captureVersion, agyVersion}`.
+
+A later line with a key already written supersedes the earlier one. agy pairs a tool result with
+its call by order only, so steps are never interpreted line by line: each pass folds its lines into
+a last-wins table keyed by step index and interprets that table in step order. A pass that meets a
+step at or below the highest step already interpreted sets `reparse`; the loader then purges the
+file's rows and parses the whole file again in one fold. CONTRACT.md ("Antigravity raw
+transcripts") is the mapping.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from datetime import datetime
+from pathlib import PurePosixPath
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from .common import (
+    artifact_kind,
+    as_int,
+    as_str,
+    cmd_verb,
+    git_event_extras,
+    git_from_output,
+    git_ops_from_command,
+    json_size,
+    linked_paths,
+    parse_ts,
+    prompt_origin,
+    ssh_target,
+)
+from .model import (
+    ArtifactRow,
+    AttachmentRow,
+    CompactionRow,
+    FileContext,
+    FileTouchRow,
+    GitEventRow,
+    LinePos,
+    LlmCallRow,
+    MessageRow,
+    ParseIssueRow,
+    RecordTypeRow,
+    Row,
+    SessionEventRow,
+    SessionKey,
+    SessionRow,
+    SubagentSpawnRow,
+    ToolCallRow,
+    ToolIoRow,
+    TurnRow,
+)
+from .parse_claude import _diff_counts, _nlines
+
+AGENT = "antigravity"
+FORMAT = "agy.raw.v1"
+SUFFIX = ".agy.jsonl"
+# Bump when a change must reach rows already indexed: the loader purges and reparses each raw file
+# whose stored version differs (the files own all their rows).
+PARSER_VERSION = "1"
+
+# Record kind -> the envelope field that carries its body.
+RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
+# Workspace sources, most trusted first: the Stop hook's workspacePaths, history.jsonl, the CLI log.
+WORKSPACE_KEYS = ("hook", "history", "cli_log")
+# What agy 1.5.25 writes (6 December 2026). Anything else is a parse issue, and the step still
+# fills what rows it can.
+STEP_TYPES = {
+    "USER_INPUT",
+    "PLANNER_RESPONSE",
+    "GENERIC",
+    "SYSTEM_MESSAGE",
+    "CHECKPOINT",
+    "ERROR_MESSAGE",
+}
+STEP_SOURCES = {"USER_EXPLICIT", "MODEL", "SYSTEM", "SYSTEM_SDK"}
+STEP_STATUSES = {"DONE", "RUNNING", "ERROR", "CANCELED"}
+STEP_FIELDS = {
+    "step_index",
+    "source",
+    "type",
+    "status",
+    "created_at",
+    "content",
+    "thinking",
+    "tool_calls",
+    "model",
+    "input_tokens",
+    "cache_read_tokens",
+    "output_tokens",
+    "error",
+    "media",
+}
+TOOL_CALL_FIELDS = {"name", "args"}
+
+SPAWN_TOOL = "invoke_subagent"
+COLLAB_TOOLS = {SPAWN_TOOL, "send_message"}
+SHELL_TOOLS = {"run_command"}
+ARTIFACT_ACTION = {"read_file": "read", "write_file": "written", "edit_file": "edited"}
+# A tool result's status -> (outcome, is_error, interrupted). RUNNING has no outcome yet.
+RESULT_OUTCOME = {
+    "DONE": ("ok", False, None),
+    "ERROR": ("error", True, None),
+    "CANCELED": ("interrupted", True, True),
+}
+SPAWNS_MAX = 1024
+
+CONVERSATION_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{7,95}$")
+USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
+SYSTEM_MSG_WRAPPER = re.compile(
+    r"<SYSTEM_MESSAGE>\s*(\[Message\]\s.*)\s*</SYSTEM_MESSAGE>", re.DOTALL
+)
+AGY_MESSAGE = re.compile(
+    r"^\[Message\]\s+(?P<headers>(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*?)content=(?P<body>.*)$",
+    re.DOTALL,
+)
+MESSAGE_SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
+SUBAGENT_IDLE = re.compile(
+    r"^Subagent\s+([0-9A-Za-z][0-9A-Za-z_-]{7,95})\s+has gone idle\.\s*"
+    r"(?:This was the subagent's most recent response:\s*)?(.*)$",
+    re.DOTALL,
+)
+
+
+def text_of(value: Any) -> str:
+    if value is None:
+        return ""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def parse_message(content: Any) -> tuple[str, str] | None:
+    """(sender, body) of an agy SYSTEM_MESSAGE `[Message] sender=... content=...` envelope."""
+    raw = text_of(content)
+    wrapped = SYSTEM_MSG_WRAPPER.search(raw)
+    candidate = wrapped.group(1).rstrip() if wrapped else raw.lstrip()
+    match = AGY_MESSAGE.match(candidate)
+    if not match:
+        return None
+    sender = MESSAGE_SENDER.search(match.group("headers"))
+    return (sender.group(1), match.group("body")) if sender else None
+
+
+def subagent_id(content: Any) -> str | None:
+    """The child conversationId an invoke_subagent result names (a JSON object in its text)."""
+    if isinstance(content, dict):
+        cid = content.get("conversationId")
+        return cid if isinstance(cid, str) and CONVERSATION_ID.match(cid) else None
+    text = text_of(content)
+    decoder = json.JSONDecoder()
+    pos = 0
+    while (idx := text.find("{", pos)) != -1:
+        try:
+            obj, end = decoder.raw_decode(text, idx)
+        except ValueError, RecursionError:
+            pos = idx + 1
+            continue
+        if isinstance(obj, dict):
+            cid = obj.get("conversationId")
+            if isinstance(cid, str) and CONVERSATION_ID.match(cid):
+                return cid
+        pos = end
+    return None
+
+
+def _attachment_kind(mime: str | None) -> str:
+    if mime and mime.startswith("image/"):
+        return "image"
+    if mime == "application/pdf":
+        return "document"
+    return "file"
+
+
+def _file_name(uri: str) -> str | None:
+    path = unquote(urlparse(uri).path) if "://" in uri else uri
+    return PurePosixPath(path).name or None
+
+
+class AntigravityParser:
+    """One `.agy.jsonl` file: one catalogue session `(antigravity, conversationId, '')`."""
+
+    def __init__(self, ctx: FileContext, state: dict[str, Any]) -> None:
+        self.ctx = ctx
+        self.sid = ctx.rel_path.rsplit("/", 1)[-1].removesuffix(SUFFIX)
+        self.key = SessionKey(AGENT, self.sid, "")
+        self.s: dict[str, Any] = {
+            "max": -1,  # highest step index interpreted
+            "parent": None,  # the conversation that spawned this one (step 0's sender)
+            "pending": [],  # calls awaiting a result, oldest first: [call, name, ts, turn, offset, ops]
+            "spawns": {},  # child conversationId -> [spawn call, ts]
+            "turn": None,
+            "model": None,
+            "ws": {},  # workspace source -> first path
+            "version": None,
+            "issues": [],  # "<kind>:<detail>" already reported in this file
+            "last_iso": None,
+        }
+        self.s.update(state or {})
+        self.reparse = False
+        self._fold: dict[int, tuple[dict[str, Any], LinePos, datetime | None]] = {}
+        self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
+        self._line_kinds: set[str] = set()
+        self._touched = False
+        self._first: datetime | None = None
+        self._last: datetime | None = None
+        self._first_human: datetime | None = None
+        self._last_human: datetime | None = None
+
+    # --- protocol -----------------------------------------------------------------------------
+
+    def state(self) -> dict[str, Any]:
+        return self.s
+
+    def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]:
+        rows: list[Row] = []
+        self._line_kinds = set()
+        captured = parse_ts(record.get("capturedAt"))
+        if record.get("format") != FORMAT:
+            self._issue(rows, pos, "unknown_type", f"format/{as_str(record.get('format'))}")
+            return rows
+        kind = as_str(record.get("record"))
+        if kind not in RECORDS:
+            self._issue(rows, pos, "unknown_type", f"record/{kind}")
+            self._count(kind or "?", "", record, captured)
+            return rows
+        if record.get("conversationId") != self.sid:
+            rows.append(ParseIssueRow(pos.byte_offset, "session_mismatch", pos.line_number))
+            return rows
+        body = record.get(RECORDS[kind])
+        self._touched = True
+        if kind == "step":
+            index = body.get("step_index") if isinstance(body, dict) else None
+            if type(index) is not int:
+                rows.append(
+                    ParseIssueRow(
+                        pos.byte_offset, "missing_field", pos.line_number, "step.step_index"
+                    )
+                )
+                return rows
+            self._count(
+                "step", as_str(body.get("type")) or "?", body, parse_ts(body.get("created_at"))
+            )
+            if index <= self.s["max"]:
+                # A step this file already interpreted was written again, or a missing one arrived
+                # late: pairing is by order, so only a whole-file fold can place it.
+                self.reparse = True
+            elif not self.reparse:
+                self._fold[index] = (body, pos, captured)
+        elif kind == "workspace":
+            self._count("workspace", as_str(record.get("key")) or "?", record, captured)
+            source = as_str(record.get("key"))
+            if source not in WORKSPACE_KEYS:
+                self._issue(rows, pos, "unknown_type", f"workspace/{source}")
+            elif isinstance(body, list):
+                path = next((p for p in body if isinstance(p, str) and p), None)
+                if path:
+                    self.s["ws"][source] = path
+        else:
+            self._count("capture", "", record, captured)
+            version = as_str(body.get("agyVersion")) if isinstance(body, dict) else None
+            if version:
+                self.s["version"] = version
+        return rows
+
+    def flush(self) -> Iterable[Row]:
+        rows: list[Row] = []
+        if not self.reparse:
+            for index in sorted(self._fold):
+                rows.extend(self._interpret(index, *self._fold[index]))
+        self._fold = {}
+        fallback = parse_ts(self.s.get("last_iso"))
+        for (kind, sub), (count, keys, ts) in self._types.items():
+            if ts or fallback:
+                rows.append(RecordTypeRow(AGENT, kind, sub, ts or fallback, count, keys, None))
+        self._types = {}
+        if self._touched:
+            parent = self.s["parent"]
+            rows.append(
+                SessionRow(
+                    session=self.key,
+                    is_subagent=parent is not None,
+                    parent_session_uid=parent,
+                    spawn_kind="subagent" if parent else None,
+                    cwd=self._cwd(),
+                    cli_version_first=self.s["version"],
+                    cli_version_last=self.s["version"],
+                    entrypoint="antigravity",
+                    first_event_at=self._first,
+                    last_event_at=self._last,
+                    first_human_at=self._first_human,
+                    last_human_at=self._last_human,
+                )
+            )
+        self._touched = False
+        self._first = self._last = self._first_human = self._last_human = None
+        return rows
+
+    # --- helpers ------------------------------------------------------------------------------
+
+    def _cwd(self) -> str | None:
+        return next((self.s["ws"][k] for k in WORKSPACE_KEYS if self.s["ws"].get(k)), None)
+
+    def _issue(self, rows: list[Row], pos: LinePos, kind: str, detail: str) -> None:
+        """Once per file and value. One line holds one issue of each kind (the table's key), so a
+        second value of the same kind on that line waits for the next line that carries it."""
+        mark = f"{kind}:{detail}"
+        if mark in self.s["issues"] or kind in self._line_kinds:
+            return
+        self._line_kinds.add(kind)
+        self.s["issues"].append(mark)
+        rows.append(ParseIssueRow(pos.byte_offset, kind, pos.line_number, detail))
+
+    def _count(self, kind: str, sub: str, body: dict[str, Any], ts: datetime | None) -> None:
+        entry = self._types.get((kind, sub))
+        if entry is None:
+            self._types[(kind, sub)] = (1, ",".join(sorted(body.keys())), ts)
+        else:
+            self._types[(kind, sub)] = (entry[0] + 1, entry[1], ts or entry[2])
+
+    def _seen(self, ts: datetime) -> None:
+        if self._first is None or ts < self._first:
+            self._first = ts
+        if self._last is None or ts > self._last:
+            self._last = ts
+
+    def _human(self, ts: datetime) -> None:
+        if self._first_human is None or ts < self._first_human:
+            self._first_human = ts
+        if self._last_human is None or ts > self._last_human:
+            self._last_human = ts
+
+    def _msg(
+        self,
+        uid: str,
+        ts: datetime,
+        role: str,
+        cls: str,
+        text: str,
+        pos: LinePos,
+        raw: str | None,
+        *,
+        model: str | None = None,
+        origin: str | None = None,
+        detail: dict[str, Any] | None = None,
+        turn: str | None = None,
+    ) -> MessageRow:
+        return MessageRow(
+            AGENT,
+            uid,
+            self.key,
+            ts,
+            role,
+            cls,
+            text,
+            pos.byte_offset,
+            pos.byte_length,
+            pos.line_number,
+            turn if turn is not None else self.s["turn"],
+            model,
+            self.s["parent"] is not None,
+            origin,
+            detail,
+            raw,
+        )
+
+    def _open_turn(self, rows: list[Row], key: str, origin: str, ts: datetime, pos: LinePos) -> str:
+        self.s["turn"] = key
+        rows.append(
+            TurnRow(
+                self.key, key, pos.byte_offset, origin=origin, started_at=ts, model=self.s["model"]
+            )
+        )
+        return key
+
+    def _turn(self, rows: list[Row], uid: str, ts: datetime, pos: LinePos) -> str:
+        """The open turn, or a new one (origin other) when nothing opened one."""
+        return self.s["turn"] or self._open_turn(rows, uid, "other", ts, pos)
+
+    # --- steps --------------------------------------------------------------------------------
+
+    def _interpret(
+        self, index: int, step: dict[str, Any], pos: LinePos, captured: datetime | None
+    ) -> list[Row]:
+        rows: list[Row] = []
+        self._line_kinds = set()
+        if index != self.s["max"] + 1:
+            self._issue(rows, pos, "unknown_type", "capture/step_gap")
+        self.s["max"] = index
+        for name in sorted(set(step) - STEP_FIELDS):
+            self._issue(rows, pos, "unknown_field", f"step/{name}")
+        kind, source, status = (
+            as_str(step.get("type")),
+            as_str(step.get("source")),
+            as_str(step.get("status")),
+        )
+        if kind not in STEP_TYPES:
+            self._issue(rows, pos, "unknown_type", f"step/{kind}")
+        if source not in STEP_SOURCES:
+            self._issue(rows, pos, "unknown_type", f"source/{source}")
+        if status not in STEP_STATUSES:
+            self._issue(rows, pos, "unknown_type", f"status/{status}")
+        ts = parse_ts(step.get("created_at")) or captured or parse_ts(self.s["last_iso"])
+        if ts is None:
+            rows.append(
+                ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "step.created_at")
+            )
+            return rows
+        self.s["last_iso"] = max(self.s["last_iso"] or "", ts.isoformat())
+        self._seen(ts)
+        uid = f"{self.sid}:{index}"
+        if index == 0 and kind == "SYSTEM_MESSAGE":
+            parsed = parse_message(step.get("content"))
+            sender = parsed[0] if parsed else None
+            if sender and sender not in ("system", self.sid) and CONVERSATION_ID.match(sender):
+                self.s["parent"] = sender
+        handler = {
+            "USER_INPUT": self._user,
+            "PLANNER_RESPONSE": self._planner,
+            "GENERIC": self._generic,
+            "SYSTEM_MESSAGE": self._system,
+            "CHECKPOINT": self._checkpoint,
+            "ERROR_MESSAGE": self._error,
+        }.get(kind or "")
+        if handler is None:
+            text = text_of(step.get("content"))
+            if text:
+                rows.append(
+                    self._msg(
+                        uid,
+                        ts,
+                        "system",
+                        "system_reminder",
+                        text,
+                        pos,
+                        kind,
+                        detail={"source": "unknown_step", "type": kind},
+                        turn=self._turn(rows, uid, ts, pos),
+                    )
+                )
+        else:
+            rows.extend(handler(uid, step, ts, pos))
+        if kind != "GENERIC" and step.get("error") is not None:
+            rows.append(
+                self._msg(
+                    f"{uid}:error",
+                    ts,
+                    "system",
+                    "system_reminder",
+                    text_of(step["error"]),
+                    pos,
+                    kind,
+                    detail={"source": "step_error"},
+                )
+            )
+        media = step.get("media")
+        if isinstance(media, list):
+            rows.extend(self._media(uid, kind, media, ts, pos))
+        if self.s["turn"]:
+            rows.append(TurnRow(self.key, self.s["turn"], pos.byte_offset, completed_at=ts))
+        return rows
+
+    def _user(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        rows: list[Row] = []
+        self.s["pending"] = []
+        content = text_of(step.get("content"))
+        match = USER_REQUEST.search(content)
+        text = match.group(1) if match else content
+        origin = prompt_origin(text)
+        if origin != "automation":
+            self._human(ts)
+        self._open_turn(rows, uid, "human", ts, pos)
+        rows.append(
+            self._msg(uid, ts, "user", "human_prompt", text, pos, "USER_INPUT", origin=origin)
+        )
+        rest = (content[: match.start()] + content[match.end() :]).strip() if match else ""
+        if rest:
+            # The harness wrapper around the request (metadata agy adds): kept, never dropped.
+            rows.append(
+                self._msg(
+                    f"{uid}:context",
+                    ts,
+                    "user",
+                    "context_injection",
+                    rest,
+                    pos,
+                    "USER_INPUT",
+                    detail={"source": "user_input_wrapper"},
+                )
+            )
+        return rows
+
+    def _planner(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        rows: list[Row] = []
+        self.s["pending"] = []  # a new model turn: results the last one left unanswered never come
+        turn = self._turn(rows, uid, ts, pos)
+        model = as_str(step.get("model")) or self.s["model"]
+        if model and model != self.s["model"]:
+            self.s["model"] = model
+            rows.append(TurnRow(self.key, turn, pos.byte_offset, model=model))
+        status = as_str(step.get("status"))
+        raw_calls = step.get("tool_calls")
+        calls = raw_calls if isinstance(raw_calls, list) else []
+        rows.append(
+            LlmCallRow(
+                AGENT,
+                uid,
+                self.key,
+                ts,
+                pos.byte_offset,
+                turn_key=turn,
+                model=model,
+                stop_reason=("tool_use" if calls else "end_turn") if status == "DONE" else None,
+                raw_stop_reason=status,
+                input_uncached=as_int(step.get("input_tokens")),
+                cache_read=as_int(step.get("cache_read_tokens")),
+                output=as_int(step.get("output_tokens")),
+                is_api_error=status == "ERROR",
+                is_sidechain=self.s["parent"] is not None,
+                line_count=1,
+            ).unknown_if_zero()
+        )
+        thinking = step.get("thinking")
+        if isinstance(thinking, str) and thinking.strip():
+            rows.append(
+                self._msg(
+                    f"{uid}:think",
+                    ts,
+                    "assistant",
+                    "reasoning",
+                    thinking,
+                    pos,
+                    "PLANNER_RESPONSE",
+                    model=model,
+                )
+            )
+        content = step.get("content")
+        if isinstance(content, str) and content.strip():
+            rows.append(
+                self._msg(
+                    uid,
+                    ts,
+                    "assistant",
+                    "assistant_text",
+                    content,
+                    pos,
+                    "PLANNER_RESPONSE",
+                    model=model,
+                )
+            )
+            for path in linked_paths(content):
+                rows.append(
+                    ArtifactRow(
+                        AGENT,
+                        uid,
+                        self.key,
+                        ts,
+                        artifact_kind(path),
+                        "linked",
+                        path,
+                        "assistant-markdown",
+                        pos.byte_offset,
+                        turn,
+                        display_name=PurePosixPath(path).name or path,
+                    )
+                )
+        for number, call in enumerate(calls):
+            rows.extend(self._call(f"{uid}:{number}", call, ts, pos, turn, uid))
+        if status == "CANCELED":
+            rows.append(
+                TurnRow(self.key, turn, pos.byte_offset, status="aborted", abort_reason="canceled")
+            )
+            rows.append(
+                SessionEventRow(
+                    AGENT, uid, self.key, ts, "interrupt", pos.byte_offset, turn, "canceled"
+                )
+            )
+        elif status == "ERROR":
+            rows.append(
+                SessionEventRow(
+                    AGENT, uid, self.key, ts, "api_error", pos.byte_offset, turn, "error"
+                )
+            )
+        return rows
+
+    def _call(
+        self, call_id: str, call: Any, ts: datetime, pos: LinePos, turn: str, response_id: str
+    ) -> list[Row]:
+        call = call if isinstance(call, dict) else {}
+        rows: list[Row] = []
+        for field in sorted(set(call) - TOOL_CALL_FIELDS):
+            self._issue(rows, pos, "unknown_field", f"tool_call/{field}")
+        name = as_str(call.get("name")) or "unknown"
+        args = call.get("args")
+        inp = args if isinstance(args, dict) else {}
+        meta: dict[str, Any] = {}
+        ops: list[str] = []
+        if name in SHELL_TOOLS:
+            command = inp.get("CommandLine")
+            ops = git_ops_from_command(command)
+            verb = cmd_verb(command)
+            if verb:
+                meta["cmd_verb"] = verb
+            remote = ssh_target(command)
+            if remote:
+                meta["target_host"] = remote[0]
+                if remote[1]:
+                    meta["remote_verb"] = remote[1]
+        elif name == SPAWN_TOOL and as_str(inp.get("TypeName")):
+            meta["subagent_type"] = inp["TypeName"].strip()[:120]
+        rows.append(
+            ToolCallRow(
+                AGENT,
+                call_id,
+                self.key,
+                name,
+                pos.byte_offset,
+                turn_key=turn,
+                response_id=response_id,
+                tool_family="collaboration" if name in COLLAB_TOOLS else "builtin",
+                started_at=ts,
+                input_bytes=json_size(args) if args is not None else None,
+                meta=meta or None,
+            )
+        )
+        rows.append(
+            ToolIoRow(
+                AGENT,
+                call_id,
+                self.key,
+                ts,
+                pos.byte_offset,
+                "call",
+                tool_name=name,
+                call_uid=call_id,
+                turn_key=turn,
+                input_text=json.dumps(args, ensure_ascii=False) if args is not None else None,
+            )
+        )
+        path = as_str(inp.get("Path"))
+        touch: tuple[str, int | None, int | None] | None = None
+        if path and name == "read_file":
+            touch = ("read", None, None)
+        elif path and name == "write_file":
+            touch = ("create", _nlines(inp.get("Content")), None)
+        elif path and name == "edit_file":
+            added, removed = _diff_counts(inp.get("Target"), inp.get("Replacement"))
+            touch = ("edit", added, removed)
+        if path and touch:
+            rows.append(
+                FileTouchRow(
+                    AGENT,
+                    f"{call_id}:0",
+                    self.key,
+                    ts,
+                    pos.byte_offset,
+                    path,
+                    touch[0],
+                    name,
+                    call_uid=call_id,
+                    turn_key=turn,
+                    lines_added=touch[1],
+                    lines_removed=touch[2],
+                )
+            )
+            if path.startswith("/"):
+                rows.append(
+                    ArtifactRow(
+                        AGENT,
+                        call_id,
+                        self.key,
+                        ts,
+                        artifact_kind(path),
+                        ARTIFACT_ACTION[name],
+                        path,
+                        "tool_input",
+                        pos.byte_offset,
+                        turn,
+                        call_id,
+                        display_name=PurePosixPath(path).name or path,
+                    )
+                )
+        if name == SPAWN_TOOL:
+            kind = as_str(inp.get("TypeName"))
+            kind = kind.strip() if kind else None
+            role = as_str(inp.get("Role"))
+            role = role.strip() if role else None
+            workspace = inp.get("Workspace")
+            rows.append(
+                SubagentSpawnRow(
+                    AGENT,
+                    call_id,
+                    self.key,
+                    pos.byte_offset,
+                    turn_key=turn,
+                    spawned_at=ts,
+                    requested_type=kind,
+                    requested_type_source="explicit" if kind else None,
+                    requested_model=as_str(inp.get("Model")),
+                    background=True,
+                    isolation="worktree"
+                    if workspace == "branch"
+                    else ("share" if workspace == "share" else None),
+                    name=role,
+                    description=role[:200] if role else None,
+                )
+            )
+            prompt = inp.get("Prompt")
+            if isinstance(prompt, str) and prompt.strip():
+                rows.append(
+                    self._msg(
+                        f"{call_id}:brief",
+                        ts,
+                        "user",
+                        "subagent_brief",
+                        prompt.strip(),
+                        pos,
+                        "PLANNER_RESPONSE",
+                        detail={"source": "subagent_tool"},
+                        turn=turn,
+                    )
+                )
+        self.s["pending"].append([call_id, name, ts.isoformat(), turn, pos.byte_offset, ops])
+        return rows
+
+    def _generic(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        source = as_str(step.get("source"))
+        if source != "MODEL" or not self.s["pending"]:
+            rows: list[Row] = []
+            text = text_of(step.get("content"))
+            if text or step.get("error") is not None:
+                detail = {"source": "generic", "step_source": source}
+                body = (
+                    text
+                    if step.get("error") is None
+                    else "\n".join(t for t in (text, text_of(step.get("error"))) if t)
+                )
+                rows.append(
+                    self._msg(
+                        uid,
+                        ts,
+                        "system",
+                        "system_reminder",
+                        body,
+                        pos,
+                        "GENERIC",
+                        detail=detail,
+                        turn=self._turn(rows, uid, ts, pos),
+                    )
+                )
+            return rows
+        call_id, name, call_iso, turn, offset, ops = self.s["pending"].pop(0)
+        status = as_str(step.get("status"))
+        outcome, is_error, interrupted = RESULT_OUTCOME.get(status or "", (None, None, None))
+        content = step.get("content")
+        output = text_of(content)
+        started = parse_ts(call_iso)
+        settled = outcome is not None
+        duration = (
+            max(0, int((ts - started).total_seconds() * 1000)) if settled and started else None
+        )
+        result = {
+            k: v for k, v in (("status", status), ("error", step.get("error"))) if v is not None
+        }
+        rows = [
+            ToolCallRow(
+                AGENT,
+                call_id,
+                self.key,
+                name,
+                offset,
+                turn_key=turn,
+                ended_at=ts if settled else None,
+                duration_ms=duration,
+                output_bytes=json_size(content) if settled else None,
+                outcome=outcome,
+                is_error=is_error,
+                interrupted=interrupted,
+                background=True if status == "RUNNING" else None,
+            ),
+            ToolIoRow(
+                AGENT,
+                call_id,
+                self.key,
+                ts,
+                offset,
+                "call",
+                tool_name=name,
+                call_uid=call_id,
+                turn_key=turn,
+                output_text=output,
+                result_json=json.dumps(result, ensure_ascii=False),
+                output_at=ts,
+                output_byte_offset=pos.byte_offset,
+            ),
+        ]
+        if name == SPAWN_TOOL:
+            if status == "ERROR":
+                rows.append(
+                    SubagentSpawnRow(AGENT, call_id, self.key, offset, launch_status="error")
+                )
+            else:
+                child = subagent_id(content)
+                if child:
+                    self.s["spawns"][child] = [call_id, ts.isoformat()]
+                    if len(self.s["spawns"]) > SPAWNS_MAX:
+                        oldest = min(self.s["spawns"], key=lambda c: self.s["spawns"][c][1])
+                        del self.s["spawns"][oldest]
+                    rows.append(
+                        SubagentSpawnRow(
+                            AGENT,
+                            call_id,
+                            self.key,
+                            offset,
+                            child_session_uid=child,
+                            launch_status="async_launched",
+                            background=True,
+                        )
+                    )
+        if name in SHELL_TOOLS and outcome == "ok":
+            rows.extend(self._git(call_id, step, output, ops, ts, pos, turn))
+        return rows
+
+    def _git(
+        self,
+        call_id: str,
+        step: dict[str, Any],
+        output: str,
+        ops: list[str],
+        ts: datetime,
+        pos: LinePos,
+        turn: str | None,
+    ) -> list[Row]:
+        """The same commit and push extraction as a Claude Bash call: output lines, then the command."""
+        cwd = self._cwd()
+        rows: list[Row] = []
+        commits, pushes = git_from_output(output)
+        for branch, sha in commits:
+            rows.append(
+                GitEventRow(
+                    AGENT,
+                    f"{call_id}:commit:{sha[:7]}",
+                    self.key,
+                    ts,
+                    "commit",
+                    "output_regex",
+                    pos.byte_offset,
+                    turn,
+                    call_id,
+                    cwd,
+                    branch,
+                    sha[:12],
+                )
+            )
+        for _old, new, _src, dst in pushes:
+            branch = dst.removeprefix("refs/heads/")
+            rows.append(
+                GitEventRow(
+                    AGENT,
+                    f"{call_id}:push:{branch}",
+                    self.key,
+                    ts,
+                    "push",
+                    "output_regex",
+                    pos.byte_offset,
+                    turn,
+                    call_id,
+                    cwd,
+                    branch,
+                    new[:12],
+                )
+            )
+        for extra, n in git_event_extras(ops, len(commits), len(pushes)):
+            rows.append(
+                GitEventRow(
+                    AGENT,
+                    f"{call_id}:{'push' if extra == 'push' else 'commit'}:cmd{n}",
+                    self.key,
+                    ts,
+                    extra,
+                    "command",
+                    pos.byte_offset,
+                    turn,
+                    call_id,
+                    cwd,
+                )
+            )
+        return rows
+
+    def _system(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        rows: list[Row] = []
+        parsed = parse_message(step.get("content"))
+        if parsed:
+            sender, body = parsed
+            if sender == "system":
+                idle = SUBAGENT_IDLE.match(body)
+                if idle and idle.group(1) in self.s["spawns"]:
+                    return self._report(uid, idle.group(1), idle.group(2), "idle", ts, pos)
+            elif sender in self.s["spawns"]:
+                return self._report(uid, sender, body, "send_message", ts, pos)
+            elif sender == self.s["parent"]:
+                first = uid.endswith(":0")
+                turn = self._open_turn(rows, uid, "subagent_brief" if first else "peer", ts, pos)
+                rows.append(
+                    self._msg(
+                        uid,
+                        ts,
+                        "user",
+                        "subagent_brief" if first else "agent_message",
+                        body,
+                        pos,
+                        "SYSTEM_MESSAGE",
+                        turn=turn,
+                        detail={"source": "subagent_task" if first else "parent_message"},
+                    )
+                )
+                return rows
+        # Harness text (timers, background tasks, reminders) in the turn it arrived in.
+        turn = self._turn(rows, uid, ts, pos)
+        detail: dict[str, Any] = {"source": "system_message"}
+        if parsed:
+            detail["sender"] = parsed[0][:96]
+        rows.append(
+            self._msg(
+                uid,
+                ts,
+                "user",
+                "system_reminder",
+                text_of(step.get("content")),
+                pos,
+                "SYSTEM_MESSAGE",
+                detail=detail,
+                turn=turn,
+            )
+        )
+        return rows
+
+    def _report(
+        self, uid: str, child: str, text: str, how: str, ts: datetime, pos: LinePos
+    ) -> list[Row]:
+        rows: list[Row] = []
+        turn = self._open_turn(rows, uid, "task_notification", ts, pos)
+        spawn = self.s["spawns"][child][0]
+        rows.append(
+            SubagentSpawnRow(
+                AGENT,
+                spawn,
+                self.key,
+                pos.byte_offset,
+                completion_status="completed",
+                completed_at=ts,
+            )
+        )
+        if text.strip():
+            rows.append(
+                self._msg(
+                    uid,
+                    ts,
+                    "user",
+                    "subagent_report",
+                    text.strip(),
+                    pos,
+                    "SYSTEM_MESSAGE",
+                    turn=turn,
+                    detail={"source": how, "child": child},
+                )
+            )
+        return rows
+
+    def _checkpoint(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        turn = self.s["turn"]
+        rows: list[Row] = [
+            CompactionRow(AGENT, uid, self.key, ts, pos.byte_offset, turn),
+            SessionEventRow(AGENT, uid, self.key, ts, "compaction", pos.byte_offset, turn),
+        ]
+        summary = text_of(step.get("content"))
+        if summary:
+            rows.append(
+                self._msg(
+                    uid,
+                    ts,
+                    "user",
+                    "compaction_summary",
+                    summary,
+                    pos,
+                    "CHECKPOINT",
+                    detail={"source": "checkpoint"},
+                )
+            )
+        return rows
+
+    def _error(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        turn = self.s["turn"]
+        rows: list[Row] = [
+            SessionEventRow(
+                AGENT, uid, self.key, ts, "error", pos.byte_offset, turn, as_str(step.get("status"))
+            )
+        ]
+        text = text_of(step.get("content"))
+        if text:
+            rows.append(
+                self._msg(
+                    uid,
+                    ts,
+                    "system",
+                    "system_reminder",
+                    text,
+                    pos,
+                    "ERROR_MESSAGE",
+                    detail={"source": "error_message"},
+                )
+            )
+        return rows
+
+    def _media(
+        self, uid: str, kind: str | None, media: list[Any], ts: datetime, pos: LinePos
+    ) -> list[Row]:
+        rows: list[Row] = []
+        for n, item in enumerate(media):
+            if not isinstance(item, dict):
+                continue
+            mime = as_str(item.get("mime_type"))
+            uri = as_str(item.get("uri"))
+            rows.append(
+                AttachmentRow(
+                    AGENT,
+                    f"{uid}:att:{n}",
+                    self.key,
+                    ts,
+                    pos.byte_offset,
+                    _attachment_kind(mime),
+                    "prompt" if kind == "USER_INPUT" else "attachment_record",
+                    event_uid=uid,
+                    turn_key=self.s["turn"],
+                    mime=mime,
+                    file_name=_file_name(uri) if uri else None,
+                    detail={"uri": uri} if uri else None,
+                )
+            )
+        return rows

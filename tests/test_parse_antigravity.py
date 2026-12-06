@@ -1,0 +1,407 @@
+"""The Antigravity raw parser over synthetic "agy.raw.v1" files, through the in-memory store."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import antigravity_raw as ag
+
+from agent_history import load
+from agent_history.memstore import MemStore, run_file
+
+
+def entry_for(path: Path, *roots: Path | None) -> load.SourceEntry:
+    hot = roots[0] if roots else path.parents[3]
+    cold = roots[1] if len(roots) > 1 else None
+    return next(e for e in load.inventory(hot, cold).values() if path in (e.hot, e.cold))
+
+
+def ctx_for(path: Path) -> load.FileContext:
+    entry = entry_for(path)
+    return load.FileContext(
+        str(path),
+        entry.rel_path,
+        entry.namespace,
+        entry.agent,
+        entry.profile,
+        entry.machine,
+        entry.role,
+    )
+
+
+def parse(path: Path, store: MemStore | None = None) -> MemStore:
+    ctx = ctx_for(path)
+    store = store or MemStore()
+    run_file(load.parser_for(ctx.agent, ctx.file_role)[0], ctx, store)
+    return store
+
+
+def by(store: MemStore, table: str, field: str) -> dict:
+    return {row[field]: row for row in store.rows(table)}
+
+
+def issues(store: MemStore) -> list[tuple[str, str | None]]:
+    return sorted((i.kind, i.detail) for i in store.issues)
+
+
+def call(cid: str, step: int, n: int) -> str:
+    return f"{cid}:{step}:{n}"
+
+
+def test_raw_files_have_their_own_role_parser_and_logical_uid(tmp_path):
+    path = ag.write(tmp_path, ag.ROOT, ag.root_records())
+    entry = entry_for(path)
+    assert (entry.agent, entry.role, entry.logical_uid) == (
+        "antigravity",
+        "antigravity_raw",
+        ag.ROOT,
+    )
+    assert load.parser_for("antigravity", "antigravity_raw")[0].__name__ == "AntigravityParser"
+    # legacy Claude-shaped files keep the Claude parser
+    assert load.parser_for("antigravity", "main")[0].__name__ == "ClaudeParser"
+    assert ("antigravity", "antigravity_raw") in load.REPARSE_ROLES
+
+
+def test_every_known_type_source_and_status_parses_without_issues(tmp_path):
+    store = MemStore()
+    for cid, records in (
+        (ag.ROOT, ag.root_records()),
+        (ag.CHILD, ag.child_records()),
+        (ag.GRANDCHILD, ag.grandchild_records()),
+    ):
+        parse(ag.write(tmp_path, cid, records), store)
+    assert issues(store) == []
+    sessions = {(r["session"].session_uid, r["session"].agent_id): r for r in store.rows("session")}
+    assert set(sessions) == {(ag.ROOT, ""), (ag.CHILD, ""), (ag.GRANDCHILD, "")}
+    root = sessions[(ag.ROOT, "")]
+    assert (
+        root["is_subagent"],
+        root["parent_session_uid"],
+        root["cwd"],
+        root["cli_version_first"],
+    ) == (False, None, ag.CWD, "1.5.25")
+    child = sessions[(ag.CHILD, "")]
+    assert (
+        child["is_subagent"],
+        child["parent_session_uid"],
+        child["spawn_kind"],
+        child["cwd"],
+    ) == (True, ag.ROOT, "subagent", None)
+    assert sessions[(ag.GRANDCHILD, "")]["parent_session_uid"] == ag.CHILD
+
+
+def test_prompt_model_call_and_reasoning(tmp_path):
+    store = parse(ag.write(tmp_path, ag.ROOT, ag.root_records()))
+    messages = by(store, "message", "event_uid")
+    prompt = messages[f"{ag.ROOT}:0"]
+    assert (prompt["message_class"], prompt["text"], prompt["prompt_origin"]) == (
+        "human_prompt",
+        "Build the synthetic widget",
+        "typed",
+    )
+    # the wrapper around the request is kept, not dropped
+    assert "local time is synthetic" in messages[f"{ag.ROOT}:0:context"]["text"]
+    assert messages[f"{ag.ROOT}:1"]["message_class"] == "assistant_text"
+    assert messages[f"{ag.ROOT}:1:think"]["text"] == "Plan the synthetic widget"
+    llm = by(store, "llm_call", "response_id")[f"{ag.ROOT}:1"]
+    assert (
+        llm["model"],
+        llm["input_uncached"],
+        llm["cache_read"],
+        llm["output"],
+        llm["stop_reason"],
+    ) == (ag.MODEL, 101, 50, 20, "tool_use")
+    turns = by(store, "turn", "turn_key")
+    assert turns[f"{ag.ROOT}:0"]["origin"] == "human"
+    # a cancelled planner response aborts its turn
+    assert by(store, "llm_call", "response_id")[f"{ag.ROOT}:14"]["raw_stop_reason"] == "CANCELED"
+    cancelled_turn = by(store, "llm_call", "response_id")[f"{ag.ROOT}:14"]["turn_key"]
+    assert (turns[cancelled_turn]["status"], turns[cancelled_turn]["abort_reason"]) == (
+        "aborted",
+        "canceled",
+    )
+
+
+def test_results_pair_with_calls_by_order_and_keep_agy_names(tmp_path):
+    store = parse(ag.write(tmp_path, ag.ROOT, ag.root_records()))
+    calls = by(store, "tool_call", "call_uid")
+    names = [calls[call(ag.ROOT, 1, n)]["tool_name"] for n in range(6)]
+    assert names == [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "run_command",
+        "run_command",
+    ]
+    outcomes = [calls[call(ag.ROOT, 1, n)]["outcome"] for n in range(6)]
+    assert outcomes == ["ok", "ok", "error", "ok", "interrupted", None]
+    assert calls[call(ag.ROOT, 1, 5)]["background"] is True
+    io = by(store, "tool_io", "io_uid")
+    assert io[call(ag.ROOT, 1, 0)]["output_text"] == "def widget(): pass"
+    assert json.loads(io[call(ag.ROOT, 1, 1)]["input_text"]) == {
+        "Path": f"{ag.CWD}/AUTHORITY.md",
+        "Content": "one\ntwo\n",
+    }
+    assert "Target not found" in io[call(ag.ROOT, 1, 2)]["result_json"]
+    touches = {
+        (r["tool"], r["op"], r["path"], r["lines_added"], r["lines_removed"])
+        for r in store.rows("file_touch")
+    }
+    assert touches == {
+        ("read_file", "read", f"{ag.CWD}/src/widget.py", None, None),
+        ("write_file", "create", f"{ag.CWD}/AUTHORITY.md", 2, None),
+        ("edit_file", "edit", f"{ag.CWD}/src/widget.py", 2, 1),
+    }
+    commits = [(r["op"], r["sha_short"], r["call_uid"]) for r in store.rows("git_event")]
+    assert ("commit", "1a2b3c4", call(ag.ROOT, 1, 3)) in commits
+
+
+def test_subagent_spawn_brief_report_and_completion(tmp_path):
+    store = MemStore()
+    for cid, records in ((ag.ROOT, ag.root_records()), (ag.CHILD, ag.child_records())):
+        parse(ag.write(tmp_path, cid, records), store)
+    spawn_uid = call(ag.ROOT, 8, 0)
+    spawn = by(store, "subagent_spawn", "spawn_uid")[spawn_uid]
+    assert spawn["session"].session_uid == ag.ROOT
+    assert (spawn["child_session_uid"], spawn["child_agent_id"], spawn["launch_status"]) == (
+        ag.CHILD,
+        None,
+        "async_launched",
+    )
+    assert (
+        spawn["requested_type"],
+        spawn["requested_model"],
+        spawn["isolation"],
+        spawn["name"],
+    ) == ("worker", "synthetic-lane-model", "worktree", "Lane one")
+    assert spawn["completion_status"] == "completed" and spawn["completed_at"] is not None
+    messages = by(store, "message", "event_uid")
+    brief = messages[f"{spawn_uid}:brief"]
+    assert (brief["message_class"], brief["text"], brief["session"].session_uid) == (
+        "subagent_brief",
+        "Do lane one work",
+        ag.ROOT,
+    )
+    report = messages[f"{ag.ROOT}:10"]
+    assert (report["message_class"], report["text"]) == ("subagent_report", "Lane one report body")
+    assert messages[f"{ag.ROOT}:11"]["message_class"] == "system_reminder"
+    # in the child: the parent's first message is its brief, later ones are agent messages
+    assert messages[f"{ag.CHILD}:0"]["message_class"] == "subagent_brief"
+    assert messages[f"{ag.CHILD}:4"]["message_class"] == "agent_message"
+    # the grandchild's idle notice completes the child's own spawn
+    nested = by(store, "subagent_spawn", "spawn_uid")[call(ag.CHILD, 1, 0)]
+    assert (nested["child_session_uid"], nested["completion_status"]) == (
+        ag.GRANDCHILD,
+        "completed",
+    )
+    assert messages[f"{ag.CHILD}:3"]["text"] == "grand done"
+
+
+def test_checkpoint_error_message_and_media(tmp_path):
+    store = parse(ag.write(tmp_path, ag.ROOT, ag.root_records()))
+    assert [r["event_uid"] for r in store.rows("compaction")] == [f"{ag.ROOT}:12"]
+    messages = by(store, "message", "event_uid")
+    assert messages[f"{ag.ROOT}:12"]["message_class"] == "compaction_summary"
+    assert messages[f"{ag.ROOT}:12"]["text"] == "Summary of the synthetic work so far"
+    events = {(r["kind"], r["event_uid"]) for r in store.rows("session_event")}
+    assert ("error", f"{ag.ROOT}:13") in events and ("compaction", f"{ag.ROOT}:12") in events
+    assert messages[f"{ag.ROOT}:13"]["text"] == "Synthetic quota exceeded"
+    (attachment,) = store.rows("attachment")
+    assert (
+        attachment["kind"],
+        attachment["source"],
+        attachment["mime"],
+        attachment["event_uid"],
+        attachment["file_name"],
+    ) == ("image", "prompt", "image/png", f"{ag.ROOT}:0", "shot.png")
+
+
+def test_unknown_values_and_fields_are_issues_once_per_file(tmp_path):
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
+        ag.step(c, 1, "BRAND_NEW_STEP", "MODEL", content="kept anyway"),
+        ag.step(c, 2, "BRAND_NEW_STEP", "MODEL", content="kept again"),
+        ag.step(c, 3, "USER_INPUT", "NEW_SOURCE", content="<USER_REQUEST>two</USER_REQUEST>"),
+        ag.step(
+            c,
+            4,
+            "USER_INPUT",
+            "USER_EXPLICIT",
+            "PAUSED",
+            content="<USER_REQUEST>three</USER_REQUEST>",
+        ),
+        ag.step(
+            c,
+            5,
+            "USER_INPUT",
+            "USER_EXPLICIT",
+            content="<USER_REQUEST>four</USER_REQUEST>",
+            sparkle=1,
+        ),
+        ag.planner(c, 6, [{"name": "read_file", "args": {"Path": "/tmp/x"}, "glitter": True}]),
+        ag.planner(
+            c, 7, [{"name": "read_file", "args": {"Path": "/tmp/y"}, "glitter": True}], sparkle=2
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == [
+        ("unknown_field", "step/sparkle"),
+        ("unknown_field", "tool_call/glitter"),
+        ("unknown_type", "source/NEW_SOURCE"),
+        ("unknown_type", "status/PAUSED"),
+        ("unknown_type", "step/BRAND_NEW_STEP"),
+    ]
+    messages = by(store, "message", "event_uid")
+    # the records still fill what rows they can
+    assert messages[f"{c}:1"]["text"] == "kept anyway"
+    assert messages[f"{c}:3"]["message_class"] == "human_prompt"
+    assert {r["call_uid"] for r in store.rows("tool_call")} == {call(c, 6, 0), call(c, 7, 0)}
+
+
+def test_step_gap_is_reported(tmp_path):
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
+        ag.planner(c, 1, [], content="one"),
+        ag.planner(c, 3, [], content="three"),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == [("unknown_type", "capture/step_gap")]
+
+
+def test_later_line_for_a_step_wins_within_a_file(tmp_path):
+    """agy rewrites a step in place; the capture appends the new version and the fold keeps it."""
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(
+            c,
+            1,
+            [
+                {"name": "run_command", "args": {"CommandLine": "make serve"}},
+                {"name": "read_file", "args": {"Path": "/tmp/a"}},
+            ],
+        ),
+        ag.result(c, 2, "still running", "RUNNING"),
+        ag.result(c, 3, "file a"),
+        ag.planner(c, 4, [{"name": "read_file", "args": {"Path": "/tmp/b"}}]),
+        ag.result(c, 5, "file b"),
+        # the backgrounded command finished after a later call was answered
+        ag.result(c, 2, "served and stopped", "DONE"),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    calls = by(store, "tool_call", "call_uid")
+    io = by(store, "tool_io", "io_uid")
+    assert (calls[call(c, 1, 0)]["outcome"], io[call(c, 1, 0)]["output_text"]) == (
+        "ok",
+        "served and stopped",
+    )
+    assert io[call(c, 1, 1)]["output_text"] == "file a"
+    assert io[call(c, 4, 0)]["output_text"] == "file b"
+    assert issues(store) == []
+
+
+def feed(parser, path: Path, start: int):
+    """Read the lines after `start` into one parser and flush it, as one loader pass does."""
+    rows = []
+    with path.open("rb") as handle:
+        handle.seek(start)
+        offset = start
+        for number, raw in enumerate(handle, 1):
+            rows.extend(parser.line(json.loads(raw), load.LinePos(offset, len(raw), number)))
+            offset += len(raw)
+    rows.extend(parser.flush())
+    return rows
+
+
+def test_rewrite_of_an_interpreted_step_asks_for_a_whole_file_reparse(tmp_path):
+    c = ag.ROOT
+    first = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(c, 1, [{"name": "run_command", "args": {"CommandLine": "make serve"}}]),
+        ag.result(c, 2, "still running", "RUNNING"),
+    ]
+    path = ag.write(tmp_path, c, first)
+    ctx = ctx_for(path)
+    parser_cls = load.parser_for(ctx.agent, ctx.file_role)[0]
+    parser = parser_cls(ctx, {})
+    feed(parser, path, 0)
+    assert not getattr(parser, "reparse", False)
+    # a new step alone resumes incrementally from the stored state
+    end = path.stat().st_size
+    ag.append(path, [ag.planner(c, 3, [], content="later")])
+    parser = parser_cls(ctx, json.loads(json.dumps(parser.state())))
+    rows = feed(parser, path, end)
+    assert not getattr(parser, "reparse", False)
+    assert any(getattr(r, "response_id", None) == f"{c}:3" for r in rows)
+    # a later version of a step already interpreted cannot be applied in place
+    end = path.stat().st_size
+    ag.append(path, [ag.result(c, 2, "served", "DONE")])
+    parser = parser_cls(ctx, json.loads(json.dumps(parser.state())))
+    feed(parser, path, end)
+    assert parser.reparse is True
+
+
+def test_workspace_precedence_hook_then_history_then_log(tmp_path):
+    c = ag.ROOT
+    steps = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>")
+    ]
+    store = parse(
+        ag.write(
+            tmp_path,
+            c,
+            [
+                ag.workspace(c, "cli_log", "/srv/log-ws"),
+                ag.workspace(c, "history", "/srv/history-ws"),
+                *steps,
+            ],
+        )
+    )
+    assert store.rows("session")[0]["cwd"] == "/srv/history-ws"
+    store = parse(ag.write(tmp_path / "b", c, [ag.workspace(c, "cli_log", "/srv/log-ws"), *steps]))
+    assert store.rows("session")[0]["cwd"] == "/srv/log-ws"
+
+
+def test_legacy_main_and_subagent_files_are_superseded_by_a_raw_sibling(tmp_path):
+    hot = tmp_path / "hot"
+    cold = tmp_path / "cold"
+    # raw files live in the workspace directory; the legacy ones were written under another
+    ag.write(hot, ag.ROOT, ag.root_records())
+    ag.write(hot, ag.CHILD, ag.child_records())
+    main = ag.write_legacy_main(cold, ag.ROOT, ag.UNKNOWN_PROJECT)
+    lane = ag.write_legacy_subagent(cold, ag.ROOT, ag.CHILD, ag.UNKNOWN_PROJECT)
+    orphan = ag.write_legacy_main(cold, "agyorphan0009synth", ag.UNKNOWN_PROJECT)
+    entries = load.inventory(hot, cold)
+    flags = {e.rel_path.rsplit("/", 1)[-1]: (e.role, e.superseded) for e in entries.values()}
+    assert flags[main.name] == ("main", True)
+    assert flags[lane.name] == ("subagent", True)
+    assert flags[orphan.name] == ("main", False)
+    # Only the legacy tier in this inventory: the raw copy on disk elsewhere in the namespace is
+    # not visible, so the catalogue's own sources decide.
+    alone = load.inventory(cold, None)
+    assert not any(e.superseded for e in alone.values())
+    known = [
+        f"{ag.NAMESPACE}/projects/{ag.PROJECT}/{ag.ROOT}.agy.jsonl",
+        f"{ag.NAMESPACE}/projects/{ag.PROJECT}/{ag.CHILD}.agy.jsonl",
+    ]
+    marked = load.mark_superseded(alone, known)
+    assert {k.rsplit("/", 1)[-1]: e.superseded for k, e in marked.items()} == {
+        main.name: True,
+        lane.name: True,
+        orphan.name: False,
+    }
+
+
+def test_raw_sibling_on_disk_supersedes_a_legacy_file_in_the_same_tier(tmp_path):
+    ag.write(tmp_path, ag.CHILD, ag.child_records())
+    lane = ag.write_legacy_subagent(tmp_path, ag.ROOT, ag.CHILD, ag.UNKNOWN_PROJECT)
+    # an inventory of the legacy file alone still finds the raw file elsewhere in its namespace
+    entries = {rel: e for rel, e in load.inventory(tmp_path, None).items() if e.role == "subagent"}
+    for entry in entries.values():
+        entry.superseded = False
+    marked = load.mark_superseded(entries)
+    assert [e.superseded for e in marked.values()] == [True] and lane.exists()

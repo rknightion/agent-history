@@ -180,6 +180,9 @@ schema `ah`. Later changes are numbered files in `sql/migrations/`, applied once
 `ah.meta` as `migration:<file>`. `analytics.sql`, `search.sql`, `structure.sql` and
 `efficiency.sql` hold views and functions and are re-applied whenever their content changes. A
 breaking change bumps `schema_version` and is rebuilt into a new schema, not altered in place.
+A new transcript file role widens `source_file_file_role_check` in its own migration (060 for the
+OpenCode native roles, 069 for `antigravity_raw`), replayed on fresh init because the baseline dump
+keeps the older check.
 
 ## Stable keys
 
@@ -188,7 +191,7 @@ anything you keep outside the catalogue on natural keys:
 
 | Object | Natural key |
 |---|---|
-| session | `(agent, session_uid, agent_id)`: Claude main `(claude, sessionId, '')`, Claude sub-agent `(claude, parent sessionId, agentId)`, Codex `(codex, thread id, '')`, pi `(pi, header id, '')`, OpenCode native `(opencode, session id, '')` for every session, child sessions included |
+| session | `(agent, session_uid, agent_id)`: Claude main `(claude, sessionId, '')`, Claude sub-agent `(claude, parent sessionId, agentId)`, Codex `(codex, thread id, '')`, pi `(pi, header id, '')`, OpenCode native `(opencode, session id, '')` for every session, child sessions included, Antigravity raw `(antigravity, conversationId, '')` for every conversation, lanes included |
 | message | `(agent, event_uid)` |
 | tool_call, tool I/O of a call | `(agent, call_uid)`; `tool_io.io_uid = call_uid` |
 | tool_op, tool I/O of an op | `(agent, item_uid)`; `tool_io.io_uid = 'item:' \|\| item_uid` |
@@ -488,6 +491,100 @@ message type.
 - `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
   `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
   Without a hooks file the inner list stays in the `execute` call's `result_json`.
+
+### Antigravity raw transcripts
+
+An `antigravity-*` namespace holds the Antigravity (agy) capture: one append-only file per
+conversation, subagent or not, at `projects/<encoded-cwd>/<conversationId>.agy.jsonl` (the first
+workspace path known when the file was created, every `/` and `.` replaced by `-`, else
+`-unknown-workspace`; the directory is only a grouping and never moves). Its role is
+`antigravity_raw` (migration 069), its logical uid the conversation id and its parser
+`parse_antigravity.AntigravityParser`. The client interprets nothing: all mapping happens here, so a
+parser fix reparses history.
+
+| File | Writer | Role | Parser |
+|---|---|---|---|
+| `<conversationId>.agy.jsonl` | the capture, from agy's `transcript_full.jsonl` | `antigravity_raw` | `parse_antigravity.AntigravityParser` |
+| `<conversationId>.jsonl`, `<root>/subagents/agent-<conversationId>.jsonl` | the retired Claude-shaped converter | `main`, `subagent` | the Claude parser, until superseded |
+
+Every line is an envelope `{"format": "agy.raw.v1", "record", "key", "uuid", "capturedAt",
+"conversationId", <body>}`. `uuid` is the sha256 of the canonical JSON of `[record, key, body]`.
+Records: `step` (key the step index, body `step`: agy's line unchanged), `workspace` (key `hook`,
+`history` or `cli_log`, body `paths`) and `capture` (body `capture`: `captureVersion` and
+`agyVersion`). A later line with a key already written supersedes the earlier one.
+
+**Fold, then interpret.** agy results carry no call id: a result answers the oldest unanswered call.
+So a pass never interprets line by line: it folds its lines into a last-wins table keyed by step index
+and interprets that table in step order, reading the whole pass as one batch. A later pass that meets
+a step at or below the highest step already interpreted (agy rewrote a step, for example a
+backgrounded command's result going from `RUNNING` to `DONE`, or a missing step arrived late) writes
+nothing of that pass: the loader purges every row the file owns and parses the whole file again in
+one fold, in one transaction. `source_file.rewrite_count` counts these; they are not parse issues.
+A parser version change also purges and reparses the file.
+
+**Drift.** The parser holds the step types (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
+`SYSTEM_MESSAGE`, `CHECKPOINT`, `ERROR_MESSAGE`), sources (`USER_EXPLICIT`, `MODEL`, `SYSTEM`,
+`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields and tool-call fields
+(`name`, `args`) of agy 1.5.25. Anything else is a parse issue, once per file and value:
+`unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`, `record/`,
+`workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step still fills
+what rows it can (an unknown step type keeps its content as a `system_reminder`). A gap in the step
+indexes is `unknown_type` `capture/step_gap`. A line holds at most one issue of each kind (the
+table's key), so a second value of the same kind on that line is reported on the next line that
+carries it.
+
+**Supersession.** A legacy Claude-shaped file is superseded when a `.agy.jsonl` for the same
+conversation exists anywhere in the namespace: in the same inventory, among the sources the catalogue
+already holds, or under `projects/` beside either tier's copy on disk. The key is the conversation
+id: a main file's stem, the child id of `agent-<childId>.jsonl` (not the root it was filed under).
+The semantics are OpenCode's: the legacy file's rows are purged once and its `source_file` row stays
+`indexed` with `parser_version = 'superseded'`. A legacy file with no raw sibling is parsed by the
+Claude parser as before. Its empty legacy lane session `(antigravity, <root>, <childId>)` keeps its
+session row until a rebuild, as OpenCode's legacy lanes do.
+
+**Mapping.** The agent label is `antigravity`; tool names stay agy's. Rows carry
+`raw_record_origin` = the step type. Ids: message `<conversationId>:<step_index>` (suffixes
+`:think`, `:context`, `:error`), `llm_call` `<conversationId>:<step_index>`, tool call
+`<conversationId>:<step_index>:<n>` (the call's place in `tool_calls`), brief `<call_uid>:brief`.
+
+- Session `(antigravity, conversationId, '')` for every conversation. `cwd` is the first path of the
+  `hook` workspace record, else `history`, else `cli_log`; `cli_version_*` = `agyVersion`;
+  `entrypoint` `antigravity`. A conversation whose step 0 is a `SYSTEM_MESSAGE` from
+  `sender=<id>` is a subagent of `<id>` (`is_subagent`, `parent_session_uid`, `spawn_kind`
+  `subagent`). Parent, root, depth, the spawn link and, for a lane with no workspace, the nearest
+  ancestor's `cwd` are resolved after each pass with OpenCode's native lineage, so a child indexed
+  before its parent (at any depth) links when the parent arrives.
+- `USER_INPUT` opens a turn (origin `human`): a `human_prompt` holding the `<USER_REQUEST>` body
+  (with the shared prompt origin) and a `context_injection` (`:context`) holding the rest of the
+  step's text. Its `media` items are `prompt` attachments (mime, file name, `detail.uri`; never the
+  bytes); media on another step is an `attachment_record` attachment.
+- `PLANNER_RESPONSE` is an `llm_call`: model, `input_uncached` = `input_tokens`, `cache_read` =
+  `cache_read_tokens`, `output` = `output_tokens` (agy records no cache write or reasoning
+  count), `stop_reason` `tool_use` or `end_turn` when `DONE`, `raw_stop_reason` the status,
+  `is_api_error` on `ERROR`. `thinking` is `reasoning` (`:think`), `content` is
+  `assistant_text`, and each `tool_calls` entry is a `tool_call` and `tool_io` row (input the
+  `args` JSON as recorded). `CANCELED` aborts the turn (abort reason `canceled`) with an
+  `interrupt` session event.
+- `GENERIC` from `MODEL` is the result of the oldest unanswered call of the latest planner
+  response: output text, `result_json` `{status, error}`, outcome `ok` (`DONE`), `error`
+  (`ERROR`), `interrupted` (`CANCELED`), none while `RUNNING` (`background`). `run_command`
+  feeds the same commit and push extraction as a Claude `Bash` call (`CommandLine`). Any other
+  `GENERIC` is a `system_reminder`.
+- `read_file`, `write_file` and `edit_file` with a `Path` are file touches (`read`; `create`
+  with the lines of `Content`; `edit` with a line diff of `Target` and `Replacement`) and
+  `tool_input` artifacts.
+- `invoke_subagent` is a `subagent_spawn` (spawn uid the call uid, requested type `TypeName`,
+  model `Model`, name and description `Role`, isolation `worktree` for `Workspace` `branch` and
+  `share` for `share`, background) plus a `<call_uid>:brief` `subagent_brief` in the parent; its
+  result names the child (`child_session_uid`, launch status `async_launched`, or `error`).
+- `SYSTEM_MESSAGE`: from a spawned child (`send_message`) or the idle notice of one, a
+  `subagent_report` that opens a `task_notification` turn and completes the spawn; in a lane, the
+  parent's first message is the `subagent_brief` (turn origin `subagent_brief`) and later ones are
+  `agent_message` (origin `peer`); anything else is a `system_reminder` in the open turn.
+- `CHECKPOINT` is a `compaction` row, a `compaction` session event and a `compaction_summary`
+  (its `content`). `ERROR_MESSAGE` is an `error` session event (value the status) and a
+  `system_reminder` with its text. A step's `error` field outside a result is a `system_reminder`
+  (`:error`).
 
 ### pi compaction session events
 

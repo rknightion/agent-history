@@ -79,6 +79,8 @@ REPLAYED = (
     # Requeues uncoded refusal candidates; a fresh catalogue has none, so replaying it is a no-op.
     "067_run_refusal_sequences.sql",
     "068_pi_lane_usage_identity.sql",
+    # Widens the file role check for the Antigravity raw role; the baseline dump has the older check.
+    "069_antigravity_raw_role.sql",
 )
 
 
