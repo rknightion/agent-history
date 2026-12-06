@@ -240,8 +240,9 @@ class AntigravityParser:
         body = record.get(RECORDS[kind])
         self._touched = True
         if kind == "step":
-            index = body.get("step_index") if isinstance(body, dict) else None
-            if type(index) is not int:
+            step = body if isinstance(body, dict) else None
+            index = step.get("step_index") if step is not None else None
+            if step is None or type(index) is not int:
                 rows.append(
                     ParseIssueRow(
                         pos.byte_offset, "missing_field", pos.line_number, "step.step_index"
@@ -249,14 +250,14 @@ class AntigravityParser:
                 )
                 return rows
             self._count(
-                "step", as_str(body.get("type")) or "?", body, parse_ts(body.get("created_at"))
+                "step", as_str(step.get("type")) or "?", step, parse_ts(step.get("created_at"))
             )
             if index <= self.s["max"]:
                 # A step this file already interpreted was written again, or a missing one arrived
                 # late: pairing is by order, so only a whole-file fold can place it.
                 self.reparse = True
             elif not self.reparse:
-                self._fold[index] = (body, pos, captured)
+                self._fold[index] = (step, pos, captured)
         elif kind == "workspace":
             self._count("workspace", as_str(record.get("key")) or "?", record, captured)
             source = as_str(record.get("key"))
@@ -281,8 +282,9 @@ class AntigravityParser:
         self._fold = {}
         fallback = parse_ts(self.s.get("last_iso"))
         for (kind, sub), (count, keys, ts) in self._types.items():
-            if ts or fallback:
-                rows.append(RecordTypeRow(AGENT, kind, sub, ts or fallback, count, keys, None))
+            when = ts or fallback
+            if when:
+                rows.append(RecordTypeRow(AGENT, kind, sub, when, count, keys, None))
         self._types = {}
         if self._touched:
             parent = self.s["parent"]

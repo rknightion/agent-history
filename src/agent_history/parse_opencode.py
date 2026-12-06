@@ -86,85 +86,327 @@ EXPORT_RECORDS = {
 # name outside it is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue. Update
 # it in the change that adopts a new OpenCode version.
 KNOWN_COLUMNS: dict[str, frozenset[str]] = {
-    "account_state": frozenset(("id active_account_id active_org_id ").split()),
+    "account_state": frozenset(
+        (
+            "active_account_id",
+            "active_org_id",
+            "id",
+        )
+    ),
     "account": frozenset(
-        ("id email url access_token refresh_token token_expiry time_created time_updated ").split()
+        (
+            "access_token",
+            "email",
+            "id",
+            "refresh_token",
+            "time_created",
+            "time_updated",
+            "token_expiry",
+            "url",
+        )
     ),
     "control_account": frozenset(
         (
-            "email url access_token refresh_token token_expiry active time_created time_updated "
-        ).split()
+            "access_token",
+            "active",
+            "email",
+            "refresh_token",
+            "time_created",
+            "time_updated",
+            "token_expiry",
+            "url",
+        )
     ),
     "automation": frozenset(
         (
-            "id project_id session_id directory name trigger tz action status "
-            "next_due_at expires_at run_count failures last_run_at last_message_id "
-            "last_outcome last_output retry_at state event_position time_created "
-            "time_updated "
-        ).split()
+            "action",
+            "directory",
+            "event_position",
+            "expires_at",
+            "failures",
+            "id",
+            "last_message_id",
+            "last_outcome",
+            "last_output",
+            "last_run_at",
+            "name",
+            "next_due_at",
+            "project_id",
+            "retry_at",
+            "run_count",
+            "session_id",
+            "state",
+            "status",
+            "time_created",
+            "time_updated",
+            "trigger",
+            "tz",
+        )
     ),
     "credential": frozenset(
         (
-            "id integration_id label value connector_id method_id active time_created time_updated "
-        ).split()
+            "active",
+            "connector_id",
+            "id",
+            "integration_id",
+            "label",
+            "method_id",
+            "time_created",
+            "time_updated",
+            "value",
+        )
     ),
-    "event_sequence": frozenset(("aggregate_id seq owner_id ").split()),
-    "event": frozenset(("id aggregate_id seq created type data ").split()),
+    "event_sequence": frozenset(
+        (
+            "aggregate_id",
+            "owner_id",
+            "seq",
+        )
+    ),
+    "event": frozenset(
+        (
+            "aggregate_id",
+            "created",
+            "data",
+            "id",
+            "seq",
+            "type",
+        )
+    ),
     "job": frozenset(
         (
-            "notification_id id session_id child_session_id kind title status "
-            "output error recovery time_created time_updated "
-        ).split()
+            "child_session_id",
+            "error",
+            "id",
+            "kind",
+            "notification_id",
+            "output",
+            "recovery",
+            "session_id",
+            "status",
+            "time_created",
+            "time_updated",
+            "title",
+        )
     ),
-    "kv": frozenset(("key value time_created time_updated ").split()),
-    "machine": frozenset(("id key time_created ").split()),
-    "permission": frozenset(("id project_id action resource time_created time_updated ").split()),
-    "project_directory": frozenset(("project_id directory type strategy time_created ").split()),
+    "kv": frozenset(
+        (
+            "key",
+            "time_created",
+            "time_updated",
+            "value",
+        )
+    ),
+    "machine": frozenset(
+        (
+            "id",
+            "key",
+            "time_created",
+        )
+    ),
+    "permission": frozenset(
+        (
+            "action",
+            "id",
+            "project_id",
+            "resource",
+            "time_created",
+            "time_updated",
+        )
+    ),
+    "project_directory": frozenset(
+        (
+            "directory",
+            "project_id",
+            "strategy",
+            "time_created",
+            "type",
+        )
+    ),
     "project": frozenset(
         (
-            "id worktree vcs name icon_url icon_url_override icon_color "
-            "time_created time_updated time_initialized time_active time_archived "
-            "sandboxes commands "
-        ).split()
+            "commands",
+            "icon_color",
+            "icon_url",
+            "icon_url_override",
+            "id",
+            "name",
+            "sandboxes",
+            "time_active",
+            "time_archived",
+            "time_created",
+            "time_initialized",
+            "time_updated",
+            "vcs",
+            "worktree",
+        )
     ),
-    "blob_ref": frozenset(("session_id message_id hash seq ").split()),
-    "blob": frozenset(("hash mime bytes width height data time_created ").split()),
-    "instruction_blob": frozenset(("hash value ").split()),
+    "blob_ref": frozenset(
+        (
+            "hash",
+            "message_id",
+            "seq",
+            "session_id",
+        )
+    ),
+    "blob": frozenset(
+        (
+            "bytes",
+            "data",
+            "hash",
+            "height",
+            "mime",
+            "time_created",
+            "width",
+        )
+    ),
+    "instruction_blob": frozenset(
+        (
+            "hash",
+            "value",
+        )
+    ),
     "instruction_entry": frozenset(
-        ("session_id key value removed time_created time_updated ").split()
+        (
+            "key",
+            "removed",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "value",
+        )
     ),
     "instruction_state": frozenset(
-        ("session_id epoch_start through_seq initial_values current_values ").split()
+        (
+            "current_values",
+            "epoch_start",
+            "initial_values",
+            "session_id",
+            "through_seq",
+        )
     ),
     "session_inbox": frozenset(
-        ("id session_id type payload delivery enqueued_seq time_created wake_on_restart ").split()
+        (
+            "delivery",
+            "enqueued_seq",
+            "id",
+            "payload",
+            "session_id",
+            "time_created",
+            "type",
+            "wake_on_restart",
+        )
     ),
     "session_message": frozenset(
-        ("id session_id type seq time_created time_updated data ").split()
+        (
+            "data",
+            "id",
+            "seq",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "type",
+        )
     ),
     "session_part": frozenset(
-        ("message_id session_id ordinal type call_id time_created time_updated data ").split()
+        (
+            "call_id",
+            "data",
+            "message_id",
+            "ordinal",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "type",
+        )
     ),
     "session_v2": frozenset(
         (
-            "id project_id workspace_id parent_id fork_session_id fork_boundary "
-            "slug directory path title version share_url summary_additions "
-            "summary_deletions summary_files summary_diffs metadata cost "
-            "tokens_input tokens_output tokens_reasoning tokens_cache_read "
-            "tokens_cache_write revert permission agent model time_created "
-            "time_updated time_busy time_idle time_viewed idle_outcome "
-            "time_compacting time_archived time_suspended resume_attempts "
-        ).split()
+            "agent",
+            "cost",
+            "directory",
+            "fork_boundary",
+            "fork_session_id",
+            "id",
+            "idle_outcome",
+            "metadata",
+            "model",
+            "parent_id",
+            "path",
+            "permission",
+            "project_id",
+            "resume_attempts",
+            "revert",
+            "share_url",
+            "slug",
+            "summary_additions",
+            "summary_deletions",
+            "summary_diffs",
+            "summary_files",
+            "time_archived",
+            "time_busy",
+            "time_compacting",
+            "time_created",
+            "time_idle",
+            "time_suspended",
+            "time_updated",
+            "time_viewed",
+            "title",
+            "tokens_cache_read",
+            "tokens_cache_write",
+            "tokens_input",
+            "tokens_output",
+            "tokens_reasoning",
+            "version",
+            "workspace_id",
+        )
     ),
-    "space": frozenset(("space key value revision ").split()),
-    "workspace": frozenset(("id provider binding created_at last_used_at ").split()),
-    "worktree": frozenset(("project_id directory strategy time_created ").split()),
-    "migration": frozenset(("id time_completed ").split()),
+    "space": frozenset(
+        (
+            "key",
+            "revision",
+            "space",
+            "value",
+        )
+    ),
+    "workspace": frozenset(
+        (
+            "binding",
+            "created_at",
+            "id",
+            "last_used_at",
+            "provider",
+        )
+    ),
+    "worktree": frozenset(
+        (
+            "directory",
+            "project_id",
+            "strategy",
+            "time_created",
+        )
+    ),
+    "migration": frozenset(
+        (
+            "id",
+            "time_completed",
+        )
+    ),
     "blob_v2": frozenset(
         (
-            "id session_id hash mime bytes name width height duration_ms metadata "
-            "time_created time_updated "
-        ).split()
+            "bytes",
+            "duration_ms",
+            "hash",
+            "height",
+            "id",
+            "metadata",
+            "mime",
+            "name",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "width",
+        )
     ),
 }
 # The table an export record's body (or each of a message's `parts`) carries the columns of. `blob` has
@@ -1817,12 +2059,13 @@ class OpenCodeParser(_Base):
         """Columns and tables this parser has not been taught, as parse issues (never a crash)."""
         rows: list[Row] = []
         if kind == "schema":
-            tables = record.get("tables")
-            for name in sorted(tables) if isinstance(tables, dict) else ():
+            tables = _obj(record.get("tables"))
+            for name in sorted(tables):
                 if name not in KNOWN_COLUMNS:
                     rows.extend(self._drift_issue("unknown_type", f"table/{name}", pos))
                     continue
-                columns = tables[name] if isinstance(tables[name], list) else []
+                listed = tables[name]
+                columns = listed if isinstance(listed, list) else []
                 known = KNOWN_COLUMNS[name]
                 for column in sorted(c for c in columns if isinstance(c, str) and c not in known):
                     rows.extend(self._drift_issue("unknown_field", f"column/{name}.{column}", pos))
