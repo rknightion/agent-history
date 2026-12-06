@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/rknightion/agent-history/compare/v0.19.0...v0.19.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **catalogue:** drop what the legacy Antigravity converter left behind ([#282](https://github.com/rknightion/agent-history/issues/282)) ([abd2c7c](https://github.com/rknightion/agent-history/commit/abd2c7c772f0f845686c56ece2bf079dd6d211eb))
+
 ## [0.19.0](https://github.com/rknightion/agent-history/compare/v0.18.0...v0.19.0) (2026-12-06)
 
 
