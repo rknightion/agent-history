@@ -85,6 +85,8 @@ REPLAYED = (
     "070_run_refusal_scope_agy_run_command.sql",
     # Replaces ah.v_review_carry from 066 (which replays) to add Antigravity's run_command.
     "071_review_carry_agy_run_command.sql",
+    # Data clean-up for upgraded catalogues; it finds nothing on a fresh one.
+    "072_antigravity_legacy_leftovers.sql",
 )
 
 
