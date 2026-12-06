@@ -895,6 +895,14 @@ def test_repl_data_flow_and_derived_from_records_are_known(tmp_path):
     assert {"repl-mode", "data-flow-records", "data-flow-incomplete", "derived-from"} <= types
 
 
+def test_api_request_route_record_is_known(tmp_path):
+    records = [{"type": "api-request-route", "provider": "anthropic", "credential": "login",
+                "sessionId": "route-session"}]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
+    assert "api-request-route" in {r["record_type"] for r in store.rows("record_type_seen")}
+
+
 def test_genuinely_unknown_record_type_still_raises_issue(tmp_path):
     store = _load_telemetry_records(tmp_path, [{"type": "not-a-real-record", "sessionId": "s"}])
     assert [i.detail for i in store.issues if i.kind == "unknown_type"] == ["not-a-real-record"]

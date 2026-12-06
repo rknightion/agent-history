@@ -179,6 +179,8 @@ KNOWN_TYPES = {
     # Request capture (deduplicated request bodies, shapes and params) and per-turn tool lists:
     # recognised and counted in record_type_seen, not indexed into their own tables.
     "api-request", "api-request-blob", "api-request-shape", "tools-used",
+    # Which provider and credential kind served the session's requests: metadata only.
+    "api-request-route",
     # Account ownership metadata has no catalogue identity field.
     "session-owner",
     # REPL mode flag, tool data-flow capture and session lineage: metadata with no catalogue home yet.
