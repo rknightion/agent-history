@@ -3,7 +3,13 @@
 from datetime import UTC, datetime
 from importlib import resources
 
+import pytest
 from test_loop_identity_pg import TEST_DB, clean, conn  # noqa: F401 - disposable catalogue fixtures
+
+# An imported fixture does not carry its module's skip mark: never run against a real catalogue.
+pytestmark = pytest.mark.skipif(
+    TEST_DB != "agent_history_test", reason="exact disposable catalogue required"
+)
 
 T0 = datetime(2026, 12, 6, 9, 51, 40, tzinfo=UTC)
 ROOT = "antigravity/conv-root/"
