@@ -482,14 +482,30 @@ def test_antigravity_run_command_is_read_through_its_CommandLine_argument():
 def test_antigravity_legacy_bash_keeps_its_command_argument():
     assert (
         refusal_code(
-            "antigravity", "Bash", 1, True, json.dumps({"command": f"{BIN}run-drive status"}), BUSY, "", "", None
+            "antigravity",
+            "Bash",
+            1,
+            True,
+            json.dumps({"command": f"{BIN}run-drive status"}),
+            BUSY,
+            "",
+            "",
+            None,
         )
         == "lock-held"
     )
     # CommandLine means nothing to another harness.
     assert (
         refusal_code(
-            "claude", "Bash", 1, True, json.dumps({"CommandLine": f"{BIN}run-drive status"}), BUSY, "", "", None
+            "claude",
+            "Bash",
+            1,
+            True,
+            json.dumps({"CommandLine": f"{BIN}run-drive status"}),
+            BUSY,
+            "",
+            "",
+            None,
         )
         is None
     )

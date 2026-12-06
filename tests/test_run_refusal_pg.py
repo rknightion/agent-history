@@ -249,7 +249,12 @@ def test_antigravity_run_command_is_in_scope(clean):  # noqa: F811
     assert clean.execute(scope, ("antigravity", "run_command", T0)).fetchone()[0] is True
     # The legacy Claude-shaped file's tool and the time boundary are unchanged.
     assert clean.execute(scope, ("antigravity", "Bash", T0)).fetchone()[0] is True
-    assert clean.execute(scope, ("antigravity", "run_command", T0 - timedelta(seconds=1))).fetchone()[0] is False
+    assert (
+        clean.execute(scope, ("antigravity", "run_command", T0 - timedelta(seconds=1))).fetchone()[
+            0
+        ]
+        is False
+    )
     assert clean.execute(scope, ("claude", "run_command", T0)).fetchone()[0] is False
 
 

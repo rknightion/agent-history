@@ -154,6 +154,22 @@ class EfficiencyCollector:
             )
             if session + rules.OPENCODE_NATIVE_SUFFIX in sources:
                 del sources[rel]
+        # The same for Antigravity: a legacy Claude-shaped file is superseded by the raw capture of
+        # its conversation anywhere in the namespace. A legacy file with no raw sibling still counts.
+        raw = {
+            (rel.split("/", 1)[0], found[1])
+            for rel in sources
+            if (found := rules.efficiency_agy_conversation(rel)) and found[0] == "raw"
+        }
+        if raw:
+            for rel in [
+                r
+                for r in sources
+                if (found := rules.efficiency_agy_conversation(r))
+                and found[0] == "legacy"
+                and (r.split("/", 1)[0], found[1]) in raw
+            ]:
+                del sources[rel]
         return sources
 
     def collect(self) -> tuple[Family, ...]:
@@ -205,6 +221,19 @@ class EfficiencyCollector:
                 if rel.endswith(rules.OPENCODE_NATIVE_SUFFIX) and legacy:
                     # What the superseded legacy file already counted is not counted again.
                     skip = max(skip, float(legacy.get("counted") or 0))
+                found = rules.efficiency_agy_conversation(rel)
+                if found and found[0] == "raw":
+                    # What the superseded legacy file already counted is not counted again.
+                    namespace = rel.split("/", 1)[0]
+                    skip = max(
+                        [skip]
+                        + [
+                            float(old.get("counted") or 0)
+                            for name, old in files.items()
+                            if rules.efficiency_agy_conversation(name) == ("legacy", found[1])
+                            and name.split("/", 1)[0] == namespace
+                        ]
+                    )
                 entry = files[rel] = rules.efficiency_file_state(rel, skip)
             if (entry["size"], entry["mtime_ns"]) == (size, mtime_ns) and entry["offset"] >= size:
                 continue

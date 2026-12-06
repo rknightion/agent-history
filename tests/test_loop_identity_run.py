@@ -42,7 +42,10 @@ def write(path, content):
         ("FileChange", json.dumps({AUTHORITY: {"type": "add", "content": AUTHORITY_BODY}})),
         # Antigravity's write_file capitalises its arguments.
         ("write_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY})),
-        ("write_file", json.dumps({"Path": f"codex/{RUN}/AUTHORITY.md", "Content": AUTHORITY_BODY})),
+        (
+            "write_file",
+            json.dumps({"Path": f"codex/{RUN}/AUTHORITY.md", "Content": AUTHORITY_BODY}),
+        ),
     ],
 )
 def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
@@ -85,7 +88,10 @@ def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
         ("Write", write(CLOSEOUT, AUTHORITY_BODY)),
         # write_file reads Path and Content, not Claude's names; an edit_file cannot show byte zero.
         ("write_file", json.dumps({"file_path": AUTHORITY, "content": AUTHORITY_BODY})),
-        ("write_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY.replace("v5", "v4")})),
+        (
+            "write_file",
+            json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY.replace("v5", "v4")}),
+        ),
         ("edit_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY})),
     ],
 )
@@ -98,7 +104,9 @@ def test_run_write_query_selects_antigravity_write_file():
 
     from agent_history.loops import RUN_WRITES_SQL
 
-    names = re.search(r"lower\(i\.tool_name\) ~ '([^']+)'", RUN_WRITES_SQL)[1]
+    found = re.search(r"lower\(i\.tool_name\) ~ '([^']+)'", RUN_WRITES_SQL)
+    assert found
+    names = found[1]
     for tool in ("Write", "write", "functions.apply_patch", "FileChange", "write_file"):
         assert re.search(names, tool.lower()), tool
     for tool in ("edit_file", "rewrite_file", "run_command"):
