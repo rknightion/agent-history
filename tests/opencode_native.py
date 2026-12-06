@@ -634,3 +634,144 @@ def legacy_records(sid: str = ROOT) -> list[dict[str, Any]]:
             },
         ),
     ]
+
+
+MCP_SESSION = "ses_0004synthmcp"
+BARE_SESSION = "ses_0005synthbare"
+EXEC_MCP = "call_exec_mcp"
+LONG_FORMAT = "markdown " * 4000  # an inner input longer than any display cap: stored whole
+
+
+def instructions(sid: str, ms: int, current: dict[str, Any]) -> dict[str, Any]:
+    return envelope(
+        "instructions",
+        sid,
+        ms,
+        sid,
+        epochStart=0,
+        throughSeq=0,
+        initial=current,
+        current=current,
+    )
+
+
+def mcp_instructions(sid: str, ms: int) -> dict[str, Any]:
+    """The resolved instructions of a 2.4.5 session with Code Mode and four MCP servers.
+
+    firecrawl, agent-history and my come from core/mcp-guidance; home-assistant and my_server only
+    from core/codemode (an MCP namespace has no description); automation and opencode are
+    OpenCode's own namespaces (they carry one).
+    """
+    guidance = [
+        {"server": name, "instructions": f"Synthetic guidance for {name}."}
+        for name in ("agent-history", "firecrawl", "my")
+    ]
+
+    def ns(name: str, tools: list[str], description: str | None = None) -> dict[str, Any]:
+        entry: dict[str, Any] = {
+            "name": name,
+            "tools": [f"{name}.{t}" for t in tools],
+            "entries": [],
+        }
+        if description is not None:
+            entry["description"] = description
+        return entry
+
+    codemode = {
+        "total": 9,
+        "namespaces": [
+            ns("agent-history", ["sql", "schema"]),
+            ns("automation", ["list"], "Synthetic automations."),
+            ns("firecrawl", ["firecrawl_scrape", "firecrawl_search"]),
+            ns("home-assistant", ["ha_get_state"]),
+            ns("my_server", ["do_thing"]),
+            ns("opencode", ["models"], "Synthetic OpenCode tools."),
+        ],
+    }
+    return instructions(
+        sid,
+        ms,
+        {
+            "core/instructions": "Synthetic instructions.",
+            "core/codemode": codemode,
+            "core/mcp-guidance": guidance,
+        },
+    )
+
+
+def mcp_records(sid: str = MCP_SESSION) -> list[dict[str, Any]]:
+    """MCP calls made directly and from Code Mode, with the instructions after them, as the
+    exporter writes them; one more direct call follows the instructions."""
+    t = T0 + 20_000
+    inner = [
+        {
+            "tool": "firecrawl.firecrawl_scrape",
+            "status": "completed",
+            "input": {"url": "https://example.invalid/", "formats": [LONG_FORMAT]},
+        },
+        {"tool": "search", "status": "completed", "input": {"query": "firecrawl"}},
+        {"tool": "opencode.models", "status": "completed"},
+        {"tool": "automation.list", "status": "completed", "input": {}},
+        {"tool": "agent-history.sql", "status": "error", "input": {"query": "select 1"}},
+        {"tool": "home-assistant.ha_get_state", "status": "running", "input": {"id": "x"}},
+    ]
+    return [
+        session(sid, t),
+        user(sid, f"msg_{sid}_u1", t + 100, "Look something up."),
+        assistant(
+            sid,
+            f"msg_{sid}_a1",
+            t + 200,
+            [
+                tool(
+                    0, "call_direct_fc", "firecrawl_firecrawl_search", t + 200, input={"query": "q"}
+                ),
+                tool(
+                    1, "call_direct_ah", "agent-history_sql", t + 200, input={"query": "select 2"}
+                ),
+                tool(
+                    2, "call_direct_ha", "home-assistant_ha_get_state", t + 200, input={"id": "y"}
+                ),
+                tool(3, "call_direct_longest", "my_server_do_thing", t + 200, input={}),
+                tool(4, "call_plugin", "unknown_plugin_tool", t + 200, input={}),
+                tool(
+                    5,
+                    EXEC_MCP,
+                    "execute",
+                    t + 200,
+                    input={"code": "await tools.firecrawl.firecrawl_scrape({})"},
+                    text="done",
+                    metadata={"toolCalls": inner, "truncated": False},
+                ),
+            ],
+            tokens=tokens(10, 5),
+            finish="tool-calls",
+        ),
+        mcp_instructions(sid, t + 300),
+        assistant(
+            sid,
+            f"msg_{sid}_a2",
+            t + 400,
+            [tool(0, "call_direct_after", "firecrawl_firecrawl_map", t + 400, input={"url": "u"})],
+            tokens=tokens(10, 5),
+        ),
+        idle(sid, f"msg_{sid}_i1", t + 500),
+    ]
+
+
+def bare_mcp_records(sid: str = BARE_SESSION) -> list[dict[str, Any]]:
+    """An MCP-shaped direct call in a session whose export names no server: never split."""
+    t = T0 + 30_000
+    return [
+        session(sid, t),
+        user(sid, f"msg_{sid}_u1", t + 100, "Look something up."),
+        assistant(
+            sid,
+            f"msg_{sid}_a1",
+            t + 200,
+            [tool(0, "call_bare_fc", "firecrawl_firecrawl_search", t + 200, input={"query": "q"})],
+            tokens=tokens(10, 5),
+        ),
+        instructions(sid, t + 300, {"core/instructions": "Synthetic instructions."}),
+        idle(sid, f"msg_{sid}_i1", t + 500),
+    ]

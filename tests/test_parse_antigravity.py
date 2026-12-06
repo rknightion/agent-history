@@ -405,3 +405,21 @@ def test_raw_sibling_on_disk_supersedes_a_legacy_file_in_the_same_tier(tmp_path)
         entry.superseded = False
     marked = load.mark_superseded(entries)
     assert [e.superseded for e in marked.values()] == [True] and lane.exists()
+
+
+def test_call_mcp_tool_records_server_and_tool(tmp_path):
+    store = parse(ag.write(tmp_path, ag.MCP_CONVERSATION, ag.mcp_records()))
+    calls = by(store, "tool_call", "call_uid")
+    mcp = calls[call(ag.MCP_CONVERSATION, 1, 0)]
+    assert (mcp["tool_name"], mcp["tool_family"], mcp["mcp_server"], mcp["mcp_tool"]) == (
+        "call_mcp_tool",
+        "mcp",
+        "agent-history",
+        "sql",
+    )
+    assert mcp["outcome"] == "ok"
+    io = by(store, "tool_io", "io_uid")[call(ag.MCP_CONVERSATION, 1, 0)]
+    assert json.loads(io["input_text"])["Arguments"] == {"query": "select 1"}
+    other = calls[call(ag.MCP_CONVERSATION, 1, 1)]
+    assert (other["tool_family"], other["mcp_server"], other["mcp_tool"]) == ("builtin", None, None)
+    assert not store.issues
