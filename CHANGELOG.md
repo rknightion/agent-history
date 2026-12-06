@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/rknightion/agent-history/compare/v0.17.1...v0.18.0) (2026-12-06)
+
+
+### Features
+
+* interpret Antigravity and OpenCode raw captures in the catalogue ([#277](https://github.com/rknightion/agent-history/issues/277)) ([2877093](https://github.com/rknightion/agent-history/commit/287709311832cb82b8aef33f2c2bea747c5b3017))
+
+
+### Bug Fixes
+
+* recognise the Claude Code api-request-route record ([#274](https://github.com/rknightion/agent-history/issues/274)) ([eb81677](https://github.com/rknightion/agent-history/commit/eb8167759e1f402fadb6472f9195496833e9241c))
+* use accounted model calls in catalogue dashboards ([#272](https://github.com/rknightion/agent-history/issues/272)) ([8111bdb](https://github.com/rknightion/agent-history/commit/8111bdb63fb66bd18f4f204d9a3f162f3d2e6285))
+
 ## [0.17.1](https://github.com/rknightion/agent-history/compare/v0.17.0...v0.17.1) (2026-12-05)
 
 
