@@ -592,6 +592,39 @@ def test_inbox_payload_is_stored_whole_as_content(tmp_path):
         assert detail["message"] == f"{oc.ROOT}:inbox:{iid}"
 
 
+def test_instruction_entry_values_are_stored_as_system_prompts(tmp_path):
+    removed_rule = "Synthetic rule added then removed.\n" * 80
+    records = [oc.session(oc.ROOT, oc.T0)]
+    for n, (key, value, removed) in enumerate(
+        (("agents", "Synthetic rules.", 0), ("scratch", removed_rule, 1))
+    ):
+        records.append(
+            oc.envelope(
+                "instruction_entry",
+                oc.ROOT,
+                oc.T0 + 200 + n,
+                f"{oc.ROOT}:{key}",
+                instruction_entry={
+                    "session_id": oc.ROOT,
+                    "key": key,
+                    "value": value,
+                    "removed": removed,
+                    "time_created": oc.T0 + 200,
+                    "time_updated": oc.T0 + 200 + n,
+                },
+            )
+        )
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    rows = [
+        m for m in store.rows("message") if (m["detail"] or {}).get("source") == "instruction_entry"
+    ]
+    assert sorted(m["text"] for m in rows) == sorted(["Synthetic rules.", removed_rule])
+    assert {m["message_class"] for m in rows} == {"system_prompt"}
+    by_key = {m["detail"]["key"]: m["detail"] for m in rows}
+    assert by_key["scratch"]["removed"] is True and by_key["agents"]["removed"] is False
+
+
 def test_rewrite_outside_the_retraction_window_does_not_double_rows(tmp_path):
     day = 25 * 3600 * 1000
     first = oc.assistant(
