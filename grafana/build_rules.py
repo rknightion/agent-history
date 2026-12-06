@@ -64,8 +64,6 @@ COLLECTION_SUCCESS_SECONDS = 900
 INDEX_STALE_SECONDS = 1800
 # Lag that never reaches zero across this window means the indexer is not keeping up.
 LAG_WINDOW = "1h"
-# A parse issue count above its value this long ago means new transcripts failed to parse cleanly.
-PARSE_WINDOW = "6h"
 # The daily archive writes a receipt; none for this long means at least one run was missed.
 ARCHIVE_STALE_SECONDS = 129600
 
@@ -88,7 +86,6 @@ INDEX_LAST_SUCCESS = stored("agent_history_last_success_timestamp_seconds")
 INDEX_RUN_SUCCESS = stored("agent_history_run_success")
 LAG = stored("agent_history_lag_bytes")
 ACTIONABLE_LAG = stored("agent_history_actionable_lag_bytes")
-PARSE_ISSUES = stored("agent_history_parse_issues_total")
 ARCHIVE_RECEIPT = stored("agent_sessions_archive_receipt_timestamp_seconds")
 COLD_NFS = stored("agent_sessions_cold_nfs_mounted")
 HOT_RETENTION_ELIGIBLE = stored("agent_sessions_hot_retention_eligible_files")
@@ -146,14 +143,6 @@ INDEX_RUN_FAILED = f"1 - max({INDEX_RUN_SUCCESS}) > 0"
 # Older collectors publish only raw lag. Prefer actionable lag when it exists, including zero;
 # keep the raw fallback during rolling adoption so missing new telemetry never hides a backlog.
 LAG_STUCK = f"min_over_time((max({ACTIONABLE_LAG}) or on() max({LAG}))[{LAG_WINDOW}:1m]) > 0"
-# New parse issues per kind against the window start; a kind that first appears counts in full.
-ACTIONABLE_PARSE_ISSUES = PARSE_ISSUES.replace(
-    "{", '{kind!~"parser_reparsed|parser_upgraded|source_rewritten|prompt_reclassified",', 1
-)
-PARSE_ISSUES_NEW = (
-    f"(max by (kind) ({ACTIONABLE_PARSE_ISSUES}) - max by (kind) ({ACTIONABLE_PARSE_ISSUES} offset {PARSE_WINDOW}) > 0)"
-    f" or (max by (kind) ({ACTIONABLE_PARSE_ISSUES}) > 0 unless max by (kind) ({ACTIONABLE_PARSE_ISSUES} offset {PARSE_WINDOW}))"
-)
 ARCHIVE_STALE = f"time() - max({ARCHIVE_RECEIPT}) > {ARCHIVE_STALE_SECONDS}"
 ARCHIVE_JOB_FAILED = f"max({SERVICE_FAILED}) > 0"
 # 1 while the timer is not active or its state series is absent (the exporter or the unit is gone).
@@ -282,20 +271,6 @@ RULES = [
         ),
         "expr": LAG_STUCK,
         "for": "5m",
-        "severity": "warning",
-    },
-    {
-        "name": "agent-history-parse-issues-new",
-        "title": "agent-history new parse issues",
-        "summary": "{{ $values.A.Value }} new {{ $labels.kind }} parse issues in the last "
-        + PARSE_WINDOW,
-        "description": (
-            f"agent_history_parse_issues_total for this kind rose in the last {PARSE_WINDOW}. A new"
-            " unknown_type or missing_field often means a harness changed its transcript format; query"
-            " the catalogue's parse issues for the affected sessions."
-        ),
-        "expr": PARSE_ISSUES_NEW,
-        "for": "0s",
         "severity": "warning",
     },
     {
@@ -646,24 +621,6 @@ def indexer_fixtures() -> dict:
         LAG_STUCK,
         "80m",
         [],
-    )
-    kind = PARSE_ISSUES.replace("{", '{kind="unknown_type",', 1)
-    reparse = PARSE_ISSUES.replace("{", '{kind="parser_reparsed",', 1)
-    case("routine reparse", [(reparse, "10x200 12x200")], PARSE_ISSUES_NEW, "390m", [])
-    case("parse issues flat", [(kind, "10x400")], PARSE_ISSUES_NEW, "390m", [])
-    case(
-        "parse issues rose",
-        [(kind, "10x200 12x200")],
-        PARSE_ISSUES_NEW,
-        "390m",
-        one(2, '{kind="unknown_type"}'),
-    )
-    case(
-        "parse issue kind first seen",
-        [(kind, "_x200 3x200")],
-        PARSE_ISSUES_NEW,
-        "390m",
-        one(3, '{kind="unknown_type"}'),
     )
     section = SECTION_SUCCESS.replace("{", '{section="runs",', 1)
     collector = COLLECTOR_ERRORS.replace("{", '{collector="loops",', 1)
