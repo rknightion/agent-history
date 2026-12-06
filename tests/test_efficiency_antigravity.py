@@ -131,7 +131,12 @@ def test_raw_steps_are_counted_once_by_their_folded_meaning(tmp_path):
             input_tokens=20,
             cache_read_tokens=10,
             output_tokens=5,
-            tool_calls=[{"name": "invoke_subagent", "args": {"prompt": "go", "model": "m-two"}}],
+            tool_calls=[
+                {
+                    "name": "invoke_subagent",
+                    "args": {"Prompt": "go", "TypeName": "worker", "Model": "m-two"},
+                }
+            ],
         ),
         step(ROOT, 4, "GENERIC", status="ERROR", error="refused", content="failed"),
         step(ROOT, 5, "CHECKPOINT", content="summary"),

@@ -2691,7 +2691,8 @@ class EfficiencyParser:
                 name, args = "Bash", {"command": command if isinstance(command, str) else ""}
             elif name == "invoke_subagent":
                 name = "Agent"
-                args = {"subagent_type": args.get("subagent_type"), "model": args.get("model")}
+                # agy names the lane type TypeName and the model override Model.
+                args = {"subagent_type": args.get("TypeName"), "model": args.get("Model")}
             blocks.append(
                 {
                     "type": "tool_use",
