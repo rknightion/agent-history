@@ -410,9 +410,24 @@ message id: the `session_message` row with `data`, its `session_part` rows as `p
 referenced blob, base64), `job` (background job rows) and `removed` (a message that no longer
 exists). Plugin records: `context` (the system parts and tool listing of one model request, once
 per distinct hash) and `nested_call` (one Code Mode inner call, with `parentCallID` naming its
-`execute` call when known). An unknown record kind, message type or part type is a parse issue
-(`unknown_type`, its detail naming `format/`, `record/`, `message/` or `part/` and the value),
-never a crash.
+`execute` call when known). Four more export records carry what the database holds beyond a
+transcript: `schema` (`tables`: every table name mapped to its column names; `opencodeVersion`),
+`inbox` (a `session_inbox` row, keyed by `id`), `instruction_entry` (an `instruction_entry` row, keyed
+by `<session_id>:<key>`) and `blob_v2` (a `blob_v2` row, keyed by `id`, with the exporter's base64
+`data`). A row body sits under the record's own name, as `job` does. An unknown record kind,
+message type or part type is a parse issue (`unknown_type`, its detail naming `format/`, `record/`,
+`message/` or `part/` and the value), never a crash.
+
+**Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.4.5 (observed
+6 December 2026), exported or not; the agent-history change that adopts a new OpenCode version
+updates it. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
+`instruction_entry` or `blob_v2` body that is not in its table's set is an `unknown_field` parse issue
+(detail `column/<table>.<column>`, with `session_v2`, `session_message`, `session_part`, `job`, `blob`,
+`session_inbox`, `instruction_entry` or `blob_v2` as the table). A `schema` record is checked the same
+way for every table it names, so a new column of a table that is not exported is reported too, and a
+table outside the known set is `unknown_type` `table/<name>`. Each detail is raised once per file, and
+the record still fills every row it can. Parse issues are keyed by file, byte offset and kind, so
+two new columns on one line share one stored issue.
 
 **Supersession.** A legacy `<session>.jsonl`, and any file the older plugin wrote under
 `<session>/subagents/`, is superseded when `<session>.v2.jsonl` exists: in the same inventory, on
