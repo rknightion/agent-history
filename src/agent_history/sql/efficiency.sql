@@ -142,6 +142,26 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                          THEN 'wait'
                          WHEN ah.eff_truthy(result -> 'metadata' -> 'timeout') THEN 'wait' ELSE 'event' END
                 ELSE ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) END
+            -- Antigravity's raw tool names (parse_antigravity keeps agy's names; the retired
+            -- Claude-shaped converter's names above and below still apply to legacy rows).
+            WHEN agent = 'antigravity' AND tool IN ('invoke_subagent', 'send_message') THEN 'orchestrate'
+            WHEN agent = 'antigravity' AND tool = 'ask_question' THEN 'human'
+            WHEN agent = 'antigravity' AND tool = 'schedule' THEN 'wait'
+            WHEN agent = 'antigravity' AND tool IN ('manage_task', 'manage_subagents') THEN CASE
+                WHEN jsonb_typeof(args -> 'Action') = 'string' AND args ->> 'Action' IN ('list', 'status') THEN 'status'
+                WHEN tool = 'manage_subagents' OR (jsonb_typeof(args -> 'Action') = 'string' AND args ->> 'Action' = 'kill')
+                     THEN 'orchestrate'
+                ELSE 'work' END
+            WHEN agent = 'antigravity' AND tool = 'run_command' THEN CASE
+                -- RUNNING: agy moved the command to the background, so the next call follows a launch.
+                WHEN result ->> 'status' = 'RUNNING' THEN 'work'
+                WHEN ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
+                                                      THEN args ->> 'CommandLine' ELSE '' END) = 'wait' THEN
+                    CASE WHEN lower(args ->> 'CommandLine') ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                         THEN 'wait'
+                         WHEN result ->> 'status' = 'CANCELED' THEN 'wait' ELSE 'event' END
+                ELSE ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
+                                                      THEN args ->> 'CommandLine' ELSE '' END) END
             WHEN tool = 'Bash' THEN CASE
                 WHEN ah.eff_truthy(args -> 'run_in_background') THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN
@@ -196,6 +216,20 @@ LANGUAGE sql STABLE AS $$
            OR (s.agent IN ('claude', 'opencode', 'antigravity') AND m.raw_record_origin = 'user'
                AND (m.message_class IN ('human_prompt', 'queued_prompt')
                     OR (m.message_class = 'agent_message' AND m.detail ->> 'source' = 'peer')))
+           -- Antigravity raw capture (parse_antigravity) keeps agy's step type as the origin.
+           OR (s.agent = 'antigravity' AND m.raw_record_origin = 'USER_INPUT' AND m.message_class = 'human_prompt')
+        UNION ALL
+        -- An agy SYSTEM_MESSAGE from another conversation (a subagent's brief or report, a parent's
+        -- message) is an agent message; one from the harness (timers, idle lanes, background tasks)
+        -- an event, as the streaming collector reads them. Step error rows share the line; skip them.
+        SELECT m.session_id, m.source_id, m.byte_offset, 0, 0,
+               CASE WHEN m.detail ->> 'source' IN ('subagent_task', 'parent_message', 'send_message')
+                         OR (m.detail ->> 'source' = 'system_message'
+                             AND COALESCE(m.detail ->> 'sender', 'system') <> 'system')
+                    THEN 'agent_msg' ELSE 'event' END, NULL
+        FROM ah.message m JOIN sess s ON s.id = m.session_id
+        WHERE s.agent = 'antigravity' AND m.raw_record_origin = 'SYSTEM_MESSAGE'
+          AND m.detail ->> 'source' IN ('subagent_task', 'parent_message', 'send_message', 'idle', 'system_message')
         UNION ALL
         SELECT m.session_id, m.source_id, m.byte_offset, 0, 0, 'event', NULL
         FROM ah.message m JOIN sess s ON s.id = m.session_id

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -388,3 +389,257 @@ def test_checkout_reads_native_cwd_and_children():
     _record(root, "opencode", oc.session(oc.ROOT, oc.T0))
     _record(root, "opencode", oc.user(oc.ROOT, "msg_u1", oc.T0, "hello"))
     assert root == {"cwd": oc.CWD, "child": False}
+
+
+# --- drift: unknown columns and tables, and the records added for OpenCode 2.4.5 -----------------
+
+SCHEMA_245 = json.loads(
+    '{"account_state":["id","active_account_id","active_org_id"],"account":["id","email","url","access_token","refresh_token","token_expiry","time_created","time_updated"],"control_account":["email","url","access_token","refresh_token","token_expiry","active","time_created","time_updated"],"automation":["id","project_id","session_id","directory","name","trigger","tz","action","status","next_due_at","expires_at","run_count","failures","last_run_at","last_message_id","last_outcome","last_output","retry_at","state","event_position","time_created","time_updated"],"credential":["id","integration_id","label","value","connector_id","method_id","active","time_created","time_updated"],"event_sequence":["aggregate_id","seq","owner_id"],"event":["id","aggregate_id","seq","created","type","data"],"job":["notification_id","id","session_id","child_session_id","kind","title","status","output","error","recovery","time_created","time_updated"],"kv":["key","value","time_created","time_updated"],"machine":["id","key","time_created"],"permission":["id","project_id","action","resource","time_created","time_updated"],"project_directory":["project_id","directory","type","strategy","time_created"],"project":["id","worktree","vcs","name","icon_url","icon_url_override","icon_color","time_created","time_updated","time_initialized","time_active","time_archived","sandboxes","commands"],"blob_ref":["session_id","message_id","hash","seq"],"blob":["hash","mime","bytes","width","height","data","time_created"],"instruction_blob":["hash","value"],"instruction_entry":["session_id","key","value","removed","time_created","time_updated"],"instruction_state":["session_id","epoch_start","through_seq","initial_values","current_values"],"session_inbox":["id","session_id","type","payload","delivery","enqueued_seq","time_created","wake_on_restart"],"session_message":["id","session_id","type","seq","time_created","time_updated","data"],"session_part":["message_id","session_id","ordinal","type","call_id","time_created","time_updated","data"],"session_v2":["id","project_id","workspace_id","parent_id","fork_session_id","fork_boundary","slug","directory","path","title","version","share_url","summary_additions","summary_deletions","summary_files","summary_diffs","metadata","cost","tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write","revert","permission","agent","model","time_created","time_updated","time_busy","time_idle","time_viewed","idle_outcome","time_compacting","time_archived","time_suspended","resume_attempts"],"space":["space","key","value","revision"],"workspace":["id","provider","binding","created_at","last_used_at"],"worktree":["project_id","directory","strategy","time_created"],"migration":["id","time_completed"],"blob_v2":["id","session_id","hash","mime","bytes","name","width","height","duration_ms","metadata","time_created","time_updated"]}'
+)
+
+
+def _drift(store: MemStore) -> list[tuple[str, str | None]]:
+    return sorted((i.kind, i.detail) for i in store.issues)
+
+
+def _body(record: dict, name: str) -> dict:
+    return record[name]
+
+
+def test_known_columns_raise_nothing_and_the_schema_record_is_counted(tmp_path):
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "schema", oc.ROOT, oc.T0 + 1, "schema", tables=SCHEMA_245, opencodeVersion="2.4.5"
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    assert ("opencode", "schema", "") in {
+        (r["agent"], r["record_type"], r["subtype"]) for r in store.rows("record_type_seen")
+    }
+
+
+def test_unknown_session_column_is_one_issue_per_file_and_column(tmp_path):
+    first = oc.session(oc.ROOT, oc.T0)
+    first["session"]["time_teleported"] = 5
+    second = oc.session(oc.ROOT, oc.T0 + 10)
+    second["session"]["time_teleported"] = 6
+    second["session"]["share_depth"] = 1
+    for batch in (5000, 1):
+        store = parse(oc.write(tmp_path / str(batch), oc.ROOT, [first, second]), batch_lines=batch)
+        assert _drift(store) == [
+            ("unknown_field", "column/session_v2.share_depth"),
+            ("unknown_field", "column/session_v2.time_teleported"),
+        ], batch
+
+
+def test_unknown_message_part_job_and_blob_columns(tmp_path):
+    msg = oc.assistant(oc.ROOT, "msg_a1", oc.T0 + 1000, [oc.text(0, "hi", oc.T0 + 1000)])
+    msg["message"]["new_message_col"] = 1
+    msg["parts"][0]["new_part_col"] = 2
+    job = oc.envelope(
+        "job",
+        oc.ROOT,
+        oc.T0 + 2000,
+        "j:n1",
+        job={"notification_id": "n1", "id": "j1", "status": "running", "new_job_col": 3},
+    )
+    blob = oc.envelope(
+        "blob", oc.ROOT, oc.T0 + 3000, "b:h1", hash="h1", mime="text/plain", new_blob_col=4
+    )
+    store = parse(oc.write(tmp_path, oc.ROOT, [oc.session(oc.ROOT, oc.T0), msg, job, blob]))
+    assert _drift(store) == [
+        ("unknown_field", "column/blob.new_blob_col"),
+        ("unknown_field", "column/job.new_job_col"),
+        ("unknown_field", "column/session_message.new_message_col"),
+        ("unknown_field", "column/session_part.new_part_col"),
+    ]
+    assert [m["text"] for m in store.rows("message") if m["message_class"] == "assistant_text"] == [
+        "hi"
+    ]  # the record still fills its rows
+
+
+def test_schema_record_flags_new_tables_and_columns_once(tmp_path):
+    changed = {
+        **SCHEMA_245,
+        "telemetry_sink": ["id"],
+        "session_v2": [*SCHEMA_245["session_v2"], "time_levitated"],
+        "credential": [*SCHEMA_245["credential"], "vault"],
+    }
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope("schema", oc.ROOT, oc.T0 + 1, "schema", tables=changed, opencodeVersion="9.9"),
+        oc.envelope("schema", oc.ROOT, oc.T0 + 2, "schema", tables=changed, opencodeVersion="9.9"),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == [
+        ("unknown_field", "column/credential.vault"),
+        ("unknown_field", "column/session_v2.time_levitated"),
+        ("unknown_type", "table/telemetry_sink"),
+    ]
+
+
+def test_inbox_blob_v2_and_instruction_entry_records(tmp_path):
+    note = base64.b64encode(b"synthetic attachment\n").decode()
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "inbox",
+            oc.ROOT,
+            oc.T0 + 100,
+            "ib_1",
+            inbox={
+                "id": "ib_1",
+                "session_id": oc.ROOT,
+                "type": "prompt",
+                "payload": {"text": "queued while away"},
+                "delivery": "immediate",
+                "enqueued_seq": 7,
+                "time_created": oc.T0 + 100,
+                "wake_on_restart": 1,
+            },
+        ),
+        oc.envelope(
+            "instruction_entry",
+            oc.ROOT,
+            oc.T0 + 200,
+            f"{oc.ROOT}:agents",
+            instruction_entry={
+                "session_id": oc.ROOT,
+                "key": "agents",
+                "value": "Synthetic rules.",
+                "removed": 0,
+                "time_created": oc.T0 + 200,
+                "time_updated": oc.T0 + 200,
+            },
+        ),
+        oc.envelope(
+            "blob_v2",
+            oc.ROOT,
+            oc.T0 + 300,
+            "bv_1",
+            blob_v2={
+                "id": "bv_1",
+                "session_id": oc.ROOT,
+                "hash": "abc123",
+                "mime": "text/plain",
+                "bytes": 20,
+                "name": "note.txt",
+                "data": note,
+                "time_created": oc.T0 + 300,
+            },
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    (event,) = [e for e in store.rows("session_event") if e["kind"] == "inbox"]
+    assert event["event_uid"] == "inbox:ib_1"
+    assert event["detail"]["type"] == "prompt" and event["detail"]["delivery"] == "immediate"
+    (att,) = store.rows("attachment")
+    assert (att["mime"], att["size_bytes"], att["text"]) == (
+        "text/plain",
+        20,
+        "synthetic attachment\n",
+    )
+    assert att["detail"]["name"] == "note.txt"
+    seen = {r["record_type"] for r in store.rows("record_type_seen")}
+    assert {"inbox", "instruction_entry", "blob_v2"} <= seen
+
+
+def test_inbox_payload_is_stored_whole_as_content(tmp_path):
+    long_text = "".join(
+        f"synthetic queued line {n}\n" for n in range(400)
+    )  # well over 2,000 characters
+    structured = {"text": long_text, "files": [{"name": "note.txt"}]}
+    records = [oc.session(oc.ROOT, oc.T0)]
+    for iid, payload in (("ib_text", long_text), ("ib_obj", structured)):
+        records.append(
+            oc.envelope(
+                "inbox",
+                oc.ROOT,
+                oc.T0 + 100,
+                iid,
+                inbox={
+                    "id": iid,
+                    "session_id": oc.ROOT,
+                    "type": "prompt",
+                    "payload": payload,
+                    "delivery": "immediate",
+                    "enqueued_seq": 3,
+                    "time_created": oc.T0 + 100,
+                    "wake_on_restart": 0,
+                },
+            )
+        )
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    inbox = {
+        m["event_uid"]: m
+        for m in store.rows("message")
+        if (m["detail"] or {}).get("source") == "inbox"
+    }
+    text_row, obj_row = inbox[f"{oc.ROOT}:inbox:ib_text"], inbox[f"{oc.ROOT}:inbox:ib_obj"]
+    assert len(long_text) > 2000
+    assert text_row["text"] == long_text
+    assert json.loads(obj_row["text"]) == structured
+    assert {r["message_class"] for r in (text_row, obj_row)} == {"context_injection"}
+    assert text_row["detail"] == {"source": "inbox", "type": "prompt", "delivery": "immediate"}
+    events = {e["event_uid"]: e for e in store.rows("session_event") if e["kind"] == "inbox"}
+    for iid in ("ib_text", "ib_obj"):
+        detail = events[f"inbox:{iid}"]["detail"]
+        assert "payload" not in detail  # content lives in the message row, not the event
+        assert detail["message"] == f"{oc.ROOT}:inbox:{iid}"
+
+
+def test_instruction_entry_values_are_stored_as_system_prompts(tmp_path):
+    removed_rule = "Synthetic rule added then removed.\n" * 80
+    records = [oc.session(oc.ROOT, oc.T0)]
+    for n, (key, value, removed) in enumerate(
+        (("agents", "Synthetic rules.", 0), ("scratch", removed_rule, 1))
+    ):
+        records.append(
+            oc.envelope(
+                "instruction_entry",
+                oc.ROOT,
+                oc.T0 + 200 + n,
+                f"{oc.ROOT}:{key}",
+                instruction_entry={
+                    "session_id": oc.ROOT,
+                    "key": key,
+                    "value": value,
+                    "removed": removed,
+                    "time_created": oc.T0 + 200,
+                    "time_updated": oc.T0 + 200 + n,
+                },
+            )
+        )
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    rows = [
+        m for m in store.rows("message") if (m["detail"] or {}).get("source") == "instruction_entry"
+    ]
+    assert sorted(m["text"] for m in rows) == sorted(["Synthetic rules.", removed_rule])
+    assert {m["message_class"] for m in rows} == {"system_prompt"}
+    by_key = {m["detail"]["key"]: m["detail"] for m in rows}
+    assert by_key["scratch"]["removed"] is True and by_key["agents"]["removed"] is False
+
+
+def test_rewrite_outside_the_retraction_window_does_not_double_rows(tmp_path):
+    day = 25 * 3600 * 1000
+    first = oc.assistant(
+        oc.ROOT,
+        "msg_a1",
+        oc.T0 + 1000,
+        [
+            oc.text(0, "answer", oc.T0 + 1000),
+            oc.tool(1, "call_one", "shell", oc.T0 + 1000, input={"command": "ls"}, text="x"),
+        ],
+        tokens=oc.tokens(10, 5),
+    )
+    later = oc.user(oc.ROOT, "msg_u9", oc.T0 + day, "much later")
+    base = [oc.session(oc.ROOT, oc.T0), first, later]
+    plain = parse(oc.write(tmp_path / "plain", oc.ROOT, base))
+    again = parse(oc.write(tmp_path / "again", oc.ROOT, [*base, first]), batch_lines=2)
+    for table in ("message", "llm_call", "tool_call", "tool_io"):
+        assert len(again.rows(table)) == len(plain.rows(table)), table

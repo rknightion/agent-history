@@ -23,6 +23,7 @@ PARSE_KINDS = (
     "parser_exception",
     "missing_field",
     "unknown_type",
+    "unknown_field",
     "session_mismatch",
     "missing_session_meta",
     "late_session_meta",

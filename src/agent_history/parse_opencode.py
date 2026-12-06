@@ -70,7 +70,359 @@ FORMAT = "opencode.v2"
 PARSER_VERSION = "1"
 HOOKS_PARSER_VERSION = "1"
 
-EXPORT_RECORDS = {"session", "message", "instructions", "blob", "job", "removed"}
+EXPORT_RECORDS = {
+    "session",
+    "message",
+    "instructions",
+    "blob",
+    "job",
+    "removed",
+    "schema",
+    "inbox",
+    "instruction_entry",
+    "blob_v2",
+}
+# Every table and column OpenCode 2.4.5 holds (read live on 6 December 2026), exported or not. A
+# name outside it is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue. Update
+# it in the change that adopts a new OpenCode version.
+KNOWN_COLUMNS: dict[str, frozenset[str]] = {
+    "account_state": frozenset(
+        (
+            "active_account_id",
+            "active_org_id",
+            "id",
+        )
+    ),
+    "account": frozenset(
+        (
+            "access_token",
+            "email",
+            "id",
+            "refresh_token",
+            "time_created",
+            "time_updated",
+            "token_expiry",
+            "url",
+        )
+    ),
+    "control_account": frozenset(
+        (
+            "access_token",
+            "active",
+            "email",
+            "refresh_token",
+            "time_created",
+            "time_updated",
+            "token_expiry",
+            "url",
+        )
+    ),
+    "automation": frozenset(
+        (
+            "action",
+            "directory",
+            "event_position",
+            "expires_at",
+            "failures",
+            "id",
+            "last_message_id",
+            "last_outcome",
+            "last_output",
+            "last_run_at",
+            "name",
+            "next_due_at",
+            "project_id",
+            "retry_at",
+            "run_count",
+            "session_id",
+            "state",
+            "status",
+            "time_created",
+            "time_updated",
+            "trigger",
+            "tz",
+        )
+    ),
+    "credential": frozenset(
+        (
+            "active",
+            "connector_id",
+            "id",
+            "integration_id",
+            "label",
+            "method_id",
+            "time_created",
+            "time_updated",
+            "value",
+        )
+    ),
+    "event_sequence": frozenset(
+        (
+            "aggregate_id",
+            "owner_id",
+            "seq",
+        )
+    ),
+    "event": frozenset(
+        (
+            "aggregate_id",
+            "created",
+            "data",
+            "id",
+            "seq",
+            "type",
+        )
+    ),
+    "job": frozenset(
+        (
+            "child_session_id",
+            "error",
+            "id",
+            "kind",
+            "notification_id",
+            "output",
+            "recovery",
+            "session_id",
+            "status",
+            "time_created",
+            "time_updated",
+            "title",
+        )
+    ),
+    "kv": frozenset(
+        (
+            "key",
+            "time_created",
+            "time_updated",
+            "value",
+        )
+    ),
+    "machine": frozenset(
+        (
+            "id",
+            "key",
+            "time_created",
+        )
+    ),
+    "permission": frozenset(
+        (
+            "action",
+            "id",
+            "project_id",
+            "resource",
+            "time_created",
+            "time_updated",
+        )
+    ),
+    "project_directory": frozenset(
+        (
+            "directory",
+            "project_id",
+            "strategy",
+            "time_created",
+            "type",
+        )
+    ),
+    "project": frozenset(
+        (
+            "commands",
+            "icon_color",
+            "icon_url",
+            "icon_url_override",
+            "id",
+            "name",
+            "sandboxes",
+            "time_active",
+            "time_archived",
+            "time_created",
+            "time_initialized",
+            "time_updated",
+            "vcs",
+            "worktree",
+        )
+    ),
+    "blob_ref": frozenset(
+        (
+            "hash",
+            "message_id",
+            "seq",
+            "session_id",
+        )
+    ),
+    "blob": frozenset(
+        (
+            "bytes",
+            "data",
+            "hash",
+            "height",
+            "mime",
+            "time_created",
+            "width",
+        )
+    ),
+    "instruction_blob": frozenset(
+        (
+            "hash",
+            "value",
+        )
+    ),
+    "instruction_entry": frozenset(
+        (
+            "key",
+            "removed",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "value",
+        )
+    ),
+    "instruction_state": frozenset(
+        (
+            "current_values",
+            "epoch_start",
+            "initial_values",
+            "session_id",
+            "through_seq",
+        )
+    ),
+    "session_inbox": frozenset(
+        (
+            "delivery",
+            "enqueued_seq",
+            "id",
+            "payload",
+            "session_id",
+            "time_created",
+            "type",
+            "wake_on_restart",
+        )
+    ),
+    "session_message": frozenset(
+        (
+            "data",
+            "id",
+            "seq",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "type",
+        )
+    ),
+    "session_part": frozenset(
+        (
+            "call_id",
+            "data",
+            "message_id",
+            "ordinal",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "type",
+        )
+    ),
+    "session_v2": frozenset(
+        (
+            "agent",
+            "cost",
+            "directory",
+            "fork_boundary",
+            "fork_session_id",
+            "id",
+            "idle_outcome",
+            "metadata",
+            "model",
+            "parent_id",
+            "path",
+            "permission",
+            "project_id",
+            "resume_attempts",
+            "revert",
+            "share_url",
+            "slug",
+            "summary_additions",
+            "summary_deletions",
+            "summary_diffs",
+            "summary_files",
+            "time_archived",
+            "time_busy",
+            "time_compacting",
+            "time_created",
+            "time_idle",
+            "time_suspended",
+            "time_updated",
+            "time_viewed",
+            "title",
+            "tokens_cache_read",
+            "tokens_cache_write",
+            "tokens_input",
+            "tokens_output",
+            "tokens_reasoning",
+            "version",
+            "workspace_id",
+        )
+    ),
+    "space": frozenset(
+        (
+            "key",
+            "revision",
+            "space",
+            "value",
+        )
+    ),
+    "workspace": frozenset(
+        (
+            "binding",
+            "created_at",
+            "id",
+            "last_used_at",
+            "provider",
+        )
+    ),
+    "worktree": frozenset(
+        (
+            "directory",
+            "project_id",
+            "strategy",
+            "time_created",
+        )
+    ),
+    "migration": frozenset(
+        (
+            "id",
+            "time_completed",
+        )
+    ),
+    "blob_v2": frozenset(
+        (
+            "bytes",
+            "duration_ms",
+            "hash",
+            "height",
+            "id",
+            "metadata",
+            "mime",
+            "name",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "width",
+        )
+    ),
+}
+# The table an export record's body (or each of a message's `parts`) carries the columns of. `blob` has
+# its columns beside the envelope, and `blob_v2` adds the exporter's base64 `data`.
+BODY_TABLE = {
+    "session": "session_v2",
+    "message": "session_message",
+    "job": "job",
+    "inbox": "session_inbox",
+    "instruction_entry": "instruction_entry",
+    "blob_v2": "blob_v2",
+}
+ENVELOPE_KEYS = frozenset(("format", "record", "uuid", "timestamp", "sessionId"))
+BLOB_EXTRA = frozenset(("messageID",))
+BLOB_V2_EXTRA = frozenset(("data",))
+DRIFT_MAX = 1024  # distinct drift details remembered per file
 HOOK_RECORDS = {"context", "nested_call"}
 MESSAGE_TYPES = {
     "user",
@@ -357,6 +709,24 @@ class _Base:
             return None, ts, rows
         return kind, ts, rows
 
+    def _drift_issue(self, kind: str, detail: str, pos: LinePos) -> list[Row]:
+        """One parse issue per file and detail, however many lines or batches repeat it."""
+        seen: list[str] = self.s.setdefault("drift", [])
+        if detail in seen or len(seen) >= DRIFT_MAX:
+            return []
+        seen.append(detail)
+        return [ParseIssueRow(pos.byte_offset, kind, pos.line_number, detail)]
+
+    def _columns(
+        self, table: str, body: Any, pos: LinePos, extra: frozenset[str] = frozenset()
+    ) -> list[Row]:
+        known = KNOWN_COLUMNS[table] | extra
+        rows: list[Row] = []
+        if isinstance(body, dict):
+            for column in sorted(k for k in body if isinstance(k, str) and k not in known):
+                rows.extend(self._drift_issue("unknown_field", f"column/{table}.{column}", pos))
+        return rows
+
     def _flush_common(self) -> list[Row]:
         rows: list[Row] = []
         fallback = parse_ts(self.s.get("last_iso"))
@@ -604,6 +974,7 @@ class OpenCodeParser(_Base):
         kind, ts, rows = self._envelope(record, pos)
         if kind is None:
             return rows
+        rows.extend(self._drift(kind, record, pos))
         if kind == "session":
             return rows + self._session(record, ts, pos)
         if kind == "message":
@@ -622,6 +993,12 @@ class OpenCodeParser(_Base):
             rows.extend(self._blob(record, ts, pos))
         elif kind == "job":
             rows.extend(self._job(record, ts, pos))
+        elif kind == "inbox":
+            rows.extend(self._inbox(record, ts, pos))
+        elif kind == "instruction_entry":
+            rows.extend(self._instruction_entry(record, ts, pos))
+        elif kind == "blob_v2":
+            rows.extend(self._blob_v2(record, ts, pos))
         elif kind == "removed":
             mid = as_str(record.get("messageID")) or ""
             rows.append(
@@ -1671,6 +2048,139 @@ class OpenCodeParser(_Base):
         return rows
 
     # --- other records ------------------------------------------------------------------------
+
+    def _body(self, record: dict[str, Any], kind: str) -> dict[str, Any]:
+        """The table row a record carries: under its own name, else beside the envelope."""
+        nested = record.get(kind)
+        if isinstance(nested, dict):
+            return nested
+        return {k: v for k, v in record.items() if k not in ENVELOPE_KEYS}
+
+    def _drift(self, kind: str, record: dict[str, Any], pos: LinePos) -> list[Row]:
+        """Columns and tables this parser has not been taught, as parse issues (never a crash)."""
+        rows: list[Row] = []
+        if kind == "schema":
+            tables = _obj(record.get("tables"))
+            for name in sorted(tables):
+                if name not in KNOWN_COLUMNS:
+                    rows.extend(self._drift_issue("unknown_type", f"table/{name}", pos))
+                    continue
+                listed = tables[name]
+                columns = listed if isinstance(listed, list) else []
+                known = KNOWN_COLUMNS[name]
+                for column in sorted(c for c in columns if isinstance(c, str) and c not in known):
+                    rows.extend(self._drift_issue("unknown_field", f"column/{name}.{column}", pos))
+        elif kind == "blob":
+            body = {k: v for k, v in record.items() if k not in ENVELOPE_KEYS}
+            rows.extend(self._columns("blob", body, pos, BLOB_EXTRA))
+        elif kind in BODY_TABLE:
+            extra = BLOB_V2_EXTRA if kind == "blob_v2" else frozenset()
+            rows.extend(self._columns(BODY_TABLE[kind], self._body(record, kind), pos, extra))
+            if kind == "message":
+                for part in record.get("parts") or ():
+                    rows.extend(self._columns("session_part", part, pos))
+        return rows
+
+    def _inbox(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        item = self._body(record, "inbox")
+        iid = as_str(item.get("id"))
+        if not iid:
+            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "inbox.id")]
+        payload = item.get("payload")
+        text = payload if isinstance(payload, str) else _dumps(payload)
+        when = _dt(item.get("time_created")) or ts
+        kind, delivery = as_str(item.get("type")), as_str(item.get("delivery"))
+        rows: list[Row] = []
+        uid = None
+        if text:
+            # An inbox row is work admitted but not yet delivered: outside the model-visible
+            # history, so it is not a prompt (delivery writes the visible message). Its whole
+            # payload is content, kept on a message row; the event holds structure only.
+            uid = f"{self._key().session_uid}:inbox:{iid}"
+            shape = {"source": "inbox", "type": kind, "delivery": delivery}
+            rows.append(
+                MessageRow(
+                    AGENT,
+                    uid,
+                    self._key(),
+                    when,
+                    "user",
+                    "context_injection",
+                    text,
+                    pos.byte_offset,
+                    pos.byte_length,
+                    pos.line_number,
+                    None,
+                    None,
+                    bool(self.s.get("child")),
+                    None,
+                    {k: v for k, v in shape.items() if v is not None},
+                )
+            )
+        detail: dict[str, Any] = {
+            "type": kind,
+            "delivery": delivery,
+            "enqueued_seq": as_int(item.get("enqueued_seq")),
+            "wake_on_restart": item.get("wake_on_restart"),
+            "message": uid,
+        }
+        rows.append(
+            SessionEventRow(
+                AGENT,
+                f"inbox:{iid}",
+                self._key(),
+                when,
+                "inbox",
+                pos.byte_offset,
+                self.s["turn"],
+                delivery,
+                {k: v for k, v in detail.items() if v is not None},
+            )
+        )
+        return rows
+
+    def _instruction_entry(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        """One instruction's value. Keyed by content like `instructions`, so a value the resolved
+        state already holds adds nothing; an entry added and later removed is kept here only."""
+        item = self._body(record, "instruction_entry")
+        value = item.get("value")
+        text = value if isinstance(value, str) else _dumps(value)
+        if not text:
+            return []
+        detail: dict[str, Any] = {
+            "source": "instruction_entry",
+            "removed": bool(item.get("removed")),
+        }
+        key = as_str(item.get("key"))
+        if key:
+            detail["key"] = key[:200]
+        return [self._system_message(text, ts, pos, "system_prompt", detail)]
+
+    def _blob_v2(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        item = self._body(record, "blob_v2")
+        bid = as_str(item.get("id"))
+        if not bid:
+            return [ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "blob_v2.id")]
+        mime = as_str(item.get("mime"))
+        size = as_int(item.get("bytes"))
+        if size is None:
+            size = _b64_bytes(item.get("data"))
+        detail = {"id": bid, "hash": as_str(item.get("hash")), "name": as_str(item.get("name"))}
+        return [
+            AttachmentRow(
+                AGENT,
+                f"{self._key().session_uid}:blob_v2:{bid[:64]}",
+                self._key(),
+                _dt(item.get("time_created")) or ts,
+                pos.byte_offset,
+                _attachment_kind(mime),
+                "attachment_record",
+                mime=mime,
+                size_bytes=size,
+                text=_decode_text(item.get("data"), mime),
+                detail={k: v for k, v in detail.items() if v is not None},
+            )
+        ]
 
     def _instructions(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
         rows: list[Row] = []

@@ -146,8 +146,8 @@ def test_committed_batch_clears_old_nul_classification_before_tail_inspection(
     (hot / rel).write_bytes(replacement)
     read_batches = load.read_batches
 
-    def interrupted_batches(*args):
-        for batch in read_batches(*args):
+    def interrupted_batches(*args, **kwargs):
+        for batch in read_batches(*args, **kwargs):
             yield batch
             # Simulate process interruption after the first real batch commit, before the final
             # tail observation. No rollback can remove a previously committed source update.

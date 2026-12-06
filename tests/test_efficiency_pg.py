@@ -18,6 +18,8 @@ pytestmark = pytest.mark.skipif(
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
+from test_efficiency_classifier import AGY_CASES  # noqa: E402
+
 from agent_history import load  # noqa: E402
 from agent_history.efficiency import classify_tool_result  # noqa: E402
 
@@ -61,6 +63,18 @@ def test_sql_tool_classifier_matches_public_python(conn, agent, name, args, resu
     finally:
         conn.rollback()
     assert actual == classify_tool_result(agent, name, args, result)
+
+
+@pytest.mark.parametrize("name,args,result,expected", AGY_CASES)
+def test_sql_classifies_antigravity_native_tools(conn, name, args, result, expected):  # noqa: F811
+    try:
+        actual = conn.execute(
+            "SELECT ah.eff_result('antigravity', %s, %s, %s)",
+            (name, json.dumps(args), json.dumps(result)),
+        ).fetchone()[0]
+    finally:
+        conn.rollback()
+    assert actual == expected == classify_tool_result("antigravity", name, args, result)
 
 
 FIX = Path(__file__).parent / "fixtures" / "pi"

@@ -65,6 +65,8 @@ SQL_DIR = PACKAGE_DIR / "sql"
 NAMESPACE_PREFIXES = ("claude-", "codex-", "pi-", "opencode-", "antigravity-")
 OPENCODE_V2_SUFFIX = ".v2.jsonl"
 OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
+# The Antigravity capture's raw file, one per conversation (parse_antigravity).
+ANTIGRAVITY_RAW_SUFFIX = ".agy.jsonl"
 
 
 def namespace_details(namespace: str) -> tuple[str, str, str | None]:
@@ -109,6 +111,8 @@ def file_role(agent: str, parts: tuple[str, ...]) -> str | None:
             return "opencode_v2"
         if parts[-1].endswith(OPENCODE_HOOKS_SUFFIX):
             return "opencode_hooks"
+    if agent == "antigravity" and len(parts) == 3 and parts[-1].endswith(ANTIGRAVITY_RAW_SUFFIX):
+        return "antigravity_raw"
     if "subagents" in parts:
         if "workflows" in parts:
             return "workflow_journal" if parts[-1] == "journal.jsonl" else "workflow_agent"
@@ -130,6 +134,8 @@ def logical_uid(agent: str, role: str, parts: tuple[str, ...]) -> str | None:
         return stem[-36:] if len(stem) >= 36 else stem
     if role in ("opencode_v2", "opencode_hooks"):
         return parts[-1].removesuffix(OPENCODE_V2_SUFFIX if role == "opencode_v2" else OPENCODE_HOOKS_SUFFIX)
+    if role == "antigravity_raw":
+        return parts[-1].removesuffix(ANTIGRAVITY_RAW_SUFFIX)
     if role == "main":
         return stem
     try:
@@ -150,7 +156,7 @@ class SourceEntry:
     logical_uid: str | None
     hot: Path | None = None
     cold: Path | None = None
-    superseded: bool = False   # an OpenCode legacy file whose native .v2.jsonl sibling exists
+    superseded: bool = False   # a legacy file whose native (OpenCode .v2.jsonl, Antigravity .agy.jsonl) sibling exists
 
     @property
     def path(self) -> Path:
@@ -296,13 +302,56 @@ def _opencode_session_split(rel_path: str) -> tuple[int, str]:
     return len(parts) - 1, parts[-1].removesuffix(".jsonl")
 
 
+# Claude-shaped Antigravity roles a raw capture replaces: the retired converter's main and lane files.
+ANTIGRAVITY_LEGACY_ROLES = ("main", "subagent")
+
+
+def _antigravity_conversation(rel_path: str, role: str) -> str:
+    """The conversation a legacy Antigravity file holds: a main file's stem, or the child id of a lane
+    file (`agent-<childId>.jsonl`), never the root conversation it was filed under."""
+    name = rel_path.rsplit("/", 1)[-1].removesuffix(".jsonl")
+    return name.removeprefix("agent-") if role == "subagent" else name
+
+
+def _antigravity_raw_on_disk(base: Path, cache: dict[Path, set[str]]) -> set[str]:
+    """Conversation ids with a raw file anywhere under one namespace directory's `projects/`."""
+    found = cache.get(base)
+    if found is None:
+        found = cache[base] = {path.name.removesuffix(ANTIGRAVITY_RAW_SUFFIX)
+                               for path in base.glob(f"projects/*/*{ANTIGRAVITY_RAW_SUFFIX}")
+                               if path.is_file() and not path.is_symlink()}
+    return found
+
+
 def mark_superseded(entries: dict[str, SourceEntry], known: Iterable[str] = ()) -> dict[str, SourceEntry]:
-    """Flag each OpenCode legacy file whose session has a native `<session>.v2.jsonl`: in this
-    inventory, among the sources the catalogue already holds, or beside either tier's copy on disk.
-    The flag only ever turns on, so a native file seen on one tier supersedes both tiers' copies."""
+    """Flag each legacy file a native capture replaces: an OpenCode file whose session has a
+    `<session>.v2.jsonl`, and an Antigravity file whose conversation has a `<conversationId>.agy.jsonl`
+    anywhere in its namespace (the raw file's directory need not match the legacy one). The native file
+    counts when it is in this inventory, among the sources the catalogue already holds, or on disk
+    beside either tier's copy. The flag only ever turns on, so a native file seen on one tier supersedes
+    both tiers' copies."""
     known = set(known)
+    raw = {(e.namespace, e.logical_uid) for e in entries.values() if e.role == "antigravity_raw" and e.logical_uid}
+    for rel in known:
+        parts = rel.split("/")
+        if len(parts) == 4 and parts[1] == "projects" and parts[3].endswith(ANTIGRAVITY_RAW_SUFFIX):
+            raw.add((parts[0], parts[3].removesuffix(ANTIGRAVITY_RAW_SUFFIX)))
+    disk: dict[Path, set[str]] = {}
     for rel, entry in entries.items():
-        if entry.agent != "opencode" or entry.role not in OPENCODE_LEGACY_ROLES or entry.superseded:
+        if entry.superseded:
+            continue
+        if entry.agent == "antigravity" and entry.role in ANTIGRAVITY_LEGACY_ROLES:
+            conversation = _antigravity_conversation(rel, entry.role)
+            if (entry.namespace, conversation) in raw:
+                entry.superseded = True
+                continue
+            depth = len(rel.split("/")) - 2   # the namespace directory, from the file
+            for copy in (entry.hot, entry.cold):
+                if copy is not None and conversation in _antigravity_raw_on_disk(copy.parents[depth], disk):
+                    entry.superseded = True
+                    break
+            continue
+        if entry.agent != "opencode" or entry.role not in OPENCODE_LEGACY_ROLES:
             continue
         kept, session = _opencode_session_split(rel)
         parts = rel.split("/")
@@ -636,7 +685,7 @@ class Writer:
         for name, value in cols.items():
             if value is None:
                 continue
-            policy = SessionRow.POLICY.get(name, SessionRow.DEFAULT_POLICY)
+            policy = type(row).POLICY.get(name, type(row).DEFAULT_POLICY)
             if policy == KEEP:
                 sets.append(f"{name} = COALESCE({name}, %s)")
             elif policy == MAX:
@@ -670,6 +719,9 @@ class Writer:
 
 
 def parser_for(agent: str, role: str | None = None) -> tuple[type, str]:
+    if agent == "antigravity" and role == "antigravity_raw":
+        from .parse_antigravity import PARSER_VERSION, AntigravityParser
+        return AntigravityParser, PARSER_VERSION
     if agent == "opencode" and role in ("opencode_v2", "opencode_hooks"):
         from .parse_opencode import (
             HOOKS_PARSER_VERSION,
@@ -717,7 +769,9 @@ def nul_tail_bytes(path: Path, offset: int, observed: os.stat_result) -> int:
     return length if stable and len(tail) == length and not any(tail) else 0
 
 
-def read_batches(path: Path, offset: int, line_base: int) -> Iterator[list[tuple[bytes, LinePos]]]:
+def read_batches(path: Path, offset: int, line_base: int, *,
+                 whole: bool = False) -> Iterator[list[tuple[bytes, LinePos]]]:
+    """Complete lines from `offset` in bounded batches; `whole` reads them all as one batch."""
     with path.open("rb") as handle:
         handle.seek(offset)
         batch: list[tuple[bytes, LinePos]] = []
@@ -731,7 +785,7 @@ def read_batches(path: Path, offset: int, line_base: int) -> Iterator[list[tuple
             batch.append((raw, LinePos(offset, len(raw), line_number)))
             offset += len(raw)
             size += len(raw)
-            if len(batch) >= BATCH_LINES or size >= BATCH_BYTES:
+            if not whole and (len(batch) >= BATCH_LINES or size >= BATCH_BYTES):
                 yield batch
                 batch, size = [], 0
         if batch:
@@ -759,10 +813,16 @@ AGENT_PI = "pi"
 # pi transcript roles whose rows the source owns outright, so a parser upgrade reparses them per file.
 PI_REPARSE_ROLES = ("main", "subagent")
 # (agent, role) of every source that owns its rows outright and is reparsed from zero on a parser
-# upgrade instead of being refused: pi sessions and lanes, OpenCode native export and hooks files.
+# upgrade instead of being refused: pi sessions and lanes, OpenCode native export and hooks files,
+# Antigravity raw files.
 REPARSE_ROLES = {(AGENT_PI, role) for role in PI_REPARSE_ROLES} | {("opencode", "opencode_v2"),
-                                                                  ("opencode", "opencode_hooks")}
-# parser_version of an OpenCode legacy file a native export superseded: it owns no rows.
+                                                                  ("opencode", "opencode_hooks"),
+                                                                  ("antigravity", "antigravity_raw")}
+# Roles whose parser folds the lines of a pass before interpreting them: each pass is read as one
+# batch, and a parser that meets a record it has already interpreted sets `reparse`, which purges the
+# source and parses the whole file again in one fold (parse_antigravity).
+FOLD_ROLES = ("antigravity_raw",)
+# parser_version of a legacy file a native capture superseded (OpenCode or Antigravity): it owns no rows.
 OPENCODE_SUPERSEDED = "superseded"
 
 OWNED_TABLES = ("message", "llm_call", "tool_call", "tool_op", "subagent_spawn", "pi_run_response", "hook_event", "compaction",
@@ -978,7 +1038,7 @@ def _supersede(conn: psycopg.Connection, source_id: int, prior_version: str | No
 
 def _process_superseded_source(conn: psycopg.Connection, entry: SourceEntry, existing: dict[str, Any] | None,
                                stats: RunStats) -> None:
-    """An OpenCode legacy file whose session has a native export: it owns no rows and parses nothing.
+    """A legacy file whose session has a native capture (OpenCode or Antigravity): it owns no rows and parses nothing.
 
     Rows it contributed under an earlier run are purged once; its `source_file.parser_version` records that.
     Later passes only refresh its size and tier, so it never shows as lag or as a missing source.
@@ -1019,7 +1079,7 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
     parser = parser_cls(ctx, dict(state))
     consumed = offset
     stats.files_parsed += 1
-    for batch in read_batches(path, offset, line_base):
+    for batch in read_batches(path, offset, line_base, whole=ctx.file_role in FOLD_ROLES):
         rows: list[Row] = []
         for raw, pos in batch:
             try:
@@ -1036,6 +1096,20 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
                 rows.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="parser_exception",
                                           line_number=pos.line_number, detail=type(exc).__name__))
         rows.extend(parser.flush())
+        if offset and getattr(parser, "reparse", False):
+            # A record this source already interpreted came again: nothing of this pass is written.
+            # Purge the source and parse the whole file again, in one transaction, so readers see
+            # the old rows or the new ones. purge_source counts it in rewrite_count; agy rewrites
+            # steps as a matter of course, so it is not a parse issue.
+            stats.files_parsed -= 1
+            stats.files_rewritten += 1
+            with conn.transaction():
+                purge_source(conn, source_id)
+                _parse_batches(conn, writer, path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
+                               0, 0, {}, stats, commit=False)
+            if commit:
+                conn.commit()
+            return
         rows, retracted = apply_retractions(rows)
         last = batch[-1][1]
         end = last.byte_offset + last.byte_length
@@ -1268,15 +1342,15 @@ LINK_SQL: list[LiteralString] = [
     WHERE s.child_session_id IS NULL AND s.agent = 'codex' AND s.child_session_uid IS NOT NULL
       AND c.agent = 'codex' AND c.session_uid = s.child_session_uid AND c.agent_id = ''
     """,
-    # OpenCode native: the subagent call names its child session, which names the spawning session
-    # as its parent. Requiring both keeps a Claude-shaped spawn (child_session_uid = its own session)
-    # from ever linking to a session.
+    # OpenCode native and Antigravity raw: the subagent call names its child session, which names the
+    # spawning session as its parent. Requiring both keeps a Claude-shaped spawn (child_session_uid =
+    # its own session) from ever linking to a session.
     """
     UPDATE ah.subagent_spawn s SET child_session_id = c.id
     FROM ah.session p, ah.session c
-    WHERE s.child_session_id IS NULL AND s.agent = 'opencode' AND s.child_agent_id IS NULL
+    WHERE s.child_session_id IS NULL AND s.agent IN ('opencode', 'antigravity') AND s.child_agent_id IS NULL
       AND s.child_session_uid IS NOT NULL AND p.id = s.parent_session_id
-      AND c.agent = 'opencode' AND c.session_uid = s.child_session_uid AND c.agent_id = ''
+      AND c.agent = s.agent AND c.session_uid = s.child_session_uid AND c.agent_id = ''
       AND c.parent_session_uid = p.session_uid
     """,
     """
@@ -1399,7 +1473,7 @@ LINK_SQL: list[LiteralString] = [
     WITH RECURSIVE chain AS (
         SELECT c.id, c.parent_session_id, 1 AS depth FROM ah.session c
         WHERE c.agent <> 'pi' AND c.parent_session_id IS NOT NULL AND c.spawn_depth IS NULL
-          AND NOT (c.agent = 'opencode' AND c.agent_id = '' AND c.is_subagent)
+          AND NOT (c.agent IN ('opencode', 'antigravity') AND c.agent_id = '' AND c.is_subagent)
         UNION ALL
         SELECT chain.id, p.parent_session_id, chain.depth + 1 FROM chain JOIN ah.session p ON p.id = chain.parent_session_id
         WHERE p.parent_session_id IS NOT NULL AND p.parent_session_id <> p.id AND chain.depth < 16
@@ -1535,29 +1609,37 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
     """)
 
 
-def _link_opencode_lineage(conn: psycopg.Connection) -> None:
-    """OpenCode native sessions: each is its own catalogue session naming its parent by session id.
+# Agents whose native captures make every conversation its own session naming its parent by id.
+NATIVE_LINEAGE_AGENTS = ["opencode", "antigravity"]
+
+
+def _link_native_lineage(conn: psycopg.Connection) -> None:
+    """OpenCode native and Antigravity raw sessions: each is its own catalogue session naming its
+    parent by session id.
 
     Parent, root and depth are resolved here, after every source of the pass is loaded, so a child
     indexed before its parent (or a grandchild before its grandparent) links once the missing
     session arrives. Root and depth are written only when the whole chain up to a top-level session
-    is known, and are corrected if an earlier pass saw less. Changed sessions join the pass.
+    is known, and are corrected if an earlier pass saw less. An Antigravity lane with no workspace of
+    its own (its raw file's parser state holds an empty `ws`) takes the cwd of its nearest ancestor
+    that has one of its own, and follows it when that ancestor's cwd changes in a later pass, so an
+    incremental load agrees with a fresh one. Changed sessions join the pass.
     """
     conn.execute("""
         WITH changed AS (
             UPDATE ah.session c SET parent_session_id = p.id
             FROM ah.session p
-            WHERE c.agent = 'opencode' AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
+            WHERE c.agent = ANY(%s) AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
               AND c.parent_session_id IS DISTINCT FROM p.id
-              AND p.agent = 'opencode' AND p.agent_id = '' AND p.session_uid = c.parent_session_uid AND p.id <> c.id
+              AND p.agent = c.agent AND p.agent_id = '' AND p.session_uid = c.parent_session_uid AND p.id <> c.id
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
-    """)
+    """, (NATIVE_LINEAGE_AGENTS,))
     conn.execute("""
         WITH RECURSIVE chain AS (
             SELECT c.id AS child_id, c.parent_session_id AS current_id, ARRAY[c.id] AS seen, 1 AS depth
             FROM ah.session c
-            WHERE c.agent = 'opencode' AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
+            WHERE c.agent = ANY(%s) AND c.agent_id = '' AND c.parent_session_uid IS NOT NULL
               AND c.parent_session_id IS NOT NULL
             UNION ALL
             SELECT chain.child_id, p.parent_session_id, chain.seen || p.id, chain.depth + 1
@@ -1573,6 +1655,36 @@ def _link_opencode_lineage(conn: psycopg.Connection) -> None:
             FROM resolved v
             WHERE c.id = v.child_id
               AND (c.root_session_id, c.root_session_uid, c.spawn_depth) IS DISTINCT FROM (v.root_id, v.root_uid, v.depth)
+            RETURNING c.id
+        ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
+    """, (NATIVE_LINEAGE_AGENTS,))
+    conn.execute("""
+        WITH RECURSIVE inheriting AS (
+            -- lanes whose own raw file names no workspace: their cwd, if any, was inherited here
+            SELECT s.id
+            FROM ah.session s
+            JOIN ah.source_file f ON f.logical_uid = s.session_uid AND f.agent = 'antigravity'
+                AND f.file_role = 'antigravity_raw'
+            WHERE s.agent = 'antigravity' AND s.agent_id = '' AND s.parent_session_id IS NOT NULL
+              AND f.parser_state -> 'ws' = '{}'::jsonb
+        ), up AS (
+            SELECT c.id AS child_id, c.parent_session_id AS current_id, ARRAY[c.id] AS seen, 1 AS depth
+            FROM ah.session c
+            WHERE c.agent = 'antigravity' AND c.agent_id = '' AND c.parent_session_id IS NOT NULL
+              AND (c.cwd IS NULL OR c.id IN (SELECT id FROM inheriting))
+            UNION ALL
+            SELECT up.child_id, p.parent_session_id, up.seen || p.id, up.depth + 1
+            FROM up JOIN ah.session p ON p.id = up.current_id
+            WHERE (p.cwd IS NULL OR p.id IN (SELECT id FROM inheriting))
+              AND p.parent_session_id IS NOT NULL AND NOT p.id = ANY(up.seen) AND up.depth < 16
+        ), found AS (
+            SELECT DISTINCT ON (up.child_id) up.child_id, p.cwd
+            FROM up JOIN ah.session p ON p.id = up.current_id
+            WHERE p.cwd IS NOT NULL AND p.id NOT IN (SELECT id FROM inheriting)
+            ORDER BY up.child_id, up.depth
+        ), changed AS (
+            UPDATE ah.session c SET cwd = f.cwd FROM found f
+            WHERE c.id = f.child_id AND c.cwd IS DISTINCT FROM f.cwd
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """)
@@ -1808,7 +1920,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
                 finish_refresh(conn, refresh_id, True)
             return result
         loops.repair_pi_spawns(conn)
-        _link_opencode_lineage(conn)
+        _link_native_lineage(conn)
         for statement in LINK_SQL:
             conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
         _queue_pi_lane_usage_owners(conn)
@@ -1971,11 +2083,13 @@ def schema_hash() -> str:
     digest = hashlib.sha256()
     for path in schema_sources():
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    from .parse_antigravity import PARSER_VERSION as ANTIGRAVITY_PARSER_VERSION
     from .parse_opencode import HOOKS_PARSER_VERSION
     from .parse_opencode import PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
     digest.update(f"{SCHEMA_VERSION}:{model.PARSER_VERSION_CLAUDE}:{model.PARSER_VERSION_CODEX}:{PI_PARSER_VERSION}".encode())
     digest.update(f":opencode:{OPENCODE_PARSER_VERSION}:{HOOKS_PARSER_VERSION}".encode())
+    digest.update(f":antigravity:{ANTIGRAVITY_PARSER_VERSION}".encode())
     digest.update(request_progress_code_hash().encode())
     return digest.hexdigest()
 
@@ -1987,6 +2101,7 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
     The baseline is the squashed schema, applied only to a database without schema `ah`.
     Migrations after it are numbered and recorded in ah.meta as `migration:<file>`.
     """
+    from .parse_antigravity import PARSER_VERSION as ANTIGRAVITY_PARSER_VERSION
     from .parse_opencode import HOOKS_PARSER_VERSION
     from .parse_opencode import PARSER_VERSION as OPENCODE_PARSER_VERSION
     from .parse_pi import PARSER_VERSION as PI_PARSER_VERSION
@@ -2023,6 +2138,7 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
                            ("parser_version_codex", model.PARSER_VERSION_CODEX),
                            ("parser_version_pi", PI_PARSER_VERSION),
                            ("parser_version_opencode", f"{OPENCODE_PARSER_VERSION}:{HOOKS_PARSER_VERSION}"),
+                           ("parser_version_antigravity", ANTIGRAVITY_PARSER_VERSION),
                            ("request_progress_code_hash", request_progress_code_hash()),
                            ("schema_hash", wanted)):
             conn.execute("INSERT INTO ah.meta VALUES (%s,%s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",

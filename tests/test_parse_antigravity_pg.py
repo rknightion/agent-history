@@ -1,0 +1,358 @@
+"""Antigravity raw files through the loader (disposable database only).
+
+Covers what only the loader decides: the legacy files a raw capture supersedes on either tier, a
+step rewritten after it was indexed, children indexed before their parents and files split across
+index runs, plus the lineage, spawn and cwd post-pass.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+
+import antigravity_raw as ag
+import pytest
+
+DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
+pytestmark = pytest.mark.skipif(
+    not DSN or "agent_history_test" not in DSN,
+    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
+)
+
+psycopg = pytest.importorskip("psycopg")
+from agent_history import load  # noqa: E402
+
+COUNTED = (
+    "message",
+    "llm_call",
+    "tool_call",
+    "tool_io",
+    "file_touch",
+    "git_event",
+    "attachment",
+    "turn",
+    "subagent_spawn",
+    "compaction",
+    "session_event",
+    "parse_issue",
+)
+
+
+@pytest.fixture
+def conn():
+    connection = load.connect(DSN)
+    load.apply_schema(connection, force=True)
+    truncate = (
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
+    connection.execute(truncate)
+    connection.commit()
+    yield connection
+    connection.rollback()
+    connection.execute(truncate)
+    connection.commit()
+    connection.close()
+
+
+def index(conn, hot: Path, cold: Path | None = None) -> load.RunStats:
+    stats = load.refresh(conn, hot, cold, textfile=None, log=lambda *_: None)
+    assert stats.errors == 0
+    return stats
+
+
+def counts(conn) -> dict[str, int]:
+    return {t: conn.execute(f"SELECT count(*) FROM ah.{t}").fetchone()[0] for t in COUNTED}
+
+
+def one(conn, sql: str, *args):
+    return conn.execute(sql, args).fetchone()
+
+
+def receipts(cold: Path) -> None:
+    (cold / ".archive-receipts").mkdir(parents=True, exist_ok=True)
+    (cold / ".archive-receipts" / "r").write_text("x")
+
+
+def test_child_before_parent_at_depth_two_links_when_the_root_arrives(conn, tmp_path):
+    hot = tmp_path / "hot"
+    ag.write(hot, ag.GRANDCHILD, ag.grandchild_records(), ag.UNKNOWN_PROJECT)
+    ag.write(hot, ag.CHILD, ag.child_records(), ag.UNKNOWN_PROJECT)
+    index(conn, hot)
+    assert sorted(r[0] for r in conn.execute("SELECT file_role FROM ah.source_file")) == [
+        "antigravity_raw",
+        "antigravity_raw",
+    ]
+    assert one(
+        conn,
+        "SELECT root_session_id, spawn_depth, cwd FROM ah.session WHERE session_uid = %s",
+        ag.CHILD,
+    ) == (None, None, None)
+    ag.write(hot, ag.ROOT, ag.root_records())
+    index(conn, hot)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+    rows = conn.execute(
+        "SELECT c.session_uid, p.session_uid, r.session_uid, c.spawn_depth, c.cwd, c.agent_type "
+        "FROM ah.session c JOIN ah.session p ON p.id = c.parent_session_id "
+        "JOIN ah.session r ON r.id = c.root_session_id WHERE c.is_subagent ORDER BY c.spawn_depth"
+    ).fetchall()
+    assert rows == [
+        (ag.CHILD, ag.ROOT, ag.ROOT, 1, ag.CWD, "worker"),
+        (ag.GRANDCHILD, ag.CHILD, ag.ROOT, 2, ag.CWD, "explorer"),
+    ]
+    assert one(
+        conn, "SELECT root_session_id = id, cwd FROM ah.session WHERE session_uid = %s", ag.ROOT
+    ) == (True, ag.CWD)
+    spawns = conn.execute(
+        "SELECT s.spawn_uid, c.session_uid, s.completion_status, c.parent_call_uid FROM ah.subagent_spawn s "
+        "JOIN ah.session c ON c.id = s.child_session_id ORDER BY s.spawn_uid"
+    ).fetchall()
+    assert spawns == [
+        (f"{ag.CHILD}:1:0", ag.GRANDCHILD, "completed", f"{ag.CHILD}:1:0"),
+        (f"{ag.ROOT}:8:0", ag.CHILD, "completed", f"{ag.ROOT}:8:0"),
+    ]
+    # one catalogue session per conversation
+    assert one(conn, "SELECT count(*), count(DISTINCT session_uid) FROM ah.session") == (3, 3)
+
+
+def test_a_better_workspace_in_a_later_pass_replaces_own_and_inherited_cwd(conn, tmp_path):
+    hot = tmp_path / "hot"
+    history, lane = "/home/tester/history-workspace", "/home/tester/lane-workspace"
+    log = "/home/tester/log-workspace"
+
+    def cwds() -> dict[str, str | None]:
+        return dict(conn.execute("SELECT session_uid, cwd FROM ah.session"))
+
+    start = ag.step(
+        ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"
+    )
+    root = ag.write(
+        hot, ag.ROOT, [ag.capture(ag.ROOT), ag.workspace(ag.ROOT, "history", history), start]
+    )
+    child = ag.write(hot, ag.CHILD, ag.child_records(), ag.UNKNOWN_PROJECT)
+    ag.write(hot, ag.GRANDCHILD, ag.grandchild_records(), ag.UNKNOWN_PROJECT)
+    index(conn, hot)
+    # the lanes have no workspace of their own and inherit the root's
+    assert cwds() == {ag.ROOT: history, ag.CHILD: history, ag.GRANDCHILD: history}
+    # the Stop hook's workspace outranks history: it replaces the root's cwd and what the lanes inherited
+    ag.append(root, [ag.workspace(ag.ROOT, "hook", ag.CWD)])
+    index(conn, hot)
+    assert cwds() == {ag.ROOT: ag.CWD, ag.CHILD: ag.CWD, ag.GRANDCHILD: ag.CWD}
+    # a lane's own workspace beats an inherited one, and its own lanes follow it; a lower-ranked
+    # source arriving after the hook changes nothing
+    ag.append(child, [ag.workspace(ag.CHILD, "cli_log", lane)])
+    ag.append(root, [ag.workspace(ag.ROOT, "cli_log", log)])
+    index(conn, hot)
+    expected = {ag.ROOT: ag.CWD, ag.CHILD: lane, ag.GRANDCHILD: lane}
+    assert cwds() == expected
+    index(conn, hot)
+    assert cwds() == expected
+    # a fresh load of the same files gives the same answer
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
+    conn.commit()
+    index(conn, hot)
+    assert cwds() == expected
+
+
+@pytest.mark.parametrize("legacy_tier", ["hot", "cold"])
+def test_raw_sibling_supersedes_legacy_main_and_subagent_files_on_either_tier(
+    conn, tmp_path, legacy_tier
+):
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    receipts(cold)
+    legacy_home, raw_home = (hot, cold) if legacy_tier == "hot" else (cold, hot)
+    ag.write_legacy_main(legacy_home, ag.ROOT, ag.UNKNOWN_PROJECT)
+    ag.write_legacy_subagent(legacy_home, ag.ROOT, ag.CHILD, ag.UNKNOWN_PROJECT)
+    index(conn, hot, cold)
+    assert one(conn, "SELECT count(*) FROM ah.message WHERE text LIKE 'Legacy%%'")[0] > 0
+    ag.write(raw_home, ag.ROOT, ag.root_records())
+    ag.write(raw_home, ag.CHILD, ag.child_records())
+    index(conn, hot, cold)
+    legacy = conn.execute(
+        "SELECT file_role, parser_version, status, indexed_offset = size_bytes, tier FROM ah.source_file "
+        "WHERE file_role <> 'antigravity_raw' ORDER BY file_role"
+    ).fetchall()
+    assert legacy == [
+        ("main", "superseded", "indexed", True, legacy_tier),
+        ("subagent", "superseded", "indexed", True, legacy_tier),
+    ]
+    assert one(conn, "SELECT count(*) FROM ah.message WHERE text LIKE 'Legacy%%'") == (0,)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+    # the conversation's rows now come from the raw files only
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.message m JOIN ah.source_file f ON f.id = m.source_id "
+        "WHERE f.file_role <> 'antigravity_raw'",
+    ) == (0,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.message WHERE text = 'Build the synthetic widget'"
+    ) == (1,)
+    # a further pass changes nothing
+    before = counts(conn)
+    index(conn, hot, cold)
+    assert counts(conn) == before
+
+
+def test_legacy_file_with_no_raw_sibling_is_still_parsed(conn, tmp_path):
+    hot = tmp_path / "hot"
+    ag.write_legacy_main(hot, ag.ROOT)
+    ag.write(hot, ag.CHILD, ag.child_records())
+    index(conn, hot)
+    assert sorted(r[0] for r in conn.execute("SELECT file_role FROM ah.source_file")) == [
+        "antigravity_raw",
+        "main",
+    ]
+    assert one(
+        conn, "SELECT parser_version <> 'superseded' FROM ah.source_file WHERE file_role = 'main'"
+    ) == (True,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.message WHERE text = 'Legacy synthetic answer' "
+        "AND agent = 'antigravity'",
+    ) == (1,)
+
+
+def test_a_step_rewritten_after_indexing_reparses_the_whole_file(conn, tmp_path):
+    hot = tmp_path / "hot"
+    c = ag.ROOT
+    head = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(
+            c,
+            1,
+            [
+                {"name": "run_command", "args": {"CommandLine": "make serve"}},
+                {"name": "read_file", "args": {"Path": "/tmp/a"}},
+            ],
+        ),
+        ag.result(c, 2, "still running", "RUNNING"),
+        ag.result(c, 3, "file a"),
+    ]
+    tail = [
+        ag.planner(c, 4, [{"name": "read_file", "args": {"Path": "/tmp/b"}}]),
+        ag.result(c, 5, "file b"),
+    ]
+    rewrite = [ag.result(c, 2, "served and stopped")]
+    path = ag.write(hot, c, head)
+    index(conn, hot)
+    assert one(conn, "SELECT outcome FROM ah.tool_call WHERE call_uid = %s", f"{c}:1:0") == (None,)
+    ag.append(path, tail)
+    index(conn, hot)
+    assert one(conn, "SELECT rewrite_count FROM ah.source_file") == (0,)
+    ag.append(path, rewrite)
+    index(conn, hot)
+    after = counts(conn)
+    assert one(conn, "SELECT rewrite_count, status FROM ah.source_file") == (1, "indexed")
+    outputs = dict(conn.execute("SELECT io_uid, output_text FROM ah.tool_io"))
+    assert outputs == {f"{c}:1:0": "served and stopped", f"{c}:1:1": "file a", f"{c}:4:0": "file b"}
+    assert one(conn, "SELECT outcome FROM ah.tool_call WHERE call_uid = %s", f"{c}:1:0") == ("ok",)
+    # the same file indexed once gives the same rows
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
+    conn.commit()
+    once = tmp_path / "once"
+    ag.write(once, c, head + tail + rewrite)
+    index(conn, once)
+    assert counts(conn) == after
+
+
+@pytest.mark.parametrize("fraction", [0.3, 0.7])
+def test_incremental_append_split_across_two_runs_matches_one_run(conn, tmp_path, fraction):
+    whole = ag.jsonl(ag.root_records())
+    cut = whole.index("\n", int(len(whole) * fraction)) + 40  # mid-record
+    probe = "SELECT event_uid, message_class, turn_key, text FROM ah.message ORDER BY event_uid"
+    once = tmp_path / "once"
+    ag.write(once, ag.ROOT, ag.root_records())
+    index(conn, once)
+    expected, expected_rows = counts(conn), conn.execute(probe).fetchall()
+    assert (expected["parse_issue"], expected["tool_call"], expected["subagent_spawn"]) == (0, 7, 1)
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
+    conn.commit()
+    twice = tmp_path / "twice"
+    path = ag.project_dir(twice) / f"{ag.ROOT}.agy.jsonl"
+    path.write_text(whole[:cut])
+    index(conn, twice)
+    with path.open("a") as handle:
+        handle.write(whole[cut:])
+    index(conn, twice)
+    assert counts(conn) == expected
+    assert conn.execute(probe).fetchall() == expected_rows
+
+
+def test_rebuild_reproduces_the_raw_rows_and_ignores_superseded_legacy(conn, tmp_path):
+    hot = tmp_path / "hot"
+    ag.write_legacy_main(hot, ag.ROOT, ag.UNKNOWN_PROJECT)
+    ag.write(hot, ag.ROOT, ag.root_records())
+    index(conn, hot)
+    expected = counts(conn)
+    assert (expected["parse_issue"], expected["tool_call"]) == (0, 7)
+    assert one(conn, "SELECT count(*) FROM ah.message WHERE text LIKE 'Legacy%%'") == (0,)
+    stats = load.rebuild(
+        conn,
+        None,
+        None,
+        textfile=None,
+        log=lambda *_: None,
+        sources={ag.NAMESPACE: hot / ag.NAMESPACE},
+    )
+    assert stats.errors == 0
+    assert counts(conn) == expected
+    shutil.rmtree(hot)
+
+
+def test_efficiency_triggers_read_the_raw_message_shapes(conn, tmp_path):
+    # Each model call's trigger is the event before it: a human prompt (the second one too), a
+    # subagent report or parent message (agent_msg), a harness message (event) or a tool result.
+    hot = tmp_path / "hot"
+    prompt = "<USER_REQUEST>{}</USER_REQUEST>"
+    spawn = {
+        "name": "invoke_subagent",
+        "args": {"Prompt": "Do lane one work", "TypeName": "worker"},
+    }
+    ag.write(
+        hot,
+        ag.ROOT,
+        [
+            ag.step(ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content=prompt.format("first")),
+            ag.planner(ag.ROOT, 1, [spawn]),
+            ag.result(ag.ROOT, 2, json.dumps({"conversationId": ag.CHILD})),
+            ag.planner(ag.ROOT, 3, []),
+            ag.step(ag.ROOT, 4, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.CHILD, "done")),
+            ag.planner(ag.ROOT, 5, []),
+            ag.step(
+                ag.ROOT, 6, "SYSTEM_MESSAGE", "SYSTEM_SDK", content=ag.message("system", "tick")
+            ),
+            ag.planner(ag.ROOT, 7, []),
+            ag.step(ag.ROOT, 8, "USER_INPUT", "USER_EXPLICIT", content=prompt.format("second")),
+            ag.planner(ag.ROOT, 9, []),
+        ],
+    )
+    ag.write(
+        hot,
+        ag.CHILD,
+        [
+            ag.step(ag.CHILD, 0, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.ROOT, "brief")),
+            ag.planner(ag.CHILD, 1, []),
+            ag.step(ag.CHILD, 2, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(ag.ROOT, "more")),
+            ag.planner(ag.CHILD, 3, []),
+        ],
+        ag.UNKNOWN_PROJECT,
+    )
+    index(conn, hot)
+
+    def triggers(uid: str) -> list[str]:
+        return [
+            row[0]
+            for row in conn.execute(
+                "SELECT trigger FROM ah.efficiency_calls(NULL, %s) ORDER BY byte_offset", (uid,)
+            )
+        ]
+
+    assert triggers(ag.ROOT) == ["user", "orchestrate", "agent_msg", "event", "user"]
+    assert triggers(ag.CHILD) == ["agent_msg", "agent_msg"]

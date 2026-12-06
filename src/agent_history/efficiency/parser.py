@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from agent_history.efficiency import classify_agy
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
 
@@ -25,6 +26,10 @@ CLAUDE_NAMESPACES = ("claude-", "opencode-", "antigravity-")
 # OpenCode's native export (parse_opencode); its hooks file holds no model calls.
 OPENCODE_NATIVE_SUFFIX = ".v2.jsonl"
 OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
+# Antigravity's raw capture (parse_antigravity): one file per conversation, keyed by conversation id.
+AGY_RAW_SUFFIX = ".agy.jsonl"
+AGY_SENDER = re.compile(r"sender=([A-Za-z0-9_.:-]+)")
+AGY_USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 
 
 def pi_format():
@@ -536,6 +541,40 @@ class LoopMap:
         return False
 
 
+def efficiency_agy_conversation(relative: str) -> tuple[str, str] | None:
+    """('raw' | 'legacy', conversation id) of an Antigravity transcript file, else None.
+
+    A raw capture file is `projects/<cwd>/<conversation>.agy.jsonl`. A legacy Claude-shaped file is
+    `projects/<cwd>/<conversation>.jsonl`, or `.../<root>/subagents/agent-<child>.jsonl` whose
+    conversation is the child, not the root.
+    """
+    if not relative.startswith("antigravity-"):
+        return None
+    name = relative.rsplit("/", 1)[-1]
+    if name.endswith(AGY_RAW_SUFFIX):
+        return "raw", name.removesuffix(AGY_RAW_SUFFIX)
+    if not name.endswith(".jsonl"):
+        return None
+    stem = name.removesuffix(".jsonl")
+    if "/subagents/" in relative:
+        return "legacy", stem.removeprefix("agent-")
+    return "legacy", stem
+
+
+def agy_sender(content: Any) -> str | None:
+    """The sender a SYSTEM_MESSAGE names (`sender=<id>`), or None."""
+    match = AGY_SENDER.search(content) if isinstance(content, str) else None
+    return match[1] if match else None
+
+
+def agy_user_text(content: Any) -> str:
+    """A USER_INPUT step's human text: the <USER_REQUEST> body when the metadata wrapper is present."""
+    if not isinstance(content, str):
+        return ""
+    match = AGY_USER_REQUEST.search(content)
+    return match[1] if match else content
+
+
 def efficiency_session_keys(
     relative: str, file_state: dict[str, Any]
 ) -> tuple[str | None, str | None]:
@@ -547,6 +586,13 @@ def efficiency_session_keys(
         parent = file_state.get("parent")
         return loop_session_key("opencode", stem, ""), loop_session_key(
             "opencode", parent, ""
+        ) if parent else None
+    if namespace.startswith("antigravity-") and relative.endswith(AGY_RAW_SUFFIX):
+        # A raw capture file is its own catalogue session; a subagent conversation names its parent.
+        stem = relative.rsplit("/", 1)[-1].removesuffix(AGY_RAW_SUFFIX)
+        parent = file_state.get("parent")
+        return loop_session_key("antigravity", stem, ""), loop_session_key(
+            "antigravity", parent, ""
         ) if parent else None
     if namespace.startswith(CLAUDE_NAMESPACES):
         # The catalogue keys rows by their real agent: opencode-* and antigravity-* namespaces carry their own agent, not 'claude'.
@@ -1403,6 +1449,8 @@ class EfficiencyParser:
             if self.agent == "pi"
             else self.opencode_line
             if self.agent == "opencode" and relative.endswith(OPENCODE_NATIVE_SUFFIX)
+            else self.agy_line
+            if self.agent == "antigravity" and relative.endswith(AGY_RAW_SUFFIX)
             else self.claude_line
         )
         self._loop: tuple[Any, str] | None = None
@@ -2541,6 +2589,157 @@ class EfficiencyParser:
                     self.tool_failure(end_ts, entry[1])
         if data.get("finish") in ("stop", "length", "error", "content-filter") and not s["pending"]:
             s["in_task"] = False
+
+    # -- Antigravity raw capture ("agy.raw.v1", parse_antigravity's shapes) ---
+    def agy_line(self, raw: bytes) -> None:
+        try:
+            record = json.loads(raw)
+        except ValueError:
+            return
+        if isinstance(record, dict) and record.get("format") == "agy.raw.v1":
+            self.agy_record(record)
+
+    def agy_record(self, record: dict[str, Any]) -> None:
+        """Count a conversation's steps once each, in the order they first settle.
+
+        The file is append-only and a changed step is written again, so a step's later line is a
+        rewrite. Counters cannot be retracted, so a step counts the first time it is seen
+        settled and its rewrites add nothing. A planner response still RUNNING waits for its
+        rewrite; every other step (a backgrounded command's result stays RUNNING for ever) counts
+        as it stands. Workspace and capture records carry no model calls.
+        """
+        s = self.s
+        if record.get("record") != "step":
+            return
+        step = _as_object(record.get("step"))
+        index = step.get("step_index")
+        if type(index) is not int:
+            return
+        conversation = record.get("conversationId")
+        if isinstance(conversation, str) and conversation:
+            s["tid"] = conversation
+            s["meta"] = True
+        kind = step.get("type")
+        settled = step.get("status") != "RUNNING"
+        waiting: list[int] = s.setdefault("agy_wait", [])
+        if index <= s.get("agy_max", -1):
+            if not (kind == "PLANNER_RESPONSE" and settled and index in waiting):
+                return  # a rewrite of a step already counted
+            waiting.remove(index)
+        else:
+            s["agy_max"] = index
+            if kind == "PLANNER_RESPONSE" and not settled:
+                waiting.append(index)
+                del waiting[:-EFFICIENCY_MAX_IDS]
+                return
+        content = step.get("content")
+        sender = agy_sender(content) if kind == "SYSTEM_MESSAGE" else None
+        if index == 0 and sender and sender != "system":
+            # The first message of a subagent conversation names the conversation that spawned it.
+            s["parent"] = sender
+            s["role"] = "worker"
+        ts = efficiency_event_ts(step.get("created_at"))
+        if ts is not None:
+            self.tick(ts)
+        event_ts = ts if ts is not None else s["last"]
+        if (
+            s["role"] == "solo"
+            and s["tid"]
+            and self.run.loops.label(loop_session_key("antigravity", s["tid"], ""), None, event_ts)
+            != LOOP_NONE
+        ):
+            s["role"] = "root"
+        if step.get("status") == "CANCELED":
+            self.turn_error(event_ts, "aborted")
+            s["in_task"] = False
+        if kind == "USER_INPUT":
+            if s["role"] != "worker":
+                self.human_message(event_ts, agy_user_text(content))
+            s["trig"] = "user"
+            s["in_task"] = True
+        elif kind == "SYSTEM_MESSAGE":
+            s["trig"] = "agent_msg" if sender and sender != "system" else "event"
+            s["in_task"] = True
+        elif kind == "CHECKPOINT":
+            self.compaction(event_ts)
+        elif kind == "ERROR_MESSAGE":
+            self.turn_error(event_ts, "api_error")
+        elif kind == "PLANNER_RESPONSE":
+            self.agy_planner(event_ts, index, step)
+        elif kind == "GENERIC":
+            self.agy_result(event_ts, step)
+
+    def agy_planner(self, ts: float | None, index: int, step: dict[str, Any]) -> None:
+        s = self.s
+        model = step.get("model")
+        if isinstance(model, str) and model:
+            s["model"] = model
+        usage = [step.get(key) for key in ("input_tokens", "cache_read_tokens", "output_tokens")]
+        if any(type(value) is int for value in usage):
+            # input_tokens is the uncached part; the cached part is reported separately.
+            fresh, cached, output = (value if type(value) is int else 0 for value in usage)
+            self.llm_call(ts, fresh + cached, cached, output)
+        if step.get("error"):
+            self.turn_error(ts, "api_error")
+        calls = step.get("tool_calls")
+        calls = calls if isinstance(calls, list) else []
+        for number, call in enumerate(calls):
+            call = _as_object(call)
+            name = call.get("name")
+            name = name if isinstance(name, str) else ""
+            args = _as_object(call.get("args"))
+            # The catalogue's rules (classify_tool_result) with no result yet: "event" is a poll
+            # whose result decides between event and timed_out, "wait" one that only elapses.
+            kind = classify_agy(name, args, {}) or "work"
+            cls = "wait" if kind == "event" else kind
+            target, rule, extra = "other", "agy", None
+            if name == "run_command":
+                command = args.get("CommandLine")
+                command = command if isinstance(command, str) else ""
+                # agy_cmd marks a shell call: a RUNNING result moves it to the background.
+                rule = "agy_sleep" if kind == "wait" else "agy_cmd"
+                if cls == "wait":
+                    target = efficiency_poll_target(command)
+                kinds = efficiency_delivery_kinds(command)
+                if kinds:
+                    extra = ["=" + kinds]
+            elif name == "schedule":
+                target, rule = "sleep", "sleep"
+            elif name == "invoke_subagent":
+                self.spawn(ts)
+                # agy names the lane type TypeName and the model override Model.
+                extra = self.claude_route(
+                    {"subagent_type": args.get("TypeName"), "model": args.get("Model")}
+                )
+            self.tool_call(ts, f"{s['tid']}:{index}:{number}", cls, target, None, rule, None, extra)
+        if not calls and not s["pending"]:
+            s["in_task"] = False
+
+    def agy_result(self, ts: float | None, step: dict[str, Any]) -> None:
+        """A model-sourced GENERIC step answers the oldest unanswered call (results carry no call id)."""
+        s = self.s
+        if step.get("source") != "MODEL":
+            return
+        s["in_task"] = True
+        if not s["pending"]:
+            return
+        status = step.get("status")
+        oldest = s["pending"][0]
+        if status == "RUNNING" and len(oldest) > 5 and oldest[5] in ("agy_cmd", "agy_sleep"):
+            oldest[1] = (
+                "work"  # agy moved the command to the background: the next call follows a launch
+            )
+        entry = self.tool_output(
+            ts,
+            oldest[0],
+            lambda rule: "timed_out" if rule == "agy_sleep" or status == "CANCELED" else "event",
+        )
+        is_error = status == "ERROR" or bool(step.get("error"))
+        # A backgrounded command's exit is not in this result.
+        background = {"backgroundTaskId": "agy"} if status == "RUNNING" else None
+        self.claude_result(
+            ts, entry, {"is_error": is_error, "content": step.get("content")}, background
+        )
 
     # -- Claude project transcript -------------------------------------------
     def claude_line(self, raw: bytes) -> None:

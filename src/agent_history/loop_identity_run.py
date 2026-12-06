@@ -101,9 +101,9 @@ def _content_qualifies(kind: str, run: str, content: Any) -> bool:
 def _named_paths(tool: str, raw: str | None) -> list[Any]:
     """The paths one structured input names, decoded: never a pattern over the raw text.
 
-    A Write's path argument, a FileChange's keys, or an apply_patch's file and move headers (the
-    patch given whole or as the JSON `input`/`patch` argument). Which of them it creates whole is
-    for `structured_content` to decide.
+    A Write's path argument, an Antigravity write_file's `Path`, a FileChange's keys, or an
+    apply_patch's file and move headers (the patch given whole or as the JSON `input`/`patch`
+    argument). Which of them it creates whole is for `structured_content` to decide.
     """
     if not raw:
         return []
@@ -114,6 +114,9 @@ def _named_paths(tool: str, raw: str | None) -> list[Any]:
         args = None
     if tool == "write" and isinstance(args, dict):
         return [args.get("file_path", args.get("path"))]
+    if tool == "write_file" and isinstance(args, dict):
+        # Antigravity's write_file names its target in `Path`, its bytes in `Content`.
+        return [args.get("Path")]
     if tool == "filechange" and isinstance(args, dict):
         return list(args)
     if tool == "apply_patch":

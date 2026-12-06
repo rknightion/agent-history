@@ -4,6 +4,7 @@ import json
 import shlex
 from datetime import UTC, datetime, timedelta
 
+import antigravity_raw as ag
 import pytest
 from efficiency_transcripts import claude_result, claude_tool, codex_meta, exec_fn, exited, fn_out
 from efficiency_transcripts import codex as codex_event
@@ -161,3 +162,33 @@ def test_review_carry_rejects_unattributable_or_malformed_lines(clean, tmp_path)
     write(tmp_path / "sessions" / "synthetic" / "root.jsonl", records)
     index(clean, **{"pi-test": tmp_path})
     assert read_view(clean) == []
+
+
+def test_review_carry_reads_antigravity_run_command(clean, tmp_path):  # noqa: F811
+    # Raw capture keeps agy's shell tool, run_command, with its command in CommandLine.
+    stdout = '{"action":"recorded attested review carry"}'
+    shell = {"name": "run_command", "args": {"CommandLine": command(), "Cwd": ag.CWD}}
+    # Ambiguous arguments (a CommandLine and a command) are not a single literal command.
+    both = {"name": "run_command", "args": {"CommandLine": command(), "command": command()}}
+    ag.write(
+        tmp_path,
+        ag.ROOT,
+        [
+            ag.step(ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content="go"),
+            ag.planner(ag.ROOT, 1, [shell]),
+            ag.result(ag.ROOT, 2, stdout + "\n" + audit(8)),
+            # agy moved it to the background: its exit is not known, so it attests nothing.
+            ag.planner(ag.ROOT, 3, [shell]),
+            ag.result(ag.ROOT, 4, audit(9), "RUNNING"),
+            ag.planner(ag.ROOT, 5, [both]),
+            ag.result(ag.ROOT, 6, audit(10)),
+        ],
+    )
+    index(clean, **{ag.NAMESPACE: tmp_path / ag.NAMESPACE})
+    rows = clean.execute(
+        "SELECT pr, agent, session_uid, old_sha, new_sha, reason FROM ah.v_review_carry"
+    )
+    assert rows.fetchall() == [(8, "antigravity", ag.ROOT, OLD, NEW, REASON)]
+    # Replacing the view kept its description.
+    comment = clean.execute("SELECT obj_description('ah.v_review_carry'::regclass)").fetchone()[0]
+    assert comment.startswith("Retained run-drive carry-review attestations")
