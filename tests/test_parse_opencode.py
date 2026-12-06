@@ -547,6 +547,51 @@ def test_inbox_blob_v2_and_instruction_entry_records(tmp_path):
     assert {"inbox", "instruction_entry", "blob_v2"} <= seen
 
 
+def test_inbox_payload_is_stored_whole_as_content(tmp_path):
+    long_text = "".join(
+        f"synthetic queued line {n}\n" for n in range(400)
+    )  # well over 2,000 characters
+    structured = {"text": long_text, "files": [{"name": "note.txt"}]}
+    records = [oc.session(oc.ROOT, oc.T0)]
+    for iid, payload in (("ib_text", long_text), ("ib_obj", structured)):
+        records.append(
+            oc.envelope(
+                "inbox",
+                oc.ROOT,
+                oc.T0 + 100,
+                iid,
+                inbox={
+                    "id": iid,
+                    "session_id": oc.ROOT,
+                    "type": "prompt",
+                    "payload": payload,
+                    "delivery": "immediate",
+                    "enqueued_seq": 3,
+                    "time_created": oc.T0 + 100,
+                    "wake_on_restart": 0,
+                },
+            )
+        )
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert not store.issues
+    inbox = {
+        m["event_uid"]: m
+        for m in store.rows("message")
+        if (m["detail"] or {}).get("source") == "inbox"
+    }
+    text_row, obj_row = inbox[f"{oc.ROOT}:inbox:ib_text"], inbox[f"{oc.ROOT}:inbox:ib_obj"]
+    assert len(long_text) > 2000
+    assert text_row["text"] == long_text
+    assert json.loads(obj_row["text"]) == structured
+    assert {r["message_class"] for r in (text_row, obj_row)} == {"context_injection"}
+    assert text_row["detail"] == {"source": "inbox", "type": "prompt", "delivery": "immediate"}
+    events = {e["event_uid"]: e for e in store.rows("session_event") if e["kind"] == "inbox"}
+    for iid in ("ib_text", "ib_obj"):
+        detail = events[f"inbox:{iid}"]["detail"]
+        assert "payload" not in detail  # content lives in the message row, not the event
+        assert detail["message"] == f"{oc.ROOT}:inbox:{iid}"
+
+
 def test_rewrite_outside_the_retraction_window_does_not_double_rows(tmp_path):
     day = 25 * 3600 * 1000
     first = oc.assistant(

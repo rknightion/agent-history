@@ -115,6 +115,47 @@ def test_child_before_parent_at_depth_two_links_when_the_root_arrives(conn, tmp_
     assert one(conn, "SELECT count(*), count(DISTINCT session_uid) FROM ah.session") == (3, 3)
 
 
+def test_a_better_workspace_in_a_later_pass_replaces_own_and_inherited_cwd(conn, tmp_path):
+    hot = tmp_path / "hot"
+    history, lane = "/home/tester/history-workspace", "/home/tester/lane-workspace"
+    log = "/home/tester/log-workspace"
+
+    def cwds() -> dict[str, str | None]:
+        return dict(conn.execute("SELECT session_uid, cwd FROM ah.session"))
+
+    start = ag.step(
+        ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"
+    )
+    root = ag.write(
+        hot, ag.ROOT, [ag.capture(ag.ROOT), ag.workspace(ag.ROOT, "history", history), start]
+    )
+    child = ag.write(hot, ag.CHILD, ag.child_records(), ag.UNKNOWN_PROJECT)
+    ag.write(hot, ag.GRANDCHILD, ag.grandchild_records(), ag.UNKNOWN_PROJECT)
+    index(conn, hot)
+    # the lanes have no workspace of their own and inherit the root's
+    assert cwds() == {ag.ROOT: history, ag.CHILD: history, ag.GRANDCHILD: history}
+    # the Stop hook's workspace outranks history: it replaces the root's cwd and what the lanes inherited
+    ag.append(root, [ag.workspace(ag.ROOT, "hook", ag.CWD)])
+    index(conn, hot)
+    assert cwds() == {ag.ROOT: ag.CWD, ag.CHILD: ag.CWD, ag.GRANDCHILD: ag.CWD}
+    # a lane's own workspace beats an inherited one, and its own lanes follow it; a lower-ranked
+    # source arriving after the hook changes nothing
+    ag.append(child, [ag.workspace(ag.CHILD, "cli_log", lane)])
+    ag.append(root, [ag.workspace(ag.ROOT, "cli_log", log)])
+    index(conn, hot)
+    expected = {ag.ROOT: ag.CWD, ag.CHILD: lane, ag.GRANDCHILD: lane}
+    assert cwds() == expected
+    index(conn, hot)
+    assert cwds() == expected
+    # a fresh load of the same files gives the same answer
+    conn.execute(
+        "TRUNCATE " + ", ".join(f"ah.{t}" for t in load.DATA_TABLES) + " RESTART IDENTITY CASCADE"
+    )
+    conn.commit()
+    index(conn, hot)
+    assert cwds() == expected
+
+
 @pytest.mark.parametrize("legacy_tier", ["hot", "cold"])
 def test_raw_sibling_supersedes_legacy_main_and_subagent_files_on_either_tier(
     conn, tmp_path, legacy_tier

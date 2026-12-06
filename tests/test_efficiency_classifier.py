@@ -37,6 +37,42 @@ def test_tool_result_across_harnesses():
     assert classify_tool_result("claude", "Agent", {}, {}) == "orchestrate"
 
 
+AGY_CASES = [
+    # (tool, args, result, expected): agy's own names, as parse_antigravity stores them.
+    ("run_command", {"CommandLine": "sleep 10"}, {"status": "DONE"}, "wait"),
+    ("run_command", {"CommandLine": "git status"}, {"status": "DONE"}, "status"),
+    ("run_command", {"CommandLine": "pytest -q tests/test_x.py"}, {"status": "DONE"}, "work"),
+    ("run_command", {"CommandLine": "gh run watch 7"}, {"status": "DONE"}, "event"),
+    ("run_command", {"CommandLine": "gh run watch 7"}, {"status": "CANCELED"}, "wait"),
+    ("run_command", {"CommandLine": "sleep 600"}, {"status": "RUNNING"}, "work"),
+    ("run_command", {"CommandLine": 7}, {"status": "DONE"}, "work"),
+    ("invoke_subagent", {"TypeName": "worker", "Prompt": "x"}, {"status": "DONE"}, "orchestrate"),
+    ("send_message", {"Recipient": "lane", "Message": "x"}, {"status": "DONE"}, "orchestrate"),
+    ("manage_subagents", {"Action": "list"}, {"status": "DONE"}, "status"),
+    ("manage_subagents", {"Action": "delete"}, {"status": "DONE"}, "orchestrate"),
+    ("manage_task", {"Action": "status", "TaskId": "c/task-1"}, {"status": "DONE"}, "status"),
+    ("manage_task", {"Action": "list"}, {"status": "DONE"}, "status"),
+    ("manage_task", {"Action": "kill", "TaskId": "c/task-1"}, {"status": "DONE"}, "orchestrate"),
+    ("manage_task", {"Action": "send_input", "Input": "y"}, {"status": "DONE"}, "work"),
+    ("schedule", {"DurationSeconds": 600, "Prompt": "check"}, {"status": "DONE"}, "wait"),
+    ("ask_question", {"Question": "which?"}, {"status": "DONE"}, "human"),
+    ("update_steps", {"steps": []}, {"status": "DONE"}, "work"),
+    ("read_file", {"Path": "/tmp/a"}, {"status": "DONE"}, "work"),
+    ("write_file", {"Path": "/tmp/a", "Content": "x"}, {"status": "DONE"}, "work"),
+    ("edit_file", {"Path": "/tmp/a"}, {"status": "DONE"}, "work"),
+    ("search_web", {"Query": "x"}, {"status": "DONE"}, "work"),
+    ("call_mcp_tool", {"ServerName": "x"}, {"status": "DONE"}, "work"),
+    # Legacy Claude-shaped names from the retired converter still classify as before.
+    ("Bash", {"command": "git status"}, {}, "status"),
+    ("Agent", {"subagent_type": "worker"}, {}, "orchestrate"),
+]
+
+
+def test_antigravity_native_tool_names():
+    for tool, args, result, expected in AGY_CASES:
+        assert classify_tool_result("antigravity", tool, args, result) == expected, (tool, args)
+
+
 def test_markerless_process_poll_output_counts_as_timed_out():
     from agent_history.efficiency.parser import efficiency_codex_result
 
