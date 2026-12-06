@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -67,7 +68,8 @@ AGENT = "opencode"
 FORMAT = "opencode.v2"
 # Bump when a change must reach rows already indexed: the loader purges and reparses each native
 # file whose stored version differs (the files own all their rows).
-PARSER_VERSION = "1"
+# 2: MCP server and tool on direct MCP calls, and Code Mode inner calls as their own rows.
+PARSER_VERSION = "2"
 HOOKS_PARSER_VERSION = "1"
 
 EXPORT_RECORDS = {
@@ -465,6 +467,12 @@ BUILTIN_TOOLS = {
 SHELL_TOOLS = {"shell"}
 SPAWN_TOOL = "subagent"
 CODEMODE_TOOL = "execute"
+# The instructions that name a session's MCP servers, and OpenCode's own Code Mode namespace.
+MCP_GUIDANCE_KEY = "core/mcp-guidance"
+CODEMODE_KEY = "core/codemode"
+OPENCODE_NAMESPACE = "opencode"
+MCP_PENDING_MAX = 4096  # calls kept waiting for a server list; the oldest go first
+MCP_UNSAFE = re.compile(r"[^a-zA-Z0-9_-]")
 READ_TOOLS = {"read"}
 CHANGE_STATUS = {"added": "create", "deleted": "delete", "modified": "edit"}
 ARTIFACT_ACTION = {"read": "read", "write": "written", "edit": "edited"}
@@ -585,6 +593,50 @@ def _content_files(content: Any) -> list[dict[str, Any]]:
             entry["hash"] = uri.removeprefix("media:")[:64]
         out.append(entry)
     return out
+
+
+def mcp_namespace(server: str) -> str:
+    """OpenCode's tool namespace for an MCP server: every character outside [a-zA-Z0-9_-] becomes _.
+
+    A direct MCP tool is named `<namespace>_<tool>`, a Code Mode one `<namespace>.<tool>`.
+    """
+    return MCP_UNSAFE.sub("_", server)
+
+
+def mcp_servers(guidance: Any, codemode: Any) -> tuple[dict[str, str], list[str]]:
+    """The MCP namespaces a session's instructions name, each mapped to its server's name, and the
+    Code Mode namespaces that are OpenCode's own.
+
+    `core/mcp-guidance` lists the MCP servers that have instructions. A `core/codemode` namespace
+    is an MCP server's unless it is `opencode` or carries a description: OpenCode describes only
+    the namespaces it registers itself (`automation`, `opencode`), never an MCP server's.
+    """
+    servers: dict[str, str] = {}
+    own: list[str] = []
+    for item in guidance if isinstance(guidance, list) else []:
+        server = as_str(item.get("server")) if isinstance(item, dict) else None
+        if server:
+            servers[mcp_namespace(server)] = server
+    namespaces = _obj(codemode).get("namespaces")
+    for item in namespaces if isinstance(namespaces, list) else []:
+        name = as_str(item.get("name")) if isinstance(item, dict) else None
+        if not name or name in servers:
+            continue
+        if name == OPENCODE_NAMESPACE or "description" in item:
+            own.append(name)
+        else:
+            servers[name] = name
+    return servers, own
+
+
+def _decoded(value: Any) -> Any:
+    """An instruction value as stored: structured, or the same structure as JSON text."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return None
+    return value
 
 
 def tool_family(name: str) -> str:
@@ -784,6 +836,7 @@ class _Base:
         turn: str | None,
         response_id: str | None,
         meta: dict[str, Any],
+        mcp: tuple[str, str] | None = None,
     ) -> list[Row]:
         key = self._key()
         result = {
@@ -808,7 +861,9 @@ class _Base:
                 pos.byte_offset,
                 turn_key=turn,
                 response_id=response_id,
-                tool_family=tool_family(name),
+                tool_family="mcp" if mcp else tool_family(name),
+                mcp_server=mcp[0] if mcp else None,
+                mcp_tool=mcp[1] if mcp else None,
                 started_at=started or ts,
                 ended_at=ended if settled else None,
                 duration_ms=_ms_between(started, ended) if settled else None,
@@ -961,6 +1016,9 @@ class OpenCodeParser(_Base):
             ("users", 0),
             ("msgs", {}),
             ("spawns", {}),
+            ("mcp", {}),
+            ("mcp_own", []),
+            ("mcp_pending", []),
         ):
             self.s.setdefault(name, default)
         self._first_human: datetime | None = None
@@ -1209,6 +1267,7 @@ class OpenCodeParser(_Base):
             # A later line for the same message supersedes the earlier one: its rows go first, and
             # the message keeps the turn it was first written in.
             rows.append(RetractRow(previous[0]))
+            self._mcp_forget(previous[0])
         else:
             previous = None
         if mtype not in MESSAGE_TYPES:
@@ -1891,6 +1950,9 @@ class OpenCodeParser(_Base):
                     pos.byte_offset, "missing_field", pos.line_number, "tool.state.status"
                 )
             ]
+        mcp = self._mcp_split(name, inner=False)
+        if mcp is None and self._mcp_candidate(name, inner=False):
+            self._mcp_wait(call_id, name, pos.byte_offset, inner=False)
         rows = self._tool_rows(
             call_id,
             name,
@@ -1907,7 +1969,15 @@ class OpenCodeParser(_Base):
             turn,
             mid,
             meta,
+            mcp,
         )
+        if name == CODEMODE_TOOL and isinstance(md.get("toolCalls"), list):
+            settled = status not in PENDING_STATES
+            rows.extend(
+                self._inner_calls(
+                    call_id, md["toolCalls"], started, ended if settled else None, pos, turn
+                )
+            )
         rows.extend(
             self._touches(call_id, name, inp, md, status, state.get("content"), started, pos, turn)
         )
@@ -1915,6 +1985,142 @@ class OpenCodeParser(_Base):
             rows.extend(
                 self._spawn(call_id, inp, md, status, state.get("error"), started, ended, pos, turn)
             )
+        return rows
+
+    def _inner_calls(
+        self,
+        call_id: str,
+        items: list[Any],
+        started: datetime,
+        ended: datetime | None,
+        pos: LinePos,
+        turn: str | None,
+    ) -> list[Row]:
+        """One tool_call and tool_io row per call an `execute` script made (`metadata.toolCalls`).
+
+        The uid is `<execute call id>/<index>`, the call runs in the parent's turn and window, and
+        `meta.nested_in` names the parent. OpenCode records only the tool, its status and its input
+        (already capped for display by OpenCode when long), stored as recorded; a call recorded
+        without an input has none. No file touch, artifact or git event comes from an inner call.
+        """
+        key = self._key()
+        rows: list[Row] = []
+        for index, item in enumerate(items):
+            name = as_str(item.get("tool")) if isinstance(item, dict) else None
+            if not name or not isinstance(item, dict):
+                continue
+            uid = f"{call_id}/{index}"
+            status = as_str(item.get("status"))
+            args = item.get("input")
+            mcp = self._mcp_split(name, inner=True)
+            if mcp is None and self._mcp_candidate(name, inner=True):
+                self._mcp_wait(uid, name, pos.byte_offset, inner=True)
+            outcome = tool_outcome(status, None, None)
+            rows.append(
+                ToolCallRow(
+                    AGENT,
+                    uid,
+                    key,
+                    name,
+                    pos.byte_offset,
+                    turn_key=turn,
+                    tool_family="mcp" if mcp else tool_family(name),
+                    mcp_server=mcp[0] if mcp else None,
+                    mcp_tool=mcp[1] if mcp else None,
+                    started_at=started,
+                    ended_at=ended if outcome else None,
+                    input_bytes=json_size(args) if args is not None else None,
+                    meta={"codemode": True, "nested_in": call_id, "nested_index": index},
+                    **outcome,
+                )
+            )
+            rows.append(
+                ToolIoRow(
+                    AGENT,
+                    uid,
+                    key,
+                    started,
+                    pos.byte_offset,
+                    "call",
+                    tool_name=name,
+                    call_uid=uid,
+                    turn_key=turn,
+                    input_text=_dumps(args) if args is not None else None,
+                )
+            )
+        return rows
+
+    # --- MCP servers ---------------------------------------------------------------------------
+    # The export writes a session's instructions, which name its MCP servers, after the messages
+    # they apply to. A call that may be an MCP call waits in the parser state until a server list
+    # names it, and is then updated in place: same key, same line offset, only the MCP columns.
+
+    def _mcp_split(self, name: str, inner: bool) -> tuple[str, str] | None:
+        """(server, tool) of a call to a known MCP server, else None. A Code Mode call is
+        `<namespace>.<tool>`; a direct one `<namespace>_<tool>`, matched on the longest known
+        namespace, since server names may themselves hold `_` or `-`."""
+        servers: dict[str, str] = self.s["mcp"]
+        if inner:
+            namespace, dot, tool = name.partition(".")
+            return (servers[namespace], tool) if dot and tool and namespace in servers else None
+        best = max(
+            (ns for ns in servers if name.startswith(ns + "_") and len(name) > len(ns) + 1),
+            key=len,
+            default=None,
+        )
+        return (servers[best], name[len(best) + 1 :]) if best else None
+
+    def _mcp_candidate(self, name: str, inner: bool) -> bool:
+        """Whether a call no known server names could still be an MCP call."""
+        if inner:
+            namespace, dot, tool = name.partition(".")
+            return (
+                bool(dot and tool)
+                and namespace != OPENCODE_NAMESPACE
+                and namespace not in self.s["mcp_own"]
+            )
+        return name not in BUILTIN_TOOLS and "_" in name
+
+    def _mcp_wait(self, uid: str, name: str, offset: int, inner: bool) -> None:
+        pending = [p for p in self.s["mcp_pending"] if p[0] != uid]
+        pending.append([uid, name, offset, inner])
+        self.s["mcp_pending"] = pending[-MCP_PENDING_MAX:]
+
+    def _mcp_forget(self, offset: int) -> None:
+        """A retracted line's calls stop waiting: an update must never recreate a deleted row."""
+        self.s["mcp_pending"] = [p for p in self.s["mcp_pending"] if p[2] != offset]
+
+    def _mcp_learn(self, guidance: Any, codemode: Any, resolve: bool = True) -> list[Row]:
+        """Learn MCP servers; with `resolve`, split the calls waiting for them. A record holding several
+        server lists learns them all first, so no call splits against a shorter server name."""
+        servers, own = mcp_servers(_decoded(guidance), _decoded(codemode))
+        known: dict[str, str] = self.s["mcp"]
+        for namespace, server in servers.items():
+            if namespace not in known or server != namespace:
+                known[namespace] = server
+        self.s["mcp_own"] = sorted({*self.s["mcp_own"], *own} - set(known))
+        rows: list[Row] = []
+        if not resolve:
+            return rows
+        waiting = []
+        for uid, name, offset, inner in self.s["mcp_pending"]:
+            mcp = self._mcp_split(name, inner)
+            if mcp is not None:
+                rows.append(
+                    ToolCallRow(
+                        AGENT,
+                        uid,
+                        self._key(),
+                        name,
+                        offset,
+                        tool_family="mcp",
+                        mcp_server=mcp[0],
+                        mcp_tool=mcp[1],
+                    )
+                )
+            elif self._mcp_candidate(name, inner):
+                waiting.append([uid, name, offset, inner])
+        self.s["mcp_pending"] = waiting
         return rows
 
     def _touches(self, call_id, name, inp, md, status, content, ts, pos, turn) -> list[Row]:
@@ -2154,7 +2360,12 @@ class OpenCodeParser(_Base):
         key = as_str(item.get("key"))
         if key:
             detail["key"] = key[:200]
-        return [self._system_message(text, ts, pos, "system_prompt", detail)]
+        rows: list[Row] = [self._system_message(text, ts, pos, "system_prompt", detail)]
+        if not item.get("removed") and key == MCP_GUIDANCE_KEY:
+            rows.extend(self._mcp_learn(value, None))
+        elif not item.get("removed") and key == CODEMODE_KEY:
+            rows.extend(self._mcp_learn(None, value))
+        return rows
 
     def _blob_v2(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
         item = self._body(record, "blob_v2")
@@ -2202,6 +2413,8 @@ class OpenCodeParser(_Base):
                         {"source": "instructions", "key": name[:200], "set": which},
                     )
                 )
+            self._mcp_learn(values.get(MCP_GUIDANCE_KEY), values.get(CODEMODE_KEY), resolve=False)
+        rows.extend(self._mcp_learn(None, None))
         return rows
 
     def _blob(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:

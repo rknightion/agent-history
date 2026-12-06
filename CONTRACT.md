@@ -489,6 +489,29 @@ message type.
   `aborted` (and a killed shell), `timeout` for a shell timeout. A running or streaming part has no
   outcome until a later line settles it. Shell calls feed the same commit and push extraction as a
   Claude `Bash` call.
+- MCP calls: `tool_family` `mcp`, `mcp_server` and `mcp_tool`, as for Claude Code and Codex. The
+  session's server list comes from its instructions (an `instructions` record's `initial` and
+  `current` sets, or an `instruction_entry`): every `core/mcp-guidance` server, under OpenCode's
+  namespace for it (each character outside `[a-zA-Z0-9_-]` becomes `_`), and every
+  `core/codemode` namespace except `opencode` and any that carries a description, which OpenCode
+  gives only its own namespaces (`automation`, `opencode`). `mcp_server` is the server's name as
+  the guidance gives it, else the namespace. A direct call `<namespace>_<tool>` is split on the
+  longest known namespace (server names may hold `_` or `-`); a Code Mode call
+  `<namespace>.<tool>` on its first `.`. A name no known server prefixes stays as it is, with no
+  MCP columns: the parser never guesses a server. The export writes the instructions after the
+  messages they cover, so a call that may be an MCP call waits in the parser state (at most 4096,
+  oldest dropped first) until a server list names it, then gets the MCP columns by an update of the
+  same row; a retracted line's waiting calls are dropped, so an update never recreates a row.
+- Code Mode inner calls: each entry of an `execute` call's `metadata.toolCalls` (`tool`,
+  `status`, `input`) is its own `tool_call` and `tool_io` row, uid `<execute call id>/<index>`,
+  tool name as recorded (`firecrawl.firecrawl_search`, or a built-in such as `search` or
+  `fetch`), the parent's turn and start, its end when both have settled, no `response_id` (it is
+  not a model call), `meta` `{codemode: true, nested_in: <execute call id>, nested_index}`, outcome
+  from the status (`completed` ok, `error` error, `running` none) and the input as recorded
+  (OpenCode itself caps long strings in this list for display; nothing more is cut). An entry
+  without an input has none. The `execute` call keeps its own row and `result_json`. No file
+  touch, artifact or git event comes from an inner call, and the efficiency collector counts only
+  the `execute` call.
 - `file_touch`: `read` (read), `write` (create, or edit when it reports an overwrite; lines from the
   written content), `edit` (edit; additions and deletions from `metadata.files`), and every entry of
   `metadata.files` of `patch` and `execute` (added, deleted, modified as create, delete, edit, with
@@ -517,7 +540,12 @@ message type.
   which neither resolved state holds, keeps its text.
 - `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
   `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
-  Without a hooks file the inner list stays in the `execute` call's `result_json`.
+  The hooks file names no MCP servers, so these rows carry no MCP columns. An inner call the hooks
+  file records is also an export row (`<execute call id>/<index>`, above): the two cannot be paired,
+  as the hooks file writes calls in completion order and the export in start order, so count Code
+  Mode calls from the export rows (`meta.nested_index`), and MCP calls by `mcp_server`.
+- Parser version 2 (MCP columns and Code Mode inner rows) reparses every `opencode_v2` file once,
+  so rows indexed before it gain them; the hooks parser version is unchanged.
 
 ### Antigravity raw transcripts
 
@@ -594,7 +622,10 @@ session row until a rebuild, as OpenCode's legacy lanes do.
   count), `stop_reason` `tool_use` or `end_turn` when `DONE`, `raw_stop_reason` the status,
   `is_api_error` on `ERROR`. `thinking` is `reasoning` (`:think`), `content` is
   `assistant_text`, and each `tool_calls` entry is a `tool_call` and `tool_io` row (input the
-  `args` JSON as recorded). `CANCELED` aborts the turn (abort reason `canceled`) with an
+  `args` JSON as recorded). `call_mcp_tool` (args `ServerName`, `ToolName`, `Arguments`) is an
+  MCP call: `tool_family` `mcp`, `mcp_server` = `ServerName`, `mcp_tool` = `ToolName`; without a
+  `ServerName` it stays `builtin` with no MCP columns. Parser version 2 added this, and reparses
+  every raw file once so earlier rows gain it. `CANCELED` aborts the turn (abort reason `canceled`) with an
   `interrupt` session event.
 - `GENERIC` from `MODEL` is the result of the oldest unanswered call of the latest planner
   response: output text, `result_json` `{status, error}`, outcome `ok` (`DONE`), `error`

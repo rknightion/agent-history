@@ -356,3 +356,21 @@ def test_efficiency_triggers_read_the_raw_message_shapes(conn, tmp_path):
 
     assert triggers(ag.ROOT) == ["user", "orchestrate", "agent_msg", "event", "user"]
     assert triggers(ag.CHILD) == ["agent_msg", "agent_msg"]
+
+
+def test_call_mcp_tool_is_found_by_server_and_backfilled_by_the_parser_version(conn, tmp_path):
+    hot = tmp_path / "hot"
+    ag.write(hot, ag.MCP_CONVERSATION, ag.mcp_records())
+    index(conn, hot)
+    query = "SELECT call_uid, mcp_tool, tool_family FROM ah.tool_call WHERE mcp_server = 'agent-history'"
+    want = [(f"{ag.MCP_CONVERSATION}:1:0", "sql", "mcp")]
+    assert conn.execute(query).fetchall() == want
+    conn.execute(
+        "UPDATE ah.tool_call SET mcp_server = NULL, mcp_tool = NULL, tool_family = 'builtin'"
+    )
+    conn.execute("UPDATE ah.source_file SET parser_version = '1'")
+    conn.commit()
+    assert conn.execute(query).fetchall() == []
+    stats = index(conn, hot)
+    assert stats.files_rewritten == 1
+    assert conn.execute(query).fetchall() == want

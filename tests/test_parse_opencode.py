@@ -354,7 +354,13 @@ def test_efficiency_collector_counts_a_native_session_once(tmp_path):
     assert _samples(families, "agent_efficiency_llm_calls_total") == 3
     # failures agree with the catalogue, whichever way OpenCode recorded them (state, exit, error flag, timeout)
     catalogue = parse(oc.write(tmp_path / "catalogue", oc.ROOT, oc.root_records()))
-    failed = [c for c in catalogue.rows("tool_call") if c["is_error"]]
+    # Code Mode inner calls are catalogue rows but not calls the model made; the collector counts
+    # the model's calls, whose execute call already fails with its inner call
+    failed = [
+        c
+        for c in catalogue.rows("tool_call")
+        if c["is_error"] and not (c["meta"] or {}).get("nested_in")
+    ]
     assert len(failed) > 2
     assert _samples(families, "agent_efficiency_tool_failures_total") == len(failed)
     assert _samples(families, "agent_efficiency_output_tokens_total") == 20 + 30 + 10 + 15
@@ -643,3 +649,120 @@ def test_rewrite_outside_the_retraction_window_does_not_double_rows(tmp_path):
     again = parse(oc.write(tmp_path / "again", oc.ROOT, [*base, first]), batch_lines=2)
     for table in ("message", "llm_call", "tool_call", "tool_io"):
         assert len(again.rows(table)) == len(plain.rows(table)), table
+
+
+# --- MCP server and tool ----------------------------------------------------------------------
+
+MCP_CALLS = {
+    "call_direct_fc": ("firecrawl", "firecrawl_search"),
+    "call_direct_ah": ("agent-history", "sql"),
+    "call_direct_ha": ("home-assistant", "ha_get_state"),
+    "call_direct_longest": ("my_server", "do_thing"),
+    "call_direct_after": ("firecrawl", "firecrawl_map"),
+    f"{oc.EXEC_MCP}/0": ("firecrawl", "firecrawl_scrape"),
+    f"{oc.EXEC_MCP}/4": ("agent-history", "sql"),
+    f"{oc.EXEC_MCP}/5": ("home-assistant", "ha_get_state"),
+}
+
+
+def mcp_columns(store: MemStore) -> dict:
+    return {
+        row["call_uid"]: (row["mcp_server"], row["mcp_tool"])
+        for row in store.rows("tool_call")
+        if row["mcp_server"] is not None or row["tool_family"] == "mcp"
+    }
+
+
+def test_mcp_calls_record_server_and_tool_from_the_sessions_server_list(tmp_path):
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, oc.mcp_records()))
+    assert mcp_columns(store) == MCP_CALLS
+    calls = by(store, "tool_call", "call_uid")
+    assert all(calls[uid]["tool_family"] == "mcp" for uid in MCP_CALLS)
+    # names no known server prefixes, and OpenCode's own Code Mode namespaces, are not MCP
+    assert calls["call_plugin"]["tool_family"] == "extension"
+    for n in (1, 2, 3):
+        assert calls[f"{oc.EXEC_MCP}/{n}"]["mcp_server"] is None
+    assert not store.issues
+
+
+def test_code_mode_inner_calls_are_their_own_rows(tmp_path):
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, oc.mcp_records()))
+    calls = by(store, "tool_call", "call_uid")
+    io = by(store, "tool_io", "io_uid")
+    inner = [f"{oc.EXEC_MCP}/{n}" for n in range(6)]
+    assert [calls[uid]["tool_name"] for uid in inner] == [
+        "firecrawl.firecrawl_scrape",
+        "search",
+        "opencode.models",
+        "automation.list",
+        "agent-history.sql",
+        "home-assistant.ha_get_state",
+    ]
+    assert [calls[uid]["outcome"] for uid in inner] == ["ok", "ok", "ok", "ok", "error", None]
+    assert calls[inner[0]]["meta"] == {
+        "codemode": True,
+        "nested_in": oc.EXEC_MCP,
+        "nested_index": 0,
+    }
+    parent = calls[oc.EXEC_MCP]
+    assert (parent["tool_name"], parent["meta"], parent["mcp_server"]) == (
+        "execute",
+        {"nested_calls": 6},
+        None,
+    )
+    for uid in inner:
+        assert calls[uid]["turn_key"] == parent["turn_key"]
+        assert calls[uid]["started_at"] == parent["started_at"]
+    # the inner input is stored whole, however long; a call recorded without one has none
+    stored = json.loads(io[inner[0]]["input_text"])
+    assert stored == {"url": "https://example.invalid/", "formats": [oc.LONG_FORMAT]}
+    assert io[inner[0]]["call_uid"] == inner[0] and io[inner[2]]["input_text"] is None
+    # the execute call keeps its own input and result
+    assert json.loads(io[oc.EXEC_MCP]["result_json"])["metadata"]["toolCalls"][0]["tool"] == (
+        "firecrawl.firecrawl_scrape"
+    )
+    assert not any(t["call_uid"].startswith(oc.EXEC_MCP + "/") for t in store.rows("file_touch"))
+
+
+def test_mcp_columns_survive_batch_boundaries(tmp_path):
+    path = oc.write(tmp_path, oc.MCP_SESSION, oc.mcp_records())
+    assert mcp_columns(parse(path, batch_lines=1)) == MCP_CALLS
+
+
+def test_the_whole_server_list_of_an_instructions_record_is_learned_before_splitting(tmp_path):
+    # initial names only the guidance servers (`my`); current adds the Code Mode namespaces
+    # (`my_server`). A call waiting for the list must split against both, not the first set alone.
+    records = oc.mcp_records()
+    for record in records:
+        if record["record"] == "instructions":
+            record["initial"] = {
+                k: v for k, v in record["current"].items() if k == "core/mcp-guidance"
+            }
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, records))
+    assert mcp_columns(store) == MCP_CALLS
+
+
+def test_mcp_columns_without_a_server_list_are_left_empty(tmp_path):
+    store = parse(oc.write(tmp_path, oc.BARE_SESSION, oc.bare_mcp_records()))
+    call = by(store, "tool_call", "call_uid")["call_bare_fc"]
+    assert (call["mcp_server"], call["mcp_tool"], call["tool_family"]) == (None, None, "extension")
+
+
+def test_a_call_retracted_before_the_server_list_arrives_is_not_revived(tmp_path):
+    records = oc.mcp_records()
+    first = next(
+        r for r in records if r["record"] == "message" and r["message"]["id"].endswith("_a1")
+    )
+    early = oc.assistant(
+        oc.MCP_SESSION,
+        first["message"]["id"],
+        oc.T0 + 20_200,
+        [oc.tool(0, "call_gone", "firecrawl_firecrawl_crawl", oc.T0 + 20_200, status="running")],
+        finish=None,
+        settled=False,
+    )
+    at = records.index(first)
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, [*records[:at], early, *records[at:]]))
+    calls = by(store, "tool_call", "call_uid")
+    assert "call_gone" not in calls
+    assert mcp_columns(store) == MCP_CALLS

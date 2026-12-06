@@ -286,3 +286,35 @@ def write_legacy_subagent(home: Path, root: str, cid: str, project: str = PROJEC
         )
     )
     return path
+
+
+MCP_CONVERSATION = "agymcp0004synth"
+
+
+def mcp_records(c: str = MCP_CONVERSATION) -> list[dict[str, Any]]:
+    """A conversation that calls an MCP tool through call_mcp_tool."""
+    return [
+        capture(c),
+        workspace(c, "hook", CWD),
+        step(
+            c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>\nSearch\n</USER_REQUEST>"
+        ),
+        planner(
+            c,
+            1,
+            [
+                {
+                    "name": "call_mcp_tool",
+                    "args": {
+                        "ServerName": "agent-history",
+                        "ToolName": "sql",
+                        "Arguments": {"query": "select 1"},
+                    },
+                },
+                {"name": "read_file", "args": {"Path": f"{CWD}/src/widget.py"}},
+            ],
+        ),
+        result(c, 2, '[{"?column?": 1}]'),
+        result(c, 3, "def widget(): pass"),
+        planner(c, 4, [], content="Done"),
+    ]

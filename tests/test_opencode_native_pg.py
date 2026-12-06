@@ -408,3 +408,32 @@ def test_parser_upgrade_reparses_native_files_instead_of_refusing(conn, tmp_path
     after = counts(conn)
     before.pop("parse_issue"), after.pop("parse_issue")
     assert after == before
+
+
+def test_mcp_calls_are_found_by_server_and_backfilled_by_the_parser_version(conn, tmp_path):
+    hot = tmp_path / "hot"
+    oc.write(hot, oc.MCP_SESSION, oc.mcp_records())
+    index(conn, hot)
+    firecrawl = "SELECT call_uid, mcp_tool FROM ah.tool_call WHERE mcp_server = 'firecrawl'"
+    want = [
+        ("call_direct_after", "firecrawl_map"),
+        ("call_direct_fc", "firecrawl_search"),
+        (f"{oc.EXEC_MCP}/0", "firecrawl_scrape"),
+    ]
+    assert sorted(conn.execute(firecrawl).fetchall()) == want
+    assert one(
+        conn,
+        "SELECT meta->>'nested_in', tool_family FROM ah.tool_call WHERE call_uid = %s",
+        f"{oc.EXEC_MCP}/0",
+    ) == (oc.EXEC_MCP, "mcp")
+    # rows an earlier parser wrote: no MCP columns and no inner calls
+    conn.execute("DELETE FROM ah.tool_call WHERE call_uid LIKE %s", (oc.EXEC_MCP + "/%",))
+    conn.execute(
+        "UPDATE ah.tool_call SET mcp_server = NULL, mcp_tool = NULL, tool_family = 'extension'"
+    )
+    conn.execute("UPDATE ah.source_file SET parser_version = '1' WHERE file_role = 'opencode_v2'")
+    conn.commit()
+    assert conn.execute(firecrawl).fetchall() == []
+    stats = index(conn, hot)
+    assert stats.files_rewritten == 1
+    assert sorted(conn.execute(firecrawl).fetchall()) == want
