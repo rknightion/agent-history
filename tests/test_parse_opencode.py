@@ -729,6 +729,19 @@ def test_mcp_columns_survive_batch_boundaries(tmp_path):
     assert mcp_columns(parse(path, batch_lines=1)) == MCP_CALLS
 
 
+def test_the_whole_server_list_of_an_instructions_record_is_learned_before_splitting(tmp_path):
+    # initial names only the guidance servers (`my`); current adds the Code Mode namespaces
+    # (`my_server`). A call waiting for the list must split against both, not the first set alone.
+    records = oc.mcp_records()
+    for record in records:
+        if record["record"] == "instructions":
+            record["initial"] = {
+                k: v for k, v in record["current"].items() if k == "core/mcp-guidance"
+            }
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, records))
+    assert mcp_columns(store) == MCP_CALLS
+
+
 def test_mcp_columns_without_a_server_list_are_left_empty(tmp_path):
     store = parse(oc.write(tmp_path, oc.BARE_SESSION, oc.bare_mcp_records()))
     call = by(store, "tool_call", "call_uid")["call_bare_fc"]

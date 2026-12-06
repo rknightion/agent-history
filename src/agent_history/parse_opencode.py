@@ -2090,7 +2090,9 @@ class OpenCodeParser(_Base):
         """A retracted line's calls stop waiting: an update must never recreate a deleted row."""
         self.s["mcp_pending"] = [p for p in self.s["mcp_pending"] if p[2] != offset]
 
-    def _mcp_learn(self, guidance: Any, codemode: Any) -> list[Row]:
+    def _mcp_learn(self, guidance: Any, codemode: Any, resolve: bool = True) -> list[Row]:
+        """Learn MCP servers; with `resolve`, split the calls waiting for them. A record holding several
+        server lists learns them all first, so no call splits against a shorter server name."""
         servers, own = mcp_servers(_decoded(guidance), _decoded(codemode))
         known: dict[str, str] = self.s["mcp"]
         for namespace, server in servers.items():
@@ -2098,6 +2100,8 @@ class OpenCodeParser(_Base):
                 known[namespace] = server
         self.s["mcp_own"] = sorted({*self.s["mcp_own"], *own} - set(known))
         rows: list[Row] = []
+        if not resolve:
+            return rows
         waiting = []
         for uid, name, offset, inner in self.s["mcp_pending"]:
             mcp = self._mcp_split(name, inner)
@@ -2409,7 +2413,8 @@ class OpenCodeParser(_Base):
                         {"source": "instructions", "key": name[:200], "set": which},
                     )
                 )
-            rows.extend(self._mcp_learn(values.get(MCP_GUIDANCE_KEY), values.get(CODEMODE_KEY)))
+            self._mcp_learn(values.get(MCP_GUIDANCE_KEY), values.get(CODEMODE_KEY), resolve=False)
+        rows.extend(self._mcp_learn(None, None))
         return rows
 
     def _blob(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
