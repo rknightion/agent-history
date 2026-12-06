@@ -168,6 +168,13 @@ def structured_content(
         if _path(args.get("file_path", args.get("path")), cwd) == target:
             touched = True
             content = args.get("content")
+    elif tool == "write_file" and isinstance(args, dict):
+        # Antigravity: `Path` and `Content` (capitalised, unlike Claude's Write).
+        if _path(args.get("Path"), cwd) == target:
+            touched = True
+            content = args.get("Content")
+    elif tool == "edit_file" and isinstance(args, dict):
+        touched = _path(args.get("Path"), cwd) == target
     elif tool in {"edit", "multiedit"} and isinstance(args, dict):
         # A string replacement changes the file without revealing its bytes.
         touched = _path(args.get("file_path", args.get("path")), cwd) == target
@@ -389,7 +396,7 @@ TOOLS_SQL = """
       AND i.ts >= %s AND i.ts < COALESCE(%s::timestamptz,'infinity')
       AND COALESCE(t.ended_at,o.completed_at) >= i.ts
       AND COALESCE(t.ended_at,o.completed_at) < COALESCE(%s::timestamptz,'infinity')
-      AND lower(i.tool_name) ~ '(^|[.])(write|edit|multiedit|apply_patch|filechange)$'
+      AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
       AND NOT COALESCE(i.input_truncated,false)
       AND (NOT COALESCE(i.output_truncated,false) OR lower(i.tool_name) ~ '(^|[.])(edit|multiedit)$')
       AND ((i.kind='call' AND t.outcome='ok' AND t.ended_at IS NOT NULL) OR

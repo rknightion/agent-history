@@ -135,6 +135,12 @@ def _object(raw):
 
 
 def _command(agent, args):
+    if agent == "antigravity" and args and "CommandLine" in args:
+        # run_command (raw capture) names its command `CommandLine`; a legacy Bash call says `command`.
+        if "command" in args or "cmd" in args:
+            return None
+        command = args["CommandLine"]
+        return command if isinstance(command, str) else None
     field = "cmd" if agent == "codex" else "command"
     other = "command" if field == "cmd" else "cmd"
     if not args or other in args:

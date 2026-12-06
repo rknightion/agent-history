@@ -462,7 +462,7 @@ Producer enums remain authoritative:
 - efficiency dimensions: producer-defined enums and identifier mappings.
 For parse-issue `kind`, permit only implementation-defined kinds emitted by the parsers/loader, not any identifier-shaped string from a database row. The current producer vocabulary is:
 `json_error`, `not_object`, `parser_exception`, `missing_field`, `unknown_type`,
-`session_mismatch`, `missing_session_meta`, `late_session_meta`,
+`unknown_field`, `session_mismatch`, `missing_session_meta`, `late_session_meta`,
 `ordinal_not_monotonic`, `missing_call_id`, `orphan_output`, `missing_item_id`,
 `missing_session_header`, `late_session_header`.
 Existing collector acceptance of identifier-shaped strings alone is not proof of this content guarantee. An out-of-contract label must be refused by OTLP with a fixed diagnostic and visible parity failure, never silently reclassified or counted as equal. Do not change Prometheus output to hide the discrepancy.

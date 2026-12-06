@@ -244,6 +244,15 @@ def test_opencode_shell_native_failure(clean, tmp_path):  # noqa: F811
     assert codes(clean) == {"native-shell": "lock-held"}
 
 
+def test_antigravity_run_command_is_in_scope(clean):  # noqa: F811
+    scope = "SELECT ah.in_run_refusal_scope(%s, %s, %s)"
+    assert clean.execute(scope, ("antigravity", "run_command", T0)).fetchone()[0] is True
+    # The legacy Claude-shaped file's tool and the time boundary are unchanged.
+    assert clean.execute(scope, ("antigravity", "Bash", T0)).fetchone()[0] is True
+    assert clean.execute(scope, ("antigravity", "run_command", T0 - timedelta(seconds=1))).fetchone()[0] is False
+    assert clean.execute(scope, ("claude", "run_command", T0)).fetchone()[0] is False
+
+
 def test_migration_requeues_uncoded_refusal_candidates(clean, tmp_path):  # noqa: F811
     command = "run-drive status; printf something"
     records = [stamp(header(ROOT), T0 - timedelta(minutes=1))]

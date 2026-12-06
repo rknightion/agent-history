@@ -79,6 +79,8 @@ REPLAYED = (
     # Requeues uncoded refusal candidates; a fresh catalogue has none, so replaying it is a no-op.
     "067_run_refusal_sequences.sql",
     "068_pi_lane_usage_identity.sql",
+    # Replaces ah.in_run_refusal_scope from 065 (which replays) to add Antigravity's run_command.
+    "070_run_refusal_scope_agy_run_command.sql",
 )
 
 

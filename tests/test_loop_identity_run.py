@@ -40,6 +40,9 @@ def write(path, content):
             + "*** End Patch",
         ),
         ("FileChange", json.dumps({AUTHORITY: {"type": "add", "content": AUTHORITY_BODY}})),
+        # Antigravity's write_file capitalises its arguments.
+        ("write_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY})),
+        ("write_file", json.dumps({"Path": f"codex/{RUN}/AUTHORITY.md", "Content": AUTHORITY_BODY})),
     ],
 )
 def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
@@ -80,10 +83,26 @@ def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
         # Shell text is never interpreted, and another file is not the authority.
         ("Bash", json.dumps({"command": f"cat > {AUTHORITY} <<EOF\n{AUTHORITY_BODY}EOF"})),
         ("Write", write(CLOSEOUT, AUTHORITY_BODY)),
+        # write_file reads Path and Content, not Claude's names; an edit_file cannot show byte zero.
+        ("write_file", json.dumps({"file_path": AUTHORITY, "content": AUTHORITY_BODY})),
+        ("write_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY.replace("v5", "v4")})),
+        ("edit_file", json.dumps({"Path": AUTHORITY, "Content": AUTHORITY_BODY})),
     ],
 )
 def test_anything_else_is_not_a_run_start(tool, raw):
     assert authority_targets(tool, raw, CWD) == []
+
+
+def test_run_write_query_selects_antigravity_write_file():
+    import re
+
+    from agent_history.loops import RUN_WRITES_SQL
+
+    names = re.search(r"lower\(i\.tool_name\) ~ '([^']+)'", RUN_WRITES_SQL)[1]
+    for tool in ("Write", "write", "functions.apply_patch", "FileChange", "write_file"):
+        assert re.search(names, tool.lower()), tool
+    for tool in ("edit_file", "rewrite_file", "run_command"):
+        assert not re.search(names, tool.lower()), tool
 
 
 def test_one_input_creating_two_authorities_starts_no_run():

@@ -772,19 +772,20 @@ agent_history_nul_tail_bytes 0.142857142857
 # HELP agent_history_parse_issues_total Synthetic agent_history_parse_issues_total.
 # TYPE agent_history_parse_issues_total gauge
 agent_history_parse_issues_total{kind="json_error"} 0.142857142857
-agent_history_parse_issues_total{kind="late_session_header"} 18.75
-agent_history_parse_issues_total{kind="late_session_meta"} 11.25
-agent_history_parse_issues_total{kind="missing_call_id"} 1.57142857143
+agent_history_parse_issues_total{kind="late_session_header"} 2.28571428571
+agent_history_parse_issues_total{kind="late_session_meta"} 12.5
+agent_history_parse_issues_total{kind="missing_call_id"} 15
 agent_history_parse_issues_total{kind="missing_field"} 6.25
-agent_history_parse_issues_total{kind="missing_item_id"} 16.25
-agent_history_parse_issues_total{kind="missing_session_header"} 17.5
-agent_history_parse_issues_total{kind="missing_session_meta"} 10
+agent_history_parse_issues_total{kind="missing_item_id"} 17.5
+agent_history_parse_issues_total{kind="missing_session_header"} 18.75
+agent_history_parse_issues_total{kind="missing_session_meta"} 11.25
 agent_history_parse_issues_total{kind="not_object"} 3.75
 agent_history_parse_issues_total{kind="nul_tail"} 2.5
-agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 12.5
-agent_history_parse_issues_total{kind="orphan_output"} 15
+agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 1.57142857143
+agent_history_parse_issues_total{kind="orphan_output"} 16.25
 agent_history_parse_issues_total{kind="parser_exception"} 5
-agent_history_parse_issues_total{kind="session_mismatch"} 8.75
+agent_history_parse_issues_total{kind="session_mismatch"} 10
+agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge
@@ -1916,19 +1917,20 @@ agent_history_nul_tail_bytes 0.142857142857
 # HELP agent_history_parse_issues_total Synthetic agent_history_parse_issues_total.
 # TYPE agent_history_parse_issues_total gauge
 agent_history_parse_issues_total{kind="json_error"} 0.142857142857
-agent_history_parse_issues_total{kind="late_session_header"} 18.75
-agent_history_parse_issues_total{kind="late_session_meta"} 11.25
-agent_history_parse_issues_total{kind="missing_call_id"} 1.57142857143
+agent_history_parse_issues_total{kind="late_session_header"} 2.28571428571
+agent_history_parse_issues_total{kind="late_session_meta"} 12.5
+agent_history_parse_issues_total{kind="missing_call_id"} 15
 agent_history_parse_issues_total{kind="missing_field"} 6.25
-agent_history_parse_issues_total{kind="missing_item_id"} 16.25
-agent_history_parse_issues_total{kind="missing_session_header"} 17.5
-agent_history_parse_issues_total{kind="missing_session_meta"} 10
+agent_history_parse_issues_total{kind="missing_item_id"} 17.5
+agent_history_parse_issues_total{kind="missing_session_header"} 18.75
+agent_history_parse_issues_total{kind="missing_session_meta"} 11.25
 agent_history_parse_issues_total{kind="not_object"} 3.75
 agent_history_parse_issues_total{kind="nul_tail"} 2.5
-agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 12.5
-agent_history_parse_issues_total{kind="orphan_output"} 15
+agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 1.57142857143
+agent_history_parse_issues_total{kind="orphan_output"} 16.25
 agent_history_parse_issues_total{kind="parser_exception"} 5
-agent_history_parse_issues_total{kind="session_mismatch"} 8.75
+agent_history_parse_issues_total{kind="session_mismatch"} 10
+agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge
@@ -3169,19 +3171,20 @@ agent_history_nul_tail_bytes 0.142857142857
 # HELP agent_history_parse_issues_total Synthetic agent_history_parse_issues_total.
 # TYPE agent_history_parse_issues_total gauge
 agent_history_parse_issues_total{kind="json_error"} 0.142857142857
-agent_history_parse_issues_total{kind="late_session_header"} 18.75
-agent_history_parse_issues_total{kind="late_session_meta"} 11.25
-agent_history_parse_issues_total{kind="missing_call_id"} 1.57142857143
+agent_history_parse_issues_total{kind="late_session_header"} 2.28571428571
+agent_history_parse_issues_total{kind="late_session_meta"} 12.5
+agent_history_parse_issues_total{kind="missing_call_id"} 15
 agent_history_parse_issues_total{kind="missing_field"} 6.25
-agent_history_parse_issues_total{kind="missing_item_id"} 16.25
-agent_history_parse_issues_total{kind="missing_session_header"} 17.5
-agent_history_parse_issues_total{kind="missing_session_meta"} 10
+agent_history_parse_issues_total{kind="missing_item_id"} 17.5
+agent_history_parse_issues_total{kind="missing_session_header"} 18.75
+agent_history_parse_issues_total{kind="missing_session_meta"} 11.25
 agent_history_parse_issues_total{kind="not_object"} 3.75
 agent_history_parse_issues_total{kind="nul_tail"} 2.5
-agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 12.5
-agent_history_parse_issues_total{kind="orphan_output"} 15
+agent_history_parse_issues_total{kind="ordinal_not_monotonic"} 1.57142857143
+agent_history_parse_issues_total{kind="orphan_output"} 16.25
 agent_history_parse_issues_total{kind="parser_exception"} 5
-agent_history_parse_issues_total{kind="session_mismatch"} 8.75
+agent_history_parse_issues_total{kind="session_mismatch"} 10
+agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge

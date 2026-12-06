@@ -460,6 +460,41 @@ def test_refusal_attribution(harness, exit_code, failed, command, combined, expe
     assert code(harness, exit_code, failed, command, combined) == expected
 
 
+AGY_RUN_COMMAND = ("antigravity", "run_command")
+
+
+def agy_code(arguments, exit_code=1, failed=True, combined=BUSY):
+    return refusal_code(
+        *AGY_RUN_COMMAND, exit_code, failed, json.dumps(arguments), combined, "", "", None
+    )
+
+
+def test_antigravity_run_command_is_read_through_its_CommandLine_argument():
+    assert agy_code({"CommandLine": f"{BIN}run-drive status"}) == "lock-held"
+    assert agy_code({"CommandLine": "printf run-drive"}) is None
+    # Never two spellings of the command at once.
+    assert agy_code({"CommandLine": f"{BIN}run-drive status", "command": "true"}) is None
+    assert agy_code({"CommandLine": ["run-drive", "status"]}) is None
+    # A succeeded command is not a refusal.
+    assert agy_code({"CommandLine": f"{BIN}run-drive status"}, exit_code=0, failed=False) is None
+
+
+def test_antigravity_legacy_bash_keeps_its_command_argument():
+    assert (
+        refusal_code(
+            "antigravity", "Bash", 1, True, json.dumps({"command": f"{BIN}run-drive status"}), BUSY, "", "", None
+        )
+        == "lock-held"
+    )
+    # CommandLine means nothing to another harness.
+    assert (
+        refusal_code(
+            "claude", "Bash", 1, True, json.dumps({"CommandLine": f"{BIN}run-drive status"}), BUSY, "", "", None
+        )
+        is None
+    )
+
+
 def test_claude_frame_is_removed_before_the_first_line_is_read():
     command = f"{BIN}run-check folder --run /x; date -u"
     assert code(CLAUDE, 1, True, command, "Exit code 1\n" + FINDINGS) == "folder-findings"
