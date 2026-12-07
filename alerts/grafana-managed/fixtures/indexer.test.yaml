@@ -435,6 +435,91 @@
           "expr": "((max(node_systemd_unit_state{job=\"agent-sessions\",name=\"agent-session-archive.timer\",state=\"active\"}) < bool 1) == 1) or on() absent(node_systemd_unit_state{job=\"agent-sessions\",name=\"agent-session-archive.timer\",state=\"active\"})"
         }
       ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_sessions_hot_retention_eligible_files{job=\"agent-history-index\"}",
+          "values": "2x20"
+        },
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
+          "values": "-7775520x20"
+        },
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"cold\"}",
+          "values": "-17279400x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "hot files crossing 90d between daily prunes do not alert",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [],
+          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
+          "values": "-7905000x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "hot retention backlog at threshold does not alert",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [],
+          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
+          "values": "-7905060x20"
+        },
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"claude-personal\",tier=\"hot\"}",
+          "values": "-3000x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "hot retention backlog past threshold alerts with oldest age",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 7905660
+            }
+          ],
+          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"cold\"}",
+          "values": "-17279400x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "cold files older than hot retention do not alert",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [],
+          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+        }
+      ]
     }
   ]
 }

@@ -45,6 +45,7 @@ STORED = {
     "agent_sessions_cold_nfs_mounted": "agent_sessions_cold_nfs_mounted_ratio",
     "agent_sessions_filesystem_bytes": "agent_sessions_filesystem_bytes",
     "agent_sessions_hot_retention_eligible_files": "agent_sessions_hot_retention_eligible_files",
+    "agent_sessions_storage_oldest_mtime_seconds": "agent_sessions_storage_oldest_mtime_seconds",
 }
 # The archive service and timer states come from the deployment's node exporter systemd collector
 # (job agent-sessions), not from the indexer, so they are not OTLP families.
@@ -66,6 +67,10 @@ INDEX_STALE_SECONDS = 1800
 LAG_WINDOW = "1h"
 # The daily archive writes a receipt; none for this long means at least one run was missed.
 ARCHIVE_STALE_SECONDS = 129600
+# Daily retention prunes hot JSONL files older than 90 days once a day. Allowing 91.5 days
+# (90 days plus 36 hours) lets continuous sessions cross 90 days between daily runs without
+# firing, while alerting once a prune misses or fails to clear files past retention.
+HOT_RETENTION_BACKLOG_SECONDS = 90 * 86400 + 36 * 3600
 
 
 def stored(name: str) -> str:
@@ -89,6 +94,7 @@ ACTIONABLE_LAG = stored("agent_history_actionable_lag_bytes")
 ARCHIVE_RECEIPT = stored("agent_sessions_archive_receipt_timestamp_seconds")
 COLD_NFS = stored("agent_sessions_cold_nfs_mounted")
 HOT_RETENTION_ELIGIBLE = stored("agent_sessions_hot_retention_eligible_files")
+HOT_OLDEST_MTIME = f'{STORED["agent_sessions_storage_oldest_mtime_seconds"]}{{{JOB},tier="hot"}}'
 TIMER_ACTIVE = f'node_systemd_unit_state{{{SYSTEMD_JOB},name="{ARCHIVE_TIMER}",state="active"}}'
 SERVICE_FAILED = f'node_systemd_unit_state{{{SYSTEMD_JOB},name="{ARCHIVE_SERVICE}",state="failed"}}'
 
@@ -150,7 +156,9 @@ ARCHIVE_TIMER_INACTIVE = f"((max({TIMER_ACTIVE}) < bool 1) == 1) or on() absent(
 COLD_NFS_UNAVAILABLE = f"1 - max({COLD_NFS}) > 0"
 HOT_FILESYSTEM_PRESSURE = f"{filesystem_used_percent('hot')} > 85"
 COLD_FILESYSTEM_PRESSURE = f"{filesystem_used_percent('cold')} > 90"
-HOT_RETENTION_BACKLOG = f"max({HOT_RETENTION_ELIGIBLE}) > 0"
+# Age in seconds of the oldest hot JSONL file, while it exceeds HOT_RETENTION_BACKLOG_SECONDS.
+# min() aggregates across namespaces and service_version; tier="hot" excludes permanent cold files.
+HOT_RETENTION_BACKLOG = f"time() - min({HOT_OLDEST_MTIME}) > {HOT_RETENTION_BACKLOG_SECONDS}"
 COLLECTION_RUNTIME_HIGH = f"max({COLLECTION_DURATION}) > 60"
 
 ABSENT_NOTE = (
@@ -348,13 +356,14 @@ RULES = [
     {
         "name": "agent-history-hot-retention-backlog",
         "title": "agent-history hot retention backlog",
-        "summary": '{{ $values.A.Value | printf "%.0f" }} hot JSONL files are past retention',
+        "summary": "The oldest hot JSONL file is {{ $values.A.Value | humanizeDuration }} old",
         "description": (
-            "Files past the hot retention window remain in the hot tier. The archive service prunes"
-            " them only after a successful copy to the cold tier."
+            f"The oldest JSONL file in the hot tier is more than {HOT_RETENTION_BACKLOG_SECONDS}"
+            " seconds old (90-day retention plus a 36-hour grace period for the daily prune)."
+            " The archive service prunes hot files only after a successful copy to the cold tier."
         ),
         "expr": HOT_RETENTION_BACKLOG,
-        "for": "36h",
+        "for": "10m",
         "severity": "warning",
     },
 ]
@@ -670,6 +679,46 @@ def indexer_fixtures() -> dict:
         ARCHIVE_TIMER_INACTIVE,
         "10m",
         one(1, "{" + TIMER_ACTIVE.split("{", 1)[1]),
+    )
+    oldest = STORED["agent_sessions_storage_oldest_mtime_seconds"]
+    hot_a = f'{oldest}{{{JOB},namespace="codex-personal",tier="hot"}}'
+    hot_b = f'{oldest}{{{JOB},namespace="claude-personal",tier="hot"}}'
+    cold_a = f'{oldest}{{{JOB},namespace="codex-personal",tier="cold"}}'
+    eval_seconds = 600
+    case(
+        "hot files crossing 90d between daily prunes do not alert",
+        [
+            (HOT_RETENTION_ELIGIBLE, "2x20"),
+            (hot_a, f"{eval_seconds - (90 * 86400 + 120)}x20"),
+            (cold_a, f"{eval_seconds - 200 * 86400}x20"),
+        ],
+        HOT_RETENTION_BACKLOG,
+        "10m",
+        [],
+    )
+    case(
+        "hot retention backlog at threshold does not alert",
+        [(hot_a, f"{eval_seconds - HOT_RETENTION_BACKLOG_SECONDS}x20")],
+        HOT_RETENTION_BACKLOG,
+        "10m",
+        [],
+    )
+    case(
+        "hot retention backlog past threshold alerts with oldest age",
+        [
+            (hot_a, f"{eval_seconds - (HOT_RETENTION_BACKLOG_SECONDS + 60)}x20"),
+            (hot_b, f"{eval_seconds - 3600}x20"),
+        ],
+        HOT_RETENTION_BACKLOG,
+        "10m",
+        one(HOT_RETENTION_BACKLOG_SECONDS + 60),
+    )
+    case(
+        "cold files older than hot retention do not alert",
+        [(cold_a, f"{eval_seconds - 200 * 86400}x20")],
+        HOT_RETENTION_BACKLOG,
+        "10m",
+        [],
     )
     return {"rule_files": [], "evaluation_interval": "1m", "tests": tests}
 
