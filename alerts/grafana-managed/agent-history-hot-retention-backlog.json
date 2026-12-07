@@ -12,8 +12,8 @@
   },
   "spec": {
     "annotations": {
-      "description": "Files past the hot retention window remain in the hot tier. The archive service prunes them only after a successful copy to the cold tier.",
-      "summary": "{{ $values.A.Value | printf \"%.0f\" }} hot JSONL files are past retention"
+      "description": "The oldest JSONL file in the hot tier is more than 7905600 seconds old (90-day retention plus a 36-hour grace period for the daily prune). The archive service prunes hot files only after a successful copy to the cold tier.",
+      "summary": "The oldest hot JSONL file is {{ $values.A.Value | humanizeDuration }} old"
     },
     "execErrState": "Error",
     "expressions": {
@@ -24,7 +24,7 @@
             "type": "prometheus",
             "uid": "grafanacloud-prom"
           },
-          "expr": "max(agent_sessions_hot_retention_eligible_files{job=\"agent-history-index\"}) > 0",
+          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -72,7 +72,7 @@
         "source": true
       }
     },
-    "for": "36h",
+    "for": "10m",
     "labels": {
       "domain": "observability",
       "page": "false",
