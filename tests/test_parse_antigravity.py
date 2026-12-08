@@ -423,3 +423,27 @@ def test_call_mcp_tool_records_server_and_tool(tmp_path):
     other = calls[call(ag.MCP_CONVERSATION, 1, 1)]
     assert (other["tool_family"], other["mcp_server"], other["mcp_tool"]) == ("builtin", None, None)
     assert not store.issues
+
+
+def test_invalid_status_is_known_and_leaves_the_result_unsettled(tmp_path):
+    """agy writes some steps with status INVALID: a known value, not drift, and like RUNNING it
+    gives the tool result no outcome."""
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(c, 1, [{"name": "read_file", "args": {"Path": "/tmp/synthetic/a"}}]),
+        ag.result(c, 2, "synthetic invalid output", "INVALID"),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == []
+    tool_call = by(store, "tool_call", "call_uid")[call(c, 1, 0)]
+    assert (
+        tool_call["tool_name"],
+        tool_call["outcome"],
+        tool_call["is_error"],
+        tool_call["ended_at"],
+        tool_call["background"],
+    ) == ("read_file", None, None, None, None)
+    io = by(store, "tool_io", "io_uid")[call(c, 1, 0)]
+    assert io["output_text"] == "synthetic invalid output"
+    assert json.loads(io["result_json"]) == {"status": "INVALID"}
