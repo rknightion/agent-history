@@ -87,6 +87,8 @@ REPLAYED = (
     "071_review_carry_agy_run_command.sql",
     # Data clean-up for upgraded catalogues; it finds nothing on a fresh one.
     "072_antigravity_legacy_leftovers.sql",
+    # Adds ah.tool_call.guard_code, its triggers, and bounded refusal/guard backfills.
+    "073_run_refusal_and_guard_code.sql",
 )
 
 

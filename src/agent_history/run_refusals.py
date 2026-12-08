@@ -22,6 +22,9 @@ CODES = {
             "close-blocked",
             "retention-invalid",
             "claim-label-write",
+            "return-invalid",
+            "invalid-loop-md",
+            "invalid-state",
         ]
     ),
     "run-drive": frozenset(
@@ -56,6 +59,8 @@ CODES = {
             "decision-replaced",
             "decision-limit",
             "lock-held",
+            "no-runnable",
+            "at-ceiling",
         ]
     ),
 }

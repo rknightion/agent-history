@@ -1858,7 +1858,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
 
     Also runs the v4 structure passes (structure.py) and appends one change_log row per changed
     session under refresh_id (allocated here when the caller did not)."""
-    from . import loops, structure
+    from . import guard_codes, loops, structure
     result: dict[str, Any] = {}
     with conn.transaction():
         standalone = refresh_id is None
@@ -1932,6 +1932,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         """)]
         result.update(loops.run(conn))
         result.update(loops.refresh_live(conn, previous_loops))
+        guard_codes.project_pending(conn)
         result.update(structure.run(conn, refresh_id))
         conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
         if standalone:

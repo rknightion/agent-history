@@ -556,3 +556,120 @@ def test_codex_sequence_still_needs_a_recorded_process_status():
         refusal_code("codex", "exec_command", None, False, args, framed, "", "", None)
         == "lock-held"
     )
+
+
+NEW_CODES = [
+    ("run-check", "return-invalid"),
+    ("run-check", "invalid-loop-md"),
+    ("run-check", "invalid-state"),
+    ("run-coordinator", "no-runnable"),
+    ("run-coordinator", "at-ceiling"),
+]
+
+
+@pytest.mark.parametrize(("program", "expected"), NEW_CODES)
+@pytest.mark.parametrize(
+    "harness",
+    ["claude", "codex", "pi", "opencode", "antigravity", "antigravity-legacy"],
+)
+def test_newly_admitted_codes_across_all_harnesses(program, expected, harness):
+    line = f"refused: {expected}: synthetic reason"
+    command = f"{BIN}{program} status --run /x"
+    if harness == "claude":
+        got = refusal_code(
+            "claude",
+            "Bash",
+            1,
+            True,
+            json.dumps({"command": command}),
+            f"Exit code 1\n{line}",
+            "",
+            "",
+            None,
+        )
+    elif harness == "codex":
+        framed = (
+            "Chunk ID: ab12\nWall time: 0.1 seconds\nProcess exited with code 1\n"
+            f"Original token count: 1\nOutput:\n{line}"
+        )
+        got = refusal_code(
+            "codex",
+            "exec_command",
+            None,
+            False,
+            json.dumps({"cmd": command}),
+            framed,
+            "",
+            "",
+            None,
+        )
+    elif harness == "pi":
+        got = refusal_code(
+            "pi",
+            "bash",
+            1,
+            True,
+            json.dumps({"command": command}),
+            f"{line}\n\nCommand exited with code 1",
+            "",
+            "",
+            None,
+        )
+    elif harness == "opencode":
+        got = refusal_code(
+            "opencode",
+            "shell",
+            1,
+            True,
+            json.dumps({"command": command}),
+            line,
+            "",
+            "",
+            None,
+        )
+    elif harness == "antigravity":
+        got = refusal_code(
+            "antigravity",
+            "run_command",
+            1,
+            True,
+            json.dumps({"CommandLine": command}),
+            line,
+            "",
+            "",
+            None,
+        )
+    else:
+        got = refusal_code(
+            "antigravity",
+            "Bash",
+            1,
+            True,
+            json.dumps({"command": command}),
+            f"Exit code 1\n{line}",
+            "",
+            "",
+            None,
+        )
+    assert got == expected
+
+
+@pytest.mark.parametrize(
+    ("program", "code_name"),
+    [
+        ("run-coordinator", "return-invalid"),
+        ("run-coordinator", "invalid-loop-md"),
+        ("run-coordinator", "invalid-state"),
+        ("run-drive", "return-invalid"),
+        ("run-drive", "invalid-loop-md"),
+        ("run-drive", "no-runnable"),
+        ("run-drive", "at-ceiling"),
+        ("run-check", "no-runnable"),
+        ("run-check", "at-ceiling"),
+    ],
+)
+def test_newly_admitted_codes_stay_scoped_to_their_own_tool(program, code_name):
+    assert (
+        code(PI, 1, True, f"{BIN}{program} status", f"refused: {code_name}: synthetic reason")
+        is None
+    )
