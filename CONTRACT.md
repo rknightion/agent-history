@@ -277,6 +277,9 @@ indexed-content timestamps do not advance for availability updates.
   code-mode wait on a cell id the session never returned) or `other`, with `error_excerpt`.
 - `tool_call.refusal_code` records a recognised first-line refusal from a supported run tool.
   It is independent of `error_class`. See [run-tool refusals](#run-tool-refusals) for coverage.
+- `tool_call.guard_code` records an allowlisted `[guard:<id>]` pre-tool guard denial from a verified
+  harness denial envelope. It is independent of `refusal_code` and `error_class`. See
+  [guard codes](#guard-codes).
 - `session.agent_type` is the child's type with `agent_type_source` `explicit` (recorded in the
   child or its exact spawn request) or `default` (the request omitted it and the harness default is
   known). Display names never supply a type.
@@ -367,12 +370,46 @@ means no attributable, recognised code, not success and not evidence that no ref
 
 The migration queues retained candidate calls starting at `2026-12-02 17:13:57 UTC`, the
 producer landing, for the next successful refresh. Migration `067_run_refusal_sequences.sql`
-queues the still uncoded candidates again, so history is reclassified for command sequences. The transactional work queue recomputes
+queues the still uncoded candidates again, so history is reclassified for command sequences.
+Migration `073_run_refusal_and_guard_code.sql` requeues still uncoded post-rollout candidates
+(including Antigravity `run_command`) when admitting `run-check` (`return-invalid`,
+`invalid-loop-md`, `invalid-state`) and `run-coordinator` (`no-runnable`, `at-ceiling`). The transactional work queue recomputes
 appends and I/O changes, and a rebuild reprojects retained source evidence with the same cutoff.
 No parser version changes or transcript replay are required to backfill stored I/O. Missing
 calls and unsupported or uncaptured result shapes cannot be recovered. Coverage reports should
 state the date window, count NULLs separately for their selected direct invocations, and not add
 old prose or unobserved calls to the refusal count.
+
+### Guard codes
+
+`ah.tool_call.guard_code` is nullable text (migration `073_run_refusal_and_guard_code.sql`),
+projected separately from `refusal_code` by `guard_codes.py`. It stores only a closed, public-safe
+guard id from the canonical `[guard:<id>] <reason>` denial prefix (`staging`, `backlog`, `pr-body`,
+`gh-leak`, `bash-validator`, `agy-lane`, `agy-unattended`, `opencode-lane`, `loop-lane`,
+`loop-root`, `loop-hook`, `loop-rule`). It never stores arguments, output or denial text.
+
+To prevent false positives from shell output, stderr, user-quoted text or ordinary non-zero command
+exits, projection requires a verified pre-execution harness denial envelope with no recorded process
+exit code, no shell stdout/stderr, non-MCP tool family, and non-truncated, non-timeout,
+non-interrupted, non-deadline-hit state:
+
+- Claude Code: a non-user, non-auto-mode denial (`outcome = 'denied'` or qualifying
+  `denial_kind`), or an explicit `PreToolUse:<Tool> hook error:` envelope.
+- Codex: a `Command|Tool|Tool call blocked by PreToolUse hook:` prefix on a direct tool call with
+  no framed process exit, a `Script failed ... Script error:\nCommand|Tool|Tool call blocked by
+  PreToolUse hook:` envelope on `exec`, or an explicit denial.
+- pi: an errored or denied call with empty/absent structured `details` and no executed-command
+  trailer (`Command exited with code`, `Command timed out`, `Command aborted`, or `watch_process`
+  frame).
+- OpenCode: a `permission.rejected` denial or a structured `result_json.error.message` error
+  without completed/exit metadata.
+- Antigravity: a `tool call denied by pre-tool hook:` envelope in `result_json.error` and/or
+  `output_text` (or legacy Claude-shaped hook denial).
+
+When both structured `result_json` and `output_text` carry denial envelopes, they must agree on the
+same allowlisted code. Oversized (`> 16384` characters) `output_text` or `result_json`, and
+malformed structured `result_json`, fail closed rather than being clipped or treated as absent.
+NULL means no attributable recognised guard denial.
 
 ### Review carry attestations
 
