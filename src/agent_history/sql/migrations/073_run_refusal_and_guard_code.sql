@@ -19,7 +19,7 @@ BEGIN
       AND (guard_code IS NOT NULL
            OR (tool_family IS DISTINCT FROM 'mcp'
                AND exit_code IS NULL
-               AND (strpos(left(NEW.output_text,4096),'[guard:') > 0
+               AND (strpos(left(NEW.output_text,16384),'[guard:') > 0
                     OR strpos(left(NEW.result_json,16384),'[guard:') > 0)));
     IF FOUND THEN
         PERFORM ah.queue_error_classification(1::smallint,call.id,call.session_id);
@@ -86,7 +86,7 @@ WHERE c.guard_code IS NULL
   AND c.interrupted IS NOT TRUE
   AND c.deadline_hit IS NOT TRUE
   AND i.output_truncated IS NOT TRUE
-  AND (strpos(left(i.output_text,4096),'[guard:') > 0
+  AND (strpos(left(i.output_text,16384),'[guard:') > 0
        OR strpos(left(i.result_json,16384),'[guard:') > 0)
 ON CONFLICT DO NOTHING;
 
@@ -103,5 +103,5 @@ WHERE c.guard_code IS NULL
   AND c.interrupted IS NOT TRUE
   AND c.deadline_hit IS NOT TRUE
   AND i.output_truncated IS NOT TRUE
-  AND strpos(left(i.output_text,4096),'[guard:') > 0
+  AND strpos(left(i.output_text,16384),'[guard:') > 0
 ON CONFLICT DO NOTHING;

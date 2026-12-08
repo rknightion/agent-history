@@ -57,6 +57,7 @@ _CODEX_EXEC_HEADER = re.compile(
 _CODEX_SCRIPT_ERROR = re.compile(
     r"^Script error:\r?\n(?:Command|Tool|Tool call) blocked by PreToolUse hook: "
 )
+_CODEX_SECOND_ERROR = re.compile(r"(?:\r?\n)Script error:(?:\r?\n|\Z)")
 _CODEX_DIRECT_OK_TOOLS = frozenset(
     [
         "exec_command",
@@ -86,6 +87,7 @@ _PI_EXEC_MARKER = re.compile(
     r"|\Aexit_code=-?\d+ deadline_hit=)"
 )
 
+MAX_OUTPUT = 16384
 MAX_RESULT_JSON = 16384
 
 
@@ -136,7 +138,7 @@ def _codex_exec_reason(output: str) -> str | None:
     body = output[header.end() :]
     if match := _CODEX_SCRIPT_ERROR.match(body):
         rest = body[match.end() :]
-        return None if "\nScript error:\n" in rest or "\r\nScript error:\r\n" in rest else rest
+        return None if _CODEX_SECOND_ERROR.search(rest) else rest
     # Multi-step `exec` scripts may emit completed chunk JSON lines before the blocked step.
     lines = body.splitlines(keepends=True)
     idx = 0
@@ -155,7 +157,7 @@ def _codex_exec_reason(output: str) -> str | None:
     if not match:
         return None
     rest = tail[match.end() :]
-    return None if "\nScript error:\n" in rest or "\r\nScript error:\r\n" in rest else rest
+    return None if _CODEX_SECOND_ERROR.search(rest) else rest
 
 
 def _claude_code(
@@ -352,7 +354,7 @@ def guard_code(
         return None
     out = output or ""
     tail = output_tail or ""
-    if not out and not result:
+    if (not out and not result) or len(out) > MAX_OUTPUT:
         return None
     ok, parsed = _parse_result(result)
     if not ok:
@@ -387,8 +389,7 @@ PENDING_SQL = """
     SELECT c.id, c.guard_code, c.agent, c.tool_name, c.outcome, c.denial_kind, c.is_error,
            c.exit_code, c.tool_family, c.timed_out, c.interrupted, c.deadline_hit,
            i.output_truncated, s.usable,
-           left(i.output_text, 4096),
-           CASE WHEN length(i.output_text) > 4096 THEN right(i.output_text, 128) ELSE '' END,
+           left(i.output_text, 16385),
            left(i.stdout_text, 64), left(i.stderr_text, 64), left(i.result_json, 16385)
     FROM ah.error_classification_pending q
     JOIN dirty_now d ON d.session_id = q.session_id
@@ -407,7 +408,7 @@ PENDING_SQL = """
            AND i.output_truncated IS NOT TRUE AS usable
     ) s
     WHERE c.guard_code IS NOT NULL OR (s.usable AND (
-        strpos(left(i.output_text, 4096), '[guard:') > 0
+        strpos(left(i.output_text, 16384), '[guard:') > 0
         OR strpos(left(i.result_json, 16384), '[guard:') > 0
     ))
 """
@@ -432,7 +433,6 @@ def project_pending(conn: Any) -> None:
         output_truncated,
         usable,
         output,
-        output_tail,
         stdout,
         stderr,
         result,
@@ -449,7 +449,6 @@ def project_pending(conn: Any) -> None:
                 stdout=stdout,
                 stderr=stderr,
                 result=result,
-                output_tail=output_tail,
                 tool_family=tool_family,
                 timed_out=timed_out,
                 interrupted=interrupted,

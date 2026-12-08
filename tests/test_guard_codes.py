@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agent_history.guard_codes import GUARD_CODES, MAX_RESULT_JSON, guard_code
+from agent_history.guard_codes import GUARD_CODES, MAX_OUTPUT, MAX_RESULT_JSON, guard_code
 from agent_history.run_refusals import refusal_code
 
 EXPECTED_GUARD_CODES = frozenset(
@@ -1027,6 +1027,56 @@ def test_long_structured_results_within_bound_still_project():
                 "denial_kind": "permission-rule",
                 "output": "[guard:staging] blocked",
                 "result": json.dumps("Error: " + ("x" * (MAX_RESULT_JSON + 500))),
+            },
+        ),
+        (
+            "codex-exec-long-spoofed-output-with-trailing-script-error",
+            {
+                "agent": "codex",
+                "tool": "exec",
+                "outcome": "error",
+                "is_error": True,
+                "output": (
+                    "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\n"
+                    "Command blocked by PreToolUse hook: [guard:staging] quoted text\n"
+                    + ("x" * 5000)
+                    + "\nScript error:\nError: unrelated exception"
+                ),
+            },
+        ),
+        (
+            "codex-exec-oversized-output-fails-closed",
+            {
+                "agent": "codex",
+                "tool": "exec",
+                "outcome": "error",
+                "is_error": True,
+                "output": (
+                    "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\n"
+                    "Command blocked by PreToolUse hook: [guard:staging] "
+                    + ("x" * (MAX_OUTPUT + 500))
+                ),
+            },
+        ),
+        (
+            "pi-oversized-output-fails-closed",
+            {
+                "agent": "pi",
+                "tool": "bash",
+                "outcome": "error",
+                "is_error": True,
+                "output": "[guard:loop-lane] " + ("x" * (MAX_OUTPUT + 500)),
+                "result": {},
+            },
+        ),
+        (
+            "claude-oversized-output-fails-closed",
+            {
+                "agent": "claude",
+                "tool": "Bash",
+                "outcome": "denied",
+                "denial_kind": "permission-rule",
+                "output": "[guard:staging] " + ("x" * (MAX_OUTPUT + 500)),
             },
         ),
     ],

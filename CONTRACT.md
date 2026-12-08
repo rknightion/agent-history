@@ -407,8 +407,9 @@ non-interrupted, non-deadline-hit state:
   `output_text` (or legacy Claude-shaped hook denial).
 
 When both structured `result_json` and `output_text` carry denial envelopes, they must agree on the
-same allowlisted code. Oversized (`> 16384` characters) or malformed structured `result_json` fails
-closed rather than being treated as absent. NULL means no attributable recognised guard denial.
+same allowlisted code. Oversized (`> 16384` characters) `output_text` or `result_json`, and
+malformed structured `result_json`, fail closed rather than being clipped or treated as absent.
+NULL means no attributable recognised guard denial.
 
 ### Review carry attestations
 

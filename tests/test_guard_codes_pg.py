@@ -10,6 +10,7 @@ import pytest
 from efficiency_transcripts import (
     claude_result,
     claude_tool,
+    codex,
     codex_meta,
     exec_fn,
     exited,
@@ -486,4 +487,69 @@ def test_long_and_oversized_structured_results_through_sql_projection(clean, tmp
         f"{ag.ROOT}:1:0": None,
         f"{ag.ROOT}:3:0": None,
         f"{ag.ROOT}:5:0": "agy-lane",
+    }
+
+
+def _codex_exec_call(ts: float, call_id: str, script: str) -> str:
+    return codex(
+        ts,
+        "response_item",
+        {
+            "type": "custom_tool_call",
+            "name": "exec",
+            "call_id": call_id,
+            "input": script,
+        },
+    )
+
+
+def _codex_exec_out(ts: float, call_id: str, output: str) -> str:
+    return codex(
+        ts,
+        "response_item",
+        {
+            "type": "custom_tool_call_output",
+            "call_id": call_id,
+            "output": output,
+        },
+    )
+
+
+def test_codex_exec_long_and_oversized_output_fail_closed_through_sql_projection(
+    clean,  # noqa: F811
+    tmp_path,
+):
+    ts = T0.timestamp()
+    codex_dir = tmp_path / "codex"
+    (codex_dir / "sessions").mkdir(parents=True)
+    long_spoof = (
+        "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\n"
+        "Command blocked by PreToolUse hook: [guard:staging] quoted text\n"
+        + ("x" * 5000)
+        + "\nScript error:\nError: unrelated exception"
+    )
+    oversized_spoof = (
+        "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\n"
+        "Command blocked by PreToolUse hook: [guard:staging] quoted text\n"
+        + ("y" * 20000)
+        + "\nScript error:\nError: unrelated exception"
+    )
+    valid_hook = (
+        "Script failed\nWall time 0.1 seconds\nOutput:\nScript error:\n"
+        "Command blocked by PreToolUse hook: [guard:pr-body] missing review line"
+    )
+    (codex_dir / "sessions" / f"rollout-{CODEX_ROOT}.jsonl").write_text(
+        codex_meta(ts, CODEX_ROOT)
+        + _codex_exec_call(ts, "codex-exec-long-spoof", "throw new Error('boom')")
+        + _codex_exec_out(ts + 1, "codex-exec-long-spoof", long_spoof)
+        + _codex_exec_call(ts + 2, "codex-exec-oversized-spoof", "throw new Error('boom')")
+        + _codex_exec_out(ts + 3, "codex-exec-oversized-spoof", oversized_spoof)
+        + _codex_exec_call(ts + 4, "codex-exec-valid", "tools.exec_command({cmd: 'gh pr create'})")
+        + _codex_exec_out(ts + 5, "codex-exec-valid", valid_hook)
+    )
+    index(clean, **{"codex-native": codex_dir})
+    assert guard_codes(clean) == {
+        "codex-exec-long-spoof": None,
+        "codex-exec-oversized-spoof": None,
+        "codex-exec-valid": "pr-body",
     }
