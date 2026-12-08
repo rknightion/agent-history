@@ -56,21 +56,28 @@ LANGUAGE sql STABLE AS $$
     LIMIT greatest(0, least(coalesce(p_limit,100),100))
 $$;
 
--- Local checkout root of a path or cwd: a Codex/Claude worktree, a ~/repos/<name> checkout, or an
--- agent home under the user's home directory (macOS /Users or Linux /home). NULL when none applies.
+-- Local checkout root of a path or cwd: a Codex/Claude/Orca worktree, a ~/repos/<name> checkout,
+-- or an agent home (~/.claude*, ~/.codex*, ~/.agents) under the user's home directory (macOS or
+-- Linux). NULL when none applies.
 CREATE OR REPLACE FUNCTION ah.repo_root(p text)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
     SELECT COALESCE(
         substring(p FROM '^(/(?:Users|home)/[^/]+/\.codex[^/]*/worktrees/[^/]+/[^/]+)'),
         substring(p FROM '^(/(?:Users|home)/[^/]+/repos/[^/]+/\.claude/worktrees/[^/]+)'),
+        substring(p FROM '^(/(?:Users|home)/[^/]+/orca/workspaces/[^/]+/[^/]+)'),
         substring(p FROM '^(/(?:Users|home)/[^/]+/repos/[^/]+)'),
-        substring(p FROM '^(/(?:Users|home)/[^/]+/\.(?:claude|codex)[^/]*)(?:/|$)'))
+        substring(p FROM '^(/(?:Users|home)/[^/]+/\.(?:claude|codex)[^/]*)(?:/|$)'),
+        substring(p FROM '^(/(?:Users|home)/[^/]+/\.agents)(?:/|$)'))
 $$;
 
--- Checkout name used to find the repo slug: the worktree's base repo for Claude worktrees.
+-- Checkout name used to find the repo slug: the base repo for Claude and Orca worktrees.
 CREATE OR REPLACE FUNCTION ah.repo_name(root text)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
-    SELECT regexp_replace(regexp_replace(root, '/\.claude/worktrees/[^/]+$', ''), '^.*/', '')
+    SELECT regexp_replace(
+        regexp_replace(
+            regexp_replace(root, '/\.claude/worktrees/[^/]+$', ''),
+            '^/(?:Users|home)/[^/]+/orca/workspaces/([^/]+)/[^/]+$', '\1'),
+        '^.*/', '')
 $$;
 
 -- The most informative ~500 characters of a failed tool's output: from just before the first
@@ -142,7 +149,8 @@ SELECT s.id AS session_id, s.agent, s.session_uid, s.agent_id, s.namespace, s.is
        s.orchestration_kind, s.is_orchestration_descendant, s.orchestration_evidence,
        r.agent AS root_agent, r.session_uid AS root_session_uid, r.agent_id AS root_agent_id,
        s.orchestration_root_session_id, s.loop_run_id, l.launch_uid AS loop_launch_uid, l.repo_slug AS loop_repo_slug,
-       l.naming AS loop_naming, l.loop_number, s.first_event_at, s.last_event_at, s.launch_kind
+       l.naming AS loop_naming, l.loop_number, s.first_event_at, s.last_event_at, s.launch_kind,
+       s.orca_run_id, s.orca_task_id
 FROM ah.session s
 LEFT JOIN ah.session r ON r.id = s.orchestration_root_session_id
 LEFT JOIN ah.loop_run l ON l.id = s.loop_run_id

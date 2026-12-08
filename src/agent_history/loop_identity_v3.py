@@ -398,7 +398,7 @@ TOOLS_SQL = """
       AND COALESCE(t.ended_at,o.completed_at) < COALESCE(%s::timestamptz,'infinity')
       AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
       AND NOT COALESCE(i.input_truncated,false)
-      AND (NOT COALESCE(i.output_truncated,false) OR lower(i.tool_name) ~ '(^|[.])(edit|multiedit)$')
+      AND (NOT COALESCE(i.output_truncated,false) OR lower(i.tool_name) ~ '(^|[.])(edit|edit_file|multiedit)$')
       AND ((i.kind='call' AND t.outcome='ok' AND t.ended_at IS NOT NULL) OR
            (i.kind='op' AND o.status='completed' AND o.completed_at IS NOT NULL
             AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code=0)))

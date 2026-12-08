@@ -1,0 +1,269 @@
+"""Unit tests for workspace/worktree discovery, fanout root rules and Orca run grouping."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from agent_history import collect_git, collect_loop_metadata, collect_receipts, structure
+from agent_history.config import ConfigError, parse_config
+from agent_history.loop_identity_run import closeout_write, project
+from agent_history.loop_identity_v3 import TOOLS_SQL
+from agent_history.model import FileContext, LinePos, MessageRow
+from agent_history.parse_antigravity import AntigravityParser
+
+
+def _init_git(path: Path, remote: str | None = None) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(path), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.email", "dev@example.com"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.name", "Dev"], check=True)
+    (path / "README.md").write_text("example\n")
+    subprocess.run(["git", "-C", str(path), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "init"], check=True)
+    if remote:
+        subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+    return path
+
+
+def _write_v5_run(checkout: Path, run: str = "run-20261208-1") -> tuple[Path, Path]:
+    folder = checkout / "codex" / run
+    folder.mkdir(parents=True, exist_ok=True)
+    authority = folder / "AUTHORITY.md"
+    closeout = folder / "CLOSEOUT.md"
+    authority.write_text(f"# Authority: widget {run}\nprotocol: v5\n\nScope.\n")
+    closeout.write_text(
+        f"# Closeout: widget {run}\nprotocol: v5\n\n## Landed\n- #101 Change\n\n## Parked\n- #102 Deferred\n"
+    )
+    return authority, closeout
+
+
+def test_config_parses_and_validates_collector_workspace_roots(tmp_path):
+    cfg = parse_config({"collector": {"workspace_roots": [str(tmp_path / "ws"), "~/alt-ws"]}})
+    assert cfg.collector.workspace_roots == [
+        tmp_path / "ws",
+        Path("~/alt-ws").expanduser(),
+    ]
+    for bad in ("not-a-list", [""], [123], ["   "]):
+        with pytest.raises(ConfigError) as exc:
+            parse_config({"collector": {"workspace_roots": bad}})
+        assert exc.value.key == "collector.workspace_roots"
+
+
+def test_workspace_roots_discovers_worktrees_and_clones_for_metadata_only(tmp_path, monkeypatch):
+    # Main repo (not directly under workspace_roots), plus a linked worktree under workspace_roots
+    # at depth 2, a full clone under workspace_roots at depth 2 (under a dot-named parent),
+    # a non-allowlisted clone at depth 2, and a depth-3 checkout that must stay out of scope.
+    main_repo = _init_git(
+        tmp_path / "repos" / "widget", "https://github.com/example-org/widget.git"
+    )
+    workspaces = tmp_path / "workspaces"
+    linked_wt = workspaces / "widget" / "wt-feature"
+    linked_wt.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "feature", str(linked_wt)],
+        check=True,
+    )
+    _write_v5_run(linked_wt, "run-20261208-1")
+
+    full_clone = _init_git(
+        workspaces / ".agents" / "wt-clone",
+        "https://github.com/example-org/agent-config.git",
+    )
+    _write_v5_run(full_clone, "run-20261208-2")
+
+    unlisted = _init_git(
+        workspaces / "other" / "wt-unlisted",
+        "https://github.com/untrusted-org/other.git",
+    )
+    _write_v5_run(unlisted, "run-20261208-3")
+
+    too_deep = _init_git(
+        workspaces / "a" / "b" / "c",
+        "https://github.com/example-org/deep.git",
+    )
+    _write_v5_run(too_deep, "run-20261208-4")
+
+    # Linked worktree outside workspace_roots, discovered via `git worktree list --porcelain`.
+    external_wt = tmp_path / "external-wt"
+    subprocess.run(
+        ["git", "-C", str(main_repo), "worktree", "add", "-q", "-b", "external", str(external_wt)],
+        check=True,
+    )
+    _write_v5_run(external_wt, "run-20261208-5")
+
+    cfg = parse_config(
+        {
+            "identities": {"git_owners": ["github.com/example-org"]},
+            "git": {"repos": [str(main_repo)]},
+            "collector": {
+                "machine": "test-host",
+                "workspace_roots": [str(workspaces)],
+                "lock_file": str(tmp_path / "collect.lock"),
+            },
+        }
+    )
+    collect_git.configure(cfg)
+
+    discovered = collect_git.metadata_roots()
+    resolved = {p.resolve() for p in discovered}
+    assert main_repo.resolve() in resolved
+    assert linked_wt.resolve() in resolved
+    assert full_clone.resolve() in resolved
+    assert external_wt.resolve() in resolved
+    assert unlisted.resolve() not in resolved
+    assert too_deep.resolve() not in resolved
+
+    # Both linked worktrees (.git file) and full clones (.git dir) yield loop_run_metadata rows.
+    assert (linked_wt / ".git").is_file()
+    assert (full_clone / ".git").is_dir()
+    collected_paths: set[str] = set()
+    for checkout in discovered:
+        for row in collect_loop_metadata.metadata(checkout, "test-host"):
+            collected_paths.add(row["path"])
+    assert str((linked_wt / "codex/run-20261208-1/AUTHORITY.md").resolve()) in collected_paths
+    assert str((linked_wt / "codex/run-20261208-1/CLOSEOUT.md").resolve()) in collected_paths
+    assert str((full_clone / "codex/run-20261208-2/CLOSEOUT.md").resolve()) in collected_paths
+    assert str((external_wt / "codex/run-20261208-5/CLOSEOUT.md").resolve()) in collected_paths
+    assert not any("wt-unlisted" in p or "/a/b/c/" in p for p in collected_paths)
+
+    # CRITICAL INVARIANT: linked worktrees remain skipped as "worktree" by collector.repositories()
+    # and workspace_roots checkouts are never passed to collector.repositories().
+    assert collect_git.classify_repo(linked_wt, set()) == (None, "worktree")
+    assert collect_git.classify_repo(external_wt, set()) == (None, "worktree")
+
+    collected_git_repos: list[Path] = []
+    monkeypatch.setattr(collect_git, "github_forks", set)
+    monkeypatch.setattr(
+        collect_git,
+        "classify_repo",
+        lambda repo, forks: (
+            (None, "worktree")
+            if (repo / ".git").is_file()
+            else (
+                collected_git_repos.append(repo.resolve())
+                or {"slug": "github.com/example-org/widget"},
+                None,
+            )
+        ),
+    )
+    collector = collect_git.Collector(None, True, 1e18)
+    monkeypatch.setattr(collector, "one_repo", lambda info, prefixes: None)
+    # Include a linked worktree explicitly in repo_roots too: repositories() must still skip it.
+    monkeypatch.setattr(collect_git, "repo_roots", lambda: [main_repo, linked_wt])
+    collector.repositories()
+    assert collected_git_repos == [main_repo.resolve()]
+    assert collector.skipped == [{"repo": linked_wt.name, "reason": "worktree"}]
+
+    # Dry-run collect_receipts writes loop_run_metadata for all discovered checkouts.
+    collect_receipts.collect(collector, discovered, "test-host")
+    assert collector.counts["loop_run_metadata"]["rows"] == 6
+
+
+def test_edit_based_closeout_finishes_with_collected_workspace_metadata(tmp_path):
+    wt = _init_git(tmp_path / "wt", "https://github.com/example-org/widget.git")
+    authority, closeout = _write_v5_run(wt, "run-20261208-1")
+    rows = list(collect_loop_metadata.metadata(wt, "test-host"))
+    closeout_row = next(r for r in rows if r["kind"] == "run_closeout")
+    started = closeout_row["file_mtime"] - timedelta(minutes=10)
+    edit = closeout_write(
+        "edit_file",
+        json.dumps({"Path": str(closeout.resolve()), "Target": "a", "Replacement": "b"}),
+        str(closeout.resolve()),
+        str(wt.resolve()),
+        closeout_row["file_mtime"] - timedelta(seconds=1),
+        closeout_row["file_mtime"],
+    )
+    assert edit is not None and edit.sha256 is None
+    projected = project(str(authority.resolve()), started, rows, [edit])
+    assert projected.repo == "example-org/widget"
+    assert projected.end == closeout_row["file_mtime"]
+    assert "edit_file" in TOOLS_SQL.split("output_truncated", 1)[1]
+
+
+def test_fanout_unprefixed_roles_scoped_to_antigravity_and_opencode():
+    pattern = structure.FANOUT_UNPREFIXED_TYPES
+    import re
+
+    for role in ("worker", "senior", "senior-escalation", "scout", "reviewer", "composer"):
+        assert re.search(pattern, role, re.IGNORECASE), role
+    for non_role in ("explorer", "Explore", "networker", "general"):
+        assert not re.search(pattern, non_role, re.IGNORECASE), non_role
+    sql = "\n".join(structure.ORCH_SQL)
+    assert "antigravity" in sql and "opencode" in sql
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "You are a dispatched Orca worker.\nRun ID: run_aabbccddeeff\nTask ID: task_112233445566\n",
+            ("run_aabbccddeeff", "task_112233445566"),
+        ),
+        (
+            "- **Run ID:** `RUN_AABBCCDDEEFF`\n- **Task ID:** `TASK_112233445566`\n",
+            ("run_aabbccddeeff", "task_112233445566"),
+        ),
+        (
+            "When done run: orca orchestration worker-done --run run_aabbccddeeff --task task_112233445566",
+            ("run_aabbccddeeff", "task_112233445566"),
+        ),
+        (
+            "Check inbox: orca orchestration inbox --terminal run:run_001122334455",
+            ("run_001122334455", None),
+        ),
+        (
+            '{"runId": "run_deadbeef0102", "taskId": "task_cafebabe0304"}',
+            ("run_deadbeef0102", "task_cafebabe0304"),
+        ),
+        (
+            "Ordinary prompt mentioning def run_deadbeef01() and task_11223344 without Orca prefix.",
+            (None, None),
+        ),
+        (
+            "Run ID: run_1234\nTask ID: task_abcd\n",  # too short (< 8 hex chars)
+            (None, None),
+        ),
+    ],
+)
+def test_extract_orca_ids_from_prompts(text, expected):
+    assert structure.extract_orca_ids(text) == expected
+
+
+def test_extract_orca_ids_from_synthetic_antigravity_transcript():
+    import antigravity_raw as ag
+
+    ctx = FileContext(
+        path=f"/tmp/antigravity-local/{ag.ROOT}.agy.jsonl",
+        rel_path=f"antigravity-local/{ag.ROOT}.agy.jsonl",
+        namespace="antigravity-local",
+        agent="antigravity",
+        profile="local",
+        machine="test-host",
+        file_role="antigravity_raw",
+    )
+    parser = AntigravityParser(ctx, {})
+    rows = []
+    records = [
+        ag.capture(ag.ROOT),
+        ag.workspace(ag.ROOT, "hook", "/home/alice/orca/workspaces/widget/wt1"),
+        ag.step(
+            ag.ROOT,
+            0,
+            "USER_INPUT",
+            "USER_EXPLICIT",
+            content="<USER_REQUEST>\nRun ID: run_aabbccddeeff\nTask ID: task_112233445566\nImplement the task.\n</USER_REQUEST>",
+        ),
+    ]
+    for idx, rec in enumerate(records):
+        rows.extend(parser.line(rec, LinePos(idx * 100, 100, idx + 1)))
+    rows.extend(parser.flush())
+    messages = [r for r in rows if isinstance(r, MessageRow)]
+    assert structure.extract_session_orca_ids((m.message_class, m.text) for m in messages) == (
+        "run_aabbccddeeff",
+        "task_112233445566",
+    )

@@ -32,7 +32,7 @@ DROP VIEW IF EXISTS ah.v_session_summary, ah.v_session_tree, ah.v_loop_summary, 
     ah.v_daily_usage, ah.v_correction_signals, ah.v_cli_model_timeline, ah.v_feature_usage,
     ah.v_git_commits, ah.v_session_cost, ah.v_task_effort, ah.v_agent_commit_quality,
     ah.v_agent_commit_quality_weekly, ah.v_rate_limit_forecast,
-    ah.v_spawn_outcome, ah.v_infra_action CASCADE;
+    ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary CASCADE;
 
 -- ---- helpers ------------------------------------------------------------------------------------
 
@@ -235,7 +235,8 @@ SELECT s.id AS session_id, s.agent, s.namespace, s.profile, s.machine, s.session
        r.turns_human, r.turns_other, r.messages, r.llm_calls, r.synthetic_calls, r.input_uncached, r.cache_read,
        r.cache_write, r.output, r.reasoning, r.peak_context_tokens, r.tool_calls, r.tool_errors,
        r.tool_denials, r.tool_interrupts, r.subagents, r.compactions, r.commits, r.pushes,
-       r.api_errors, r.interrupts, r.models, r.duration_s, r.claude_cost_usd
+       r.api_errors, r.interrupts, r.models, r.duration_s, r.claude_cost_usd,
+       s.orca_run_id, s.orca_task_id
 FROM ah.session s LEFT JOIN ah.session_rollup r ON r.session_id = s.id
 WHERE NOT s.is_stub;
 
@@ -249,7 +250,8 @@ SELECT root.id AS root_session_id, root.agent, root.namespace, root.session_uid,
        sum(r.cache_write) AS cache_write, sum(r.output) AS output, sum(r.reasoning) AS reasoning,
        sum(r.tool_calls) AS tool_calls, sum(r.tool_errors) AS tool_errors,
        sum(r.tool_denials) AS tool_denials, sum(r.compactions) AS compactions,
-       sum(r.commits) AS commits, sum(r.pushes) AS pushes
+       sum(r.commits) AS commits, sum(r.pushes) AS pushes,
+       root.orca_run_id, root.orca_task_id
 FROM ah.session root
 JOIN ah.session s ON s.id = root.id OR s.root_session_id = root.id
 LEFT JOIN ah.session_rollup r ON r.session_id = s.id
@@ -301,7 +303,8 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        COALESCE(rw.commits, 0) + COALESCE(m.commits, 0) AS commits,
        COALESCE(rw.pushes, 0) + COALESCE(m.pushes, 0) AS pushes,
        COALESCE(u.api_errors, 0) AS api_errors, u.peak_context_tokens,
-       COALESCE(u.priced_cost_usd, 0) AS priced_cost_usd
+       COALESCE(u.priced_cost_usd, 0) AS priced_cost_usd,
+       l.orca_run_id, l.orca_task_id
 FROM ah.loop_run l
 LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
 LEFT JOIN ah.session root ON root.id = l.root_session_id
@@ -390,6 +393,51 @@ LEFT JOIN LATERAL (
           FROM o)
     SELECT sum(EXTRACT(EPOCH FROM (sp.e - sp.s)))::bigint AS active_s
     FROM (SELECT min(g.s) AS s, max(g.e) AS e FROM g GROUP BY g.grp) sp) act ON true;
+
+-- One row per parent Orca run: groups multi-umbrella loop runs and dispatched sessions sharing an
+-- orca_run_id, summing session rollups across the run without double-counting descendants.
+CREATE OR REPLACE VIEW ah.v_orca_run_summary AS
+WITH run_sessions AS (
+    SELECT s.orca_run_id, s.id, s.orca_task_id, s.is_subagent, s.first_event_at, s.last_event_at,
+           s.namespace, r.repo_slug, r.llm_calls, r.synthetic_calls, r.output,
+           r.tool_calls, r.tool_errors, r.commits, r.priced_cost_usd
+    FROM ah.session s
+    LEFT JOIN ah.session_rollup r ON r.session_id = s.id
+    WHERE s.orca_run_id IS NOT NULL AND NOT s.is_stub
+), run_loops AS (
+    SELECT l.orca_run_id,
+           count(*) AS loop_runs,
+           count(*) FILTER (WHERE COALESCE(live.status, l.status) = 'finished') AS finished_loops,
+           array_agg(DISTINCT l.id ORDER BY l.id) AS loop_run_ids,
+           array_agg(DISTINCT l.repo_slug ORDER BY l.repo_slug) FILTER (WHERE l.repo_slug IS NOT NULL) AS loop_repos
+    FROM ah.loop_run l
+    LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
+    WHERE l.orca_run_id IS NOT NULL
+    GROUP BY l.orca_run_id
+)
+SELECT rs.orca_run_id,
+       count(DISTINCT rs.orca_task_id) FILTER (WHERE rs.orca_task_id IS NOT NULL) AS tasks,
+       COALESCE(rl.loop_runs, 0)::bigint AS loop_runs,
+       COALESCE(rl.finished_loops, 0)::bigint AS finished_loops,
+       rl.loop_run_ids,
+       count(*)::bigint AS sessions,
+       count(*) FILTER (WHERE NOT rs.is_subagent)::bigint AS root_sessions,
+       COALESCE(rl.loop_repos, array_agg(DISTINCT rs.repo_slug ORDER BY rs.repo_slug)
+                               FILTER (WHERE rs.repo_slug IS NOT NULL)) AS repos,
+       array_agg(DISTINCT rs.namespace ORDER BY rs.namespace) AS namespaces,
+       min(rs.first_event_at) AS first_event_at,
+       max(rs.last_event_at) AS last_event_at,
+       EXTRACT(EPOCH FROM (max(rs.last_event_at) - min(rs.first_event_at)))::bigint AS wall_s,
+       COALESCE(sum(rs.llm_calls), 0)::bigint AS llm_calls,
+       COALESCE(sum(rs.synthetic_calls), 0)::bigint AS synthetic_calls,
+       COALESCE(sum(rs.output), 0)::bigint AS output,
+       COALESCE(sum(rs.tool_calls), 0)::bigint AS tool_calls,
+       COALESCE(sum(rs.tool_errors), 0)::bigint AS tool_errors,
+       COALESCE(sum(rs.commits), 0)::bigint AS commits,
+       COALESCE(sum(rs.priced_cost_usd), 0) AS priced_cost_usd
+FROM run_sessions rs
+LEFT JOIN run_loops rl ON rl.orca_run_id = rs.orca_run_id
+GROUP BY rs.orca_run_id, rl.loop_runs, rl.finished_loops, rl.loop_run_ids, rl.loop_repos;
 
 CREATE OR REPLACE FUNCTION ah.loop_compare(loop_ids bigint[])
 RETURNS SETOF ah.v_loop_summary LANGUAGE sql STABLE AS $$

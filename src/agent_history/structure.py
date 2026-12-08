@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import LiteralString
 
@@ -327,17 +328,21 @@ LOOP_SKILL = r"^/?(loop|agent-workflows:(loop|evidence-led-unattended-campaign))
 WAVE_SKILL = r"^/?agent-workflows:wave-(cycle|fan-out)$"
 LANE_ROLE = r"(lane[-_ ]?worker|complex[-_ ]?(lane[-_ ]?)?worker|gate[-_ ]?runner|mapper|rescue|worktree[-_ ]?auditor)"
 # New names are exact recorded types, not display-name fragments such as "networker".
-V3_LANE_ROLE = r"(^|[[:space:]])(agent-workflows:)?(lane-)?(worker|senior(-escalation)?|scout)($|[[:space:]])"
+V3_LANE_ROLE = r"(^|[[:space:]])(agent-workflows:)?(lane-)?(worker|senior(-escalation)?|scout|composer)($|[[:space:]])"
 # Only bare worker/explorer collide with Codex built-ins. Independent explicit
 # v3 evidence must win even when another metadata field records a built-in role.
 V3_EXPLICIT_LANE_ROLE = (
     r"(^|[[:space:]])((agent-workflows:)?lane-worker|agent-workflows:worker|"
-    r"(agent-workflows:)?(lane-)?(senior(-escalation)?|scout))($|[[:space:]])"
+    r"(agent-workflows:)?(lane-)?(senior(-escalation)?|scout|composer))($|[[:space:]])"
 )
 CODEX_BUILTIN_ROLE = r"(^|[[:space:]])(worker|explorer)($|[[:space:]])"
 POLLER_ROLE = r"poller"
 REVIEWER_ROLE = r"(review|auditor)"
 FANOUT_TYPES = r"^(agent-workflows:)"
+# Antigravity and OpenCode publish the six Loop v5 roles unprefixed; ordinary Codex built-in
+# worker/explorer spawns stay excluded so non-loop Codex sessions never become fanout_root.
+FANOUT_UNPREFIXED_TYPES = r"^(worker|senior(-escalation)?|scout|reviewer|composer)$"
+FANOUT_UNPREFIXED_AGENTS = "('antigravity', 'opencode')"
 FANOUT_MIN_SPAWNS = 8
 
 ORCH_SQL: list[LiteralString] = [
@@ -407,7 +412,10 @@ ORCH_SQL: list[LiteralString] = [
                          WHERE t.root_id = r.root_id AND c.tool_name = 'Workflow')
                 THEN 'workflow_root'
             WHEN EXISTS (SELECT 1 FROM orch_tree t JOIN ah.subagent_spawn sp ON sp.parent_session_id = t.session_id
-                         WHERE t.root_id = r.root_id AND sp.requested_type ~* '{FANOUT_TYPES}')
+                         WHERE t.root_id = r.root_id
+                           AND (sp.requested_type ~* '{FANOUT_TYPES}'
+                                OR (sp.agent IN {FANOUT_UNPREFIXED_AGENTS}
+                                    AND sp.requested_type ~* '{FANOUT_UNPREFIXED_TYPES}')))
                 THEN 'fanout_root'
             WHEN (SELECT count(*) FROM orch_tree t JOIN ah.subagent_spawn sp ON sp.parent_session_id = t.session_id
                   WHERE t.root_id = r.root_id) >= {FANOUT_MIN_SPAWNS}
@@ -429,7 +437,10 @@ ORCH_SQL: list[LiteralString] = [
             WHEN EXISTS (SELECT 1 FROM orch_tree t JOIN ah.tool_call c ON c.session_id = t.session_id
                          WHERE t.root_id = r.root_id AND c.tool_name = 'Workflow') THEN 'workflow_tool'
             WHEN EXISTS (SELECT 1 FROM orch_tree t JOIN ah.subagent_spawn sp ON sp.parent_session_id = t.session_id
-                         WHERE t.root_id = r.root_id AND sp.requested_type ~* '{FANOUT_TYPES}') THEN 'lane_agent_types'
+                         WHERE t.root_id = r.root_id
+                           AND (sp.requested_type ~* '{FANOUT_TYPES}'
+                                OR (sp.agent IN {FANOUT_UNPREFIXED_AGENTS}
+                                    AND sp.requested_type ~* '{FANOUT_UNPREFIXED_TYPES}'))) THEN 'lane_agent_types'
             WHEN (SELECT count(*) FROM orch_tree t JOIN ah.subagent_spawn sp ON sp.parent_session_id = t.session_id
                   WHERE t.root_id = r.root_id) >= {FANOUT_MIN_SPAWNS} THEN 'spawn_count'
         END AS evidence
@@ -482,6 +493,97 @@ WHERE s.id = n.session_id
        OR s.launch_kind IS DISTINCT FROM n.launch_kind)
 RETURNING s.id
 """
+
+# --- parent Orca run grouping ----------------------------------------------------------------
+
+ORCA_MESSAGE_CLASSES = frozenset({
+    "human_prompt",
+    "queued_prompt",
+    "system_prompt",
+    "system_reminder",
+    "context_injection",
+})
+ORCA_RUN_ID_RE = re.compile(
+    r"(?:\b(?:orca[_\s-]?)?run(?:\s+id|_?id)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
+    r"|--run(?:\s+|=)|\brun:)[*_`'\"]*(run_[0-9a-f]{8,64})(?![0-9a-z_-])",
+    re.IGNORECASE,
+)
+ORCA_TASK_ID_RE = re.compile(
+    r"(?:\b(?:orca[_\s-]?)?task(?:\s+id|_?id)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
+    r"|--task(?:\s+|=)|\btask:)[*_`'\"]*(task_[0-9a-f]{8,64})(?![0-9a-z_-])",
+    re.IGNORECASE,
+)
+
+
+def extract_orca_ids(text: str | None) -> tuple[str | None, str | None]:
+    """Extract optional (orca_run_id, orca_task_id) from an Orca-dispatched prompt or preamble."""
+    if not text:
+        return None, None
+    run_match = ORCA_RUN_ID_RE.search(text)
+    task_match = ORCA_TASK_ID_RE.search(text)
+    return (
+        run_match.group(1).lower() if run_match else None,
+        task_match.group(1).lower() if task_match else None,
+    )
+
+
+def extract_session_orca_ids(
+    messages: Iterable[tuple[str | None, str | None]],
+) -> tuple[str | None, str | None]:
+    """First extracted (orca_run_id, orca_task_id) across ordered (message_class, text) pairs."""
+    run_id: str | None = None
+    task_id: str | None = None
+    for cls, text in messages:
+        if cls not in ORCA_MESSAGE_CLASSES or not text:
+            continue
+        found_run, found_task = extract_orca_ids(text)
+        if run_id is None and found_run is not None:
+            run_id = found_run
+        if task_id is None and found_task is not None:
+            task_id = found_task
+        if run_id is not None and task_id is not None:
+            break
+    return run_id, task_id
+
+
+def refresh_orca_ids(conn: psycopg.Connection) -> int:
+    """Extract Orca run/task IDs for sessions in `orch_tree`, propagate from roots to descendants
+    and sync them onto owned `ah.loop_run` rows."""
+    by_session: dict[int, list[tuple[str | None, str | None]]] = {}
+    for session_id, cls, text in conn.execute(
+        "SELECT m.session_id, m.message_class, m.text "
+        "FROM orch_tree t JOIN ah.message m ON m.session_id = t.session_id "
+        "WHERE m.message_class IN ('human_prompt', 'queued_prompt', 'system_prompt', 'system_reminder', 'context_injection') "
+        "AND (m.text ~* 'run_[0-9a-f]{8,}' OR m.text ~* 'task_[0-9a-f]{8,}') "
+        "ORDER BY m.session_id, m.seq NULLS LAST, m.ts, m.event_uid"
+    ):
+        by_session.setdefault(session_id, []).append((cls, text))
+    direct = {sid: extract_session_orca_ids(msgs) for sid, msgs in by_session.items()}
+    members = conn.execute(
+        "SELECT t.session_id, t.root_id, s.orca_run_id, s.orca_task_id "
+        "FROM orch_tree t JOIN ah.session s ON s.id = t.session_id"
+    ).fetchall()
+    updates: list[tuple[str | None, str | None, int]] = []
+    for session_id, root_id, old_run, old_task in members:
+        own_run, own_task = direct.get(session_id, (None, None))
+        root_run, root_task = direct.get(root_id, (None, None))
+        new_run = own_run or root_run
+        new_task = own_task or root_task
+        if (new_run, new_task) != (old_run, old_task):
+            updates.append((new_run, new_task, session_id))
+    if updates:
+        with conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE ah.session SET orca_run_id = %s, orca_task_id = %s WHERE id = %s",
+                updates,
+            )
+    conn.execute(
+        "UPDATE ah.loop_run l SET orca_run_id = s.orca_run_id, orca_task_id = s.orca_task_id "
+        "FROM orch_roots r JOIN ah.session s ON s.id = r.root_id "
+        "WHERE l.root_session_id = r.root_id "
+        "AND (l.orca_run_id IS DISTINCT FROM s.orca_run_id OR l.orca_task_id IS DISTINCT FROM s.orca_task_id)"
+    )
+    return len(updates)
 
 # --- change feed -----------------------------------------------------------------------------
 
@@ -589,6 +691,7 @@ def run(conn: psycopg.Connection, refresh_id: int) -> dict[str, int]:
     for statement in ORCH_SQL:
         conn.execute(statement)
     changed = [row[0] for row in conn.execute(ORCH_APPLY_SQL)]
+    refresh_orca_ids(conn)
     for statement in CHANGE_SQL:
         conn.execute(statement, {"rid": refresh_id, "orch": changed})
     result = {"orchestration_changed": len(changed)}

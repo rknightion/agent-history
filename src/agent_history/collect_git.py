@@ -60,6 +60,7 @@ OWNER_IDENTITIES = set()
 HOMES = ()
 HOME_NAMESPACES = {}
 REPOSITORIES = []
+WORKSPACE_ROOTS: list[Path] = []
 MACHINE = None
 
 REVERT = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
@@ -508,6 +509,115 @@ def shallow_boundary(repo: Path) -> set[str]:
 
 def repo_roots() -> list[Path]:
     return list(REPOSITORIES)
+
+
+def _canonical_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path.absolute()
+
+
+def _admitted_workspace_checkout(candidate: Path) -> bool:
+    """True when `candidate` is a git checkout (full clone or linked worktree) with a non-symlink
+    `codex/` directory whose `origin` remote passes `allowlisted`."""
+    try:
+        if not candidate.is_dir() or not (candidate / ".git").exists():
+            return False
+        codex = candidate / "codex"
+        if codex.is_symlink() or not codex.is_dir():
+            return False
+        remote = git(candidate, "remote", "get-url", "origin", timeout=30, check=False).strip()
+    except OSError, RuntimeError, subprocess.TimeoutExpired:
+        return False
+    return allowlisted(repo_slug(remote))
+
+
+def _scan_workspace_root(root: Path, check_time=None) -> list[Path]:
+    """Bounded depth-2 scan under `root` for git checkouts (dir or linked worktree `.git` file).
+
+    Never follows symlinks and never descends into a directory that already holds `.git`.
+    """
+    found: list[Path] = []
+    if root.is_symlink() or not root.is_dir():
+        return found
+
+    def iter_dirs(parent: Path) -> list[Path]:
+        try:
+            with os.scandir(parent) as it:
+                entries = sorted(
+                    (
+                        e
+                        for e in it
+                        if e.name != ".git"
+                        and not e.is_symlink()
+                        and e.is_dir(follow_symlinks=False)
+                    ),
+                    key=lambda e: e.name,
+                )
+            return [Path(e.path) for e in entries]
+        except OSError:
+            return []
+
+    for depth1 in iter_dirs(root):
+        if check_time is not None:
+            check_time()
+        if (depth1 / ".git").exists():
+            found.append(depth1)
+            continue
+        for depth2 in iter_dirs(depth1):
+            if check_time is not None:
+                check_time()
+            if (depth2 / ".git").exists():
+                found.append(depth2)
+    return found
+
+
+def _linked_worktrees(repo: Path) -> list[Path]:
+    """Worktree paths reported by `git worktree list --porcelain` for one configured repo."""
+    if not (repo / ".git").exists():
+        return []
+    try:
+        out = git(repo, "worktree", "list", "--porcelain", timeout=30, check=False)
+    except OSError, RuntimeError, subprocess.TimeoutExpired:
+        return []
+    paths: list[Path] = []
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            raw = line[len("worktree ") :].strip()
+            if raw:
+                paths.append(Path(raw))
+    return paths
+
+
+def metadata_roots(check_time=None) -> list[Path]:
+    """Checkouts fed to loop metadata/state collection (never to `collector.repositories()`).
+
+    Starts with every configured `[git].repos` checkout, then adds allowlisted checkouts holding
+    `codex/` discovered at bounded depth 2 under `[collector].workspace_roots` or via
+    `git worktree list --porcelain` on configured repositories.
+    """
+    roots = list(repo_roots())
+    seen = {_canonical_path(path) for path in roots}
+    candidates: list[Path] = []
+    for base in WORKSPACE_ROOTS:
+        if check_time is not None:
+            check_time()
+        candidates.extend(_scan_workspace_root(base, check_time=check_time))
+    for repo in repo_roots():
+        if check_time is not None:
+            check_time()
+        candidates.extend(_linked_worktrees(repo))
+    for candidate in candidates:
+        if check_time is not None:
+            check_time()
+        key = _canonical_path(candidate)
+        if key in seen:
+            continue
+        if _admitted_workspace_checkout(candidate):
+            seen.add(key)
+            roots.append(candidate)
+    return roots
 
 
 def default_branch(repo: Path) -> str | None:
@@ -1863,6 +1973,7 @@ class Collector:
 def configure(config) -> None:
     global \
         REPOSITORIES, \
+        WORKSPACE_ROOTS, \
         ALLOWED_OWNERS, \
         ALLOWED_REPOS, \
         EXTRA_BRANCHES, \
@@ -1876,6 +1987,7 @@ def configure(config) -> None:
     GITHUB_OWNERS = sorted(owner for host, owner in ALLOWED_OWNERS if host == GITHUB_HOST)
     OWNER_IDENTITIES = set(config.identities.owner_emails)
     setting = config.collector
+    WORKSPACE_ROOTS = list(setting.workspace_roots)
     CONTEXT = config.default_context
     REPO_CONTEXTS = setting.repo_contexts
     HOMES = tuple(setting.homes)
@@ -2073,7 +2185,9 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 try:
                     from .collect_receipts import collect as collect_receipts
 
-                    collect_receipts(collector, repo_roots(), machine)
+                    collect_receipts(
+                        collector, metadata_roots(check_time=collector.check_time), machine
+                    )
                     collector.repositories()
                     collector.homes(machine, hostname)
                 except Deadline:
