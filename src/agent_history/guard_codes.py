@@ -89,14 +89,34 @@ _PI_EXEC_MARKER = re.compile(
 MAX_RESULT_JSON = 16384
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate structured result key")
+    return obj
+
+
 def _json_object(raw: str | None) -> dict[str, Any] | None:
     if not raw or len(raw) > MAX_RESULT_JSON:
         return None
     try:
-        obj = json.loads(raw)
+        obj = json.loads(raw, object_pairs_hook=_unique)
     except ValueError, RecursionError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def _parse_result(raw: str | None) -> tuple[bool, Any]:
+    """Return `(ok, parsed)` for structured `result_json`; oversized or malformed fails closed."""
+    if not raw:
+        return True, None
+    if len(raw) > MAX_RESULT_JSON:
+        return False, None
+    try:
+        parsed = json.loads(raw, object_pairs_hook=_unique)
+    except ValueError, RecursionError:
+        return False, None
+    return True, parsed
 
 
 def _extract_token(reason: str) -> str | None:
@@ -334,7 +354,20 @@ def guard_code(
     tail = output_tail or ""
     if not out and not result:
         return None
-    details = _json_object(result) if result else None
+    ok, parsed = _parse_result(result)
+    if not ok:
+        return None
+    details: dict[str, Any] | None = None
+    if parsed is not None:
+        if isinstance(parsed, dict):
+            details = parsed
+        elif isinstance(parsed, str) and (
+            agent == "claude"
+            or (agent == "antigravity" and (outcome == "denied" or denial_kind is not None))
+        ):
+            details = None
+        else:
+            return None
     if agent == "claude":
         return _claude_code(outcome, denial_kind, is_error, out)
     if agent == "codex":
@@ -356,7 +389,7 @@ PENDING_SQL = """
            i.output_truncated, s.usable,
            left(i.output_text, 4096),
            CASE WHEN length(i.output_text) > 4096 THEN right(i.output_text, 128) ELSE '' END,
-           left(i.stdout_text, 64), left(i.stderr_text, 64), left(i.result_json, 4096)
+           left(i.stdout_text, 64), left(i.stderr_text, 64), left(i.result_json, 16385)
     FROM ah.error_classification_pending q
     JOIN dirty_now d ON d.session_id = q.session_id
     JOIN ah.tool_call c ON q.row_type = 1 AND c.id = q.row_id
@@ -375,7 +408,7 @@ PENDING_SQL = """
     ) s
     WHERE c.guard_code IS NOT NULL OR (s.usable AND (
         strpos(left(i.output_text, 4096), '[guard:') > 0
-        OR strpos(left(i.result_json, 4096), '[guard:') > 0
+        OR strpos(left(i.result_json, 16384), '[guard:') > 0
     ))
 """
 

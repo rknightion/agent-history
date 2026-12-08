@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from agent_history.guard_codes import GUARD_CODES, guard_code
+from agent_history.guard_codes import GUARD_CODES, MAX_RESULT_JSON, guard_code
 from agent_history.run_refusals import refusal_code
 
 EXPECTED_GUARD_CODES = frozenset(
@@ -898,3 +898,138 @@ def test_guard_codes_and_run_refusals_do_not_conflate():
         )
         is None
     )
+
+
+def test_long_structured_results_within_bound_still_project():
+    long_reason = "x" * 5000
+    oc_msg = f"[guard:opencode-lane] {long_reason}"
+    assert (
+        project(
+            "opencode",
+            "shell",
+            outcome="error",
+            output=oc_msg,
+            result={"error": {"type": "unknown", "message": oc_msg}},
+        )
+        == "opencode-lane"
+    )
+    agy_err = f"tool call denied by pre-tool hook: [guard:agy-lane] {long_reason}"
+    assert (
+        project(
+            "antigravity",
+            "run_command",
+            outcome="error",
+            output=f"Encountered error in step execution: {agy_err}",
+            result={"status": "ERROR", "error": agy_err},
+        )
+        == "agy-lane"
+    )
+    # Claude toolUseResult can be a JSON string alongside a permission-rule denial.
+    assert (
+        project(
+            "claude",
+            "Edit",
+            outcome="denied",
+            denial_kind="permission-rule",
+            output="[guard:loop-hook] blocked",
+            result=json.dumps("Error: [guard:loop-hook] blocked"),
+        )
+        == "loop-hook"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "kwargs"),
+    [
+        (
+            "antigravity-truncated-json-fails-closed",
+            {
+                "agent": "antigravity",
+                "tool": "run_command",
+                "outcome": "error",
+                "output": "Encountered error in step execution: tool call denied by pre-tool hook: [guard:agy-lane] blocked",
+                "result": '{"status": "ERROR", "error": "ordinary failure: ' + ("x" * 4096),
+            },
+        ),
+        (
+            "antigravity-oversized-result-fails-closed",
+            {
+                "agent": "antigravity",
+                "tool": "run_command",
+                "outcome": "error",
+                "output": "Encountered error in step execution: tool call denied by pre-tool hook: [guard:agy-lane] blocked",
+                "result": json.dumps(
+                    {
+                        "status": "ERROR",
+                        "error": "tool call denied by pre-tool hook: [guard:staging] "
+                        + ("x" * (MAX_RESULT_JSON + 500)),
+                    }
+                ),
+            },
+        ),
+        (
+            "codex-oversized-result-fails-closed",
+            {
+                "agent": "codex",
+                "tool": "exec_command",
+                "outcome": "ok",
+                "is_error": False,
+                "output": "Command blocked by PreToolUse hook: [guard:staging] fake",
+                "result": json.dumps(
+                    {"exit_code": 1, "aggregated_output": "x" * (MAX_RESULT_JSON + 500)}
+                ),
+            },
+        ),
+        (
+            "codex-malformed-result-fails-closed",
+            {
+                "agent": "codex",
+                "tool": "exec_command",
+                "outcome": "ok",
+                "is_error": False,
+                "output": "Command blocked by PreToolUse hook: [guard:staging] fake",
+                "result": '{"exit_code": 1, "truncated": ',
+            },
+        ),
+        (
+            "opencode-denied-oversized-result-fails-closed",
+            {
+                "agent": "opencode",
+                "tool": "shell",
+                "outcome": "denied",
+                "denial_kind": "rejected",
+                "output": "[guard:staging] blocked",
+                "result": json.dumps(
+                    {
+                        "metadata": {"status": "completed", "exit": 1},
+                        "pad": "x" * (MAX_RESULT_JSON + 500),
+                    }
+                ),
+            },
+        ),
+        (
+            "opencode-denied-malformed-result-fails-closed",
+            {
+                "agent": "opencode",
+                "tool": "shell",
+                "outcome": "denied",
+                "denial_kind": "rejected",
+                "output": "[guard:staging] blocked",
+                "result": '{"error": {"type": "permission.rejected", "message": "cut',
+            },
+        ),
+        (
+            "claude-oversized-result-fails-closed",
+            {
+                "agent": "claude",
+                "tool": "Bash",
+                "outcome": "denied",
+                "denial_kind": "permission-rule",
+                "output": "[guard:staging] blocked",
+                "result": json.dumps("Error: " + ("x" * (MAX_RESULT_JSON + 500))),
+            },
+        ),
+    ],
+)
+def test_oversized_or_malformed_structured_results_fail_closed(name, kwargs):
+    assert project(**kwargs) is None, name

@@ -398,3 +398,92 @@ def test_migration_073_backfills_new_refusal_codes_and_guard_codes(clean, tmp_pa
     assert refusal_codes(clean)["new-coord-refusal"] == "at-ceiling"
     assert guard_codes(clean)["pi-guard-backfill"] == "loop-lane"
     assert guard_codes(clean)["codex-guard-backfill"] == "staging"
+
+
+def test_long_and_oversized_structured_results_through_sql_projection(clean, tmp_path):  # noqa: F811
+    oc_dir = tmp_path / "opencode"
+    oc_ts = int(T0.timestamp() * 1000)
+    long_reason = "x" * 5000
+    oc_long_msg = f"[guard:opencode-lane] {long_reason}"
+    oc_parts = [
+        oc.tool(
+            0,
+            "oc-long-error",
+            "shell",
+            oc_ts,
+            status="error",
+            input={"command": "git push"},
+            text=None,
+            error={"type": "unknown", "message": oc_long_msg},
+        ),
+    ]
+    write(
+        oc_dir / "projects" / oc.PROJECT / f"{oc.ROOT}.v2.jsonl",
+        [oc.session(oc.ROOT, oc_ts), oc.assistant(oc.ROOT, "oc-long-msg", oc_ts, oc_parts)],
+    )
+
+    agy_dir = tmp_path / "antigravity"
+    agy_step_ts = T0.isoformat().replace("+00:00", "Z")
+    agy_long_match = f"tool call denied by pre-tool hook: [guard:agy-lane] {long_reason}"
+    ag.write(
+        agy_dir,
+        ag.ROOT,
+        [
+            ag.step(
+                ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content="go", created_at=agy_step_ts
+            ),
+            # Long (>4096, <=16384) conflicting structured result must NOT fail open.
+            ag.planner(
+                ag.ROOT,
+                1,
+                [{"name": "run_command", "args": {"CommandLine": "git push", "Cwd": ag.CWD}}],
+                created_at=agy_step_ts,
+            ),
+            ag.result(
+                ag.ROOT,
+                2,
+                "Encountered error in step execution: tool call denied by pre-tool hook: [guard:agy-lane] blocked",
+                status="ERROR",
+                error=f"ordinary failure: {long_reason}",
+                created_at=agy_step_ts,
+            ),
+            # Oversized (>16384) conflicting structured result must fail closed.
+            ag.planner(
+                ag.ROOT,
+                3,
+                [{"name": "run_command", "args": {"CommandLine": "git push", "Cwd": ag.CWD}}],
+                created_at=agy_step_ts,
+            ),
+            ag.result(
+                ag.ROOT,
+                4,
+                "Encountered error in step execution: tool call denied by pre-tool hook: [guard:agy-lane] blocked",
+                status="ERROR",
+                error="tool call denied by pre-tool hook: [guard:staging] " + ("y" * 20000),
+                created_at=agy_step_ts,
+            ),
+            # Long (>4096, <=16384) matching structured result must still project.
+            ag.planner(
+                ag.ROOT,
+                5,
+                [{"name": "run_command", "args": {"CommandLine": "git push", "Cwd": ag.CWD}}],
+                created_at=agy_step_ts,
+            ),
+            ag.result(
+                ag.ROOT,
+                6,
+                f"Encountered error in step execution: {agy_long_match}",
+                status="ERROR",
+                error=agy_long_match,
+                created_at=agy_step_ts,
+            ),
+        ],
+    )
+
+    index(clean, **{"opencode-native": oc_dir, ag.NAMESPACE: agy_dir / ag.NAMESPACE})
+    assert guard_codes(clean) == {
+        "oc-long-error": "opencode-lane",
+        f"{ag.ROOT}:1:0": None,
+        f"{ag.ROOT}:3:0": None,
+        f"{ag.ROOT}:5:0": "agy-lane",
+    }
