@@ -89,8 +89,8 @@ class AgySessionRow(SessionRow):
     POLICY: ClassVar[dict[str, str]] = {**SessionRow.POLICY, "cwd": LATEST}
 
 
-# What agy 1.5.25 writes (6 December 2026). Anything else is a parse issue, and the step still
-# fills what rows it can.
+# What agy 1.5.25 writes (6 December 2026), plus the step status INVALID agy has since written.
+# Anything else is a parse issue, and the step still fills what rows it can.
 STEP_TYPES = {
     "USER_INPUT",
     "PLANNER_RESPONSE",
@@ -100,7 +100,7 @@ STEP_TYPES = {
     "ERROR_MESSAGE",
 }
 STEP_SOURCES = {"USER_EXPLICIT", "MODEL", "SYSTEM", "SYSTEM_SDK"}
-STEP_STATUSES = {"DONE", "RUNNING", "ERROR", "CANCELED"}
+STEP_STATUSES = {"DONE", "RUNNING", "ERROR", "CANCELED", "INVALID"}
 STEP_FIELDS = {
     "step_index",
     "source",
@@ -125,7 +125,8 @@ SHELL_TOOLS = {"run_command"}
 # agy's one MCP tool: args {"ServerName", "ToolName", "Arguments"}.
 MCP_TOOL = "call_mcp_tool"
 ARTIFACT_ACTION = {"read_file": "read", "write_file": "written", "edit_file": "edited"}
-# A tool result's status -> (outcome, is_error, interrupted). RUNNING has no outcome yet.
+# A tool result's status -> (outcome, is_error, interrupted). RUNNING has no outcome yet, and
+# INVALID none at all.
 RESULT_OUTCOME = {
     "DONE": ("ok", False, None),
     "ERROR": ("error", True, None),
