@@ -267,3 +267,93 @@ def test_extract_orca_ids_from_synthetic_antigravity_transcript():
         "run_aabbccddeeff",
         "task_112233445566",
     )
+
+
+def test_extract_orca_ids_admits_child_dispatch_brief_and_rejects_parent_spawn_brief():
+    import antigravity_raw as ag
+
+    # Child-side Antigravity transcript: step 0 SYSTEM_MESSAGE from parent emits subagent_brief
+    # with role="user", detail={"source": "subagent_task"}, event_uid="<cid>:0".
+    child_ctx = FileContext(
+        path=f"/tmp/antigravity-local/{ag.CHILD}.agy.jsonl",
+        rel_path=f"antigravity-local/{ag.CHILD}.agy.jsonl",
+        namespace="antigravity-local",
+        agent="antigravity",
+        profile="local",
+        machine="test-host",
+        file_role="antigravity_raw",
+    )
+    child_parser = AntigravityParser(child_ctx, {})
+    child_rows = []
+    for idx, rec in enumerate(
+        [
+            ag.capture(ag.CHILD),
+            ag.step(
+                ag.CHILD,
+                0,
+                "SYSTEM_MESSAGE",
+                "SYSTEM",
+                content=ag.message(
+                    ag.ROOT,
+                    "Run ID: run_aabbccddeeff\nTask ID: task_998877665544\nChild work.",
+                ),
+            ),
+        ]
+    ):
+        child_rows.extend(child_parser.line(rec, LinePos(idx * 100, 100, idx + 1)))
+    child_rows.extend(child_parser.flush())
+    child_msgs = [r for r in child_rows if isinstance(r, MessageRow)]
+    assert any(m.message_class == "subagent_brief" for m in child_msgs)
+    # By default (root mode), subagent_brief is excluded.
+    assert structure.extract_session_orca_ids((m.message_class, m.text) for m in child_msgs) == (
+        None,
+        None,
+    )
+    # For a child session, filtered child-side subagent_brief yields the child's own Orca IDs.
+    child_filtered = [
+        (m.message_class, m.text)
+        for m in child_msgs
+        if structure.is_orca_source_message(
+            m.message_class,
+            is_child=True,
+            role=m.role,
+            detail_source=(m.detail or {}).get("source"),
+            event_uid=m.event_uid,
+        )
+    ]
+    assert structure.extract_session_orca_ids(child_filtered, allow_subagent_brief=True) == (
+        "run_aabbccddeeff",
+        "task_998877665544",
+    )
+
+    # Parent-side spawn brief (even if emitted by a child spawning a grandchild) must be rejected.
+    for is_child in (False, True):
+        assert not structure.is_orca_source_message(
+            "subagent_brief",
+            is_child=is_child,
+            role="user",
+            detail_source="subagent_tool",
+            event_uid="call1:brief",
+        )
+        assert not structure.is_orca_source_message(
+            "subagent_brief",
+            is_child=is_child,
+            role="assistant",
+            detail_source=None,
+            event_uid="codex:1",
+        )
+        assert not structure.is_orca_source_message(
+            "subagent_brief",
+            is_child=is_child,
+            role="user",
+            detail_source=None,
+            event_uid="toolu_1:brief",
+        )
+    # Root session never admits subagent_brief at all.
+    assert not structure.is_orca_source_message(
+        "subagent_brief",
+        is_child=False,
+        role="user",
+        detail_source="subagent_task",
+        event_uid="msg-1",
+    )

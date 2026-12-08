@@ -95,7 +95,13 @@ def _session(key: SessionKey, **kw) -> SessionRow:
 
 
 def _msg(
-    key: SessionKey, uid: str, off: int, cls: str, text: str, role: str = "user"
+    key: SessionKey,
+    uid: str,
+    off: int,
+    cls: str,
+    text: str,
+    role: str = "user",
+    detail: dict | None = None,
 ) -> MessageRow:
     return MessageRow(
         agent=key.agent,
@@ -108,6 +114,7 @@ def _msg(
         byte_offset=off * 100,
         byte_length=len(text),
         prompt_origin="typed" if cls in ("human_prompt", "queued_prompt") else None,
+        detail=detail,
     )
 
 
@@ -502,3 +509,233 @@ def test_orca_run_grouping_across_multi_umbrella_v5_runs_and_edit_closeout(db):
                 (run_id,),
             ).fetchone()
             assert row == (run_id, 2)
+
+
+def test_child_dispatch_brief_keeps_own_orca_task_id_without_misattributing_parent(db):
+    run_id = "run_aabbccddeeff"
+    root_task = "task_111111111111"
+    child1_task = "task_222222222222"
+    child2_task = "task_333333333333"
+    grandchild_task = "task_444444444444"
+
+    # Tree 1 (Antigravity): root has its own run+task, spawns child1 with parent-side spawn brief
+    # (subagent_tool, :brief), and child1 receives its own child-side subagent_brief (subagent_task)
+    # carrying child1_task.
+    root1 = SessionKey("antigravity", "agy-root")
+    child1 = SessionKey("antigravity", "agy-child")
+    _write(
+        db,
+        [
+            _session(root1),
+            _msg(
+                root1,
+                "r1-h1",
+                1,
+                "human_prompt",
+                f"Run ID: {run_id}\nTask ID: {root_task}\nCoordinate.",
+            ),
+            _msg(
+                root1,
+                "r1-call1:brief",
+                2,
+                "subagent_brief",
+                f"Run ID: {run_id}\nTask ID: {child1_task}\nSpawn brief for child1.",
+                detail={"source": "subagent_tool"},
+            ),
+            SubagentSpawnRow(
+                agent="antigravity",
+                spawn_uid="r1-call1",
+                session=root1,
+                byte_offset=200,
+                child_session_uid=child1.session_uid,
+                requested_type="worker",
+            ),
+        ],
+        rel="agy-root.jsonl",
+        agent="antigravity",
+    )
+    _write(
+        db,
+        [
+            _session(
+                child1,
+                is_subagent=True,
+                root_session_uid=root1.session_uid,
+                parent_session_uid=root1.session_uid,
+                agent_type="worker",
+            ),
+            _msg(
+                child1,
+                f"{child1.session_uid}:0",
+                3,
+                "subagent_brief",
+                f"Task ID: {child1_task}\nExecute child1 task.",
+                detail={"source": "subagent_task"},
+            ),
+        ],
+        rel="agy-child.jsonl",
+        agent="antigravity",
+    )
+
+    # Tree 2 (OpenCode): root has NO Orca IDs of its own, spawns child2 via parent-side spawn brief
+    # naming run_id + child2_task. Child2 receives its own child-side subagent_brief carrying
+    # run_id + child2_task, and also emits a parent-side spawn brief for a grandchild with
+    # grandchild_task. Root must remain unattributed; child2 must keep child2_task (not grandchild).
+    root2 = SessionKey("opencode", "oc-plain-root")
+    child2 = SessionKey("opencode", "oc-child")
+    _write(
+        db,
+        [
+            _session(root2),
+            _msg(root2, "r2-h1", 10, "human_prompt", "Ordinary interactive prompt."),
+            _msg(
+                root2,
+                "r2-call1:brief",
+                11,
+                "subagent_brief",
+                f"Run ID: {run_id}\nTask ID: {child2_task}\nParent spawn brief.",
+                detail={"source": "subagent_tool"},
+            ),
+            SubagentSpawnRow(
+                agent="opencode",
+                spawn_uid="r2-call1",
+                session=root2,
+                byte_offset=1100,
+                child_session_uid=child2.session_uid,
+                requested_type="senior",
+            ),
+        ],
+        rel="oc-plain-root.jsonl",
+        agent="opencode",
+    )
+    _write(
+        db,
+        [
+            _session(
+                child2,
+                is_subagent=True,
+                root_session_uid=root2.session_uid,
+                parent_session_uid=root2.session_uid,
+                agent_type="senior",
+            ),
+            _msg(
+                child2,
+                "c2-call-grand:brief",
+                12,
+                "subagent_brief",
+                f"Run ID: {run_id}\nTask ID: {grandchild_task}\nSpawn brief for grandchild.",
+                detail={"source": "subagent_tool"},
+            ),
+            _msg(
+                child2,
+                "c2-msg-0",
+                13,
+                "subagent_brief",
+                f"Run ID: {run_id}\nTask ID: {child2_task}\nExecute child2 task.",
+                detail={"source": "subagent_task"},
+            ),
+        ],
+        rel="oc-child.jsonl",
+        agent="opencode",
+    )
+
+    load.post_passes(db, None)
+    db.commit()
+
+    got = {
+        uid: (r, t)
+        for uid, r, t in db.execute(
+            "SELECT session_uid, orca_run_id, orca_task_id FROM ah.v_session_orchestration"
+        )
+    }
+    assert got == {
+        "agy-root": (run_id, root_task),
+        "agy-child": (run_id, child1_task),
+        "oc-plain-root": (None, None),
+        "oc-child": (run_id, child2_task),
+    }
+
+    tasks, sessions = db.execute(
+        "SELECT tasks, sessions FROM ah.v_orca_run_summary WHERE orca_run_id = %s", (run_id,)
+    ).fetchone()
+    assert (tasks, sessions) == (3, 3)
+
+
+def test_orca_run_summary_unions_loop_and_session_repositories(db):
+    run_id = "run_cafebabe1234"
+    cwd_a = "/home/alice/orca/workspaces/repo-a/wt-a"
+    cwd_b = "/home/alice/orca/workspaces/repo-b/wt-b"
+    auth_a = f"{cwd_a}/codex/run-20261208-1/AUTHORITY.md"
+    auth_a_body = "# Authority: repo-a run-20261208-1\nprotocol: v5\n\nScope.\n"
+
+    loop_root = SessionKey("antigravity", "run-repo-a")
+    non_loop = SessionKey("opencode", "run-repo-b")
+    _write(
+        db,
+        [
+            _session(
+                loop_root, cwd=cwd_a, git_remote_url="https://github.com/example-org/repo-a.git"
+            ),
+            _msg(
+                loop_root,
+                "ra-h1",
+                1,
+                "human_prompt",
+                f"Run ID: {run_id}\nTask ID: task_aaaa11112222\nRun loop in repo-a.",
+            ),
+            ToolCallRow(
+                agent="antigravity",
+                call_uid="ra-auth",
+                session=loop_root,
+                tool_name="write_file",
+                started_at=T0 + timedelta(seconds=10),
+                ended_at=T0 + timedelta(seconds=11),
+                outcome="ok",
+                byte_offset=200,
+            ),
+            ToolIoRow(
+                agent="antigravity",
+                io_uid="ra-auth",
+                session=loop_root,
+                ts=T0 + timedelta(seconds=10),
+                byte_offset=200,
+                kind="call",
+                call_uid="ra-auth",
+                tool_name="write_file",
+                input_text=json.dumps({"Path": auth_a, "Content": auth_a_body}),
+                output_text="ok",
+            ),
+        ],
+        rel="run-repo-a.jsonl",
+        agent="antigravity",
+    )
+    _write(
+        db,
+        [
+            _session(
+                non_loop, cwd=cwd_b, git_remote_url="https://github.com/example-org/repo-b.git"
+            ),
+            _msg(
+                non_loop,
+                "rb-h1",
+                2,
+                "human_prompt",
+                f"Run ID: {run_id}\nTask ID: task_bbbb33334444\nWork in repo-b without a loop.",
+            ),
+        ],
+        rel="run-repo-b.jsonl",
+        agent="opencode",
+    )
+
+    load.post_passes(db, None)
+    db.commit()
+
+    loop_runs, sessions, repos = db.execute(
+        "SELECT loop_runs, sessions, repos FROM ah.v_orca_run_summary WHERE orca_run_id = %s",
+        (run_id,),
+    ).fetchone()
+    assert (loop_runs, sessions) == (1, 2)
+    assert repos is not None
+    assert "github.com/example-org/repo-a" in repos
+    assert "github.com/example-org/repo-b" in repos
+    assert repos == sorted(set(repos))

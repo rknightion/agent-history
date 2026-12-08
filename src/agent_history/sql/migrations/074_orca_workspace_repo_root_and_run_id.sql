@@ -105,12 +105,21 @@ WHERE sp.agent IN ('antigravity', 'opencode')
   AND sp.requested_type ~* '^(worker|senior(-escalation)?|scout|reviewer|composer)$'
 ON CONFLICT DO NOTHING;
 
--- Enqueue existing sessions whose prompts mention Orca run/task identifiers so orca_run_id and
--- orca_task_id are projected on the next refresh without a rebuild.
+-- Enqueue existing sessions whose prompts or child dispatch briefs mention Orca run/task
+-- identifiers so orca_run_id and orca_task_id are projected on the next refresh without a rebuild.
 INSERT INTO ah.dirty_session (session_id)
 SELECT DISTINCT COALESCE(s.root_session_id, s.id)
 FROM ah.message m
 JOIN ah.session s ON s.id = m.session_id
-WHERE m.message_class IN ('human_prompt', 'queued_prompt', 'system_prompt', 'system_reminder', 'context_injection')
+WHERE (
+    m.message_class IN ('human_prompt', 'queued_prompt', 'system_prompt', 'system_reminder', 'context_injection')
+    OR (
+        m.message_class = 'subagent_brief'
+        AND (s.is_subagent OR s.parent_session_id IS NOT NULL)
+        AND m.role = 'user'
+        AND COALESCE(m.detail->>'source', '') <> 'subagent_tool'
+        AND m.event_uid !~ ':brief(:|$)'
+    )
+)
   AND (m.text ~* 'run_[0-9a-f]{8,}' OR m.text ~* 'task_[0-9a-f]{8,}')
 ON CONFLICT DO NOTHING;

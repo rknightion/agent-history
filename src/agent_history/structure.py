@@ -503,6 +503,8 @@ ORCA_MESSAGE_CLASSES = frozenset({
     "system_reminder",
     "context_injection",
 })
+ORCA_CHILD_MESSAGE_CLASSES = ORCA_MESSAGE_CLASSES | {"subagent_brief"}
+ORCA_PARENT_BRIEF_UID_RE = re.compile(r":brief(?::|$)")
 ORCA_RUN_ID_RE = re.compile(
     r"(?:\b(?:orca[_\s-]?)?run(?:\s+id|_?id)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
     r"|--run(?:\s+|=)|\brun:)[*_`'\"]*(run_[0-9a-f]{8,64})(?![0-9a-z_-])",
@@ -513,6 +515,30 @@ ORCA_TASK_ID_RE = re.compile(
     r"|--task(?:\s+|=)|\btask:)[*_`'\"]*(task_[0-9a-f]{8,64})(?![0-9a-z_-])",
     re.IGNORECASE,
 )
+
+
+def is_orca_source_message(
+    message_class: str | None,
+    *,
+    is_child: bool = False,
+    role: str | None = None,
+    detail_source: str | None = None,
+    event_uid: str | None = None,
+) -> bool:
+    """True when one message can supply its own session's Orca run/task identifiers.
+
+    Child sessions also admit their own initial dispatch `subagent_brief` (OpenCode/Antigravity
+    `subagent_task` or Claude workflow_agent), while parent-side spawn briefs (`subagent_tool`,
+    `:brief` event UIDs, or Codex/pi assistant spawn briefs) are always excluded so spawning a
+    child never misattributes the parent's (or a spawning child's) identity.
+    """
+    if message_class in ORCA_MESSAGE_CLASSES:
+        return True
+    if message_class != "subagent_brief" or not is_child:
+        return False
+    if role != "user" or detail_source == "subagent_tool":
+        return False
+    return not (event_uid and ORCA_PARENT_BRIEF_UID_RE.search(event_uid))
 
 
 def extract_orca_ids(text: str | None) -> tuple[str | None, str | None]:
@@ -529,12 +555,15 @@ def extract_orca_ids(text: str | None) -> tuple[str | None, str | None]:
 
 def extract_session_orca_ids(
     messages: Iterable[tuple[str | None, str | None]],
+    *,
+    allow_subagent_brief: bool = False,
 ) -> tuple[str | None, str | None]:
     """First extracted (orca_run_id, orca_task_id) across ordered (message_class, text) pairs."""
+    allowed = ORCA_CHILD_MESSAGE_CLASSES if allow_subagent_brief else ORCA_MESSAGE_CLASSES
     run_id: str | None = None
     task_id: str | None = None
     for cls, text in messages:
-        if cls not in ORCA_MESSAGE_CLASSES or not text:
+        if cls not in allowed or not text:
             continue
         found_run, found_task = extract_orca_ids(text)
         if run_id is None and found_run is not None:
@@ -552,13 +581,27 @@ def refresh_orca_ids(conn: psycopg.Connection) -> int:
     by_session: dict[int, list[tuple[str | None, str | None]]] = {}
     for session_id, cls, text in conn.execute(
         "SELECT m.session_id, m.message_class, m.text "
-        "FROM orch_tree t JOIN ah.message m ON m.session_id = t.session_id "
-        "WHERE m.message_class IN ('human_prompt', 'queued_prompt', 'system_prompt', 'system_reminder', 'context_injection') "
+        "FROM orch_tree t "
+        "JOIN ah.session s ON s.id = t.session_id "
+        "JOIN ah.message m ON m.session_id = t.session_id "
+        "WHERE ("
+        "    m.message_class IN ('human_prompt', 'queued_prompt', 'system_prompt', 'system_reminder', 'context_injection') "
+        "    OR ("
+        "        m.message_class = 'subagent_brief' "
+        "        AND (s.is_subagent OR s.parent_session_id IS NOT NULL) "
+        "        AND m.role = 'user' "
+        "        AND COALESCE(m.detail->>'source', '') <> 'subagent_tool' "
+        "        AND m.event_uid !~ ':brief(:|$)'"
+        "    )"
+        ") "
         "AND (m.text ~* 'run_[0-9a-f]{8,}' OR m.text ~* 'task_[0-9a-f]{8,}') "
         "ORDER BY m.session_id, m.seq NULLS LAST, m.ts, m.event_uid"
     ):
         by_session.setdefault(session_id, []).append((cls, text))
-    direct = {sid: extract_session_orca_ids(msgs) for sid, msgs in by_session.items()}
+    direct = {
+        sid: extract_session_orca_ids(msgs, allow_subagent_brief=True)
+        for sid, msgs in by_session.items()
+    }
     members = conn.execute(
         "SELECT t.session_id, t.root_id, s.orca_run_id, s.orca_task_id "
         "FROM orch_tree t JOIN ah.session s ON s.id = t.session_id"

@@ -408,12 +408,22 @@ WITH run_sessions AS (
     SELECT l.orca_run_id,
            count(*) AS loop_runs,
            count(*) FILTER (WHERE COALESCE(live.status, l.status) = 'finished') AS finished_loops,
-           array_agg(DISTINCT l.id ORDER BY l.id) AS loop_run_ids,
-           array_agg(DISTINCT l.repo_slug ORDER BY l.repo_slug) FILTER (WHERE l.repo_slug IS NOT NULL) AS loop_repos
+           array_agg(DISTINCT l.id ORDER BY l.id) AS loop_run_ids
     FROM ah.loop_run l
     LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
     WHERE l.orca_run_id IS NOT NULL
     GROUP BY l.orca_run_id
+), run_repos AS (
+    SELECT orca_run_id,
+           array_agg(DISTINCT repo_slug ORDER BY repo_slug) AS repos
+    FROM (
+        SELECT orca_run_id, repo_slug FROM run_sessions WHERE repo_slug IS NOT NULL
+        UNION
+        SELECT l.orca_run_id, l.repo_slug
+        FROM ah.loop_run l
+        WHERE l.orca_run_id IS NOT NULL AND l.repo_slug IS NOT NULL
+    ) u
+    GROUP BY orca_run_id
 )
 SELECT rs.orca_run_id,
        count(DISTINCT rs.orca_task_id) FILTER (WHERE rs.orca_task_id IS NOT NULL) AS tasks,
@@ -422,8 +432,7 @@ SELECT rs.orca_run_id,
        rl.loop_run_ids,
        count(*)::bigint AS sessions,
        count(*) FILTER (WHERE NOT rs.is_subagent)::bigint AS root_sessions,
-       COALESCE(rl.loop_repos, array_agg(DISTINCT rs.repo_slug ORDER BY rs.repo_slug)
-                               FILTER (WHERE rs.repo_slug IS NOT NULL)) AS repos,
+       rr.repos,
        array_agg(DISTINCT rs.namespace ORDER BY rs.namespace) AS namespaces,
        min(rs.first_event_at) AS first_event_at,
        max(rs.last_event_at) AS last_event_at,
@@ -437,7 +446,8 @@ SELECT rs.orca_run_id,
        COALESCE(sum(rs.priced_cost_usd), 0) AS priced_cost_usd
 FROM run_sessions rs
 LEFT JOIN run_loops rl ON rl.orca_run_id = rs.orca_run_id
-GROUP BY rs.orca_run_id, rl.loop_runs, rl.finished_loops, rl.loop_run_ids, rl.loop_repos;
+LEFT JOIN run_repos rr ON rr.orca_run_id = rs.orca_run_id
+GROUP BY rs.orca_run_id, rl.loop_runs, rl.finished_loops, rl.loop_run_ids, rr.repos;
 
 CREATE OR REPLACE FUNCTION ah.loop_compare(loop_ids bigint[])
 RETURNS SETOF ah.v_loop_summary LANGUAGE sql STABLE AS $$
