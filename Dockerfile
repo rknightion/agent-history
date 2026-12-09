@@ -12,7 +12,7 @@ RUN python -c 'import sys; assert sys.version_info[:2] == (3, 15)' && \
     mkdir -p /state /var/lib/alloy/textfile-agent-history && \
     chown 10001:10001 /state /var/lib/alloy/textfile-agent-history
 
-FROM cgr.dev/chainguard/python:latest@sha256:ef6eef15e1808d37277091a68a08bab6ef56c3b505899b9a58d50300d948c0ee
+FROM cgr.dev/chainguard/python:latest@sha256:79e8f773b2fee7ff2dce522df8de46877411cf588a6d3b8180d0f925fec90d0a
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /app /app
