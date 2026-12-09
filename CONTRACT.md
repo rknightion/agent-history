@@ -457,8 +457,8 @@ by `<session_id>:<key>`) and `blob_v2` (a `blob_v2` row, keyed by `id`, with the
 message type or part type is a parse issue (`unknown_type`, its detail naming `format/`, `record/`,
 `message/` or `part/` and the value), never a crash.
 
-**Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.4.5 (observed
-6 December 2026), exported or not; the agent-history change that adopts a new OpenCode version
+**Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.5.0 (observed
+9 December 2026), exported or not; the agent-history change that adopts a new OpenCode version
 updates it. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
 `instruction_entry` or `blob_v2` body that is not in its table's set is an `unknown_field` parse issue
 (detail `column/<table>.<column>`, with `session_v2`, `session_message`, `session_part`, `job`, `blob`,

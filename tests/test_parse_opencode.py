@@ -412,6 +412,37 @@ def _body(record: dict, name: str) -> dict:
     return record[name]
 
 
+SCHEMA_250 = {
+    **SCHEMA_245,
+    "artifact": [
+        "id",
+        "project_id",
+        "session_id",
+        "directory",
+        "provider",
+        "title",
+        "entry",
+        "url",
+        "time_created",
+        "time_updated",
+        "visibility",
+        "destination",
+        "manifest",
+        "receipt",
+    ],
+    "codemode_repl_blob": ["hash", "bytes", "data"],
+    "codemode_repl_blob_ref": ["session_id", "hash"],
+    "codemode_repl_session": [
+        "session_id",
+        "visible_seq",
+        "root_blob",
+        "bytes",
+        "time_updated",
+        "metadata",
+    ],
+}
+
+
 def test_known_columns_raise_nothing_and_the_schema_record_is_counted(tmp_path):
     records = [
         oc.session(oc.ROOT, oc.T0),
@@ -424,6 +455,17 @@ def test_known_columns_raise_nothing_and_the_schema_record_is_counted(tmp_path):
     assert ("opencode", "schema", "") in {
         (r["agent"], r["record_type"], r["subtype"]) for r in store.rows("record_type_seen")
     }
+
+
+def test_opencode_250_schema_tables_raise_no_drift(tmp_path):
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "schema", oc.ROOT, oc.T0 + 1, "schema", tables=SCHEMA_250, opencodeVersion="2.5.0"
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == []
 
 
 def test_unknown_session_column_is_one_issue_per_file_and_column(tmp_path):

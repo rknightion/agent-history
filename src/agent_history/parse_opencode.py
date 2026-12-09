@@ -69,7 +69,8 @@ FORMAT = "opencode.v2"
 # Bump when a change must reach rows already indexed: the loader purges and reparses each native
 # file whose stored version differs (the files own all their rows).
 # 2: MCP server and tool on direct MCP calls, and Code Mode inner calls as their own rows.
-PARSER_VERSION = "2"
+# 3: adopt OpenCode 2.4.6+/2.5.0 schema tables (artifact, codemode_repl_*).
+PARSER_VERSION = "3"
 HOOKS_PARSER_VERSION = "1"
 
 EXPORT_RECORDS = {
@@ -84,7 +85,7 @@ EXPORT_RECORDS = {
     "instruction_entry",
     "blob_v2",
 }
-# Every table and column OpenCode 2.4.5 holds (read live on 6 December 2026), exported or not. A
+# Every table and column OpenCode 2.5.0 holds (read live on 9 December 2026), exported or not. A
 # name outside it is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue. Update
 # it in the change that adopts a new OpenCode version.
 KNOWN_COLUMNS: dict[str, frozenset[str]] = {
@@ -408,6 +409,47 @@ KNOWN_COLUMNS: dict[str, frozenset[str]] = {
             "time_created",
             "time_updated",
             "width",
+        )
+    ),
+    "artifact": frozenset(
+        (
+            "destination",
+            "directory",
+            "entry",
+            "id",
+            "manifest",
+            "project_id",
+            "provider",
+            "receipt",
+            "session_id",
+            "time_created",
+            "time_updated",
+            "title",
+            "url",
+            "visibility",
+        )
+    ),
+    "codemode_repl_blob": frozenset(
+        (
+            "bytes",
+            "data",
+            "hash",
+        )
+    ),
+    "codemode_repl_blob_ref": frozenset(
+        (
+            "hash",
+            "session_id",
+        )
+    ),
+    "codemode_repl_session": frozenset(
+        (
+            "bytes",
+            "metadata",
+            "root_blob",
+            "session_id",
+            "time_updated",
+            "visible_seq",
         )
     ),
 }
