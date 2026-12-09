@@ -197,7 +197,8 @@ PR_URL_RE = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/p
 PR_ACTIONS = {"create", "merge", "edit", "close", "ready", "reopen", "review", "comment", "view"}
 
 KNOWN_TOP = {"session_meta", "turn_context", "response_item", "event_msg", "token_usage_record",
-             "compacted", "world_state", "inter_agent_communication_metadata"}
+             "compacted", "world_state", "inter_agent_communication_metadata", "retained_context"}
+KNOWN_RETAINED = {"verified_answer"}
 KNOWN_RESPONSE = {"message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
                   "custom_tool_call_output", "agent_message", "tool_search_call", "tool_search_output",
                   "web_search_call", "local_shell_call", "image_generation_call",
@@ -673,6 +674,7 @@ class CodexParser:
         unknown = rtype not in KNOWN_TOP or \
             (rtype == "response_item" and ptype not in KNOWN_RESPONSE) or \
             (rtype == "event_msg" and ptype not in KNOWN_EVENT) or \
+            (rtype == "retained_context" and ptype not in KNOWN_RETAINED) or \
             (bool(itype) and itype not in KNOWN_ITEMS)
         if unknown:
             self._unknown.setdefault(f"{rtype}/{sub}", pos.byte_offset)
@@ -1430,10 +1432,16 @@ class CodexParser:
             # Index effort in existing session state; subsequent turns inherit it at task_started.
             reasoning = p.get("reasoning")
             effort = as_str(reasoning.get("effort")) if isinstance(reasoning, dict) else None
+            rows: list[Row] = []
             if effort:
+                key = self._key()
+                if key is not None and ts is not None and self.s["effort"] and effort != self.s["effort"]:
+                    rows.append(SessionEventRow(AGENT, uid, key, ts, "effort_change", pos.byte_offset,
+                                                _turn_of(p) or self.s.get("cur"), effort,
+                                                {"from": self.s["effort"]}))
                 self.s["effort"] = effort
                 self.s["effort_configured"] = True
-            return []
+            return rows
         key = self._key()
         if key is None or ts is None:
             return []
@@ -1953,7 +1961,46 @@ class CodexParser:
                                     as_str(goal.get("status")),
                                     {"tokens_used": as_int(goal.get("tokensUsed")),
                                      "time_used_s": as_int(goal.get("timeUsedSeconds"))})]
+        if ptype in {"error", "stream_error"}:
+            kind = "api_error" if ptype == "error" else "stream_error"
+            value, detail = self._error_detail(p, ptype)
+            return [SessionEventRow(AGENT, uid, key, ts, kind, pos.byte_offset,
+                                    as_str(p.get("turn_id")) or self.s.get("cur"), value,
+                                    detail or None)]
+        if ptype in {"entered_review_mode", "exited_review_mode"}:
+            return [SessionEventRow(AGENT, uid, key, ts, "review_mode", pos.byte_offset,
+                                    as_str(p.get("turn_id")) or self.s.get("cur"),
+                                    "enter" if ptype == "entered_review_mode" else "exit")]
         return []
+
+    @staticmethod
+    def _error_detail(p: dict[str, Any], default: str) -> tuple[str, dict[str, Any]]:
+        info = p.get("codex_error_info")
+        detail: dict[str, Any] = {}
+        if isinstance(info, str) and info:
+            value = info[:200]
+            detail["error_info"] = info[:120]
+        elif isinstance(info, dict) and info:
+            raw_key = next(iter(info))
+            first_key = str(raw_key)
+            value = first_key[:200]
+            detail["error_info"] = first_key[:120]
+            inner = info[raw_key]
+            if isinstance(inner, dict):
+                status = as_int(inner.get("http_status_code"))
+                if status is not None:
+                    detail["http_status_code"] = status
+        else:
+            value = (as_str(p.get("code")) or as_str(p.get("error_type")) or default)[:200]
+        code = as_str(p.get("code"))
+        if code:
+            detail["code"] = code[:80]
+        if isinstance(p.get("will_retry"), bool):
+            detail["will_retry"] = p["will_retry"]
+        msg = as_str(p.get("message"))
+        if msg:
+            detail["message"] = msg[:200]
+        return value, detail
 
     def _item(self, item: dict[str, Any], itype: str, p: dict[str, Any], ts: datetime, pos: LinePos,
               uid: str) -> list[Row]:
@@ -1993,6 +2040,23 @@ class CodexParser:
         if itype == "Reasoning":
             return self._reasoning_part(self._strings(item.get("summary_text")), self._strings(item.get("raw_content")),
                                         "item_completed", ts, pos, uid, turn_id)
+        if itype == "ContextCompaction":
+            key = self._key()
+            started = p.get("started_at_ms")
+            completed = p.get("completed_at_ms")
+            if (key is None or type(started) is not int or type(completed) is not int
+                    or started <= 0 or completed <= 0 or completed < started):
+                return []
+            duration_ms = completed - started
+            if duration_ms > 2_147_483_647:
+                return []
+            lc = self.s.get("lc")
+            if isinstance(lc, dict) and (not lc.get("t") or not turn_id or lc["t"] == turn_id):
+                self.s["lc"] = None
+                return [CompactionRow(AGENT, lc["u"], key, parse_ts(lc.get("ts")) or ts,
+                                      lc["bo"], lc.get("t"), duration_ms=duration_ms)]
+            return [CompactionRow(AGENT, uid, key, ts, pos.byte_offset, turn_id,
+                                  duration_ms=duration_ms)]
         if itype in OP_ITEMS:
             return self._op(item, itype, p, turn_id, ts, pos, uid)
         return []
@@ -2197,6 +2261,7 @@ class CodexParser:
         latest = p.get("latest_token_usage_record")
         usage = latest.get("usage") if isinstance(latest, dict) and isinstance(latest.get("usage"), dict) else {}
         turn_id = self.s.get("cur")
+        self.s["lc"] = {"u": uid, "t": turn_id, "bo": pos.byte_offset, "ts": ts.isoformat()}
         rows: list[Row] = [CompactionRow(
             AGENT, uid, key, ts, pos.byte_offset, turn_id, pre_tokens=as_int(usage.get("input_tokens")),
             window_number=as_int(p.get("window_number")), window_id=as_str(p.get("window_id")),

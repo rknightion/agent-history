@@ -1624,3 +1624,117 @@ def test_automode_unchecked_refusal_is_its_own_denial_kind(tmp_path):
     assert calls["toolu_am2"]["denial_kind"] == "permission-rule"
     events = {r["event_uid"]: r["value"] for r in by(store, "session_event", kind="denial")}
     assert events == {"toolu_am1:denial": "automode-unchecked", "toolu_am2:denial": "permission-rule"}
+
+
+def test_isolation_latch_is_known_without_issues(tmp_path):
+    records = [
+        {"type": "isolation-latch", "sessionId": "telemetry", "isolation": "worktree"},
+        {"type": "user", "sessionId": "telemetry", "uuid": "u-iso",
+         "timestamp": "2026-12-01T10:00:00Z", "message": {"role": "user", "content": "hi"}},
+    ]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i for i in store.issues if i.kind == "unknown_type"]
+    assert "isolation-latch" in {r["record_type"] for r in store.rows("record_type_seen")}
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_derived_from_emits_continuations_skips_self_and_flushes_pending_ts(tmp_path, batch_lines):
+    path = tmp_path / "telemetry.jsonl"
+    records = [
+        # Appears before any timestamp: exercises pending flush across batch boundaries.
+        {"type": "derived-from", "v": 1, "sessionId": "telemetry",
+         "sessions": [
+             {"id": "parent-clear", "type": "claude_code_session", "via": "clear"},
+             {"sessionId": "parent-compact", "type": "claude_code_session", "via": "compact"},
+             {"id": "parent-unknown", "type": "claude_code_session", "via": "handoff"},
+             {"id": "telemetry", "type": "claude_code_session", "via": "clear"},  # self-link skipped
+         ]},
+        # Fallback top-level sessionId when sessions list is absent.
+        {"type": "derived-from", "v": 1, "sessionId": "parent-fallback", "via": "compact"},
+        {"type": "user", "sessionId": "telemetry", "uuid": "u-derived-1",
+         "timestamp": "2026-12-01T10:00:05Z", "message": {"role": "user", "content": "hello"}},
+        # After timestamp: resolves immediately from eff_ts.
+        {"type": "derived-from", "v": 1, "sessionId": "telemetry",
+         "sessions": [{"id": "parent-later", "type": "local", "via": "clear"}]},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    store = MemStore()
+    ctx_file = FileContext(str(path), "claude-test/telemetry.jsonl", "claude-test", "claude", "test", None, "main")
+    run_file(ClaudeParser, ctx_file, store, batch_lines=batch_lines)
+    assert not [i for i in store.issues if i.kind in ("unknown_type", "session_mismatch")]
+    got = {(r["child_uid"], r["parent_uid"], r["kind"], r["evidence"]) for r in store.rows("session_continuation")}
+    assert got == {
+        ("telemetry", "parent-clear", "clear", "derived-from"),
+        ("telemetry", "parent-compact", "compaction_continuation", "derived-from"),
+        ("telemetry", "parent-unknown", "other", "derived-from"),
+        ("telemetry", "parent-fallback", "compaction_continuation", "derived-from"),
+        ("telemetry", "parent-later", "clear", "derived-from"),
+    }
+    assert all(r["ts"] == datetime(2026, 12, 1, 10, 0, 5, tzinfo=UTC) for r in store.rows("session_continuation"))
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_api_request_route_repl_mode_tag_system_notice_and_thinking_drop(tmp_path, batch_lines):
+    path = tmp_path / "telemetry.jsonl"
+    records = [
+        # Pre-timestamp metadata records: must defer and flush on the first timestamp.
+        {"type": "api-request-route", "provider": "anthropic", "credential": "oauth", "sessionId": "telemetry"},
+        {"type": "repl-mode", "replMode": True, "sessionId": "telemetry"},
+        {"type": "tag", "tag": "release-check", "sessionId": "telemetry"},
+        {"type": "user", "sessionId": "telemetry", "uuid": "u-1",
+         "timestamp": "2026-12-01T11:00:00Z", "message": {"role": "user", "content": "check"}},
+        {"type": "repl-mode", "replMode": False, "sessionId": "telemetry"},
+        # Invalid replMode must not emit a bogus event.
+        {"type": "repl-mode", "replMode": "yes", "sessionId": "telemetry"},
+        {"type": "system", "subtype": "informational", "uuid": "sys-info-1", "sessionId": "telemetry",
+         "timestamp": "2026-12-01T11:00:02Z", "level": "info", "tag": "compacted_while_away",
+         "content": "Conversation compacted while you were away"},
+        {"type": "system", "subtype": "informational", "uuid": "sys-info-2", "sessionId": "telemetry",
+         "timestamp": "2026-12-01T11:00:03Z", "level": "warning"},
+        {"type": "attachment", "uuid": "att-td-1", "sessionId": "telemetry",
+         "timestamp": "2026-12-01T11:00:04Z", "requestId": "req_fallback",
+         "attachment": {
+             "type": "thinking_drop",
+             "newlyDropped": 3,
+             "thinkingBlocksSent": 2,
+             "thinkingTurnsSent": 1,
+             "model": "synthetic-claude",
+             "requestId": "req_td_1",
+         }},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    store = MemStore()
+    ctx_file = FileContext(str(path), "claude-test/telemetry.jsonl", "claude-test", "claude", "test", None, "main")
+    run_file(ClaudeParser, ctx_file, store, batch_lines=batch_lines)
+    assert not [i for i in store.issues if i.kind == "unknown_type"]
+
+    session = one(store, "session")
+    assert session["model_provider"] == "anthropic"
+
+    route = one(store, "session_event", kind="api_request_route")
+    assert route["value"] == "anthropic" and route["detail"] == {"credential": "oauth"}
+    assert route["ts"] == datetime(2026, 12, 1, 11, 0, 0, tzinfo=UTC)
+
+    repls = sorted(by(store, "session_event", kind="repl_mode"), key=lambda r: r["byte_offset"])
+    assert [r["value"] for r in repls] == ["true", "false"]
+
+    tag = one(store, "session_event", kind="tag")
+    assert tag["value"] == "release-check"
+
+    notices = sorted(by(store, "session_event", kind="system_notice"), key=lambda r: r["event_uid"])
+    assert [(n["value"], n["detail"]) for n in notices] == [
+        ("compacted_while_away", {"tag": "compacted_while_away", "level": "info"}),
+        ("warning", {"level": "warning"}),
+    ]
+
+    td = one(store, "session_event", kind="thinking_drop")
+    assert td["value"] == "synthetic-claude"
+    assert td["detail"] == {
+        "newlyDropped": 3,
+        "thinkingBlocksSent": 2,
+        "thinkingTurnsSent": 1,
+        "model": "synthetic-claude",
+        "requestId": "req_td_1",
+    }
+    # thinking_drop stays out of ah.message (telemetry event only).
+    assert not [m for m in store.rows("message") if (m.get("detail") or {}).get("source") == "thinking_drop"]

@@ -226,9 +226,9 @@ an unambiguously complete reserved wrapper inherit its outer class without defin
 Recognisers do not guess away provenance; stored content is retained losslessly. Updated parser versions require retained transcripts to be re-parsed or rebuilt before
 historical search and class counts reflect this boundary.
 
-A pi session or lane file, or an OpenCode native export or hooks file, indexed under an older
-parser version is purged and reparsed from byte zero on the next refresh (`parse_issue` kind
-`parser_reparsed`), once the whole file reads back.
+A pi session or lane file, an OpenCode native export or hooks file, or an Antigravity raw file,
+indexed under an older parser version is purged and reparsed from byte zero on the next refresh
+(`parse_issue` kind `parser_reparsed`), once the whole file reads back.
 pi artifact files replay from version `6` to `6-links1` in place, and pi progress files are outside
 this check. Any other indexed file whose parser version changed is refused (`status = 'error'`, kind
 `parser_upgraded`) until `agent-history rebuild`.
@@ -449,20 +449,20 @@ message id: the `session_message` row with `data`, its `session_part` rows as `p
 referenced blob, base64), `job` (background job rows) and `removed` (a message that no longer
 exists). Plugin records: `context` (the system parts and tool listing of one model request, once
 per distinct hash) and `nested_call` (one Code Mode inner call, with `parentCallID` naming its
-`execute` call when known). Four more export records carry what the database holds beyond a
+`execute` call when known). Five more export records carry what the database holds beyond a
 transcript: `schema` (`tables`: every table name mapped to its column names; `opencodeVersion`),
 `inbox` (a `session_inbox` row, keyed by `id`), `instruction_entry` (an `instruction_entry` row, keyed
-by `<session_id>:<key>`) and `blob_v2` (a `blob_v2` row, keyed by `id`, with the exporter's base64
-`data`). A row body sits under the record's own name, as `job` does. An unknown record kind,
+by `<session_id>:<key>`), `blob_v2` (a `blob_v2` row, keyed by `id`, with the exporter's base64
+`data`) and `automation` (an `automation` row, keyed by `id`). A row body sits under the record's own name, as `job` does. An unknown record kind,
 message type or part type is a parse issue (`unknown_type`, its detail naming `format/`, `record/`,
 `message/` or `part/` and the value), never a crash.
 
 **Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.5.0 (observed
 9 December 2026), exported or not; the agent-history change that adopts a new OpenCode version
 updates it. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
-`instruction_entry` or `blob_v2` body that is not in its table's set is an `unknown_field` parse issue
+`instruction_entry`, `blob_v2` or `automation` body that is not in its table's set is an `unknown_field` parse issue
 (detail `column/<table>.<column>`, with `session_v2`, `session_message`, `session_part`, `job`, `blob`,
-`session_inbox`, `instruction_entry` or `blob_v2` as the table). A `schema` record is checked the same
+`session_inbox`, `instruction_entry`, `blob_v2` or `automation` as the table). A `schema` record is checked the same
 way for every table it names, so a new column of a table that is not exported is reported too, and a
 table outside the known set is `unknown_type` `table/<name>`. Each detail is raised once per file, and
 the record still fills every row it can. Parse issues are keyed by file, byte offset and kind, so
@@ -575,14 +575,18 @@ message type.
   `instruction_entry` values are `system_prompt` rows keyed by content like `instructions`
   (`detail.source` `instruction_entry`, its `key` and `removed`), so an entry added and later removed,
   which neither resolved state holds, keeps its text.
+  `automation` records are `automation` session events (value `status` or `name`, `detail` carrying
+  bounded scalar metadata `id`, `name`, `trigger`, `status`, `run_count`, `failures`, `last_run_at`,
+  `last_message_id` and `last_outcome`, omitting unbounded `action`, `state` and `last_output` text).
 - `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
   `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
   The hooks file names no MCP servers, so these rows carry no MCP columns. An inner call the hooks
   file records is also an export row (`<execute call id>/<index>`, above): the two cannot be paired,
   as the hooks file writes calls in completion order and the export in start order, so count Code
   Mode calls from the export rows (`meta.nested_index`), and MCP calls by `mcp_server`.
-- Parser version 2 (MCP columns and Code Mode inner rows) reparses every `opencode_v2` file once,
-  so rows indexed before it gain them; the hooks parser version is unchanged.
+- Parser version 2 (MCP columns and Code Mode inner rows) and version 3 (OpenCode 2.5.0 schema
+  tables and `automation` records) reparse every `opencode_v2` file once; the hooks parser version
+  is unchanged.
 
 ### Antigravity raw transcripts
 
@@ -682,11 +686,16 @@ session row until a rebuild, as OpenCode's legacy lanes do.
   parent's first message is the `subagent_brief` (turn origin `subagent_brief`) and later ones are
   `agent_message` (origin `peer`); anything else is a `system_reminder` in the open turn.
 - `CHECKPOINT` is a `compaction` row, a `compaction` session event and a `compaction_summary`
-  (its `content`). `ERROR_MESSAGE` is an `error` session event (value the status) and a
+  (its `content`). When integer token counts (`input_tokens`, `cache_read_tokens`, `output_tokens`)
+  are present, `compaction.pre_tokens` is the sum of recorded input and cache-read tokens (NULL when
+  neither is recorded), and a synthetic `llm_call` (`response_id` `<conversationId>:<step_index>:compaction`,
+  `stop_reason` `compaction`, `model` from the step else the session's model) records the compaction
+  usage, excluded from conversation call counts like OpenCode and pi. Parser version 3 added this
+  and reparses every raw file once. `ERROR_MESSAGE` is an `error` session event (value the status) and a
   `system_reminder` with its text. A step's `error` field outside a result is a `system_reminder`
   (`:error`).
 
-### pi compaction session events
+### pi compaction and custom session events
 
 Each recorded pi compaction also produces `ah.session_event` kind `compaction` with the same
 `event_uid` as `ah.compaction`. `detail.before_tokens` is the recorded `tokensBefore` value when
@@ -699,6 +708,11 @@ model usage and rollups are unchanged. Branch summaries are not asserted to be c
 Unknown before/after measurements are independent. Validly recorded zero is known; absence,
 invalid values and inferred summary-token estimates are not zero. Historical session-event rows
 require retained transcripts to be re-parsed or rebuilt after the parser version changes.
+
+A pi `custom` entry with `customType` `loop-root-context-budget` produces `ah.session_event` kind
+`context_budget` (value `latched` when `data.latched` is boolean true, else `active`, with scalar
+`attempts`, `latched`, `binding` and `v` fields in `detail`). Parser version 14 added this and
+reparses existing pi session and lane files once.
 
 ### Nullable transcript telemetry
 
@@ -782,7 +796,33 @@ Codex `task_started.turn_attribution.turn_trigger` supplies `ah.turn.origin_hint
 `thread_settings.model_provider_id` is kept as `model_provider` in the `thread_settings` session
 event detail. Account and user identifiers in the same records stay unindexed.
 
-These fields are additive: the Claude and Codex parser versions are unchanged, and rows indexed
+Additional additive Claude and Codex records indexed without a schema migration or parser-version
+bump (Claude and Codex are outside `REPARSE_ROLES`, so bumping their parser versions would stop
+existing indexed files with `parser_upgraded` until a full rebuild; rows indexed earlier pick these
+up on a rebuild):
+
+- Claude `isolation-latch` is recognised as client resume bookkeeping (counted in `record_type_seen`,
+  no parse issue). `derived-from` emits `ah.session_continuation` rows (`evidence = 'derived-from'`,
+  `via` mapped `clear` -> `clear`, `compact` -> `compaction_continuation`, else `other`, skipping
+  self-links, deferring pre-timestamp records until the first observed timestamp).
+  `api-request-route` populates `ah.session.model_provider` and emits `api_request_route`
+  (`value = provider`, `detail.credential`). `system` subtype `informational` emits `system_notice`
+  (`value = tag` else `level` else `informational`, bounded `tag`/`level` in `detail`). `repl-mode`
+  emits `repl_mode` (`"true"`/`"false"`), `tag` emits `tag`, and `attachment` subtype
+  `thinking_drop` emits `thinking_drop` (`value = model`, scalar `newlyDropped`,
+  `thinkingBlocksSent`, `thinkingTurnsSent`, `model` and `requestId` in `detail`, staying out of
+  `ah.message`).
+- Codex `retained_context` with `payload.type = 'verified_answer'` is recognised as compaction
+  bookkeeping (unknown `retained_context` subtypes still report `unknown_type`).
+  `event_msg/item_completed` for `ContextCompaction` computes `duration_ms` from positive
+  `started_at_ms`/`completed_at_ms` and merges `duration_ms` onto the paired `ah.compaction` row
+  (or emits a compaction row if none preceded it). `event_msg/error` and `event_msg/stream_error`
+  emit `api_error` and `stream_error` session events with bounded scalar error details;
+  `entered_review_mode` and `exited_review_mode` emit `review_mode` (`"enter"`/`"exit"`); and
+  `response_item/configuration_update` emits `effort_change` when effort changes (matching
+  `turn_context`).
+
+These fields are additive: the Claude and Codex parser versions remain `"10"`, and rows indexed
 before them keep NULL or lack the keys until their transcripts are re-read by a rebuild. Existing
 sidecars are picked up as new sources on the next pass.
 

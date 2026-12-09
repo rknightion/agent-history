@@ -152,7 +152,8 @@ AGENT = "pi"
 # Version 11 reclassifies the current pi-subagents parent wake text as a task notification.
 # Version 12 records the tools a codemode script ran (`nestedCalls`) as their own tool_call and tool_io rows.
 # Version 13 replays tool results to distinguish unknown outcomes and recover retained bash exit codes.
-PARSER_VERSION = "13"  # Additive lane usage identity does not invalidate indexed sources or parser state.
+# Version 14 indexes custom loop-root-context-budget entries as context_budget session events.
+PARSER_VERSION = "14"
 # The exact user-role wake texts pi-subagents sends after a pending subagent notice, oldest first.
 PARENT_WAKE_TEXTS = frozenset({
     "Subagent updates above.",
@@ -589,6 +590,25 @@ class PiParser:
                 if root in speeds and lanes in speeds:
                     rows.append(SessionEventRow(AGENT, uid, self._key(), ts, "speed_change", pos.byte_offset,
                                                 self.s["cur"], root, {"lanes": lanes}))
+        elif rtype == "custom" and record.get("customType") == "loop-root-context-budget":
+            data = record.get("data")
+            if isinstance(data, dict):
+                latched = data.get("latched") if type(data.get("latched")) is bool else None
+                detail: dict[str, Any] = {}
+                attempts = _recorded_int(data.get("attempts"))
+                if attempts is not None:
+                    detail["attempts"] = attempts
+                if latched is not None:
+                    detail["latched"] = latched
+                binding = as_str(data.get("binding"))
+                if binding:
+                    detail["binding"] = binding[:120]
+                ver = _recorded_int(data.get("v"))
+                if ver is not None:
+                    detail["v"] = ver
+                rows.append(SessionEventRow(AGENT, uid, self._key(), ts, "context_budget", pos.byte_offset,
+                                            self.s["cur"], "latched" if latched else "active",
+                                            detail or None))
         elif rtype == "session_info":
             name = as_str(record.get("name"))
             if name:

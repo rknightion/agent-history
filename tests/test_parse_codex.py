@@ -1085,3 +1085,104 @@ def test_desktop_ambient_outputs_are_context_not_orphans(tmp_path):
         "ambient_output"}
     assert not store.rows("tool_call") and not store.rows("tool_io")
     assert [(i.kind, i.line_number) for i in store.issues] == [("orphan_output", 10)]
+
+
+def test_retained_context_verified_answer_is_known_but_unknown_subtype_reports_drift(tmp_path):
+    records = [
+        {"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"id": P}},
+        {"timestamp": "2026-12-01T10:00:01Z", "type": "retained_context",
+         "payload": {"type": "verified_answer", "answer": "synthetic"}},
+        {"timestamp": "2026-12-01T10:00:02Z", "type": "retained_context",
+         "payload": {"type": "future_subtype", "data": "x"}},
+    ]
+    store = load_records(tmp_path, records)
+    assert [(i.kind, i.detail) for i in store.issues] == [
+        ("unknown_type", "retained_context/future_subtype")
+    ]
+    seen = {(r["record_type"], r["subtype"]) for r in store.rows("record_type_seen")}
+    assert ("retained_context", "verified_answer") in seen
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_context_compaction_item_completed_merges_duration_ms(tmp_path, batch_lines):
+    records = [
+        {"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"id": P}, "ordinal": 0},
+        {"timestamp": "2026-12-01T10:00:01Z", "type": "event_msg",
+         "payload": {"type": "task_started", "turn_id": "t1"}, "ordinal": 1},
+        {"timestamp": "2026-12-01T10:00:05Z", "type": "compacted",
+         "payload": {"window_number": 2, "window_id": "w2", "previous_window_id": "w1",
+                     "latest_token_usage_record": {"usage": {"input_tokens": 50000}}}, "ordinal": 2},
+        {"timestamp": "2026-12-01T10:00:06Z", "type": "event_msg",
+         "payload": {"type": "item_completed", "thread_id": P, "turn_id": "t1",
+                     "started_at_ms": 1796119202500, "completed_at_ms": 1796119205500,
+                     "item": {"type": "ContextCompaction", "id": "cc-1"}}, "ordinal": 3},
+        # Invalid timing (completed < started, or non-positive) must not emit or corrupt rows.
+        {"timestamp": "2026-12-01T10:00:07Z", "type": "event_msg",
+         "payload": {"type": "item_completed", "thread_id": P, "turn_id": "t1",
+                     "started_at_ms": 2000, "completed_at_ms": 1000,
+                     "item": {"type": "ContextCompaction", "id": "cc-bad"}}, "ordinal": 4},
+        # Standalone ContextCompaction (no preceding compacted line) still emits with duration_ms.
+        {"timestamp": "2026-12-01T10:00:10Z", "type": "event_msg",
+         "payload": {"type": "task_started", "turn_id": "t2"}, "ordinal": 5},
+        {"timestamp": "2026-12-01T10:00:12Z", "type": "event_msg",
+         "payload": {"type": "item_completed", "thread_id": P, "turn_id": "t2",
+                     "started_at_ms": 1796119210000, "completed_at_ms": 1796119211750,
+                     "item": {"type": "ContextCompaction", "id": "cc-2"}}, "ordinal": 6},
+    ]
+    path = tmp_path / "compaction.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    store, _ = load("compaction.jsonl", path=path, batch_lines=batch_lines)
+    compactions = sorted(store.rows("compaction"), key=lambda r: r["byte_offset"])
+    assert len(compactions) == 2
+    assert (compactions[0]["event_uid"], compactions[0]["pre_tokens"], compactions[0]["duration_ms"],
+            compactions[0]["window_id"]) == (f"{P}:2", 50000, 3000, "w2")
+    assert (compactions[1]["event_uid"], compactions[1]["turn_key"], compactions[1]["duration_ms"]) == (
+        f"{P}:6", "t2", 1750)
+
+
+def test_codex_error_stream_error_review_mode_and_config_effort_events(tmp_path):
+    long_msg = "x" * 500
+    records = [
+        {"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"id": P}, "ordinal": 0},
+        {"timestamp": "2026-12-01T10:00:01Z", "type": "event_msg",
+         "payload": {"type": "task_started", "turn_id": "t1"}, "ordinal": 1},
+        {"timestamp": "2026-12-01T10:00:01Z", "type": "turn_context",
+         "payload": {"turn_id": "t1", "effort": "medium"}, "ordinal": 2},
+        {"timestamp": "2026-12-01T10:00:02Z", "type": "response_item",
+         "payload": {"type": "configuration_update", "reasoning": {"effort": "xhigh"}}, "ordinal": 3},
+        # Unchanged effort must not emit a duplicate effort_change event.
+        {"timestamp": "2026-12-01T10:00:03Z", "type": "response_item",
+         "payload": {"type": "configuration_update", "reasoning": {"effort": "xhigh"}}, "ordinal": 4},
+        {"timestamp": "2026-12-01T10:00:04Z", "type": "event_msg",
+         "payload": {"type": "error", "message": long_msg, "codex_error_info": "server_overloaded",
+                     "will_retry": True}, "ordinal": 5},
+        {"timestamp": "2026-12-01T10:00:05Z", "type": "event_msg",
+         "payload": {"type": "stream_error", "message": "socket closed",
+                     "codex_error_info": {"response_stream_failed": {"http_status_code": 502}}}, "ordinal": 6},
+        {"timestamp": "2026-12-01T10:00:06Z", "type": "event_msg",
+         "payload": {"type": "entered_review_mode"}, "ordinal": 7},
+        {"timestamp": "2026-12-01T10:00:07Z", "type": "event_msg",
+         "payload": {"type": "exited_review_mode"}, "ordinal": 8},
+    ]
+    store = load_records(tmp_path, records)
+    assert not store.issues
+
+    effort = one(store, "session_event", kind="effort_change")
+    assert (effort["value"], effort["detail"]) == ("xhigh", {"from": "medium"})
+
+    api_err = one(store, "session_event", kind="api_error")
+    assert api_err["value"] == "server_overloaded"
+    assert api_err["detail"]["error_info"] == "server_overloaded"
+    assert api_err["detail"]["will_retry"] is True
+    assert len(api_err["detail"]["message"]) <= 200
+
+    stream_err = one(store, "session_event", kind="stream_error")
+    assert stream_err["value"] == "response_stream_failed"
+    assert stream_err["detail"] == {
+        "error_info": "response_stream_failed",
+        "http_status_code": 502,
+        "message": "socket closed",
+    }
+
+    reviews = sorted(by(store, "session_event", kind="review_mode"), key=lambda r: r["byte_offset"])
+    assert [r["value"] for r in reviews] == ["enter", "exit"]

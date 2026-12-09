@@ -179,13 +179,15 @@ KNOWN_TYPES = {
     # Request capture (deduplicated request bodies, shapes and params) and per-turn tool lists:
     # recognised and counted in record_type_seen, not indexed into their own tables.
     "api-request", "api-request-blob", "api-request-shape", "tools-used",
-    # Which provider and credential kind served the session's requests: metadata only.
+    # Which provider and credential kind served the session's requests.
     "api-request-route",
     # Account ownership metadata has no catalogue identity field.
     "session-owner",
-    # REPL mode flag, tool data-flow capture and session lineage: metadata with no catalogue home yet.
-    "repl-mode", "data-flow-records", "data-flow-incomplete", "derived-from",
+    # Client resume bookkeeping (isolation latch), REPL mode, tool data-flow capture and session lineage.
+    "isolation-latch", "repl-mode", "data-flow-records", "data-flow-incomplete", "derived-from",
 }
+DERIVED_VIA = {"clear": "clear", "compact": "compaction_continuation"}
+PENDING_EVENTS_MAX = 64
 SPAWN_TOOLS = {"Agent", "Task"}
 COLLAB_TOOLS = {"Agent", "Task", "SendMessage", "SubagentHandback", "StructuredOutput", "Workflow",
                 "TeamCreate", "TeamDelete", "TaskStop"}
@@ -319,8 +321,8 @@ class ClaudeParser:
     def _reset_batch(self) -> None:
         self.b: dict[str, Any] = {"first": None, "last": None, "first_h": None, "last_h": None,
                                   "cwd": None, "branch": None, "ver_first": None, "ver_last": None,
-                                  "entry": None, "title": None, "custom": None, "nick": None,
-                                  "commit": None,
+                                  "entry": None, "provider": None, "title": None, "custom": None,
+                                  "nick": None, "commit": None,
                                   "seen": False}
         self.types: dict[tuple[str, str], list[Any]] = {}
 
@@ -415,8 +417,9 @@ class ClaudeParser:
             workflow_id=self.wf_id, title=b["title"], custom_title=b["custom"], cwd=b["cwd"],
             git_branch=b["branch"], git_commit_start=b["commit"],
             cli_version_first=b["ver_first"], cli_version_last=b["ver_last"],
-            entrypoint=b["entry"], agent_nickname=b["nick"], first_event_at=b["first"],
-            last_event_at=b["last"], first_human_at=b["first_h"], last_human_at=b["last_h"])
+            entrypoint=b["entry"], model_provider=b["provider"], agent_nickname=b["nick"],
+            first_event_at=b["first"], last_event_at=b["last"], first_human_at=b["first_h"],
+            last_human_at=b["last_h"])
 
     # -- helpers ----------------------------------------------------------------------------
 
@@ -443,6 +446,16 @@ class ClaudeParser:
                                    byte_offset=pos.byte_offset, turn_key=self.s["turn"],
                                    value=None if value is None else str(value)[:200],
                                    detail=detail or None))
+
+    def _event_or_defer(self, out: list[Row], uid: str, ts: datetime | None, kind: str, pos: LinePos,
+                        value: Any = None, detail: dict[str, Any] | None = None) -> None:
+        if ts is not None:
+            self._event(out, uid, ts, kind, pos, value, detail)
+            return
+        pending = self.s.setdefault("events_pending", [])
+        if len(pending) < PENDING_EVENTS_MAX:
+            pending.append([uid, kind, pos.byte_offset, None if value is None else str(value)[:200],
+                            detail or None])
 
     def _changed(self, name: str, value: Any) -> bool:
         if value is None:
@@ -573,7 +586,8 @@ class ClaudeParser:
         b = self.b
         b["seen"] = True
         sid = rec.get("sessionId")
-        if isinstance(sid, str) and sid and sid != self.sid and not self.s["mismatch"]:
+        if (isinstance(sid, str) and sid and sid != self.sid and not self.s["mismatch"]
+                and rec.get("type") != "derived-from"):
             self.s["mismatch"] = True
             out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
                                      line_number=pos.line_number, detail="sessionId differs from path"))
@@ -595,6 +609,18 @@ class ClaudeParser:
                 self.s["perm_pending"] = None
                 self._event(out, f"{self.kprefix}@{pend[1]}", ts, "permission_mode",
                             LinePos(pend[1], 0, 0), pend[0])
+            pending_events = self.s.get("events_pending")
+            if pending_events:
+                self.s["events_pending"] = []
+                for p_uid, p_kind, p_off, p_val, p_det in pending_events:
+                    self._event(out, p_uid, ts, p_kind, LinePos(p_off, 0, 0), p_val, p_det)
+            pending_derived = self.s.get("derived_pending")
+            if pending_derived:
+                self.s["derived_pending"] = []
+                for p_parent, p_kind, p_off in pending_derived:
+                    out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=p_parent,
+                                               kind=p_kind, session=self.key, ts=ts, byte_offset=p_off,
+                                               evidence="derived-from"))
         cwd = as_str(rec.get("cwd"))
         if cwd:
             self.s["cwd"] = cwd
@@ -638,6 +664,52 @@ class ClaudeParser:
             out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=parent, kind="fork",
                                        session=self.key, ts=ts, byte_offset=pos.byte_offset,
                                        evidence="fork-context-ref"))
+
+    def _t_derived_from(self, rec, pos, ts, sub, out):
+        sessions = rec.get("sessions")
+        pairs: list[tuple[str, str]] = []
+        if isinstance(sessions, list) and sessions:
+            for item in sessions:
+                if not isinstance(item, dict):
+                    continue
+                parent = as_str(item.get("id")) or as_str(item.get("sessionId"))
+                if parent and parent != self.sid:
+                    via = as_str(item.get("via"))
+                    pairs.append((parent, DERIVED_VIA.get(via or "", "other")))
+        else:
+            parent = as_str(rec.get("sessionId"))
+            if parent and parent != self.sid:
+                via = as_str(rec.get("via"))
+                pairs.append((parent, DERIVED_VIA.get(via or "", "other")))
+        for parent, kind in pairs:
+            if ts is not None:
+                out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=parent,
+                                           kind=kind, session=self.key, ts=ts, byte_offset=pos.byte_offset,
+                                           evidence="derived-from"))
+            else:
+                pending = self.s.setdefault("derived_pending", [])
+                if len(pending) < PENDING_EVENTS_MAX:
+                    pending.append([parent, kind, pos.byte_offset])
+
+    def _t_api_request_route(self, rec, pos, ts, sub, out):
+        provider = as_str(rec.get("provider"))
+        credential = as_str(rec.get("credential"))
+        if provider:
+            self.b["provider"] = provider
+        if provider or credential:
+            detail = {"credential": credential[:120]} if credential else None
+            self._event_or_defer(out, self._uid(rec, pos), ts, "api_request_route", pos, provider, detail)
+
+    def _t_repl_mode(self, rec, pos, ts, sub, out):
+        repl_mode = rec.get("replMode")
+        if isinstance(repl_mode, bool):
+            self._event_or_defer(out, self._uid(rec, pos), ts, "repl_mode", pos,
+                                 "true" if repl_mode else "false")
+
+    def _t_tag(self, rec, pos, ts, sub, out):
+        tag = as_str(rec.get("tag"))
+        if tag:
+            self._event_or_defer(out, self._uid(rec, pos), ts, "tag", pos, tag)
 
     def _t_worktree_state(self, rec, pos, ts, sub, out):
         ws = rec.get("worktreeSession") if isinstance(rec.get("worktreeSession"), dict) else {}
@@ -783,6 +855,15 @@ class ClaudeParser:
             self._event(out, uid, ts, "interrupt", pos, "agents_killed")
         elif sub == "scheduled_task_fire":
             self._event(out, uid, ts, "scheduled", pos, "fire")
+        elif sub == "informational":
+            tag = as_str(rec.get("tag"))
+            level = as_str(rec.get("level"))
+            detail: dict[str, Any] = {}
+            if tag:
+                detail["tag"] = tag[:120]
+            if level:
+                detail["level"] = level[:40]
+            self._event(out, uid, ts, "system_notice", pos, tag or level or "informational", detail)
 
     def _fallback(self, out, uid, ts, pos, src):
         detail = {k: src.get(k) for k in ("originalModel", "fallbackModel", "trigger")
@@ -870,6 +951,19 @@ class ClaudeParser:
             skills = a.get("skills")
             n = len(skills) if isinstance(skills, (list, dict)) else None
             self._event(out, uid, ts, "skill_invoke", pos, "invoked_skills", {"count": n})
+        elif sub == "thinking_drop":
+            model = as_str(a.get("model"))
+            detail = {}
+            for key in ("newlyDropped", "thinkingBlocksSent", "thinkingTurnsSent"):
+                val = as_int(a.get(key))
+                if val is not None:
+                    detail[key] = val
+            if model:
+                detail["model"] = model[:120]
+            req_id = as_str(a.get("requestId")) or as_str(rec.get("requestId"))
+            if req_id:
+                detail["requestId"] = req_id[:120]
+            self._event(out, uid, ts, "thinking_drop", pos, model, detail)
         elif sub == "structured_output" and self.role in ("subagent", "workflow_agent"):
             pass  # the StructuredOutput tool_use carries the same data; stored from there
         self._attachment_v4(rec, a, uid, ts, sub, pos, out)
