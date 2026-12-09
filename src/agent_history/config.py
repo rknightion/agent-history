@@ -44,6 +44,7 @@ CONFIG_KEYS = frozenset(
         "collector",
         "collector.homes",
         "collector.repo_contexts",
+        "collector.workspace_roots",
         "loop_live",
         "loop_live.enabled",
         "loop_live.reasoning",
@@ -249,6 +250,7 @@ class CollectorConfig:
     machine: str | None = None
     homes: dict[str, str] = field(default_factory=dict)
     repo_contexts: dict[str, str] = field(default_factory=dict)
+    workspace_roots: list[Path] = field(default_factory=list)
     lock_file: Path = field(
         default_factory=lambda: Path.home() / ".local/state/agent-history/collect.lock"
     )
@@ -419,7 +421,14 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     )
     git = _table(data, "git")
     col = _table(data, "collector")
-    allowed_collector = {"machine", "homes", "repo_contexts", "lock_file", "journal_db"}
+    allowed_collector = {
+        "machine",
+        "homes",
+        "repo_contexts",
+        "workspace_roots",
+        "lock_file",
+        "journal_db",
+    }
     if set(col) - allowed_collector:
         raise ConfigError(
             f"unknown collector keys: {', '.join(sorted(set(col) - allowed_collector))}",
@@ -427,6 +436,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         )
     homes = col.get("homes", {})
     repo_contexts = col.get("repo_contexts", {})
+    workspace_roots_raw = col.get("workspace_roots", [])
     if not isinstance(homes, dict) or not all(
         isinstance(p, str) and isinstance(n, str) and NAMESPACE.match(n) for p, n in homes.items()
     ):
@@ -439,10 +449,18 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         raise ConfigError(
             "collector.repo_contexts must map repo slugs to contexts", key="collector.repo_contexts"
         )
+    if not isinstance(workspace_roots_raw, list) or not all(
+        isinstance(p, str) and p.strip() for p in workspace_roots_raw
+    ):
+        raise ConfigError(
+            "collector.workspace_roots must be a list of directory paths",
+            key="collector.workspace_roots",
+        )
     collector = CollectorConfig(
         machine=col.get("machine"),
         homes=homes,
         repo_contexts={p.lower(): n for p, n in repo_contexts.items()},
+        workspace_roots=[Path(p).expanduser() for p in workspace_roots_raw],
         lock_file=Path(
             col.get("lock_file", Path.home() / ".local/state/agent-history/collect.lock")
         ).expanduser(),

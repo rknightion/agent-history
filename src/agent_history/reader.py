@@ -1497,8 +1497,8 @@ def execute(args) -> int:
     if args.cmd == "loops":
         repo = ":'repo'" if args.repo else "NULL"
         return run(
-            f"SELECT loop_run_id, status, repo_slug, campaign_slug, loop_number, mode, protocol, launch_ts, wall_s, lanes, "
-            f"sessions, turns_human, output, tool_calls, tool_errors, commits "
+            f"SELECT loop_run_id, status, repo_slug, campaign_slug, loop_number, mode, protocol, orca_run_id, "
+            f"launch_ts, wall_s, lanes, sessions, turns_human, output, tool_calls, tool_errors, commits "
             f"FROM ah.recent_loops({repo}, {int(args.limit)});",
             {"repo": args.repo or ""},
             fmt,

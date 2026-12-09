@@ -87,6 +87,12 @@ owner_emails = []
 [git]
 repos = []
 days = 180
+
+# Optional collector settings. workspace_roots are scanned at bounded depth 2 for allowlisted
+# checkouts (linked worktrees or full clones) holding codex/ loop metadata; discovered workspaces
+# feed loop metadata/state collection only, never git commit ingestion.
+# [collector]
+# workspace_roots = ["~/workspaces"]
 # Explicit additional read branches. The collector fetches these exact heads, never all branches,
 # and refuses a repo pass if one is unavailable. Commits/files and Done history are unioned by
 # natural key; on_default still means the actual default branch. Task snapshots choose the latest

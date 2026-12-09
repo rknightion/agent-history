@@ -89,6 +89,8 @@ REPLAYED = (
     "072_antigravity_legacy_leftovers.sql",
     # Adds ah.tool_call.guard_code, its triggers, and bounded refusal/guard backfills.
     "073_run_refusal_and_guard_code.sql",
+    # Adds orca_run_id/orca_task_id columns and Orca workspace repo_root/repo_name updates.
+    "074_orca_workspace_repo_root_and_run_id.sql",
 )
 
 
