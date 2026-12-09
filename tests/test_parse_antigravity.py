@@ -447,3 +447,71 @@ def test_invalid_status_is_known_and_leaves_the_result_unsettled(tmp_path):
     io = by(store, "tool_io", "io_uid")[call(c, 1, 0)]
     assert io["output_text"] == "synthetic invalid output"
     assert json.loads(io["result_json"]) == {"status": "INVALID"}
+
+
+def test_checkpoint_tokens_populate_pre_tokens_and_compaction_llm_call(tmp_path):
+    from agent_history import parse_antigravity
+
+    assert parse_antigravity.PARSER_VERSION == "3"
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>start</USER_REQUEST>"),
+        ag.planner(c, 1, [], content="working"),
+        ag.step(
+            c,
+            2,
+            "CHECKPOINT",
+            "SYSTEM",
+            content="Compacted summary",
+            input_tokens=12000,
+            cache_read_tokens=48000,
+            output_tokens=1500,
+        ),
+        # Explicit model overrides session model; output-only still emits compaction call, pre_tokens NULL.
+        ag.step(
+            c,
+            3,
+            "CHECKPOINT",
+            "SYSTEM",
+            content="Second checkpoint",
+            model="synthetic-compactor",
+            output_tokens=400,
+        ),
+        # No token counts (and non-int ignored) emits no compaction llm_call and leaves pre_tokens NULL.
+        ag.step(
+            c,
+            4,
+            "CHECKPOINT",
+            "SYSTEM",
+            content="Tokenless checkpoint",
+            input_tokens=True,
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == []
+
+    compactions = by(store, "compaction", "event_uid")
+    assert compactions[f"{c}:2"]["pre_tokens"] == 60000
+    assert compactions[f"{c}:3"]["pre_tokens"] is None
+    assert compactions[f"{c}:4"]["pre_tokens"] is None
+
+    calls = by(store, "llm_call", "response_id")
+    # Planner response keeps its own response_id without collision.
+    assert f"{c}:1" in calls and calls[f"{c}:1"]["stop_reason"] == "end_turn"
+    c2 = calls[f"{c}:2:compaction"]
+    assert (
+        c2["stop_reason"],
+        c2["model"],
+        c2["input_uncached"],
+        c2["cache_read"],
+        c2["output"],
+    ) == ("compaction", ag.MODEL, 12000, 48000, 1500)
+    c3 = calls[f"{c}:3:compaction"]
+    assert (
+        c3["stop_reason"],
+        c3["model"],
+        c3["input_uncached"],
+        c3["cache_read"],
+        c3["output"],
+    ) == ("compaction", "synthetic-compactor", None, None, 400)
+    assert f"{c}:4:compaction" not in calls

@@ -1342,3 +1342,31 @@ def test_codemode_nested_calls_become_tool_rows(tmp_path):
     assert (big["input_text"], big["input_truncated"]) == (None, True)
     # the parent keeps its own rows
     assert one(store, "tool_call", call_uid=parent)["tool_name"] == "codemode"
+
+
+def test_loop_root_context_budget_custom_entry_emits_session_event(tmp_path):
+    from agent_history import load, parse_pi
+
+    assert parse_pi.PARSER_VERSION == "14"
+    assert ("pi", "main") in load.REPARSE_ROLES and ("pi", "subagent") in load.REPARSE_ROLES
+    path = tmp_path / "sessions" / "--x--" / "2026-12-01T10-00-00-000Z_cb1.jsonl"
+    path.parent.mkdir(parents=True)
+    lines = [
+        {"type": "session", "version": 3, "id": "cb1", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": "/work"},
+        {"type": "custom", "id": "c1", "parentId": None, "timestamp": "2026-12-01T10:00:01.000Z",
+         "customType": "loop-root-context-budget",
+         "data": {"v": 1, "attempts": 1, "latched": False, "binding": "root-budget"}},
+        {"type": "custom", "id": "c2", "parentId": "c1", "timestamp": "2026-12-01T10:00:05.000Z",
+         "customType": "loop-root-context-budget",
+         "data": {"v": 1, "attempts": 3, "latched": True, "binding": "root-budget", "extra_blob": "ignored"}},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in lines))
+    store = MemStore()
+    run_file(PiParser, FileContext(str(path), "pi-local/sessions/--x--/" + path.name, "pi-local", "pi",
+                                   "local", None, "main"), store)
+    assert not store.issues
+    events = sorted(by(store, "session_event", kind="context_budget"), key=lambda r: r["byte_offset"])
+    assert [(e["value"], e["detail"]) for e in events] == [
+        ("active", {"attempts": 1, "latched": False, "binding": "root-budget", "v": 1}),
+        ("latched", {"attempts": 3, "latched": True, "binding": "root-budget", "v": 1}),
+    ]

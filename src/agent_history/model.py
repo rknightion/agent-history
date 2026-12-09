@@ -566,6 +566,7 @@ class HookEventRow(Row):
 class CompactionRow(Row):
     TABLE: ClassVar[str] = "compaction"
     KEY: ClassVar[tuple[str, ...]] = ("agent", "event_uid")
+    POLICY: ClassVar[dict[str, str]] = {"duration_ms": UPDATE}
     DEFAULT_POLICY: ClassVar[str] = NOTHING
     agent: str
     event_uid: str

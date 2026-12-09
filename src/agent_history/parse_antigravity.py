@@ -71,7 +71,8 @@ SUFFIX = ".agy.jsonl"
 # Bump when a change must reach rows already indexed: the loader purges and reparses each raw file
 # whose stored version differs (the files own all their rows).
 # 2: call_mcp_tool records its MCP server and tool.
-PARSER_VERSION = "2"
+# 3: CHECKPOINT records compaction pre_tokens and compaction LlmCallRow usage.
+PARSER_VERSION = "3"
 
 # Record kind -> the envelope field that carries its body.
 RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
@@ -1006,10 +1007,41 @@ class AntigravityParser:
 
     def _checkpoint(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
         turn = self.s["turn"]
+        inp = step.get("input_tokens")
+        inp = inp if type(inp) is int and inp >= 0 else None
+        cache_read = step.get("cache_read_tokens")
+        cache_read = cache_read if type(cache_read) is int and cache_read >= 0 else None
+        out_tokens = step.get("output_tokens")
+        out_tokens = out_tokens if type(out_tokens) is int and out_tokens >= 0 else None
+        pre_tokens = (
+            (inp or 0) + (cache_read or 0) if (inp is not None or cache_read is not None) else None
+        )
         rows: list[Row] = [
-            CompactionRow(AGENT, uid, self.key, ts, pos.byte_offset, turn),
+            CompactionRow(AGENT, uid, self.key, ts, pos.byte_offset, turn, pre_tokens=pre_tokens),
             SessionEventRow(AGENT, uid, self.key, ts, "compaction", pos.byte_offset, turn),
         ]
+        if inp is not None or cache_read is not None or out_tokens is not None:
+            model = as_str(step.get("model")) or self.s["model"]
+            status = as_str(step.get("status"))
+            rows.append(
+                LlmCallRow(
+                    AGENT,
+                    f"{uid}:compaction",
+                    self.key,
+                    ts,
+                    pos.byte_offset,
+                    turn_key=turn,
+                    model=model,
+                    stop_reason="compaction",
+                    raw_stop_reason=status,
+                    input_uncached=inp,
+                    cache_read=cache_read,
+                    output=out_tokens,
+                    is_api_error=status == "ERROR",
+                    is_sidechain=self.s["parent"] is not None,
+                    line_count=1,
+                )
+            )
         summary = text_of(step.get("content"))
         if summary:
             rows.append(

@@ -69,7 +69,7 @@ FORMAT = "opencode.v2"
 # Bump when a change must reach rows already indexed: the loader purges and reparses each native
 # file whose stored version differs (the files own all their rows).
 # 2: MCP server and tool on direct MCP calls, and Code Mode inner calls as their own rows.
-# 3: adopt OpenCode 2.4.6+/2.5.0 schema tables (artifact, codemode_repl_*).
+# 3: adopt OpenCode 2.4.6+/2.5.0 schema tables (artifact, codemode_repl_*) and automation records.
 PARSER_VERSION = "3"
 HOOKS_PARSER_VERSION = "1"
 
@@ -84,6 +84,7 @@ EXPORT_RECORDS = {
     "inbox",
     "instruction_entry",
     "blob_v2",
+    "automation",
 }
 # Every table and column OpenCode 2.5.0 holds (read live on 9 December 2026), exported or not. A
 # name outside it is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue. Update
@@ -462,6 +463,7 @@ BODY_TABLE = {
     "inbox": "session_inbox",
     "instruction_entry": "instruction_entry",
     "blob_v2": "blob_v2",
+    "automation": "automation",
 }
 ENVELOPE_KEYS = frozenset(("format", "record", "uuid", "timestamp", "sessionId"))
 BLOB_EXTRA = frozenset(("messageID",))
@@ -1099,6 +1101,8 @@ class OpenCodeParser(_Base):
             rows.extend(self._instruction_entry(record, ts, pos))
         elif kind == "blob_v2":
             rows.extend(self._blob_v2(record, ts, pos))
+        elif kind == "automation":
+            rows.extend(self._automation(record, ts, pos))
         elif kind == "removed":
             mid = as_str(record.get("messageID")) or ""
             rows.append(
@@ -2521,6 +2525,70 @@ class OpenCodeParser(_Base):
                 )
             )
         return rows
+
+    def _automation(self, record: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:
+        item = self._body(record, "automation")
+        aid = as_str(item.get("id"))
+        if not aid:
+            return [
+                ParseIssueRow(pos.byte_offset, "missing_field", pos.line_number, "automation.id")
+            ]
+        name = as_str(item.get("name"))
+        status = as_str(item.get("status"))
+        run_count = as_int(item.get("run_count"))
+        failures = as_int(item.get("failures"))
+        raw_trigger = item.get("trigger")
+        trigger: str | None = None
+        if isinstance(raw_trigger, str) and raw_trigger:
+            trigger = raw_trigger[:120]
+        elif isinstance(raw_trigger, dict):
+            t_kind = as_str(raw_trigger.get("type")) or as_str(raw_trigger.get("kind"))
+            if t_kind:
+                trigger = t_kind[:120]
+            else:
+                dumped = _dumps(raw_trigger)
+                if dumped and len(dumped) <= 200:
+                    trigger = dumped
+        last_run_at = item.get("last_run_at")
+        if (
+            not isinstance(last_run_at, (int, str))
+            or isinstance(last_run_at, bool)
+            or last_run_at == ""
+        ):
+            last_run_at = None
+        last_message_id = as_str(item.get("last_message_id"))
+        last_outcome = as_str(item.get("last_outcome"))
+        detail: dict[str, Any] = {
+            "id": aid[:120],
+            "name": name[:200] if name else None,
+            "trigger": trigger,
+            "status": status[:80] if status else None,
+            "run_count": run_count,
+            "failures": failures,
+            "last_run_at": last_run_at,
+            "last_message_id": last_message_id[:120] if last_message_id else None,
+            "last_outcome": last_outcome[:120] if last_outcome else None,
+        }
+        uid_parts = ["automation", aid[:80]]
+        if status:
+            uid_parts.append(status[:40])
+        if run_count is not None:
+            uid_parts.append(str(run_count))
+        when = _dt(item.get("time_updated")) or _dt(item.get("time_created")) or ts
+        value = status or name
+        return [
+            SessionEventRow(
+                AGENT,
+                ":".join(uid_parts),
+                self._key(),
+                when,
+                "automation",
+                pos.byte_offset,
+                self.s["turn"],
+                value[:200] if value else None,
+                {k: v for k, v in detail.items() if v is not None},
+            )
+        ]
 
 
 class OpenCodeHooksParser(_Base):

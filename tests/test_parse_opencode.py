@@ -808,3 +808,73 @@ def test_a_call_retracted_before_the_server_list_arrives_is_not_revived(tmp_path
     calls = by(store, "tool_call", "call_uid")
     assert "call_gone" not in calls
     assert mcp_columns(store) == MCP_CALLS
+
+
+def test_automation_record_emits_session_event_and_checks_column_drift(tmp_path):
+    from agent_history import parse_opencode
+
+    assert parse_opencode.PARSER_VERSION == "3"
+    records = [
+        *oc.root_records()[:1],
+        oc.envelope(
+            "automation",
+            oc.ROOT,
+            oc.T0 + 5_000,
+            "auto_1",
+            automation={
+                "id": "auto_1",
+                "session_id": oc.ROOT,
+                "name": "nightly-check",
+                "trigger": {"type": "cron", "expr": "0 5 * * *"},
+                "action": "run a huge prompt body that must not live in detail",
+                "status": "active",
+                "run_count": 4,
+                "failures": 1,
+                "last_run_at": oc.T0 + 4_000,
+                "last_message_id": "msg_a1",
+                "last_outcome": "ok",
+                "last_output": "x" * 2000,
+                "time_created": oc.T0 + 1_000,
+                "time_updated": oc.T0 + 5_000,
+            },
+        ),
+        # Unknown column on automation still triggers column drift.
+        oc.envelope(
+            "automation",
+            oc.ROOT,
+            oc.T0 + 6_000,
+            "auto_2",
+            automation={
+                "id": "auto_2",
+                "session_id": oc.ROOT,
+                "name": "drift-check",
+                "status": "paused",
+                "run_count": 0,
+                "future_col": 123,
+            },
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert [(i.kind, i.detail) for i in store.issues] == [
+        ("unknown_field", "column/automation.future_col")
+    ]
+    events = sorted(
+        [r for r in store.rows("session_event") if r["kind"] == "automation"],
+        key=lambda r: r["byte_offset"],
+    )
+    assert len(events) == 2
+    first = events[0]
+    assert first["value"] == "active"
+    assert first["detail"] == {
+        "id": "auto_1",
+        "name": "nightly-check",
+        "trigger": "cron",
+        "status": "active",
+        "run_count": 4,
+        "failures": 1,
+        "last_run_at": oc.T0 + 4_000,
+        "last_message_id": "msg_a1",
+        "last_outcome": "ok",
+    }
+    assert "last_output" not in first["detail"] and "action" not in first["detail"]
+    assert events[1]["value"] == "paused" and events[1]["detail"]["id"] == "auto_2"
