@@ -162,8 +162,10 @@ def test_migration_keeps_journal_rows_and_chunk_links(before_075, priced):
 def test_new_tables_refuse_unknown_facets_and_steps(clean):  # noqa: F811
     for statement in (
         "INSERT INTO ah.tag_vocab (slug, facet, description) VALUES ('synthetic', 'project', 'x')",
-        "INSERT INTO ah.enrich_failure (agent, session_uid, agent_id, step, attempts) "
-        "VALUES ('claude', 'synthetic', '', 'embed', 1)",
+        (
+            "INSERT INTO ah.enrich_failure (agent, session_uid, agent_id, step, attempts) "
+            "VALUES ('claude', 'synthetic', '', 'embed', 1)"
+        ),
     ):
         with pytest.raises(psycopg.errors.CheckViolation):
             clean.execute(statement)
