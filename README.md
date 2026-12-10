@@ -209,7 +209,8 @@ The exact shape is in [CONTRACT.md](CONTRACT.md).
 ## Metrics
 
 The container image runs two periodic processes from the same image: `index --every 60` indexes the
-configured sources and `embed --every 60` processes pending chunks. Set the three database
+configured sources and `embed --every 60` processes pending chunks. A third, `enrich --every 300`,
+writes summaries and tags once `[enrich]` is enabled. Set the three database
 passwords, writer and reader DSNs, `TRANSCRIPTS_ROOT` and `AGENT_HISTORY_CONFIG_FILE` in your
 environment before running `docker compose -f compose.yml up --build`. Never store passwords in the
 compose file.
@@ -439,8 +440,16 @@ and `context` for those add-ons.
 
 `ah.session_summary` and `ah.session_topic` hold one summary and a set of topic tags per session.
 Rows written by the retired agentic-journal application are kept, marked `source = 'agentic-journal'`;
-the `journal-sync` command that copied them is gone. The catalogue's own enricher will write
+the `journal-sync` command that copied them is gone. The catalogue's own enricher writes
 `source = 'catalogue'` rows into the same tables.
+
+`agent-history enrich` (off unless `[enrich] enabled = true`; see config.example.toml) summarises
+and tags settled root sessions, newest first: a streamed Responses call with a strict JSON schema for
+the summary and OpenAI Decisions, one predicate per active topic, for the tags. It sends the packed
+transcript to the configured endpoint with secret-shaped spans redacted, and stops for the UTC day at
+`daily_budget_usd`, counted from list prices. `enrich --every 300` runs it periodically;
+`enrich retag` (or `--topic SLUG`, or `--summaries`) queues work again. See
+[CONTRACT.md](CONTRACT.md) for the queue, backoff and ledger.
 
 Topic tags come from a controlled vocabulary in `ah.tag_vocab`, which the package does not ship.
 `agent-history vocab load <file>` loads it from a JSON file of this shape:

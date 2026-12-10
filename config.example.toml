@@ -126,6 +126,31 @@ api_key_env = "OPENAI_API_KEY"
 # api_key_file = "~/.config/agent-history/embedding.key"
 # headers = { "X-Extra-Header" = "value" }
 
+# Session summaries and topic tags are off by default. When on, `agent-history enrich` sends each
+# settled root session of the listed namespaces, packed (prompts, replies, compaction summaries, failed
+# tool calls with an error excerpt and routine tool names, capped at 192 KiB), to the configured
+# OpenAI-compatible endpoint: one streamed /responses call for the summary and one /decisions call per
+# 400 active vocabulary topics. Only pattern-matched secret spans become [REDACTED] (the embedder's
+# scrubbing); other sensitive text is sent as it is. Summary requests carry store: true, so the
+# provider retains them. Every request sends a User-Agent and the headers cf-aig-collect-log-payload:
+# false and cf-aig-skip-cache: true; `headers` adds to or overrides them (a gateway's BYOK alias goes
+# here). Without namespaces, every [sources] namespace is enriched. Load a vocabulary first
+# (`agent-history vocab load`); with no active topics nothing is tagged. The daily budget is counted
+# from the list prices in ah.model_pricing: a model with no price there makes the pass skip (unpriced).
+[enrich]
+enabled = false
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+# api_key_file = "~/.config/agent-history/enrich.key"
+# headers = { "cf-aig-byok-alias" = "default" }
+# namespaces = ["claude-local", "codex-local"]
+summary_model = "gpt-6-luna"
+summary_effort = "max"
+decisions_model = "gpt-6-luna"
+daily_budget_usd = 2.0
+concurrency = 4
+min_probability = 0.2
+
 # Live phase structure is projected from catalogued pi root evidence, not local state files.
 # Paid enrichment is optional and never runs on the indexer's transaction or connection.
 # Run `python -m agent_history.loop_live` in a dedicated independently scheduled service,

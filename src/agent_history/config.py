@@ -62,6 +62,14 @@ CONFIG_KEYS = frozenset(
         "embedding",
         "embedding.api_key_file",
         "embedding.dimensions",
+        "enrich",
+        "enrich.enabled",
+        "enrich.api_key_file",
+        "enrich.headers",
+        "enrich.namespaces",
+        "enrich.daily_budget_usd",
+        "enrich.concurrency",
+        "enrich.min_probability",
         "exporter",
         "exporter.collectors",
         "exporter.refresh_interval",
@@ -117,6 +125,83 @@ class Embedding:
 
     def token(self) -> str:
         return _secret(None, self.api_key_file, self.api_key_env, "embedding.api_key_file") or ""
+
+
+@dataclass
+class Enrich:
+    """Session summaries and topic tags (`agent-history enrich`). Off by default: it sends packed
+    transcripts to the configured provider. Empty namespaces means every [sources] namespace."""
+
+    enabled: bool = False
+    base_url: str = "https://api.openai.com/v1"
+    api_key_env: str | None = "OPENAI_API_KEY"
+    api_key_file: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+    summary_model: str = "gpt-6-luna"
+    summary_effort: str = "max"
+    decisions_model: str = "gpt-6-luna"
+    namespaces: tuple[str, ...] = ()
+    daily_budget_usd: float = 2.0
+    concurrency: int = 4
+    min_probability: float = 0.2
+
+    def token(self) -> str:
+        return _secret(None, self.api_key_file, self.api_key_env, "enrich.api_key_file") or ""
+
+
+ENRICH_KEYS = frozenset(Enrich.__dataclass_fields__)
+
+
+def _enrich(value: dict[str, Any]) -> Enrich:
+    """Strict: unknown keys and wrong types are refused, naming only the fixed key."""
+    unknown = set(value) - ENRICH_KEYS
+    if unknown:
+        raise ConfigError(f"unknown enrich keys: {', '.join(sorted(unknown))}", key="enrich")
+    out = Enrich()
+    if "enabled" in value:
+        if not isinstance(value["enabled"], bool):
+            raise ConfigError("enrich.enabled must be true or false", key="enrich.enabled")
+        out.enabled = value["enabled"]
+    for key in (
+        "base_url",
+        "api_key_env",
+        "api_key_file",
+        "summary_model",
+        "summary_effort",
+        "decisions_model",
+    ):
+        if key in value:
+            if not isinstance(value[key], str) or not value[key].strip():
+                raise ConfigError(f"enrich.{key} must be a non-empty string", key="enrich")
+            setattr(out, key, value[key])
+    headers = value.get("headers", {})
+    if not isinstance(headers, dict) or not all(
+        isinstance(k, str) and k and isinstance(v, str) for k, v in headers.items()
+    ):
+        raise ConfigError("enrich.headers must be a table of strings", key="enrich.headers")
+    out.headers = dict(headers)
+    namespaces = value.get("namespaces", [])
+    if not isinstance(namespaces, list) or not all(
+        isinstance(n, str) and NAMESPACE.match(n) for n in namespaces
+    ):
+        raise ConfigError("enrich.namespaces must be a list of namespaces", key="enrich.namespaces")
+    out.namespaces = tuple(dict.fromkeys(namespaces))
+    budget = value.get("daily_budget_usd", out.daily_budget_usd)
+    if type(budget) not in (int, float) or not 0 <= budget < float("inf"):
+        raise ConfigError(
+            "enrich.daily_budget_usd must be a finite non-negative number",
+            key="enrich.daily_budget_usd",
+        )
+    out.daily_budget_usd = float(budget)
+    concurrency = value.get("concurrency", out.concurrency)
+    if type(concurrency) is not int or not 1 <= concurrency <= 32:
+        raise ConfigError("enrich.concurrency must be 1 to 32", key="enrich.concurrency")
+    out.concurrency = concurrency
+    floor = value.get("min_probability", out.min_probability)
+    if type(floor) not in (int, float) or not 0 <= floor <= 1:
+        raise ConfigError("enrich.min_probability must be 0 to 1", key="enrich.min_probability")
+    out.min_probability = float(floor)
+    return out
 
 
 @dataclass
@@ -271,6 +356,7 @@ class Config:
     git_repo_aliases: dict[str, str] = field(default_factory=dict)
     collector: CollectorConfig = field(default_factory=CollectorConfig)
     embedding: Embedding = field(default_factory=Embedding)
+    enrich: Enrich = field(default_factory=Enrich)
     loop_live: LoopLive = field(default_factory=LoopLive)
     efficiency: Efficiency = field(default_factory=Efficiency)
     litellm: LiteLLM = field(default_factory=LiteLLM)
@@ -362,6 +448,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         "git",
         "collector",
         "embedding",
+        "enrich",
         "loop_live",
         "efficiency",  # lane C
         "litellm",
@@ -644,6 +731,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         git_repo_aliases=_repo_aliases(git.get("repo_aliases", {})),
         collector=collector,
         embedding=embedding,
+        enrich=_enrich(_table(data, "enrich")),
         loop_live=loop_live,
         efficiency=efficiency,
         litellm=litellm,

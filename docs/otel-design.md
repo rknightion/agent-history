@@ -82,6 +82,7 @@ Each worker's `service.name` is a fixed literal chosen by the package, on every 
 | `index`, including `--every` | `agent-history-index` |
 | standalone `postpass` | `agent-history-postpass` |
 | `embed`, including `--every` | `agent-history-embed` |
+| `enrich`, including `--every` (not `enrich retag`) | `agent-history-enrich` |
 | `journal-sync` (retired with the journal) | was `agent-history-journal-sync`; no longer an accepted service name |
 | `collect-git` | `agent-history-collect-git` |
 | `collect` / `agent-history-collect` | `agent-history-collect` |
@@ -113,6 +114,7 @@ Successful, skipped and failed outcomes are distinct. A lock-held or disabled pa
 | `index.pass` | Index command dispatch, `cli.py:376-392`, calling `load.refresh`, `load.py:1238-1322` | Start before writer connection; finish after refresh, optional search-index creation and connection cleanup. Include counts for files, lines, rows and errors, plus bounded lock-held/skipped outcome. `load.refresh` covers schema application, source inventory, parsing, postpass, commits and textfile emission. |
 | `postpass.pass` | `load.post_passes`, `load.py:984-1060`; standalone dispatch at `cli.py:433-435` | One span per actual postpass invocation, including dirty-session early return, live-loop refresh, task references, structure passes and transaction exit. Child of index when nested. Standalone command span also covers connection/lock acquisition and final commit. Export only integer result counts, not a blanket copy of the result dict. |
 | `embed.pass` | Embed command dispatch, `cli.py:398-409`, and the call to `embed.run`, `embed.py:522-649` | Include provider selection, connection work, gate/lock checks, cache/chunk work, existing retry behaviour, optional GC, cleanup and the periodic metrics wrapper. Export item/chunk/API-input/cache/failure/token counts and a fixed skip/failure reason. |
+| `enrich.pass` | Enrich command dispatch and `enrich.run` | Include settings selection, connection, gate/lock checks, the queue, packing, model calls and writes. Export `sessions`, `summarised`, `tagged`, `deterministic`, `failed_steps` (also counted as `errors`) and `deferred`, and a fixed skip reason (`enrich_running`, `refresh_running`, `rebuild_in_progress`, `deferred_budget`, `unpriced`). |
 | `collect_git.pass` | `collect_git.collect`, `collect_git.py:1267-1291`; `cli.py:416-420` | Include configured-repository iteration, local git reads and database upserts. Export repository/commit/file counts and number skipped. Never export the returned `skipped` list. |
 | `collect.pass` | `collect_git.main`, `collect_git.py:1305-1368` | Cover lock/deadline handling, connection, repository/CI/home collection and cleanup. Export aggregate table counts, repository count, dry-run flag and bounded outcome. Do not export the full summary dict. |
 | `metrics.collect` | `Collection.metrics`, `metrics/collection.py` (was `exporter.collect` in `MetricServer.metrics`) | One span for a real refresh, not each cache hit. Child spans `metrics.collector` carry the fixed collector name and success/failure. Root spans on the collection thread, never children of `index.pass`. |
@@ -179,6 +181,23 @@ Implemented in `src/agent_history/embed_telemetry.py`, called from `Provider.emb
 - Model identifiers must match `[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}`; anything else is omitted rather than exported. `server.address` and `server.port` are deliberately not recorded.
 - Histograms `gen_ai.client.operation.duration` (`s`, one observation per logical request including failures, with `error.type` on failures) and `gen_ai.client.token.usage` (`{token}`, `gen_ai.token.type="input"`, only when usage is known), with the released recommended bucket boundaries.
 - A failed logical request also emits the `outbound.call.failed` log with the bounded category, numeric status and retry count.
+
+Enrichment requests, in `src/agent_history/enrich.py` (`genai_call`, the same released conventions):
+
+- Logical span `chat <model>` for a streamed summary (`/responses`) and `decisions <model>` for each
+  Decisions call (a custom `gen_ai.operation.name`; the released list has no classification
+  operation), `CLIENT`: `gen_ai.operation.name`, `gen_ai.provider.name` (`openai-compatible`),
+  `gen_ai.request.model` (the public or trusted model identifier, else `other`),
+  `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`,
+  `gen_ai.usage.reasoning.output_tokens`, `agent_history.outcome` and, on failure, `error.type` (a
+  bounded enrichment reason) with `ERROR` status and no description. HTTP retries happen inside the
+  span; there is no attempt span.
+- The same two histograms, with `gen_ai.token.type` `input` and `output` once a response stated usage.
+- A failed request emits `outbound.call.failed` with a bounded category and, for an HTTP status, the code.
+- Counters `agent_history.enrich.steps` (`{step}`; attributes `agent_history.enrich.step` `summary`
+  or `tags`, `agent_history.outcome` `success`, `skipped` (a deterministic step) or `error`, and
+  `error.type`) and `agent_history.enrich.cost` (`USD`, by step) come from the worker itself, as the
+  GenAI histograms do. Coverage and spend over the whole catalogue are the indexer collector's.
 
 ### Git and GitHub subprocess edges
 Instrument logical outbound subprocess operations, without claiming visibility into a subprocess's internal HTTP pagination:

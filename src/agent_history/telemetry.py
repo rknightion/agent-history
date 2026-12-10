@@ -73,10 +73,16 @@ _COUNTS = frozenset(
         "cached",
         "failed_inputs",
         "repos",
+        "summarised",
+        "tagged",
+        "deterministic",
+        "failed_steps",
+        "deferred",
     }
 )
 _SERVICES = frozenset(
-    "agent-history-" + name for name in ("index", "postpass", "embed", "collect-git", "collect")
+    "agent-history-" + name
+    for name in ("index", "postpass", "embed", "enrich", "collect-git", "collect")
 )
 _ENUMS = {
     "agent_history.outcome": {"success", "skipped", "error"},
@@ -90,6 +96,9 @@ _ENUMS = {
         "refresh_running",
         "rebuild_in_progress",
         "daily_cap",
+        "enrich_running",
+        "deferred_budget",
+        "unpriced",
     },
     "error.type": {"config", "io", "lookup", "error", "status"},
     "agent_history.collector": {"archive", "catalogue", "runs", "efficiency", "self"},
@@ -470,8 +479,9 @@ def instrument_pass(name):
                 result = function(*args, **kwargs)
                 values = result if isinstance(result, dict) else getattr(result, "__dict__", {})
                 span.counts(values)
-                if values.get("failed_inputs", 0):
-                    span.counts({"errors": values["failed_inputs"]})
+                for failed in ("failed_inputs", "failed_steps"):
+                    if values.get(failed, 0):
+                        span.counts({"errors": values[failed]})
                 if values.get("lock_held"):
                     span.skipped("lock_held")
                 if isinstance(values.get("skipped"), str) and values["skipped"]:

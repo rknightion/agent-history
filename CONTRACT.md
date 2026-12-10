@@ -26,6 +26,15 @@ printed one in a command's output, the secret is in the catalogue.
   `error_excerpt` text. Each chunk includes a class/type header and a cwd basename (or namespace when
   absent; session summaries use the project basename). Regex-matched secret-shaped spans are replaced
   with `[REDACTED]`; other sensitive text is not scrubbed. The stored text remains unredacted.
+- Enrichment is off by default. When enabled, `agent-history enrich` sends each settled root session
+  of the `[enrich]` namespaces to the configured OpenAI-compatible endpoint, packed from its
+  `human_prompt`, `queued_prompt`, `assistant_text`, `compaction_summary` and `interrupt_marker`
+  messages and its tool calls (names, failed calls' `error_excerpt`, and the stored result of each
+  `AskUserQuestion` and `request_user_input` call, which holds the owner's answer), with the
+  namespace and working directory. Sub-agent sessions, reasoning and other tool input and output are
+  not sent. The embedder's regex-matched secret spans become `[REDACTED]`; other sensitive text is not
+  scrubbed. Summary requests carry `store: true`, so the provider retains them; the Decisions
+  request documents no such field and sends none.
 - Embed run failures expose `agent_history_embed_last_failure_reason{reason="..."} 1` alongside
   `agent_history_embed_run_success 0`. The only reason labels are `auth` (401/403),
   `billing_quota` (402 or a 429 with a fixed structured quota/billing code), `rate_limit` (other 429),
@@ -86,10 +95,10 @@ Not truncated by `rebuild`: `ah.change_log`, `ah.refresh_log`, `ah.embedding` (a
 model and input hash) and the collector tables (`git_commit`, `git_commit_file`, `ci_run`,
 `backlog_task`, `backlog_done_event`, `backlog_done_scan`, `collector_mutation_audit`, `task_prefix`,
 `installed_feature`, `permission_log`, `loop_receipt`, `loop_run_metadata`, `loop_state`), the
-enrichment tables (`session_summary`, `session_topic`, `tag_vocab`, `enrich_failure`) and the
+enrichment tables (`session_summary`, `session_topic`, `tag_vocab`, `enrich_failure`, `enrich_call`) and the
 operator-written `live_loop_tasks_scope`. `session_summary` and `session_topic` carry a
-`session_id` that rebuild clears and relinks by natural key; `tag_vocab` and `enrich_failure` have
-no `session_id` and need no relink.
+`session_id` that rebuild clears and relinks by natural key; `tag_vocab`, `enrich_failure` and
+`enrich_call` have no `session_id` and need no relink.
 
 ### Rebuild reader boundary
 
@@ -2052,3 +2061,69 @@ its `journal_sync.pass` and `journal.read` spans are gone. None of these tables 
   `attempts`, `last_reason`, `last_at`) records a failing enrichment step by natural key.
 - Migration 075 adds `gpt-6-luna` list prices from 2026-09-22 only to a catalogue that already holds
   prices: list prices stay opt-in (`seed-pricing`), so a fresh or unseeded catalogue stays unpriced.
+
+## Session enrichment worker (migration 076)
+
+`agent-history enrich [--every N] [--once] [--limit N] [--session UID]` writes catalogue summaries and
+topic tags; `agent-history enrich retag [--topic SLUG | --summaries]` marks them stale. Both use the
+writer DSN. It is off unless `[enrich] enabled = true`.
+
+- **Lock and fences.** A pass takes its own advisory lock (`ADVISORY_LOCK + 3`) and skips
+  (`enrich_running`, `refresh_running`, `rebuild_in_progress`) while another pass runs, a refresh
+  holds the catalogue lock, or the `rebuild_in_progress` marker exists at any age; a marker that
+  appears mid-pass stops it before the next batch. Model calls never run inside a database
+  transaction.
+- **Queue.** Root sessions (`NOT is_subagent`) of `ah.v_session_state` (so never stubs) that are
+  settled (`settled_at` not NULL), have a `content_fingerprint` and sit in an `[enrich] namespaces`
+  namespace (every `[sources]` namespace when the list is empty), newest `last_event_at` first, at
+  most `--limit` (200) a pass. A session is due for one or both steps:
+  - **summary:** no summary row, a row whose `source` is not `catalogue`, or a row whose
+    `content_fingerprint` or `prompt_version` differs from the session's fingerprint and the current
+    prompt version (`summary-v1`);
+  - **tags:** at least one active vocabulary topic, and no successful, unsuperseded `ah.enrich_call`
+    `tags` row at the session's fingerprint and the active vocabulary version. Loading a changed
+    vocabulary therefore makes every session's tags due.
+  and that step's `ah.enrich_failure` row, if any, allows a retry (below).
+- **Deterministic rows.** A session with no `human_prompt` message, or under 500 bytes of packed
+  transcript, gets a summary row with `model = 'none'`, `status = 'unclear'`, `cost_usd = 0`, empty
+  outcome lists and as title the first line of its first prompt (80 characters) or `(no content)`, and
+  a `tags` ledger row with `model = 'none'`. Nothing is sent and its topic rows are left as they are.
+- **Summary row.** One per session by natural key, upserted in place: an existing row keeps its `id`
+  (so `ah.chunk.summary_id` stays valid) and its `journal_conversation_id`; a new row gets
+  `'ah:' || agent || ':' || session_uid || ':' || agent_id`. The worker sets `source = 'catalogue'`,
+  `journal_revision_id = content_fingerprint || ':' || prompt_version || ':' ||` the first 16 hex
+  characters of the sha256 of the generated summary (the embedder re-embeds a summary whose revision
+  changes, so a regenerated summary with new text is re-embedded and an identical one is not),
+  `model`, `effort`, `status`, `work_kind` (NULL without a vocabulary work kind), token counts,
+  `cost_usd`, `analysed_at = now()`, `classification` (`work`
+  when the namespace profile is `work` or starts with `work-`, else `personal`) and `project` (the
+  session repository's name, else the model's `project`, else NULL).
+- **Tags.** One predicate per active topic (`This coding-agent session substantively involves:
+  <description>`), at most 400 per Decisions call. In one transaction the session's topic rows of
+  both provenances are deleted and every answer at or above `[enrich] min_probability` (0.2) is
+  inserted with `provenance = 'decisions'`, `confidence` the probability, `vocab_version` and
+  `content_fingerprint`, keyed by the summary's `journal_conversation_id` (or the `ah:` form when the
+  session has no summary yet). Refused questions get no row.
+- **`ah.enrich_call`** is the ledger: one row per step attempted or completed (`outcome` `ok` or
+  `failed`), with model, fingerprint, `version` (prompt version or vocabulary version), tokens and
+  `cost_usd` from `ah.priced_usd` at the UTC day's list price (Decisions output tokens are free). A
+  failed call that reported usage is priced too, including Decisions batches paid for before a later
+  batch of the same step failed. `enrich retag` sets `superseded` on `tags` rows (all, or those of
+  sessions now tagged with `--topic`); `--summaries` clears `prompt_version` on
+  every catalogue summary, whose text stays until it is replaced. Each also clears the step's failure
+  rows for the sessions it covers.
+- **Budget.** Before each batch of `[enrich] concurrency` sessions the pass sums today's (UTC) ledger
+  `cost_usd`; at or above `daily_budget_usd` it stops with `skipped = deferred_budget` and the
+  number of sessions left, which is not a failure. Calls in flight may overshoot by one batch. A pass
+  whose summary or Decisions model has no `ah.model_pricing` row skips as `unpriced`.
+- **Failures.** A step whose call fails, or whose output is not valid against the strict schema
+  (reason `other`), was refused (`refused`) or ended early (`incomplete`), records an `enrich_failure`
+  row (`attempts`, `last_reason`, `last_at`, `content_fingerprint`) and a `failed` ledger row; the
+  previous summary or tags stay. It is retried 5, 30 and 120 minutes after the first, second and
+  third failure, then daily; after 5 attempts only a changed content fingerprint (which restarts the
+  count) retries it. Success deletes the row. `auth`, `billing_quota` and `route` failures blame no
+  session and fail the pass (any usage they report still gets a `failed` ledger row); `rate_limit`,
+  `provider_error` and `network` are recorded against the session and end the pass, whether the
+  client raised them or returned them (a stream ending in `response.failed` is `provider_error`).
+  Reasons are the embedder's fixed set plus `incomplete` and `refused`.
+
