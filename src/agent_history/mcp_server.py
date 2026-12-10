@@ -349,27 +349,42 @@ def search(
 
 
 def find_sessions_impl(
-    query: str, context: str | list[str] | None, automation: str = "include"
+    query: str,
+    context: str | list[str] | None,
+    automation: str = "include",
+    tag: str | None = None,
 ) -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
-    rows = _run(
-        f"SELECT * FROM ah.find_sessions(%s, %s, %s{extra})",
-        (query, ns, 10) + ((automation,) if extra else ()),
-    )
+    if tag:
+        rows = _run(
+            "SELECT * FROM ah.find_sessions(%s, %s, %s, %s, %s)",
+            (query, ns, 10, automation, tag.strip().lower()),
+        )
+    elif not query.strip():
+        raise ToolError("find_sessions needs a query or a tag")
+    else:
+        rows = _run(
+            f"SELECT * FROM ah.find_sessions(%s, %s, %s{extra})",
+            (query, ns, 10) + ((automation,) if extra else ()),
+        )
     return _header(ctx, ns) + "\n" + _json(rows)
 
 
 @mcp.tool()
 def find_sessions(
-    query: str,
+    query: str = "",
     context: str | None = None,
     namespaces: list[str] | None = None,
     automation: AutomationFilter = "include",
+    tag: str | None = None,
 ) -> str:
     """Find past sessions by phrase. When a hit is a sub-agent, its root_session_uid is the session
-    to resume. `automation` is 'include' (default), 'exclude' or 'only': sessions launched by automation."""
-    return find_sessions_impl(query, namespaces or context, automation)
+    to resume. `automation` is 'include' (default), 'exclude' or 'only': sessions launched by automation.
+    `tag` keeps sessions whose root carries that tag: a manual tag (e.g. 'project:name') outright, or
+    a Decisions topic at probability 0.5 or above. With a tag and no query it lists the tagged root
+    sessions, newest first."""
+    return find_sessions_impl(query, namespaces or context, automation, tag)
 
 
 def _in_context(rows: list[dict[str, Any]], ns: list[str]) -> list[dict[str, Any]]:
@@ -398,7 +413,8 @@ def session_impl(session_uid: str, agent_id: str, context: str | None = None) ->
 
 @mcp.tool()
 def session(session_uid: str, agent_id: str = "", context: str | None = None) -> str:
-    """Structural timeline of one session: turns, bounded message excerpts, tool calls (name, outcome,
+    """Structural timeline of one session: its tags first (kind 'tag': tag, source manual or decisions,
+    and a Decisions probability), then turns, bounded message excerpts, tool calls (name, outcome,
     duration), sub-agent spawns, compactions and git events. agent_id '' is the main thread."""
     return session_impl(session_uid, agent_id, context)
 

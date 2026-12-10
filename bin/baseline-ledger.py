@@ -95,6 +95,8 @@ REPLAYED = (
     "075_session_enrichment.sql",
     # The enrichment call ledger and the failure fingerprint column.
     "076_enrich_call.sql",
+    # Manual session tags (owner data) and ah.v_session_tags; the baseline dump has neither.
+    "077_session_manual_tag.sql",
 )
 
 
