@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.20.0](https://github.com/rknightion/agent-history/compare/v0.19.1...v0.20.0) (2026-12-10)
+
+
+### Features
+
+* add workspace discovery, Orca repo roots, fanout classification and run grouping ([#296](https://github.com/rknightion/agent-history/issues/296)) ([27e3c4e](https://github.com/rknightion/agent-history/commit/27e3c4e0af2a5fc10f353ae3677c0c792908f7cd))
+* admit missing run refusal codes and add deterministic guard_code projector ([#295](https://github.com/rknightion/agent-history/issues/295)) ([300720d](https://github.com/rknightion/agent-history/commit/300720daa9557f949c7e26db100326fe218b7adf))
+* **catalogue:** add enrichment schema and tag vocabulary, retire journal-sync ([#309](https://github.com/rknightion/agent-history/issues/309)) ([807edd8](https://github.com/rknightion/agent-history/commit/807edd8438cb92ed8f78a198e434edf98827996c))
+* **catalogue:** add manual session tags and a per-tag daily cost view ([#313](https://github.com/rknightion/agent-history/issues/313)) ([5f09569](https://github.com/rknightion/agent-history/commit/5f09569f885ed998ca2fee146052af4ea902d311))
+* **catalogue:** add the enrich worker for session summaries and topic tags ([#312](https://github.com/rknightion/agent-history/issues/312)) ([8c73f88](https://github.com/rknightion/agent-history/commit/8c73f88d25af4ab9f4d59e8ebd17f227b1d360a0))
+* **parsers:** capture continuations, compaction telemetry, error events and bookkeeping types across all five harnesses ([#298](https://github.com/rknightion/agent-history/issues/298)) ([c1e0e37](https://github.com/rknightion/agent-history/commit/c1e0e37a2f6610db159f9cc5a6628bee452ec70b))
+
+
+### Bug Fixes
+
+* **alerts:** measure hot retention backlog by oldest hot file age ([#288](https://github.com/rknightion/agent-history/issues/288)) ([27fd6f3](https://github.com/rknightion/agent-history/commit/27fd6f3bba85f0550d74bfa67411580c061c5fbc))
+* **antigravity:** treat the INVALID step status as known ([#292](https://github.com/rknightion/agent-history/issues/292)) ([d6b2d73](https://github.com/rknightion/agent-history/commit/d6b2d73e931ca1a6f0c3b20a1135e78edc17d2e9))
+* **opencode:** recognise OpenCode 2.5.0 artifact and codemode_repl schema tables ([#297](https://github.com/rknightion/agent-history/issues/297)) ([883f913](https://github.com/rknightion/agent-history/commit/883f913bada0d121bbeed7e0fb46619ce61f1368))
+
+
+### Documentation
+
+* **agents:** how to delete a provisioned live alert rule ([#285](https://github.com/rknightion/agent-history/issues/285)) ([04ce2e5](https://github.com/rknightion/agent-history/commit/04ce2e508f824409cdd2cbb3cebc0721cbac2098))
+
 ## [0.19.1](https://github.com/rknightion/agent-history/compare/v0.19.0...v0.19.1) (2026-12-06)
 
 
