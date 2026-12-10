@@ -93,6 +93,8 @@ REPLAYED = (
     "074_orca_workspace_repo_root_and_run_id.sql",
     # Enrichment columns, ah.tag_vocab and ah.enrich_failure; its price rows need prior opt-in.
     "075_session_enrichment.sql",
+    # The enrichment call ledger and the failure fingerprint column.
+    "076_enrich_call.sql",
 )
 
 

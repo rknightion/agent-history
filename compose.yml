@@ -50,6 +50,13 @@ services:
     <<: *worker
     command: ["embed", "--every", "${EMBED_INTERVAL_SECONDS:-60}"]
 
+  # Start it only once [enrich] enabled = true: a disabled pass exits 2, which the periodic loop
+  # reports as a failure. On SIGTERM it finishes the batch in flight; a summary call can take minutes.
+  enricher:
+    <<: *worker
+    command: ["enrich", "--every", "${ENRICH_INTERVAL_SECONDS:-300}"]
+    stop_grace_period: 5m
+
 volumes:
   pgdata:
   state:

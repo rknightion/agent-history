@@ -1,7 +1,7 @@
 """agent-history: index agent transcripts into ParadeDB and query them.
 
 Writer commands (init, index, rebuild, reclassify-prompts, backfill-pi-lane-usage, create-indexes,
-postpass, embed, collect-git, vocab) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
+postpass, embed, enrich, collect-git, vocab) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
 in the config file. Reader commands (search, efficiency) use the reader DSN when one is configured,
 else the writer DSN.
 """
@@ -31,6 +31,7 @@ WORKER_COMMANDS = frozenset(
     {
         "index",
         "embed",
+        "enrich",
         "postpass",
         "collect-git",
         "collect",
@@ -46,7 +47,7 @@ WORKER_COMMANDS = frozenset(
     }
 )
 # Commands that accept --every and drain on SIGTERM/SIGINT instead of dying mid-pass.
-PERIODIC = ("index", "embed")
+PERIODIC = ("index", "embed", "enrich")
 _command: str | None = None  # the parsed subcommand of the current process, for run()
 # Set by the latest main() call so a periodic loop and the pass span can say what went wrong without
 # the nested output: the config error that ended it, and a usage source left unknown by an index pass.
@@ -286,6 +287,25 @@ def main(argv: list[str] | None = None) -> int:
         "--daily-cap", type=int, default=30_000_000, help="UTC-day token cap (0 = none)"
     )
     emb.add_argument("--every", type=float, help="repeat embed every N seconds (positive)")
+    enr = sub.add_parser(
+        "enrich",
+        help="summarise and tag settled root sessions (needs [enrich] enabled = true)",
+    )
+    enr.add_argument("--every", type=float, help="repeat enrich every N seconds (positive)")
+    enr.add_argument("--once", action="store_true", help="one pass and exit (the default)")
+    enr.add_argument(
+        "--limit", type=int, default=200, help="at most this many sessions per pass (default 200)"
+    )
+    enr.add_argument("--session", help="only this root session_uid, if it is due")
+    enr_sub = enr.add_subparsers(dest="enrich_command")
+    retag = enr_sub.add_parser(
+        "retag", help="mark tags (or, with --summaries, summaries) stale for the normal queue"
+    )
+    retag_scope = retag.add_mutually_exclusive_group()
+    retag_scope.add_argument("--topic", help="only sessions now tagged with this topic")
+    retag_scope.add_argument(
+        "--summaries", action="store_true", help="mark every catalogue summary stale instead"
+    )
     gcp = sub.add_parser("embed-gc", help="delete orphan ah.embedding rows")
     gcp.add_argument("--dry-run", action="store_true")
     gcp.add_argument("--max-rows", type=int, default=50_000)
@@ -332,11 +352,19 @@ def main(argv: list[str] | None = None) -> int:
     workers = {
         "index": "index.pass",
         "embed": "embed.pass",
+        "enrich": "enrich.pass",
         "postpass": "postpass.pass",
         "collect-git": "collect_git.pass",
         "collect": "collect.pass",
     }
-    if args.command not in workers:
+    if args.command == "enrich":
+        if args.enrich_command and (args.every is not None or args.once or args.session):
+            parser.error("enrich retag takes no pass options")
+        if args.every is not None and args.once:
+            parser.error("--once and --every are exclusive")
+        if args.limit < 1:
+            parser.error("--limit must be positive")
+    if args.command not in workers or getattr(args, "enrich_command", None):
         return _dispatch(args, parser, argv, reader_commands)
     with telemetry.lifecycle("agent-history-" + args.command):
         if args.command in PERIODIC and args.every is not None:
@@ -713,6 +741,20 @@ def _dispatch(args, parser, argv, reader_commands):
                 )
             else:
                 embed.create_vector_index(conn)
+            return 0
+        if args.command == "enrich":
+            from . import enrich
+
+            if args.enrich_command == "retag":
+                print(json.dumps(enrich.retag(conn, args.topic, args.summaries)))
+                return 0
+            try:
+                settings, client = enrich.from_config(config)
+            except LookupError as exc:
+                print(f"agent-history: {exc}", file=sys.stderr)
+                return 2
+            stats = enrich.run(conn, settings, client, limit=args.limit, session=args.session)
+            print(json.dumps(stats.__dict__, default=str))
             return 0
         if args.command == "collect-git":
             from .collect_git import collect

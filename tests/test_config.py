@@ -72,6 +72,15 @@ api_key_file = "{tmp_path / "key"}"
         ({"surprise": 1}, "unknown top-level keys"),
         # journal-sync is retired; the strict collector table refuses its old key.
         ({"collector": {"journal_db": "/tmp/app.db"}}, "unknown collector keys: journal_db"),
+        ({"enrich": {"model": "x"}}, "unknown enrich keys: model"),
+        ({"enrich": {"enabled": "yes"}}, "enrich.enabled must be true or false"),
+        ({"enrich": {"base_url": ""}}, "enrich.base_url must be a non-empty string"),
+        ({"enrich": {"headers": {"x": 1}}}, "enrich.headers must be a table of strings"),
+        ({"enrich": {"namespaces": ["nope"]}}, "enrich.namespaces must be a list of namespaces"),
+        ({"enrich": {"daily_budget_usd": -1}}, "daily_budget_usd must be a finite non-negative"),
+        ({"enrich": {"daily_budget_usd": float("inf")}}, "daily_budget_usd must be a finite"),
+        ({"enrich": {"concurrency": 0}}, "enrich.concurrency must be 1 to 32"),
+        ({"enrich": {"min_probability": 1.5}}, "enrich.min_probability must be 0 to 1"),
     ],
 )
 def test_invalid_config_is_refused(data, message):
@@ -138,3 +147,44 @@ def test_inventory_map_reads_only_parser_subtrees_and_skips_symlinks(tmp_path):
     assert "codex-home/sessions/2026/09/01/rollout-a.jsonl" in entries
     assert {e.role for e in entries.values() if e.agent == "claude"} >= {"main", "subagent"}
     assert all(e.hot is not None and e.profile == "home" for e in entries.values())
+
+
+def test_enrich_defaults_and_settings(monkeypatch, tmp_path):
+    from agent_history import enrich
+
+    default = parse_config({})
+    assert not default.enrich.enabled and default.enrich.daily_budget_usd == 2.0
+    with pytest.raises(LookupError):
+        enrich.from_config(default)
+    key = tmp_path / "enrich.key"
+    key.write_text("synthetic-key\n")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    config = parse_config(
+        {
+            "sources": {"claude-b": str(tmp_path), "claude-a": str(tmp_path)},
+            "enrich": {
+                "enabled": True,
+                "base_url": "https://gateway.example/v1",
+                "api_key_file": str(key),
+                "headers": {"cf-aig-byok-alias": "synthetic"},
+                "daily_budget_usd": 25,
+                "concurrency": 2,
+            },
+        }
+    )
+    settings, client = enrich.from_config(config)
+    # No namespaces listed: every [sources] namespace.
+    assert settings.namespaces == ["claude-a", "claude-b"]
+    assert (settings.summary_model, settings.summary_effort) == ("gpt-6-luna", "max")
+    assert settings.daily_budget_usd == 25.0 and settings.concurrency == 2
+    assert client.token == "synthetic-key" and client.headers == {"cf-aig-byok-alias": "synthetic"}
+    listed = parse_config({"enrich": {"enabled": True, "namespaces": ["codex-x", "codex-x"]}})
+    assert enrich.from_config(listed)[0].namespaces == ["codex-x"]
+
+
+def test_unreadable_enrich_key_file_names_only_the_key(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    config = parse_config({"enrich": {"enabled": True, "api_key_file": str(tmp_path / "missing")}})
+    with pytest.raises(ConfigError) as caught:
+        config.enrich.token()
+    assert caught.value.key == "enrich.api_key_file" and str(tmp_path) not in str(caught.value)
