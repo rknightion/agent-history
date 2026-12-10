@@ -57,6 +57,16 @@ def test_the_env_file_supplies_pg_variables_only(tmp_path, monkeypatch):
     }
 
 
+def test_an_env_file_application_name_does_not_clash(tmp_path, monkeypatch):
+    env = tmp_path / "tagger.env"
+    env.write_text("PGHOST=db.example.invalid\nPGAPPNAME=my-mod\n")
+    monkeypatch.setenv("AGENT_HISTORY_TAGGER_ENV", str(env))
+    seen = {}
+    monkeypatch.setattr(tagging.psycopg, "connect", lambda **k: seen.update(k) or "conn")
+    assert tagging.connect() == "conn"
+    assert seen["application_name"] == "my-mod"
+
+
 def test_the_default_env_file_follows_xdg_config_home(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_HISTORY_TAGGER_ENV", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))

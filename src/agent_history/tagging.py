@@ -63,7 +63,8 @@ def connect(dsn: str | None = None) -> psycopg.Connection:
             keyword = keywords.get(key.strip())
             if keyword:
                 params[keyword] = value.strip().strip("'\"")
-    return psycopg.connect(application_name="agent-history-tag", **params)
+    params.setdefault("application_name", "agent-history-tag")
+    return psycopg.connect(**params)
 
 
 def resolve(conn, session_uid: str, agent: str | None) -> tuple[str, str] | None:
