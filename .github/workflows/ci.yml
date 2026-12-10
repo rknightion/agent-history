@@ -28,13 +28,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@935b50d64be47c30ac44d81831571ee35a6c76e2 # v1.48.0
+        uses: rknightion/.github/.github/actions/setup-just@2598123943ffb06a4cc8943d7d1cb1a9fa2bec0a # v1.48.1
       - name: Set up Python for the shared leak scanner
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@935b50d64be47c30ac44d81831571ee35a6c76e2 # v1.48.0
+        uses: rknightion/.github/.github/actions/setup-uv@2598123943ffb06a4cc8943d7d1cb1a9fa2bec0a # v1.48.1
       - run: uv sync --locked
       - name: Confirm both interpreters are the pinned version
         run: |
@@ -63,9 +63,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@935b50d64be47c30ac44d81831571ee35a6c76e2 # v1.48.0
+        uses: rknightion/.github/.github/actions/setup-just@2598123943ffb06a4cc8943d7d1cb1a9fa2bec0a # v1.48.1
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@935b50d64be47c30ac44d81831571ee35a6c76e2 # v1.48.0
+        uses: rknightion/.github/.github/actions/setup-uv@2598123943ffb06a4cc8943d7d1cb1a9fa2bec0a # v1.48.1
       - run: uv sync --locked
       - name: just pg-test
         run: just pg-test
@@ -82,7 +82,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@935b50d64be47c30ac44d81831571ee35a6c76e2 # v1.48.0
+        uses: rknightion/.github/.github/actions/setup-just@2598123943ffb06a4cc8943d7d1cb1a9fa2bec0a # v1.48.1
       - name: just alerts-test
         run: just alerts-test
 
