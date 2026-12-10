@@ -52,7 +52,7 @@ def parse(data: object) -> list[Entry]:
         raise VocabError("the vocabulary must be a JSON object")
     unknown = set(data) - TOP_LEVEL
     if unknown:
-        raise VocabError(f"unknown vocabulary keys: {', '.join(sorted(unknown))}")
+        raise VocabError(f"the vocabulary has {len(unknown)} unknown top-level key(s)")
     entries: list[Entry] = []
     for facet, key, slug_key, extra in FACETS:
         items = data.get(key)
@@ -65,7 +65,7 @@ def parse(data: object) -> list[Entry]:
                 raise VocabError(f"{where} must be an object")
             surplus = set(item) - {slug_key, "description"} - extra
             if surplus:
-                raise VocabError(f"{where} has unknown keys: {', '.join(sorted(surplus))}")
+                raise VocabError(f"{where} has {len(surplus)} unknown key(s)")
             slug = item.get(slug_key)
             if not isinstance(slug, str) or not SLUG.fullmatch(slug):
                 raise VocabError(

@@ -37,7 +37,7 @@ def test_parse_keeps_file_order_and_facets():
 @pytest.mark.parametrize(
     "change, message",
     [
-        ({"topic": []}, "unknown vocabulary keys: topic"),
+        ({"topic": []}, "1 unknown top-level key"),
         ({"topics": None}, "topics must be a list"),
         (
             {"topics": [{"slug": "Upper", "description": "x"}]},
@@ -47,7 +47,7 @@ def test_parse_keeps_file_order_and_facets():
         ({"topics": [{"slug": "a", "description": "x", "aliases": "a"}]}, r"topics\[0\]\.aliases"),
         (
             {"work_kind": [{"value": "a", "description": "x", "aliases": []}]},
-            "unknown keys: aliases",
+            r"work_kind\[0\] has 1 unknown key",
         ),
         (
             {"topics": [{"slug": "a", "description": "x"}, {"slug": "a", "description": "y"}]},
@@ -59,6 +59,19 @@ def test_parse_refuses_a_malformed_file_without_echoing_values(change, message):
     with pytest.raises(vocab.VocabError, match=message) as error:
         vocab.parse({**FILE, **change})
     assert "Upper" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"synthetic-private-marker": []},
+        {"topics": [{"slug": "a", "description": "x", "synthetic-private-marker": 1}]},
+    ],
+)
+def test_unknown_keys_are_counted_not_echoed(change):
+    with pytest.raises(vocab.VocabError) as error:
+        vocab.parse({**FILE, **change})
+    assert "synthetic-private-marker" not in str(error.value)
 
 
 def test_digest_is_order_independent_and_covers_description_and_aliases():
