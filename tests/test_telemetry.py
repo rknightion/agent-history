@@ -141,7 +141,7 @@ def test_real_otlp_correlated_safe_success_and_failure(monkeypatch):
         thread.join(timeout=5)
 
 
-@pytest.mark.parametrize("command", ["index", "embed", "journal-sync", "collect-git", "postpass"])
+@pytest.mark.parametrize("command", ["index", "embed", "collect-git", "postpass"])
 def test_operator_environment_never_reaches_resource_on_cli_config_failure(
     monkeypatch, tmp_path, command
 ):

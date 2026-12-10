@@ -1,7 +1,7 @@
 """agent-history: index agent transcripts into ParadeDB and query them.
 
 Writer commands (init, index, rebuild, reclassify-prompts, backfill-pi-lane-usage, create-indexes,
-postpass, embed, collect-git) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
+postpass, embed, collect-git, vocab) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
 in the config file. Reader commands (search, efficiency) use the reader DSN when one is configured,
 else the writer DSN.
 """
@@ -32,7 +32,6 @@ WORKER_COMMANDS = frozenset(
         "index",
         "embed",
         "postpass",
-        "journal-sync",
         "collect-git",
         "collect",
         "init",
@@ -43,10 +42,11 @@ WORKER_COMMANDS = frozenset(
         "create-indexes",
         "embed-gc",
         "create-vector-index",
+        "vocab",
     }
 )
 # Commands that accept --every and drain on SIGTERM/SIGINT instead of dying mid-pass.
-PERIODIC = ("index", "embed", "journal-sync")
+PERIODIC = ("index", "embed")
 _command: str | None = None  # the parsed subcommand of the current process, for run()
 # Set by the latest main() call so a periodic loop and the pass span can say what went wrong without
 # the nested output: the config error that ended it, and a usage source left unknown by an index pass.
@@ -315,11 +315,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     col.add_argument("--dry-run", action="store_true")
     col.add_argument("--rescan-days", type=int)
-    journal = sub.add_parser("journal-sync", help="sync a read-only journal export view")
-    journal.add_argument("--source-db", type=Path)
-    journal.add_argument(
-        "--every", type=float, help="repeat journal-sync every N seconds (positive)"
+    voc = sub.add_parser("vocab", help="load the controlled tag vocabulary, or print its version")
+    voc_sub = voc.add_subparsers(dest="vocab_command", required=True)
+    voc_load = voc_sub.add_parser(
+        "load", help="upsert the file's tags as active and deactivate the tags it no longer lists"
     )
+    voc_load.add_argument(
+        "file", type=Path, help='JSON file: {"work_kind": [...], "topics": [...]}'
+    )
+    voc_sub.add_parser("version", help="sha256 of the active vocabulary")
 
     args = parser.parse_args(argv)
     global _command, _config_failure, _usage_unknown
@@ -329,7 +333,6 @@ def main(argv: list[str] | None = None) -> int:
         "index": "index.pass",
         "embed": "embed.pass",
         "postpass": "postpass.pass",
-        "journal-sync": "journal_sync.pass",
         "collect-git": "collect_git.pass",
         "collect": "collect.pass",
     }
@@ -560,14 +563,25 @@ def _dispatch(args, parser, argv, reader_commands):
             options.extend(["--rescan-days", str(args.rescan_days)])
         return collect_main(options, dsn=args.dsn)
 
-    if args.command == "journal-sync":
-        from .journal_sync import sync
+    if args.command == "vocab":
+        from . import vocab
 
-        source = args.source_db or config.collector.journal_db
-        if source is None:
-            parser.error("journal-sync needs --source-db or collector.journal_db")
+        entries = None
+        if args.vocab_command == "load":
+            try:
+                entries = vocab.parse(json.loads(args.file.read_text()))
+            except (OSError, ValueError) as exc:
+                # A JSON or shape error names a position, never the operator's vocabulary text.
+                reason = exc if isinstance(exc, vocab.VocabError) else type(exc).__name__
+                print(f"agent-history: vocab: {reason}", file=sys.stderr)
+                return 2
         with load.connect(args.dsn or os.environ.get("AGENT_HISTORY_DSN") or config.dsn) as conn:
-            print(json.dumps(sync(conn, source), default=str))
+            if entries is None:
+                print(vocab.version(conn))
+            else:
+                load.apply_schema(conn)
+                conn.commit()
+                print(json.dumps(vocab.load(conn, entries)))
         return 0
 
     if args.command == "mcp":

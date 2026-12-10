@@ -2,7 +2,6 @@
 
 import json
 import os
-import sqlite3
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +10,7 @@ from typing import ClassVar
 import pytest
 from psycopg.errors import InvalidTextRepresentation
 
-from agent_history import cli, collect_git, embed, journal_sync, load, telemetry
+from agent_history import cli, collect_git, embed, load, telemetry
 from agent_history.config import ConfigError
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
@@ -180,26 +179,6 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
 
     monkeypatch.setattr(embed, "provider_from_config", lambda _: Provider())
     assert cli.main(base + ["embed"]) == 0
-    journal = tmp_path / "journal.sqlite"
-    with sqlite3.connect(journal) as db:
-        db.execute(
-            f"CREATE TABLE {journal_sync.VIEW} ({','.join(c + ' TEXT' for c in journal_sync.COLUMNS)})"
-        )
-        from test_journal_sync_pg import make_row
-
-        row = make_row(
-            session_uid="fixture",
-            namespace="claude-fixture",
-            title=marker,
-            objective=secret,
-            narrative=marker + secret,
-            topics_json="[]",
-        )
-        db.execute(
-            f"INSERT INTO {journal_sync.VIEW} VALUES ({','.join('?' for _ in journal_sync.COLUMNS)})",
-            [row[column] for column in journal_sync.COLUMNS],
-        )
-    assert cli.main(base + ["journal-sync", "--source-db", str(journal)]) == 0
     assert cli.main(base + ["collect-git"]) == 0
     monkeypatch.setattr(collect_git, "machine_name", lambda: ("fixture", "fixture"))
     try:
@@ -211,7 +190,6 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
     for name in (
         "index.pass",
         "embed.pass",
-        "journal_sync.pass",
         "collect_git.pass",
         "collect.pass",
     ):
@@ -223,7 +201,7 @@ def test_actual_owned_worker_paths(capture, tmp_path, monkeypatch):
         if span.name.endswith(".pass"):
             assert any(r.span_id == span.span_id and r.trace_id == span.trace_id for r in records)
     assert marker not in decoded and secret not in decoded
-    assert "journal.read" in names and "git.read" in names
+    assert "git.read" in names
 
 
 def test_subprocess_edges_content_and_status(capture, monkeypatch):
@@ -314,13 +292,13 @@ def test_command_failures_are_correlated_without_content(capture, tmp_path):
     marker = "synthetic-private-" + "configuration"
     config = tmp_path / "config.toml"
     config.write_text(f'unknown = "{marker}"\n')
-    for command in ("index", "postpass", "embed", "journal-sync", "collect-git"):
+    for command in ("index", "postpass", "embed", "collect-git"):
         assert cli.main(["--config", str(config), command]) == 2
     with pytest.raises(ConfigError):
         collect_git.main(["--config", str(config)])
     spans, records, decoded = decode(capture)
     passes = [span for span in spans if span.name.endswith(".pass")]
-    assert len(passes) == 6
+    assert len(passes) == 5
     assert all(span.status.code == 2 for span in passes)
     assert all(
         any(

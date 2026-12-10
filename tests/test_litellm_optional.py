@@ -165,7 +165,7 @@ def periodic(monkeypatch, capsys, argv: list[str]) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("command", ["embed", "journal-sync", "index"])
+@pytest.mark.parametrize("command", ["embed", "index"])
 def test_a_periodic_config_failure_names_the_key(monkeypatch, capsys, tmp_path, command):
     private = marker("path")
     config = tmp_path / "config.toml"
@@ -175,17 +175,16 @@ def test_a_periodic_config_failure_names_the_key(monkeypatch, capsys, tmp_path, 
     assert private not in "\n".join(lines)
 
 
-@pytest.mark.parametrize("command", ["embed", "journal-sync"])
 def test_a_periodic_worker_does_not_fail_on_an_unreadable_litellm_dsn(
-    monkeypatch, capsys, tmp_path, command
+    monkeypatch, capsys, tmp_path
 ):
+    command = "embed"
     config = tmp_path / "config.toml"
     config.write_text(
         'dsn = "host=127.0.0.1 port=1 connect_timeout=2"\n'
         f'[litellm]\ndsn_file = "{tmp_path / "absent.dsn"}"\nnamespaces = ["claude-proxied"]\n'
     )
-    extra = ["--source-db", str(tmp_path / "absent.db")] if command == "journal-sync" else []
-    lines = periodic(monkeypatch, capsys, ["--config", str(config), command, *extra])
+    lines = periodic(monkeypatch, capsys, ["--config", str(config), command])
     # The unreachable catalogue fails the pass, and the line says so; configuration no longer does.
     assert lines == [f"agent-history: {command} failed (database); retrying"]
 
@@ -244,7 +243,7 @@ def test_the_failure_event_names_the_config_key(receiver, tmp_path):
     private = marker("path")
     config = tmp_path / "config.toml"
     config.write_text(f'dsn_file = "{tmp_path / private / "writer.dsn"}"\n')
-    assert cli.main(["--config", str(config), "journal-sync"]) == 2
+    assert cli.main(["--config", str(config), "embed"]) == 2
     telemetry.shutdown()
     found, decoded = records(receiver)
     failed = [record for record in found if record.body.string_value == "worker.pass.failed"]

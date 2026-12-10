@@ -254,7 +254,6 @@ class CollectorConfig:
     lock_file: Path = field(
         default_factory=lambda: Path.home() / ".local/state/agent-history/collect.lock"
     )
-    journal_db: Path | None = None
 
 
 @dataclass
@@ -427,7 +426,6 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         "repo_contexts",
         "workspace_roots",
         "lock_file",
-        "journal_db",
     }
     if set(col) - allowed_collector:
         raise ConfigError(
@@ -464,7 +462,6 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         lock_file=Path(
             col.get("lock_file", Path.home() / ".local/state/agent-history/collect.lock")
         ).expanduser(),
-        journal_db=Path(col["journal_db"]).expanduser() if col.get("journal_db") else None,
     )
     live = _table(data, "loop_live")
     live_keys = {"enabled", "jev_url", "summary_url", "api_key_env", "api_key_file", "reasoning"}

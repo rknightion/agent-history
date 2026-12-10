@@ -11,14 +11,24 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def tidy(db):
+    db.rollback()
+    db.execute("DELETE FROM ah.session_topic WHERE journal_conversation_id = 'test-conversation'")
+    db.execute("DELETE FROM ah.session_summary WHERE journal_conversation_id = 'test-conversation'")
+    db.commit()
+
+
 def test_rebuild_keeps_summary_and_topic(clean, tmp_path, monkeypatch):  # noqa: F811
-    clean.execute(
-        "DELETE FROM ah.session_topic WHERE journal_conversation_id = 'test-conversation'"
-    )
-    clean.execute(
-        "DELETE FROM ah.session_summary WHERE journal_conversation_id = 'test-conversation'"
-    )
-    clean.commit()
+    # Summary rows outlive TRUNCATE, so remove this test's row afterwards too: a leftover would hold
+    # its session's natural key and collide with a later test's summary for the same session.
+    tidy(clean)
+    try:
+        check_rebuild_keeps_summary_and_topic(clean, tmp_path, monkeypatch)
+    finally:
+        tidy(clean)
+
+
+def check_rebuild_keeps_summary_and_topic(clean, tmp_path, monkeypatch):  # noqa: F811
     hot, cold = build_tree(tmp_path)
     assert load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None).errors == 0
     key = clean.execute(

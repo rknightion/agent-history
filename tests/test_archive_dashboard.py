@@ -22,8 +22,7 @@ INDEX_JOB = 'job="agent-history-index"'
 WORKER_JOBS = {
     'job="agent-history-index"',
     'job="agent-history-embed"',
-    'job="agent-history-journal-sync"',
-    'job=~"agent-history-index|agent-history-embed|agent-history-journal-sync"',
+    'job=~"agent-history-index|agent-history-embed"',
 }
 # Series that come from outside the indexer's collection, by name, with the job matchers they may use.
 EXTERNAL = {

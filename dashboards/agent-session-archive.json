@@ -9859,7 +9859,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "(sum(increase(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\",status_code=\"STATUS_CODE_ERROR\"}[$__range])) or vector(0)) / sum(increase(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[$__range]))",
+                        "expr": "(sum(increase(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\",status_code=\"STATUS_CODE_ERROR\"}[$__range])) or vector(0)) / sum(increase(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[$__range]))",
                         "instant": true,
                         "legendFormat": "Pass error ratio",
                         "range": false
@@ -9874,7 +9874,7 @@
               "transformations": []
             }
           },
-          "description": "Share of index, postpass, embed and journal sync passes whose span ended in error over the range.",
+          "description": "Share of index, postpass and embed passes whose span ended in error over the range.",
           "id": 200,
           "links": [],
           "title": "Pass error ratio",
@@ -9948,7 +9948,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "limit": 20,
-                        "query": "{resource.service.name=~\"agent-history-.+\" && name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\" && status=error}",
+                        "query": "{resource.service.name=~\"agent-history-.+\" && name=~\"index.pass|postpass.pass|embed.pass\" && status=error}",
                         "queryType": "traceql",
                         "tableType": "traces"
                       },
@@ -10024,7 +10024,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "{service_name=~\"agent-history-(index|embed|journal-sync)\"} | event_name=~\"worker.pass.failed|outbound.call.failed\"",
+                        "expr": "{service_name=~\"agent-history-(index|embed)\"} | event_name=~\"worker.pass.failed|outbound.call.failed\"",
                         "instant": false,
                         "legendFormat": "",
                         "queryType": "range",
@@ -10100,7 +10100,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum(count_over_time({service_name=~\"agent-history-(index|embed|journal-sync)\"} | event_name=\"worker.pass.failed\" [$__range])) or vector(0)",
+                        "expr": "sum(count_over_time({service_name=~\"agent-history-(index|embed)\"} | event_name=\"worker.pass.failed\" [$__range])) or vector(0)",
                         "instant": true,
                         "legendFormat": "Failed passes",
                         "queryType": "instant",
@@ -10252,367 +10252,6 @@
           }
         }
       },
-      "pipe_journal_activity": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "60 * sum(rate(traces_spanmetrics_calls_total{job=\"agent-history-journal-sync\",span_name=\"journal_sync.pass\"}[30m]))",
-                        "instant": false,
-                        "legendFormat": "passes",
-                        "range": true
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "60 * sum(rate(traces_spanmetrics_calls_total{job=\"agent-history-journal-sync\",span_name=\"journal.read\"}[30m]))",
-                        "instant": false,
-                        "legendFormat": "journal reads",
-                        "range": true
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "B"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Journal sync passes and the journal reads they make, per minute, averaged over a rolling 30 minutes.",
-          "id": 212,
-          "links": [],
-          "title": "Journal sync passes and reads per minute",
-          "vizConfig": {
-            "group": "timeseries",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "palette-classic"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "drawStyle": "line",
-                    "fillOpacity": 18,
-                    "gradientMode": "opacity",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "smooth",
-                    "lineWidth": 2,
-                    "pointSize": 4,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "auto",
-                    "spanNulls": true,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "none"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
-                  },
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "legend": {
-                  "calcs": [
-                    "lastNotNull",
-                    "max"
-                  ],
-                  "displayMode": "table",
-                  "placement": "bottom",
-                  "showLegend": true,
-                  "sortBy": "Last *",
-                  "sortDesc": true
-                },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
-                }
-              }
-            },
-            "version": "13.3.0"
-          }
-        }
-      },
-      "pipe_journal_age": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "time() - max_over_time((timestamp(increase(traces_spanmetrics_calls_total{job=\"agent-history-journal-sync\",span_name=\"journal_sync.pass\"}[5m]) > 0))[24h:1m])",
-                        "instant": true,
-                        "legendFormat": "Journal sync last pass age",
-                        "range": false
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Seconds since a journal sync pass last completed, to within five minutes; empty after a day with no pass.",
-          "id": 204,
-          "links": [],
-          "title": "Journal sync last pass age",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "thresholds"
-                  },
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      },
-                      {
-                        "color": "orange",
-                        "value": 900
-                      },
-                      {
-                        "color": "red",
-                        "value": 1800
-                      }
-                    ]
-                  },
-                  "unit": "s"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "background_solid",
-                "graphMode": "area",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.3.0"
-          }
-        }
-      },
-      "pipe_journal_read_latency": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "histogram_quantile(0.5, sum(rate(traces_spanmetrics_latency{job=\"agent-history-journal-sync\",span_name=\"journal.read\"}[30m])))",
-                        "instant": false,
-                        "legendFormat": "p50",
-                        "range": true
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "histogram_quantile(0.95, sum(rate(traces_spanmetrics_latency{job=\"agent-history-journal-sync\",span_name=\"journal.read\"}[30m])))",
-                        "instant": false,
-                        "legendFormat": "p95",
-                        "range": true
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "B"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Duration of the journal read inside each journal sync pass.",
-          "id": 213,
-          "links": [],
-          "title": "Journal read latency p50/p95",
-          "vizConfig": {
-            "group": "timeseries",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "palette-classic"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "drawStyle": "line",
-                    "fillOpacity": 18,
-                    "gradientMode": "opacity",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "smooth",
-                    "lineWidth": 2,
-                    "pointSize": 4,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "auto",
-                    "spanNulls": true,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "none"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
-                  },
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "s"
-                },
-                "overrides": []
-              },
-              "options": {
-                "legend": {
-                  "calcs": [
-                    "lastNotNull",
-                    "max"
-                  ],
-                  "displayMode": "table",
-                  "placement": "bottom",
-                  "showLegend": true,
-                  "sortBy": "Last *",
-                  "sortDesc": true
-                },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
-                }
-              }
-            },
-            "version": "13.3.0"
-          }
-        }
-      },
       "pipe_outbound_failures": {
         "kind": "Panel",
         "spec": {
@@ -10632,7 +10271,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum(count_over_time({service_name=~\"agent-history-(index|embed|journal-sync)\"} | event_name=\"outbound.call.failed\" [$__range])) or vector(0)",
+                        "expr": "sum(count_over_time({service_name=~\"agent-history-(index|embed)\"} | event_name=\"outbound.call.failed\" [$__range])) or vector(0)",
                         "instant": true,
                         "legendFormat": "Failed outbound calls",
                         "queryType": "instant",
@@ -10722,7 +10361,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.5, sum by(span_name) (rate(traces_spanmetrics_latency{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[30m])))",
+                        "expr": "histogram_quantile(0.5, sum by(span_name) (rate(traces_spanmetrics_latency{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[30m])))",
                         "instant": false,
                         "legendFormat": "p50 / {{span_name}}",
                         "range": true
@@ -10744,7 +10383,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "histogram_quantile(0.95, sum by(span_name) (rate(traces_spanmetrics_latency{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[30m])))",
+                        "expr": "histogram_quantile(0.95, sum by(span_name) (rate(traces_spanmetrics_latency{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[30m])))",
                         "instant": false,
                         "legendFormat": "p95 / {{span_name}}",
                         "range": true
@@ -10858,7 +10497,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "(sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\",status_code=\"STATUS_CODE_ERROR\"}[30m])) or 0 * sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[30m]))) / sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[30m]))",
+                        "expr": "(sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\",status_code=\"STATUS_CODE_ERROR\"}[30m])) or 0 * sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[30m]))) / sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[30m]))",
                         "instant": false,
                         "legendFormat": "{{span_name}}",
                         "range": true
@@ -10972,7 +10611,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by(service_name, agent_history_outcome) (count_over_time({service_name=~\"agent-history-(index|embed|journal-sync)\"} | event_name=~\"worker.pass.(completed|failed|skipped)\" [$__auto]))",
+                        "expr": "sum by(service_name, agent_history_outcome) (count_over_time({service_name=~\"agent-history-(index|embed)\"} | event_name=~\"worker.pass.(completed|failed|skipped)\" [$__auto]))",
                         "instant": false,
                         "legendFormat": "{{service_name}} / {{agent_history_outcome}}",
                         "queryType": "range",
@@ -11087,7 +10726,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "60 * sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed|agent-history-journal-sync\",span_name=~\"index.pass|postpass.pass|embed.pass|journal_sync.pass\"}[30m]))",
+                        "expr": "60 * sum by(span_name) (rate(traces_spanmetrics_calls_total{job=~\"agent-history-index|agent-history-embed\",span_name=~\"index.pass|postpass.pass|embed.pass\"}[30m]))",
                         "instant": false,
                         "legendFormat": "{{span_name}}",
                         "range": true
@@ -11102,7 +10741,7 @@
               "transformations": []
             }
           },
-          "description": "Index, postpass, embed and journal sync passes per minute from Tempo span metrics, averaged over a rolling 30 minutes.",
+          "description": "Index, postpass and embed passes per minute from Tempo span metrics, averaged over a rolling 30 minutes.",
           "id": 206,
           "links": [],
           "title": "Passes per minute by pass type",
@@ -14730,24 +14369,11 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "pipe_journal_age"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 16,
-                        "y": 0
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
                           "name": "pipe_outbound_failures"
                         },
                         "height": 4,
                         "width": 4,
-                        "x": 20,
+                        "x": 16,
                         "y": 0
                       }
                     },
@@ -14827,32 +14453,6 @@
                         "width": 24,
                         "x": 0,
                         "y": 30
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "pipe_journal_activity"
-                        },
-                        "height": 8,
-                        "width": 12,
-                        "x": 0,
-                        "y": 38
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "pipe_journal_read_latency"
-                        },
-                        "height": 8,
-                        "width": 12,
-                        "x": 12,
-                        "y": 38
                       }
                     }
                   ]

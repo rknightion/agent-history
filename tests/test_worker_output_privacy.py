@@ -97,15 +97,40 @@ def test_single_shot_worker_failure_is_one_bounded_line(tmp_path, how):
             str(tmp_path / "absent.toml"),
             "--dsn",
             malformed_dsn(secret),
-            "journal-sync",
-            "--source-db",
-            str(tmp_path / private_dir / "app.db"),
+            "index",
+            "--source",
+            f"claude-synthetic={tmp_path / private_dir}",
         ],
         environment(),
         tmp_path,
     )
     assert result.returncode == 1
     assert_absent(result, secret, private_dir)
+    assert result.stdout == ""
+    assert FAILURE_LINE.fullmatch(result.stderr.strip()), result.stderr
+
+
+@pytest.mark.parametrize("subcommand", ["version", "load"])
+def test_vocab_connection_failure_is_one_bounded_line(tmp_path, subcommand):
+    secret = marker("cred")
+    vocab_file = tmp_path / "vocab.json"
+    vocab_file.write_text(json.dumps({"work_kind": [], "topics": []}))
+    result = run(
+        [
+            *command("console"),
+            "--config",
+            str(tmp_path / "absent.toml"),
+            "--dsn",
+            malformed_dsn(secret),
+            "vocab",
+            subcommand,
+            *([str(vocab_file)] if subcommand == "load" else []),
+        ],
+        environment(),
+        tmp_path,
+    )
+    assert result.returncode == 1
+    assert_absent(result, secret)
     assert result.stdout == ""
     assert FAILURE_LINE.fullmatch(result.stderr.strip()), result.stderr
 
@@ -137,47 +162,6 @@ def test_collector_summary_reports_the_exception_type_only(tmp_path):
         summary = json.loads(result.stdout)
         assert summary["ok"] is False
         assert summary["error"] == "ProgrammingError"
-
-
-@needs_db
-def test_journal_skip_reasons_carry_no_path_or_driver_text(tmp_path):
-    import sqlite3
-
-    from agent_history import journal_sync
-
-    private_dir = marker("path")
-    private_column = marker("column")
-    directory = tmp_path / private_dir
-    directory.mkdir()
-    garbage = directory / "garbage.db"
-    garbage.write_text("not a database " + private_dir)
-    partial = directory / "partial.db"
-    db = sqlite3.connect(partial)
-    db.execute(f"CREATE TABLE t ({private_column} TEXT)")
-    columns = ", ".join(f"{private_column} AS {name}" for name in journal_sync.COLUMNS[:-1])
-    db.execute(
-        f"CREATE VIEW {journal_sync.VIEW} AS SELECT {columns}, missing_{private_column} AS app_instance_id FROM t"
-    )
-    db.commit()
-    db.close()
-    for source in (directory / "absent.db", garbage, partial):
-        result = run(
-            [
-                *command("console"),
-                "--config",
-                str(tmp_path / "absent.toml"),
-                "--dsn",
-                DSN,
-                "journal-sync",
-                "--source-db",
-                str(source),
-            ],
-            environment(),
-            tmp_path,
-        )
-        assert result.returncode == 0, result.stderr
-        assert_absent(result, private_dir, private_column)
-        assert json.loads(result.stdout)["journal_skipped_reason"]
 
 
 @needs_db

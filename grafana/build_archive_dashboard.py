@@ -25,14 +25,13 @@ SYSTEMD_SELECTOR = 'job="agent-sessions",instance="camden"'
 LOKI = "grafanacloud-logs"
 TEMPO = "grafanacloud-traces"
 EMBED_SELECTOR = 'job="agent-history-embed"'
-JOURNAL_SELECTOR = 'job="agent-history-journal-sync"'
-WORKER_JOBS = 'job=~"agent-history-index|agent-history-embed|agent-history-journal-sync"'
-WORKER_STREAMS = '{service_name=~"agent-history-(index|embed|journal-sync)"}'
+WORKER_JOBS = 'job=~"agent-history-index|agent-history-embed"'
+WORKER_STREAMS = '{service_name=~"agent-history-(index|embed)"}'
 # Tempo's span metrics: the latency series is a native histogram (no _bucket suffix).
 CALLS = "traces_spanmetrics_calls_total"
 LATENCY = "traces_spanmetrics_latency"
 SPAN_ERROR = 'status_code="STATUS_CODE_ERROR"'
-PASSES = f'{WORKER_JOBS},span_name=~"index.pass|postpass.pass|embed.pass|journal_sync.pass"'
+PASSES = f'{WORKER_JOBS},span_name=~"index.pass|postpass.pass|embed.pass"'
 # Each worker passes every few minutes and its spans and GenAI requests arrive in bursts, so a
 # $__rate_interval window is mostly empty; worker rates and quantiles use this rolling window.
 BURST = "30m"
@@ -1715,8 +1714,6 @@ def build() -> dict[str, Any]:
         f"(sum by(span_name) (rate({CALLS}{{{PASSES},{SPAN_ERROR}}}[{BURST}])) or 0 * sum by(span_name) "
         f"(rate({CALLS}{{{PASSES}}}[{BURST}]))) / sum by(span_name) (rate({CALLS}{{{PASSES}}}[{BURST}]))"
     )
-    journal_pass = f'{JOURNAL_SELECTOR},span_name="journal_sync.pass"'
-    journal_read = f'{JOURNAL_SELECTOR},span_name="journal.read"'
     d.add_tab(
         "Pipeline",
         [
@@ -1725,7 +1722,7 @@ def build() -> dict[str, Any]:
                 200,
                 "Pass error ratio",
                 f"(sum(increase({CALLS}{{{PASSES},{SPAN_ERROR}}}[$__range])) or vector(0)) / sum(increase({CALLS}{{{PASSES}}}[$__range]))",
-                "Share of index, postpass, embed and journal sync passes whose span ended in error over the range.",
+                "Share of index, postpass and embed passes whose span ended in error over the range.",
                 "percentunit",
                 0.01,
                 0.05,
@@ -1758,16 +1755,6 @@ def build() -> dict[str, Any]:
                 "s",
             ),
             stat(
-                "pipe_journal_age",
-                204,
-                "Journal sync last pass age",
-                f"time() - max_over_time((timestamp(increase({CALLS}{{{journal_pass}}}[5m]) > 0))[24h:1m])",
-                "Seconds since a journal sync pass last completed, to within five minutes; empty after a day with no pass.",
-                "s",
-                900,
-                1800,
-            ),
-            stat(
                 "pipe_outbound_failures",
                 205,
                 "Failed outbound calls",
@@ -1783,7 +1770,7 @@ def build() -> dict[str, Any]:
                 206,
                 "Passes per minute by pass type",
                 [(f"60 * sum by(span_name) (rate({CALLS}{{{PASSES}}}[{BURST}]))", "{{span_name}}")],
-                "Index, postpass, embed and journal sync passes per minute from Tempo span metrics, averaged over a rolling 30 minutes.",
+                "Index, postpass and embed passes per minute from Tempo span metrics, averaged over a rolling 30 minutes.",
                 "short",
             ),
             chart(
@@ -1836,36 +1823,8 @@ def build() -> dict[str, Any]:
                 "pipe_error_traces",
                 211,
                 "Errored pass traces",
-                '{resource.service.name=~"agent-history-.+" && name=~"index.pass|postpass.pass|embed.pass|journal_sync.pass" && status=error}',
+                '{resource.service.name=~"agent-history-.+" && name=~"index.pass|postpass.pass|embed.pass" && status=error}',
                 "Pass traces whose pass span ended in error; open a trace ID to see the failing span.",
-            ),
-            chart(
-                "pipe_journal_activity",
-                212,
-                "Journal sync passes and reads per minute",
-                [
-                    (f"60 * sum(rate({CALLS}{{{journal_pass}}}[{BURST}]))", "passes"),
-                    (f"60 * sum(rate({CALLS}{{{journal_read}}}[{BURST}]))", "journal reads"),
-                ],
-                "Journal sync passes and the journal reads they make, per minute, averaged over a rolling 30 minutes.",
-                "short",
-            ),
-            chart(
-                "pipe_journal_read_latency",
-                213,
-                "Journal read latency p50/p95",
-                [
-                    (
-                        f"histogram_quantile(0.5, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))",
-                        "p50",
-                    ),
-                    (
-                        f"histogram_quantile(0.95, sum(rate({LATENCY}{{{journal_read}}}[{BURST}])))",
-                        "p95",
-                    ),
-                ],
-                "Duration of the journal read inside each journal sync pass.",
-                "s",
             ),
         ],
     )
