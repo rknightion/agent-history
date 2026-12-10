@@ -110,6 +110,31 @@ def test_single_shot_worker_failure_is_one_bounded_line(tmp_path, how):
     assert FAILURE_LINE.fullmatch(result.stderr.strip()), result.stderr
 
 
+@pytest.mark.parametrize("subcommand", ["version", "load"])
+def test_vocab_connection_failure_is_one_bounded_line(tmp_path, subcommand):
+    secret = marker("cred")
+    vocab_file = tmp_path / "vocab.json"
+    vocab_file.write_text(json.dumps({"work_kind": [], "topics": []}))
+    result = run(
+        [
+            *command("console"),
+            "--config",
+            str(tmp_path / "absent.toml"),
+            "--dsn",
+            malformed_dsn(secret),
+            "vocab",
+            subcommand,
+            *([str(vocab_file)] if subcommand == "load" else []),
+        ],
+        environment(),
+        tmp_path,
+    )
+    assert result.returncode == 1
+    assert_absent(result, secret)
+    assert result.stdout == ""
+    assert FAILURE_LINE.fullmatch(result.stderr.strip()), result.stderr
+
+
 def test_collector_summary_reports_the_exception_type_only(tmp_path):
     secret = marker("cred")
     config = tmp_path / "config.toml"

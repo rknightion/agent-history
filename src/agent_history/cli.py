@@ -42,6 +42,7 @@ WORKER_COMMANDS = frozenset(
         "create-indexes",
         "embed-gc",
         "create-vector-index",
+        "vocab",
     }
 )
 # Commands that accept --every and drain on SIGTERM/SIGINT instead of dying mid-pass.
