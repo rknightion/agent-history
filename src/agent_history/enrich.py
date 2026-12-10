@@ -474,36 +474,42 @@ class Client:
                 {"type": "predicate", "name": slug, "instructions": PREDICATE + description}
                 for slug, description in batch
             ]
-            with genai_call("decisions", model, self.trusted_models) as span:
-                part = Outcome()
-                try:
-                    with self._open(
-                        "/decisions", {"model": model, "input": text, "questions": questions}
-                    ) as response:
-                        body = json.loads(response.read())
-                except ValueError:
-                    body = None
-                except OSError, http.client.HTTPException:
-                    raise ProviderError(0, "network", "network") from None
-                answers = body.get("answers") if isinstance(body, dict) else None
-                if isinstance(body, dict):
-                    part.usage(body.get("usage"))
-                names = {slug for slug, _ in batch}
-                if not isinstance(answers, list):
-                    part.reason = "other"
-                else:
-                    for answer in answers:
-                        if not isinstance(answer, dict) or answer.get("name") not in names:
-                            continue
-                        probability = answer.get("probability")
-                        if (
-                            answer.get("type") == "predicate"
-                            and type(probability) in (int, float)
-                            and math.isfinite(probability)
-                            and 0 <= probability <= 1
-                        ):
-                            outcome.value[answer["name"]] = float(probability)
-                span.done(part)
+            part = Outcome()
+            try:
+                with genai_call("decisions", model, self.trusted_models) as span:
+                    try:
+                        with self._open(
+                            "/decisions", {"model": model, "input": text, "questions": questions}
+                        ) as response:
+                            body = json.loads(response.read())
+                    except ValueError:
+                        body = None
+                    except OSError, http.client.HTTPException:
+                        raise ProviderError(0, "network", "network") from None
+                    answers = body.get("answers") if isinstance(body, dict) else None
+                    if isinstance(body, dict):
+                        part.usage(body.get("usage"))
+                    names = {slug for slug, _ in batch}
+                    if not isinstance(answers, list):
+                        part.reason = "other"
+                    else:
+                        for answer in answers:
+                            if not isinstance(answer, dict) or answer.get("name") not in names:
+                                continue
+                            probability = answer.get("probability")
+                            if (
+                                answer.get("type") == "predicate"
+                                and type(probability) in (int, float)
+                                and math.isfinite(probability)
+                                and 0 <= probability <= 1
+                            ):
+                                outcome.value[answer["name"]] = float(probability)
+                    span.done(part)
+            except ProviderError as error:
+                if start == 0:
+                    raise
+                # Earlier batches were paid for: fail the step, keeping their usage.
+                part = Outcome(reason=error.reason)
             outcome.input_tokens += part.input_tokens
             outcome.cached_tokens += part.cached_tokens
             outcome.output_tokens += part.output_tokens
@@ -946,6 +952,25 @@ def write_failure(
     return cost
 
 
+def write_spend(
+    conn, candidate: Candidate, step: str, model: str, version: str | None, outcome: Outcome
+) -> None:
+    """A failed call that blames no session: its paid usage still goes in the ledger the budget reads."""
+    if outcome.input_tokens or outcome.output_tokens:
+        with conn.transaction():
+            cost = _ledger(
+                conn,
+                candidate,
+                step,
+                False,
+                model,
+                version,
+                outcome,
+                output_priced=step == "summary",
+            )
+        _spend(step, cost)
+
+
 def retag(conn: psycopg.Connection, topic: str | None = None, summaries: bool = False) -> dict:
     """Mark steps stale so the normal queue redoes them, and clear their retry state.
 
@@ -1146,14 +1171,18 @@ def _pass(
             for candidate, step, future in jobs:
                 model = settings.summary_model if step == "summary" else settings.decisions_model
                 version = PROMPT_VERSION if step == "summary" else vocabulary.version
+                error: ProviderError | None = None
                 try:
                     outcome = future.result()
                 except ProviderError as exc:
-                    if exc.reason in SYSTEMIC:
-                        systemic = systemic or exc
-                        continue
                     outcome = Outcome(reason=exc.reason)
-                    transient = transient or exc.reason in TRANSIENT
+                    error = exc
+                # A raised error and a returned reason are classified alike.
+                if outcome.reason in SYSTEMIC:
+                    systemic = systemic or error or ProviderError(0, "systemic", outcome.reason)
+                    write_spend(conn, candidate, step, model, version, outcome)
+                    continue
+                transient = transient or outcome.reason in TRANSIENT
                 if outcome.reason:
                     cost = write_failure(
                         conn, candidate, step, model, version, outcome.reason, outcome

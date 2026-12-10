@@ -520,6 +520,32 @@ def test_transient_failure_stops_the_pass_and_systemic_blames_no_session(db):
     db.commit()
 
 
+def test_a_transient_reason_returned_as_an_outcome_also_stops_the_pass(db):
+    # A stream that ends in response.failed comes back as an outcome, not an exception.
+    for uid, ended in (("a", "1 hour"), ("b", "2 hours"), ("c", "3 hours")):
+        make_session(db, uid, ended=ended)
+    stats = run(db, FakeClient(summary=lambda text: usage(reason="provider_error")), concurrency=1)
+    assert stats.sessions == 1 and stats.failed_steps == 1 and stats.tagged == 1
+    assert db.execute("SELECT session_uid, last_reason FROM ah.enrich_failure").fetchall() == [
+        ("a", "provider_error")
+    ]
+    db.commit()
+
+
+def test_a_systemic_reason_with_paid_usage_is_spent_but_blames_no_session(db):
+    # Decisions paid for an earlier batch, then a later one was refused for the whole account.
+    make_session(db, "a")
+    tags = lambda text: enrich.Outcome(reason="auth", input_tokens=4000)
+    with pytest.raises(ProviderError) as caught:
+        run(db, FakeClient(tags=tags), concurrency=1)
+    assert caught.value.reason == "auth"
+    assert db.execute("SELECT count(*) FROM ah.enrich_failure").fetchone() == (0,)
+    assert db.execute(
+        "SELECT outcome, input_tokens, cost_usd > 0 FROM ah.enrich_call WHERE step = 'tags'"
+    ).fetchall() == [("failed", 4000, True)]
+    db.commit()
+
+
 def test_daily_budget_stops_starting_calls(db):
     for uid, ended in (("a", "1 hour"), ("b", "2 hours"), ("c", "3 hours")):
         make_session(db, uid, ended=ended)

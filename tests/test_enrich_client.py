@@ -253,6 +253,30 @@ def test_more_than_400_topics_split_into_several_calls(monkeypatch):
     assert sizes == [400, 50]
 
 
+def test_a_later_batch_failure_keeps_the_usage_already_paid_for(monkeypatch):
+    topics = [(f"t{i}", f"topic {i}") for i in range(450)]
+    network = urllib.error.URLError("down")
+    script(
+        monkeypatch,
+        decisions([{"type": "predicate", "name": "t0", "probability": 0.5}]),
+        network,
+        network,
+        network,
+    )
+    outcome = client().decide("gpt-6-luna", "x", topics)
+    # A failed step that replaces no tags, with the first batch's spend.
+    assert outcome.reason == "network" and outcome.value is None
+    assert outcome.input_tokens == 5000
+
+
+def test_a_first_batch_failure_still_raises(monkeypatch):
+    network = urllib.error.URLError("down")
+    script(monkeypatch, network, network, network)
+    with pytest.raises(ProviderError) as caught:
+        client().decide("gpt-6-luna", "x", [("alpha", "A")])
+    assert caught.value.reason == "network"
+
+
 def test_malformed_decisions_response_is_a_failed_step(monkeypatch):
     script(monkeypatch, b'{"usage": {"input_tokens": 9}}')
     outcome = client().decide("gpt-6-luna", "x", [("alpha", "A")])

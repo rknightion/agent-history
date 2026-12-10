@@ -2106,8 +2106,9 @@ writer DSN. It is off unless `[enrich] enabled = true`.
 - **`ah.enrich_call`** is the ledger: one row per step attempted or completed (`outcome` `ok` or
   `failed`), with model, fingerprint, `version` (prompt version or vocabulary version), tokens and
   `cost_usd` from `ah.priced_usd` at the UTC day's list price (Decisions output tokens are free). A
-  failed call that reported usage is priced too. `enrich retag` sets `superseded` on `tags` rows
-  (all, or those of sessions now tagged with `--topic`); `--summaries` clears `prompt_version` on
+  failed call that reported usage is priced too, including Decisions batches paid for before a later
+  batch of the same step failed. `enrich retag` sets `superseded` on `tags` rows (all, or those of
+  sessions now tagged with `--topic`); `--summaries` clears `prompt_version` on
   every catalogue summary, whose text stays until it is replaced. Both clear the step's failure rows.
 - **Budget.** Before each batch of `[enrich] concurrency` sessions the pass sums today's (UTC) ledger
   `cost_usd`; at or above `daily_budget_usd` it stops with `skipped = deferred_budget` and the
@@ -2119,6 +2120,8 @@ writer DSN. It is off unless `[enrich] enabled = true`.
   previous summary or tags stay. It is retried 5, 30 and 120 minutes after the first, second and
   third failure, then daily; after 5 attempts only a changed content fingerprint (which restarts the
   count) retries it. Success deletes the row. `auth`, `billing_quota` and `route` failures blame no
-  session and fail the pass; `rate_limit`, `provider_error` and `network` are recorded against the
-  session and end the pass. Reasons are the embedder's fixed set plus `incomplete` and `refused`.
+  session and fail the pass (any usage they report still gets a `failed` ledger row); `rate_limit`,
+  `provider_error` and `network` are recorded against the session and end the pass, whether the
+  client raised them or returned them (a stream ending in `response.failed` is `provider_error`).
+  Reasons are the embedder's fixed set plus `incomplete` and `refused`.
 
