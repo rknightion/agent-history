@@ -29,9 +29,10 @@ printed one in a command's output, the secret is in the catalogue.
 - Enrichment is off by default. When enabled, `agent-history enrich` sends each settled root session
   of the `[enrich]` namespaces to the configured OpenAI-compatible endpoint, packed from its
   `human_prompt`, `queued_prompt`, `assistant_text`, `compaction_summary` and `interrupt_marker`
-  messages and its tool calls (names, failed calls' `error_excerpt`, answers to questions), with the
-  namespace and working directory. Sub-agent sessions, reasoning and tool input and output are not
-  sent. The embedder's regex-matched secret spans become `[REDACTED]`; other sensitive text is not
+  messages and its tool calls (names, failed calls' `error_excerpt`, and the stored result of each
+  `AskUserQuestion` and `request_user_input` call, which holds the owner's answer), with the
+  namespace and working directory. Sub-agent sessions, reasoning and other tool input and output are
+  not sent. The embedder's regex-matched secret spans become `[REDACTED]`; other sensitive text is not
   scrubbed. Summary requests carry `store: true`, so the provider retains them; the Decisions
   request documents no such field and sends none.
 - Embed run failures expose `agent_history_embed_last_failure_reason{reason="..."} 1` alongside
@@ -2109,7 +2110,8 @@ writer DSN. It is off unless `[enrich] enabled = true`.
   failed call that reported usage is priced too, including Decisions batches paid for before a later
   batch of the same step failed. `enrich retag` sets `superseded` on `tags` rows (all, or those of
   sessions now tagged with `--topic`); `--summaries` clears `prompt_version` on
-  every catalogue summary, whose text stays until it is replaced. Both clear the step's failure rows.
+  every catalogue summary, whose text stays until it is replaced. Each also clears the step's failure
+  rows for the sessions it covers.
 - **Budget.** Before each batch of `[enrich] concurrency` sessions the pass sums today's (UTC) ledger
   `cost_usd`; at or above `daily_budget_usd` it stops with `skipped = deferred_budget` and the
   number of sessions left, which is not a failure. Calls in flight may overshoot by one batch. A pass

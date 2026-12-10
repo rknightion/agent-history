@@ -597,6 +597,61 @@ def test_retag_marks_tags_or_summaries_stale(db):
     assert due(db) == {"s1": (True, False), "s2": (True, False)}
 
 
+def test_retag_by_topic_clears_those_sessions_tagging_retry_state(db):
+    make_session(db, "s1")
+    make_session(db, "s2", ended="3 hours")
+    run(db, FakeClient(tags=lambda text: enrich.Outcome(value={"alpha": 0.9}, input_tokens=10)))
+    db.execute("UPDATE ah.session_topic SET topic = 'beta' WHERE session_uid = 's2'")
+    # Both sessions then hit the tagging cap at their current content.
+    db.execute(
+        "INSERT INTO ah.enrich_failure (agent, session_uid, agent_id, step, attempts, last_reason, "
+        "last_at, content_fingerprint) SELECT 'claude', uid, '', 'tags', 5, 'other', "
+        "now() - interval '30 days', 'fp-1' FROM unnest(ARRAY['s1', 's2']) uid"
+    )
+    db.execute("UPDATE ah.enrich_call SET superseded = true WHERE session_uid = 's1'")
+    db.commit()
+    assert due(db) == {}
+    assert enrich.retag(db, topic="beta") == {"tags": 1}
+    db.commit()
+    # The retag requeues the selected session only; the other keeps its retry state.
+    assert due(db) == {"s2": (False, True)}
+    assert db.execute("SELECT session_uid FROM ah.enrich_failure").fetchall() == [("s1",)]
+    db.commit()
+
+
+def test_question_answers_reach_the_model_from_the_stored_tool_results(db):
+    sid = make_session(db, "s1")
+    calls = (
+        ("q1", "AskUserQuestion", 'User has answered your questions: "Ship it?"="yes, ship it"'),
+        ("q2", "request_user_input", '{"answers": {"scope": {"answers": ["only the widget"]}}}'),
+        ("r1", "Read", "file body that is never sent"),
+    )
+    for n, (uid, tool, output) in enumerate(calls, 1):
+        db.execute(
+            "INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, started_at, outcome, "
+            "source_id, byte_offset, seq) VALUES ('claude', %s, %s, %s, now() - interval '150 minutes', "
+            "'ok', 0, 0, %s)",
+            (uid, sid, tool, 10 + n),
+        )
+        db.execute(
+            "INSERT INTO ah.tool_io (agent, io_uid, session_id, namespace, profile, kind, tool_name, "
+            "call_uid, ts, output_text, source_id, byte_offset) VALUES ('claude', %s, %s, %s, "
+            "'synthetic', 'call', %s, %s, now(), %s, 0, 0)",
+            (uid, sid, NS, tool, uid, output),
+        )
+    db.commit()
+    client = FakeClient()
+    run(db, client)
+    (_, text), *_ = client.steps("summary")
+    assert (
+        'tool AskUserQuestion: answer: User has answered your questions: "Ship it?"="yes, ship it"'
+        in text
+    )
+    assert "tool request_user_input: answer: " + calls[1][2] in text
+    assert "tool Read\n" in text and "never sent" not in text
+    db.commit()
+
+
 @pytest.fixture
 def gateway():
     """A local streaming Responses and Decisions endpoint; no credentials or external provider."""

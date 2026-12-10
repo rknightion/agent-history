@@ -74,8 +74,12 @@ SELECT ts, seq, 'm', message_class, text, NULL::boolean, NULL::text FROM ah.mess
 WHERE session_id = %(sid)s AND message_class IN ('human_prompt', 'queued_prompt', 'assistant_text',
                                                  'compaction_summary', 'interrupt_marker')
 UNION ALL
-SELECT started_at, seq, 't', tool_name, COALESCE(error_excerpt, ''), is_error, meta->>'answer'
-FROM ah.tool_call WHERE session_id = %(sid)s
+SELECT c.started_at, c.seq, 't', c.tool_name, COALESCE(c.error_excerpt, ''), c.is_error, i.output_text
+FROM ah.tool_call c
+-- The owner's answer to a question tool is its stored result.
+LEFT JOIN ah.tool_io i ON c.tool_name IN ('AskUserQuestion', 'request_user_input')
+                      AND i.agent = c.agent AND i.io_uid = c.call_uid
+WHERE c.session_id = %(sid)s
 ORDER BY 1 NULLS LAST, 2 NULLS LAST
 """
 
@@ -990,14 +994,24 @@ def retag(conn: psycopg.Connection, topic: str | None = None, summaries: bool = 
             ).rowcount
             conn.execute("DELETE FROM ah.enrich_failure WHERE step = 'tags'")
             return {"tags": marked}
+        tagged = (
+            "(SELECT DISTINCT session_agent, session_uid, session_agent_id FROM ah.session_topic "
+            "WHERE topic = %s AND provenance = 'decisions') t"
+        )
         marked = conn.execute(
-            "UPDATE ah.enrich_call e SET superseded = true FROM (SELECT DISTINCT session_agent, "
-            "session_uid, session_agent_id FROM ah.session_topic WHERE topic = %s "
-            "AND provenance = 'decisions') t WHERE e.step = 'tags' AND NOT e.superseded "
-            "AND e.agent = t.session_agent AND e.session_uid = t.session_uid "
+            "UPDATE ah.enrich_call e SET superseded = true FROM "
+            + tagged
+            + " WHERE e.step = 'tags' "
+            "AND NOT e.superseded AND e.agent = t.session_agent AND e.session_uid = t.session_uid "
             "AND e.agent_id = t.session_agent_id",
             (topic,),
         ).rowcount
+        conn.execute(
+            "DELETE FROM ah.enrich_failure f USING " + tagged + " WHERE f.step = 'tags' "
+            "AND f.agent = t.session_agent AND f.session_uid = t.session_uid "
+            "AND f.agent_id = t.session_agent_id",
+            (topic,),
+        )
         return {"tags": marked}
 
 
