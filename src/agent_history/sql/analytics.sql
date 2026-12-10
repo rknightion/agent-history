@@ -10,7 +10,7 @@ SET search_path = ah, public, paradedb;
 DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer), ah.loop_lanes(bigint),
     ah.search(text, text[], timestamptz, integer, text, text[]),
     ah.search(text, text[], timestamptz, integer, text, text[], text),
-    ah.find_sessions(text, text[], integer, text),
+    ah.find_sessions(text, text[], integer, text), ah.find_sessions(text, text[], integer, text, text),
     ah.session_timeline(text, text, integer, integer), ah.tool_reliability(timestamptz, text[]),
     ah.who_touched(text, integer), ah.hook_latency(timestamptz, text[]), ah.denials(timestamptz, text[]),
     ah.unused_features(integer), ah.why(text), ah.find_sessions(text, text[], integer),
@@ -32,7 +32,7 @@ DROP VIEW IF EXISTS ah.v_session_summary, ah.v_session_tree, ah.v_loop_summary, 
     ah.v_daily_usage, ah.v_correction_signals, ah.v_cli_model_timeline, ah.v_feature_usage,
     ah.v_git_commits, ah.v_session_cost, ah.v_task_effort, ah.v_agent_commit_quality,
     ah.v_agent_commit_quality_weekly, ah.v_rate_limit_forecast,
-    ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary CASCADE;
+    ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary, ah.v_manual_tag_cost_daily CASCADE;
 
 -- ---- helpers ------------------------------------------------------------------------------------
 
@@ -257,6 +257,25 @@ JOIN ah.session s ON s.id = root.id OR s.root_session_id = root.id
 LEFT JOIN ah.session_rollup r ON r.session_id = s.id
 WHERE root.root_session_id = root.id AND NOT root.is_stub
 GROUP BY root.id;
+
+-- Cost over time per manual tag (ah.session_manual_tag, migration 077): per tag and UTC day of the
+-- tagged root session's first event, the number of root sessions, their priced cost (ah.v_session_cost)
+-- with every descendant session summed once by ah.v_session_tree's tree rule, and the calls left
+-- unpriced. Decisions tags are left out. Defined here, not in the migration, because it reads views
+-- this file drops and recreates. OFFSET 0 keeps the per-session cost lookup from being pulled up into
+-- an aggregate over every llm_call.
+CREATE OR REPLACE VIEW ah.v_manual_tag_cost_daily AS
+SELECT t.tag, (root.first_event_at AT TIME ZONE 'UTC')::date AS day, count(DISTINCT root.id) AS sessions,
+       sum(c.priced_cost_usd) AS priced_cost_usd, COALESCE(sum(c.unpriced_calls), 0) AS unpriced_calls
+FROM ah.session_manual_tag t
+JOIN ah.session root ON root.agent = t.agent AND root.session_uid = t.session_uid AND root.agent_id = t.agent_id
+JOIN ah.session s ON s.id = root.id OR s.root_session_id = root.id
+LEFT JOIN LATERAL (SELECT v.priced_cost_usd, v.unpriced_calls FROM ah.v_session_cost v
+                   WHERE v.session_id = s.id OFFSET 0) c ON true
+WHERE root.root_session_id = root.id AND NOT root.is_stub
+GROUP BY t.tag, 2;
+COMMENT ON VIEW ah.v_manual_tag_cost_daily IS
+    'Per manual tag and UTC day of the root session''s first event: root sessions, priced cost including sub-agents (each counted once), unpriced calls. A session with several manual tags counts under each, so totals across tags are not additive. Decisions tags are not included.';
 
 -- One row per loop run. status is the lifecycle in ah.loops (running, waiting, paused, stale or finished),
 -- falling back to the launch-resolution status only while no lifecycle row exists; end_ts and end_evidence
@@ -576,8 +595,12 @@ LANGUAGE sql STABLE AS $$
         UNION ALL
         SELECT g.ts, 'git', concat_ws(' ', g.op, g.branch, g.sha_short, g.pr_url)
         FROM ah.git_event g, s WHERE g.session_id = s.id
+        UNION ALL
+        SELECT NULL::timestamptz, 'tag', concat_ws(' ', vt.tag, vt.source, round(vt.confidence, 2)::text)
+        FROM ah.v_session_tags vt, s
+        WHERE vt.session_id = s.id AND (vt.source = 'manual' OR vt.confidence >= 0.5)
     ) x (ts, kind, detail)
-    ORDER BY ts NULLS LAST
+    ORDER BY kind <> 'tag', CASE WHEN kind = 'tag' THEN detail END, ts NULLS LAST
     LIMIT lim
 $$;
 
@@ -953,9 +976,11 @@ END $$;
 
 -- Best sessions for a phrase: BM25 over messages (top 300 hits, grouped by session) plus the
 -- journal summaries' title/objective (top 100). Returns the hit session itself; is_subagent and
--- root_session_uid let a caller resume the root instead.
+-- root_session_uid let a caller resume the root instead. tag keeps only sessions whose root carries
+-- that tag in ah.v_session_tags: a manual tag outright, a Decisions tag at probability 0.5 or above.
+-- With a tag and no phrase it lists the tagged root sessions, newest first (score NULL, no hits).
 CREATE OR REPLACE FUNCTION ah.find_sessions(q text, namespaces text[] DEFAULT NULL, lim integer DEFAULT 10,
-                                            automation text DEFAULT NULL)
+                                            automation text DEFAULT NULL, tag text DEFAULT NULL)
 RETURNS TABLE (agent text, namespace text, session_uid text, agent_id text, cwd text, title text,
                last_event_at timestamptz, machine text, is_subagent boolean, root_session_uid text,
                score real, message_hits bigint, summary_hit boolean)
@@ -963,6 +988,9 @@ LANGUAGE plpgsql STABLE AS $$
 DECLARE
     mfilter text := '';
     sfilter text := '';
+    rfilter text := '';
+    tagged text := '(SELECT vt.session_id FROM ah.v_session_tags vt WHERE vt.tag = $4 '
+                   'AND (vt.source = ''manual'' OR vt.confidence >= 0.5))';
 BEGIN
     IF COALESCE(automation, 'include') NOT IN ('include', 'exclude', 'only') THEN
         RAISE EXCEPTION 'automation must be include, exclude or only' USING ERRCODE = '22023';
@@ -970,13 +998,36 @@ BEGIN
     IF namespaces IS NOT NULL THEN
         mfilter := ' AND m.namespace = ANY($2)';
         sfilter := ' AND ss.namespace = ANY($2)';
+        rfilter := ' AND s.namespace = ANY($2)';
     END IF;
     IF automation = 'exclude' THEN
         mfilter := mfilter || ' AND NOT EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
         sfilter := sfilter || ' AND NOT EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = ss.session_id AND xs.launch_kind = ''automation'')';
+        rfilter := rfilter || ' AND s.launch_kind IS DISTINCT FROM ''automation''';
     ELSIF automation = 'only' THEN
         mfilter := mfilter || ' AND EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = m.session_id AND xs.launch_kind = ''automation'')';
         sfilter := sfilter || ' AND EXISTS (SELECT 1 FROM ah.session xs WHERE xs.id = ss.session_id AND xs.launch_kind = ''automation'')';
+        rfilter := rfilter || ' AND s.launch_kind = ''automation''';
+    END IF;
+    IF tag IS NOT NULL THEN
+        IF COALESCE(btrim(q), '') = '' THEN
+            RETURN QUERY EXECUTE format($q$
+                SELECT s.agent, s.namespace, s.session_uid, s.agent_id, s.cwd,
+                       COALESCE(sm.title, s.custom_title, s.title), s.last_event_at, s.machine, s.is_subagent,
+                       s.session_uid, NULL::real, 0::bigint, false
+                FROM ah.session s
+                LEFT JOIN LATERAL (SELECT x.title FROM ah.session_summary x WHERE x.session_id = s.id
+                                   ORDER BY x.analysed_at DESC LIMIT 1) sm ON true
+                WHERE s.id IN %s AND NOT s.is_stub %s
+                ORDER BY s.last_event_at DESC NULLS LAST, s.id
+                LIMIT $3 $q$, tagged, rfilter)
+            USING q, namespaces, lim, tag;
+            RETURN;
+        END IF;
+        mfilter := mfilter || format(' AND EXISTS (SELECT 1 FROM ah.session ts WHERE ts.id = m.session_id'
+                                     ' AND COALESCE(ts.root_session_id, ts.id) IN %s)', tagged);
+        sfilter := sfilter || format(' AND EXISTS (SELECT 1 FROM ah.session ts WHERE ts.id = ss.session_id'
+                                     ' AND COALESCE(ts.root_session_id, ts.id) IN %s)', tagged);
     END IF;
     RETURN QUERY EXECUTE format($q$
         WITH mh AS (SELECT m.session_id, pdb.score(m.id)::real AS score
@@ -1005,7 +1056,7 @@ BEGIN
                            ORDER BY x.analysed_at DESC LIMIT 1) sm ON true
         ORDER BY score DESC, s.last_event_at DESC NULLS LAST
         LIMIT $3 $q$, mfilter, sfilter)
-    USING q, namespaces, lim;
+    USING q, namespaces, lim, tag;
 END $$;
 
 -- Correction digest: row_kind 'total' (one row), 'session' (top 40 sessions by signal count) and

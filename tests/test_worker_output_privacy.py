@@ -135,6 +135,25 @@ def test_vocab_connection_failure_is_one_bounded_line(tmp_path, subcommand):
     assert FAILURE_LINE.fullmatch(result.stderr.strip()), result.stderr
 
 
+@pytest.mark.parametrize("via", ["dsn", "env-file"])
+def test_tag_connection_failure_names_only_the_error_type(tmp_path, via):
+    # tag is not a worker command: its own handler bounds a connection failure to the error type.
+    secret = marker("cred")
+    env = environment()
+    argv = [*command("console"), "--config", str(tmp_path / "absent.toml")]
+    if via == "dsn":
+        argv += ["--dsn", malformed_dsn(secret)]
+    else:
+        env_file = tmp_path / "tagger.env"
+        env_file.write_text(f"PGHOST=127.0.0.1\nPGPORT=1\nPGPASSWORD=part {secret}\n")
+        env["AGENT_HISTORY_TAGGER_ENV"] = str(env_file)
+    result = run([*argv, "tag", "ls"], env, tmp_path)
+    assert result.returncode == 1
+    assert_absent(result, secret)
+    assert result.stdout == ""
+    assert re.fullmatch(r"agent-history: tag: [A-Za-z]+Error", result.stderr.strip()), result.stderr
+
+
 def test_collector_summary_reports_the_exception_type_only(tmp_path):
     secret = marker("cred")
     config = tmp_path / "config.toml"

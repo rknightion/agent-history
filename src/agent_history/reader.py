@@ -1365,7 +1365,12 @@ def build_parser():
     p = scoped(
         sub.add_parser("resume", help="find a session by phrase and print its resume command")
     )
-    p.add_argument("query")
+    p.add_argument("query", nargs="?", default="")
+    p.add_argument(
+        "--tag",
+        help="only sessions whose root carries this tag (manual, or Decisions at 0.5 or above); "
+        "with no query, the newest tagged sessions",
+    )
     p.add_argument("--pick", type=int, default=1, help="resume the Nth match (default 1)")
     p.add_argument("--limit", type=int, default=5, help="matches to list")
     p.add_argument(
@@ -1634,10 +1639,16 @@ def execute(args) -> int:
             "expanded" if fmt == "aligned" else fmt,
         )
     if args.cmd == "resume":
+        if not args.query.strip() and not args.tag:
+            sys.exit("agent-history: resume needs a phrase or --tag")
+        tail, variables = automation_arg(args.automation), {"q": args.query}
+        if args.tag:
+            tail = f", '{args.automation}', :'tag'"
+            variables["tag"] = args.tag.strip().lower()
         rows = query(
             f"SELECT * FROM ah.find_sessions(:'q', {ns_literal(namespaces(args))}, "
-            f"{max(int(args.limit), int(args.pick))}{automation_arg(args.automation)});",
-            {"q": args.query},
+            f"{max(int(args.limit), int(args.pick))}{tail});",
+            variables,
         )
         if not rows:
             sys.exit("agent-history: no session matches that phrase (try --all or other words)")

@@ -465,6 +465,40 @@ changes nothing. `agent-history vocab version` prints the vocabulary version: th
 active rows sorted by facet and slug, descriptions and aliases included. Both use the writer DSN.
 A malformed file is refused with its position (`topics[3].slug`), never its text.
 
+### Manual tags
+
+You can tag a session yourself, beside the generated topics, for example to follow a project's cost
+over time. Tags are lowercase letters, digits and `. _ : -`, up to 64 characters, so key-value tags
+such as `project:example` work, and they need not be in the vocabulary:
+
+```sh
+agent-history tag add <session_uid> project:example --agent claude --by cc-mod
+agent-history tag rm <session_uid> project:example
+agent-history tag ls               # every tag with its session count
+agent-history tag ls <session_uid> # one session's tags
+```
+
+A tag belongs to the root session: a sub-agent's uid tags its root. A sub-agent indexed before its
+root tags the root uid it recorded, and is refused when it recorded none. A session the indexer has
+not seen yet needs `--agent`; the tag links itself when the session is indexed and survives a rebuild.
+The enricher never touches manual tags. `find_sessions(tag=...)` in the MCP server and
+`agent-history resume --tag` match them outright, and Decisions topics at probability 0.5 or above;
+the `session` timeline lists both with their source. `ah.v_session_tags` unions the two kinds and
+`ah.v_manual_tag_cost_daily` gives each manual tag's root sessions and priced cost (sub-agents
+included) per UTC day.
+
+The `tag` commands write as a narrow role that can read sessions and change only the tag table. Once
+the indexer has applied migration 077, create it as a superuser:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -d agent_history -f src/agent_history/sql/tagger_role.sql
+psql -X -d agent_history -c '\password ah_tagger'
+```
+
+Then put its connection in `~/.config/agent-history/tagger.env` (or point `AGENT_HISTORY_TAGGER_ENV`
+at another file) as PG variables, one per line: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER=ah_tagger`
+and `PGPASSWORD`. `--dsn` overrides the file. Keep the file private.
+
 ## Synthetic fixture provenance
 
 All parser fixtures are toy records, not captures of real sessions or private prompt content.

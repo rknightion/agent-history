@@ -3,7 +3,8 @@
 Writer commands (init, index, rebuild, reclassify-prompts, backfill-pi-lane-usage, create-indexes,
 postpass, embed, enrich, collect-git, vocab) connect with the writer DSN: --dsn, else $AGENT_HISTORY_DSN, else `dsn`
 in the config file. Reader commands (search, efficiency) use the reader DSN when one is configured,
-else the writer DSN.
+else the writer DSN. `tag` connects as the narrow ah_tagger role: --dsn, else the PG variables in
+$AGENT_HISTORY_TAGGER_ENV or ~/.config/agent-history/tagger.env; it never falls back to the writer.
 """
 
 from __future__ import annotations
@@ -344,6 +345,29 @@ def main(argv: list[str] | None = None) -> int:
         "file", type=Path, help='JSON file: {"work_kind": [...], "topics": [...]}'
     )
     voc_sub.add_parser("version", help="sha256 of the active vocabulary")
+    tag = sub.add_parser(
+        "tag", help="manual session tags: add, remove or list them (as ah_tagger, tagger.env)"
+    )
+    tag_sub = tag.add_subparsers(dest="tag_command", required=True)
+    from .tagging import AGENTS
+
+    tag_add = tag_sub.add_parser("add", help="tag a root session (a sub-agent uid tags its root)")
+    tag_add.add_argument("session_uid")
+    tag_add.add_argument("tag", help="a-z, 0-9 and . _ : -, at most 64 characters (project:name)")
+    tag_add.add_argument(
+        "--agent", choices=AGENTS, help="the session's agent; required before it is indexed"
+    )
+    tag_add.add_argument("--note", help="optional note, at most 500 characters")
+    tag_add.add_argument("--by", default="cli", help="short client label (default cli)")
+    tag_rm = tag_sub.add_parser("rm", help="remove a tag from a session")
+    tag_rm.add_argument("session_uid")
+    tag_rm.add_argument("tag")
+    tag_rm.add_argument("--agent", choices=AGENTS)
+    tag_ls = tag_sub.add_parser(
+        "ls", help="every tag with its session count, or one session's tags"
+    )
+    tag_ls.add_argument("session_uid", nargs="?")
+    tag_ls.add_argument("--agent", choices=AGENTS)
 
     args = parser.parse_args(argv)
     global _command, _config_failure, _usage_unknown
@@ -445,9 +469,44 @@ def _start_collection(args, runs_directory: Path):
     return refresher
 
 
+def _tag(args) -> int:
+    import psycopg
+
+    from . import tagging
+
+    try:
+        if args.tag_command != "ls":
+            tagging.check_tag(args.tag)  # refuse a malformed tag before connecting
+        with tagging.connect(args.dsn) as conn:
+            if args.tag_command == "add":
+                result = tagging.add(
+                    conn, args.session_uid, args.tag, args.agent, args.note, args.by
+                )
+            elif args.tag_command == "rm":
+                result = tagging.remove(conn, args.session_uid, args.tag, args.agent)
+            else:
+                columns, rows = tagging.listing(conn, args.session_uid, args.agent)
+                _print_rows(rows, columns, args.format == "json")
+                return 0
+    except tagging.TagError as exc:
+        print(f"agent-history: tag: {exc}", file=sys.stderr)
+        return 2
+    except psycopg.Error as exc:
+        # The server's primary message names a privilege or constraint, never the connection.
+        detail = exc.diag.message_primary
+        reason = type(exc).__name__ + (f": {detail}" if detail else "")
+        print(f"agent-history: tag: {reason}", file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
 def _dispatch(args, parser, argv, reader_commands):
     global _config_failure, _usage_unknown
     from . import reader
+
+    if args.command == "tag":
+        return _tag(args)
 
     # Periodic workers reload config inside the suppressed single-shot iteration.
     if args.command in PERIODIC and args.every is not None:

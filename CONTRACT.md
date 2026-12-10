@@ -95,10 +95,11 @@ Not truncated by `rebuild`: `ah.change_log`, `ah.refresh_log`, `ah.embedding` (a
 model and input hash) and the collector tables (`git_commit`, `git_commit_file`, `ci_run`,
 `backlog_task`, `backlog_done_event`, `backlog_done_scan`, `collector_mutation_audit`, `task_prefix`,
 `installed_feature`, `permission_log`, `loop_receipt`, `loop_run_metadata`, `loop_state`), the
-enrichment tables (`session_summary`, `session_topic`, `tag_vocab`, `enrich_failure`, `enrich_call`) and the
-operator-written `live_loop_tasks_scope`. `session_summary` and `session_topic` carry a
-`session_id` that rebuild clears and relinks by natural key; `tag_vocab`, `enrich_failure` and
-`enrich_call` have no `session_id` and need no relink.
+enrichment tables (`session_summary`, `session_topic`, `tag_vocab`, `enrich_failure`, `enrich_call`), the
+owner-written `session_manual_tag` (migration 077) and the operator-written `live_loop_tasks_scope`.
+`session_summary` and `session_topic` carry a `session_id` that rebuild clears and relinks by natural
+key; `tag_vocab`, `enrich_failure`, `enrich_call` and `session_manual_tag` have no `session_id` and
+need no relink. `session_manual_tag` is owner data that no transcript can regenerate.
 
 ### Rebuild reader boundary
 
@@ -184,6 +185,15 @@ example through a grant to PUBLIC. psql's `-v repo=owner/repo` adds that reposit
 the role's scope; it needs migration 043 applied and is run once per repository. Without the
 variable the script adds no scope, and the role can then call the function for no repository.
 Scope is keyed on the login role exactly: membership of `ah_loop_tasks` does not confer its scope.
+
+`sql/tagger_role.sql`, run as a superuser after `roles.sql` and migration 077, creates `ah_tagger` for
+`agent-history tag`: LOGIN without a password (set one with `\password`), a 30 s statement timeout,
+CONNECT on the database, USAGE on schema `ah`, SELECT on `ah.session` and SELECT, INSERT and DELETE
+on `ah.session_manual_tag`. It holds no other privilege on any `ah` table, view or sequence (no
+UPDATE or TRUNCATE on the tag table, and no write on `ah.session`), and is a member of no role. The
+script is idempotent, refuses to run before migration 077, and fails if the role can reach any other
+`ah` relation or column or more than those privileges, for example through a grant to PUBLIC. The
+reader role and the MCP server stay read-only: they read manual tags but never write them.
 
 ## Schema changes
 
@@ -870,12 +880,21 @@ redaction, new grant or change to existing list-price views is introduced.
 - `ah.search(q, namespaces, since, lim, mode, classes, automation)`: BM25 over message text (`all`, `any` or
   `phrase`). `ah.hybrid_search(q, qvec, namespaces, since, lim, w_vec, classes, automation)`: reciprocal rank
   fusion of message BM25, tool I/O BM25 and message-chunk vectors; `qvec` NULL means BM25 only.
-- `automation` on `ah.search`, `ah.hybrid_search` and `ah.find_sessions(q, namespaces, lim, automation)` is
+- `automation` on `ah.search`, `ah.hybrid_search` and `ah.find_sessions(q, namespaces, lim, automation, tag)` is
   NULL or `include` (the default: no filter), `exclude` (drop sessions with `launch_kind = 'automation'`) or
   `only`; anything else raises. The reader CLI (`search` and `resume`: `--automation`) and the MCP `search`
   and `find_sessions` tools (`automation`) pass it only when it is not `include`. The filter reaches the
   BM25 and vector candidate sets before any limit or ranking (`ah.vector_candidates` takes the same
   argument after `summaries`), in the CLI's `--mode vector` too.
+- `tag` on `ah.find_sessions` (migration 077, default NULL: no filter) keeps sessions whose root
+  (`root_session_id`, else the session) carries that tag in `ah.v_session_tags`: a manual tag
+  outright, or a Decisions tag at confidence 0.5 or above. It applies inside the BM25 candidate sets,
+  before their limits. With a tag and a NULL or blank `q` it returns the tagged root sessions, newest
+  `last_event_at` first, with `score` NULL, `message_hits` 0 and `summary_hit` false. The MCP
+  `find_sessions` tool (`tag`, `query` now optional) and the reader's `resume --tag` pass it.
+- `ah.session_timeline` returns the session's tags first, as `kind = 'tag'` rows with NULL `ts` and
+  `detail` `<tag> manual` or `<tag> decisions <confidence to 2 places>` (Decisions at 0.5 or above),
+  ordered by detail; its other rows and their order are unchanged.
 - `ah.session_timeline`, `ah.find_sessions`, `ah.why`, `ah.who_touched`, `ah.recent_loops`,
   `ah.active_sessions`, `ah.infra_actions` back the MCP tools.
 
@@ -2127,3 +2146,43 @@ writer DSN. It is off unless `[enrich] enabled = true`.
   client raised them or returned them (a stream ending in `response.failed` is `provider_error`).
   Reasons are the embedder's fixed set plus `incomplete` and `refused`.
 
+## Manual session tags (migration 077)
+
+The owner can tag a root session by hand, beside the generated Decisions tags, for example to track a
+project's cost over time. The enricher and `enrich retag` never write, change or remove manual tags.
+
+- **`ah.session_manual_tag`** (`agent`, `session_uid`, `agent_id`, `tag`, `note`, `added_at`,
+  `added_by`), primary key `(agent, session_uid, agent_id, tag)`. `agent_id` is always `''`:
+  manual tags attach to root sessions (checked). `tag add`, `rm` and `ls` resolve a sub-agent to its
+  root: by `root_session_id`, else, before the root is indexed, by the `root_session_uid` the child
+  recorded; a child that recorded none is refused. There is no `session_id` and no foreign key: readers
+  join `ah.session` on the natural key, so a tag added before the indexer has seen the session links
+  itself when the session appears, and a rebuild or restore needs no relink. It is owner data on the
+  rebuild keep-list (Derived data).
+- **Format** (checked by the table and the CLI): lowercase letters, digits and `. _ : -`, starting
+  with a letter or digit, at most 64 characters, matched against the whole string (a trailing newline
+  is refused), so key-value tags such as `project:example` work. Manual tags need not be in the
+  vocabulary. `added_by` is a short client label (`cli` by default, `[a-z0-9][a-z0-9._-]{0,31}`);
+  `note` is at most 500 characters. Removing a tag deletes its row; there is no history.
+- **`ah.v_session_tags`** (`agent`, `session_uid`, `agent_id`, `tag`, `source`, `confidence`,
+  `namespace`, `session_id`) unions manual tags (`source = 'manual'`, `confidence` NULL) and
+  `ah.session_topic` rows with `provenance = 'decisions'` (`source = 'decisions'`, `confidence` the
+  probability, every stored row), for indexed non-stub sessions only. Journal topic rows are left out.
+  Readers match a manual tag outright and a Decisions tag at 0.5 or above.
+- **`ah.v_manual_tag_cost_daily`** (`tag`, `day`, `sessions`, `priced_cost_usd`, `unpriced_calls`),
+  in `analytics.sql` because it reads views that file recreates: per manual tag and UTC day of the
+  root session's first event, the number of tagged root sessions, their `ah.v_session_cost` priced
+  cost with every descendant session (sub-agents, Codex children; `ah.v_session_tree`'s rule) summed
+  once, and the calls left unpriced. Decisions tags are not included. A session with several manual
+  tags counts under each, so totals across tags are not additive.
+- **Writing.** `agent-history tag add <session_uid> <tag> [--agent A] [--note N] [--by B]`,
+  `tag rm <session_uid> <tag> [--agent A]` and `tag ls [<session_uid>] [--agent A]` connect with
+  `--dsn`, else the PG variables (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, ...)
+  in `$AGENT_HISTORY_TAGGER_ENV`, else `~/.config/agent-history/tagger.env` (under `XDG_CONFIG_HOME`
+  when set), meant for the `ah_tagger` role (Roles); they never fall back to the writer DSN. `add`
+  resolves an indexed session or sub-agent uid to its root (a Claude sub-agent shares its root's uid;
+  other children point at it through `root_session_id`). A session not indexed yet needs `--agent`,
+  and so does a uid that more than one agent uses. Adding an existing tag changes nothing (`added`
+  false). `add` and `rm` print one JSON object; `ls` prints every tag with its session count and
+  latest `added_at`, or one session's tags, tab-separated or as JSON with `--format json`. A
+  malformed tag is refused (exit 2) before connecting.
