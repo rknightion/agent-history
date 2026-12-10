@@ -17,7 +17,7 @@ With the optional extra absent, or with no explicitly configured OTLP endpoint, 
 All repository line references in this document refer to the baseline above.
 - `pyproject.toml:1-27`: package dependencies, optional extras and entry points.
 - `src/agent_history/cli.py:177-242`: recursive single-shot execution inside index/embed `--every` loops.
-- `src/agent_history/cli.py:282-333`: journal-sync and exporter dispatch.
+- `src/agent_history/cli.py:282-333`: journal-sync (retired) and exporter dispatch.
 - `src/agent_history/cli.py:376-437`: writer commands, index, embed, collect-git and standalone postpass.
 - `src/agent_history/metrics/__init__.py:9-29`: frozen `Sample`, `Family` and `Collector` seam.
 - `src/agent_history/metrics/server.py:121-279`: durable counter adjustments, retirement and exposition.
@@ -41,7 +41,7 @@ Freeze these additional lifecycle and safe-log facilities:
 - `emit(event_name: str, attributes: Mapping[str, Scalar]) -> None`
 `Scalar` means a string, boolean, integer or finite floating-point number permitted by the event's schema. This annotation must not require an OTel import.
 `tracer()` and `meter()` return the active module-owned tracer and meter. Do not replace a caller's global OTel providers. Use owned providers and explicit provider references for logs. This prevents recursive CLI execution and embedding-library consumers from fighting over global provider registration.
-`setup()` is idempotent for the same effective service within one process. The outer process owns shutdown; nested command execution borrows the active instance. Only one effective service identity is supported per CLI process. Journal-sync or postpass invoked as part of another worker remain child operations of that worker, not a second provider stack.
+`setup()` is idempotent for the same effective service within one process. The outer process owns shutdown; nested command execution borrows the active instance. Only one effective service identity is supported per CLI process. Postpass invoked as part of another worker remains a child operation of that worker, not a second provider stack.
 Do not cache an enabled tracer or meter at module import time. Obtain it after setup, so instruments are bound to the correct provider.
 ### No-op contract
 The no-op implementation supports every operation used by application instrumentation:
@@ -82,7 +82,7 @@ Each worker's `service.name` is a fixed literal chosen by the package, on every 
 | `index`, including `--every` | `agent-history-index` |
 | standalone `postpass` | `agent-history-postpass` |
 | `embed`, including `--every` | `agent-history-embed` |
-| standalone `journal-sync` | `agent-history-journal-sync` |
+| `journal-sync` (retired with the journal) | was `agent-history-journal-sync`; no longer an accepted service name |
 | `collect-git` | `agent-history-collect-git` |
 | `collect` / `agent-history-collect` | `agent-history-collect` |
 | `exporter` (retired, section 14) | was `agent-history-exporter`; collection now reports as `agent-history-index` |
@@ -113,7 +113,6 @@ Successful, skipped and failed outcomes are distinct. A lock-held or disabled pa
 | `index.pass` | Index command dispatch, `cli.py:376-392`, calling `load.refresh`, `load.py:1238-1322` | Start before writer connection; finish after refresh, optional search-index creation and connection cleanup. Include counts for files, lines, rows and errors, plus bounded lock-held/skipped outcome. `load.refresh` covers schema application, source inventory, parsing, postpass, commits and textfile emission. |
 | `postpass.pass` | `load.post_passes`, `load.py:984-1060`; standalone dispatch at `cli.py:433-435` | One span per actual postpass invocation, including dirty-session early return, live-loop refresh, task references, structure passes and transaction exit. Child of index when nested. Standalone command span also covers connection/lock acquisition and final commit. Export only integer result counts, not a blanket copy of the result dict. |
 | `embed.pass` | Embed command dispatch, `cli.py:398-409`, and the call to `embed.run`, `embed.py:522-649` | Include provider selection, connection work, gate/lock checks, cache/chunk work, existing retry behaviour, optional GC, cleanup and the periodic metrics wrapper. Export item/chunk/API-input/cache/failure/token counts and a fixed skip/failure reason. |
-| `journal_sync.pass` | `journal_sync.sync`, `journal_sync.py:152-225`; command dispatch at `cli.py:282-292` | Include read-only SQLite open/read/close, source validation, destination transaction, batches, pruning and watermark updates. Export `journal_rows`, matched/unmatched/deleted/bad-json counts and reset/full-pass flags where known. Do not export `journal_skipped_reason` text. |
 | `collect_git.pass` | `collect_git.collect`, `collect_git.py:1267-1291`; `cli.py:416-420` | Include configured-repository iteration, local git reads and database upserts. Export repository/commit/file counts and number skipped. Never export the returned `skipped` list. |
 | `collect.pass` | `collect_git.main`, `collect_git.py:1305-1368` | Cover lock/deadline handling, connection, repository/CI/home collection and cleanup. Export aggregate table counts, repository count, dry-run flag and bounded outcome. Do not export the full summary dict. |
 | `metrics.collect` | `Collection.metrics`, `metrics/collection.py` (was `exporter.collect` in `MetricServer.metrics`) | One span for a real refresh, not each cache hit. Child spans `metrics.collector` carry the fixed collector name and success/failure. Root spans on the collection thread, never children of `index.pass`. |
@@ -151,7 +150,7 @@ At the process edge, cover:
 - commit/rollback round trips: `db.commit` / `db.rollback`, `CLIENT`.
 Avoid recording the same operation twice when connection convenience methods delegate to an instrumented cursor.
 Allowed database attributes are `db.system.name="postgresql"`, a fixed operation category, duration, safe row count where known and bounded outcome/error category. Never record SQL text, parameters, fetched values, DSN, database username, host, schema-derived content or connection error text.
-Journal SQLite is local I/O, not a remote service. Use an `INTERNAL` child span `journal.read` around `_open_view` and its selected view reads (`journal_sync.py:122-140`, `152-203`). Allow the fixed database-system value `sqlite` and aggregate row counts; no source path or rows.
+The retired `journal_sync.pass` and its `journal.read` SQLite spans are gone with the command; `sqlite` is no longer an allowed database-system value.
 ### Embedding requests
 The embedding pass owner supplies only the pass wrapper. The embedding-request owner instruments:
 - `Provider.embed`, `embed.py:327-338`, for one logical embeddings request;
@@ -481,14 +480,14 @@ Allowed event names and constant bodies:
 The first three use the active pass context. Emit completion before ending the span, so logs contain matching trace and span identifiers. A failure event may carry a bounded error category, counts, HTTP status and retry count, but no exception object or formatted message.
 Do not emit duplicate success logs for every database operation. Spans supply detailed operation timing; logs supply pass-level operational correlation and selected failures.
 Internal exporter failure diagnostics must not recursively log through the failed exporter. Their fallback is a fixed, rate-limited console category with no exception, endpoint or response details.
-Existing command output remains unchanged. This design does not certify every legacy stdout message as content-safe; it prevents those messages from becoming OTel records. For example, the collector's existing summary may contain raw error details, and journal skip strings can contain paths. Never bridge or copy them.
+Existing command output remains unchanged. This design does not certify every legacy stdout message as content-safe; it prevents those messages from becoming OTel records. For example, the collector's existing summary may contain raw error details. Never bridge or copy them.
 ## 9. Testable content exclusion
 The catalogue remains unredacted. Telemetry exclusion happens at telemetry construction boundaries, not by changing parsers or stored rows.
 The following are prohibited in span names, span attributes, span events, status descriptions, metric names/attributes, resource attributes, instrumentation-scope attributes and OTel log bodies/attributes:
 - transcript text, prompts, system prompts and reasoning;
 - tool input/output, command bodies, stdout/stderr and tool-result JSON;
 - provider request/response content, embedding inputs and vectors;
-- file contents, journal titles/objectives/narratives/topics and tracker/commit prose;
+- file contents, session summary titles/objectives/narratives/topics and tracker/commit prose;
 - credentials, tokens, authentication headers and DSNs;
 - raw exception messages, stack traces and payload-derived status descriptions;
 - arbitrary environment/resource/baggage values;
@@ -517,7 +516,7 @@ With the extra installed and all endpoint variables absent, prove:
 - no mutation of `counters.json` attributable to telemetry.
 ### Local OTLP receiver
 Use an isolated local HTTP/protobuf receiver, not a production tenant.
-Exercise the actual index, postpass, embed, journal-sync and collect-git/collect command paths using synthetic collaborators. Prove:
+Exercise the actual index, postpass, embed and collect-git/collect command paths using synthetic collaborators. Prove:
 - one correctly bounded pass per invocation;
 - nested postpass parentage;
 - each instrumented external call represented;
@@ -527,7 +526,7 @@ Exercise the actual index, postpass, embed, journal-sync and collect-git/collect
 For `--every`, observe at least two iterations and terminate normally or with a handled signal. Prove a shared provider lifecycle, separate finished pass spans, no sleep-spanning context and flush of the last completed iteration.
 Use a non-responsive receiver to verify finite export/cleanup behaviour and preservation of the application's original result.
 ### Content proof
-Build synthetic transcript, provider-error, tool-output, SQLite-summary and credential-shaped markers at runtime. Drive each instrumented path through both success and failure, including configuration errors, retries, skips and shutdown.
+Build synthetic transcript, provider-error, tool-output, summary and credential-shaped markers at runtime. Drive each instrumented path through both success and failure, including configuration errors, retries, skips and shutdown.
 Decode all exported OTLP requests. Inspect every exported name, body, attribute, event, status description, resource and instrumentation scope. Assert that none contains any prohibited marker or payload representation.
 Also attempt injection through:
 - `OTEL_RESOURCE_ATTRIBUTES`;

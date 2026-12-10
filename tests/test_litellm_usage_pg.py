@@ -270,8 +270,7 @@ def test_the_periodic_index_line_reports_unknown_litellm_usage(
     assert lines == ["agent-history: index succeeded (usage unknown: litellm.config)"]
 
 
-@pytest.mark.parametrize("command", ["embed", "journal-sync"])
-def test_other_workers_pass_with_an_unreadable_litellm_dsn(clean, tmp_path, monkeypatch, command):  # noqa: F811
+def test_other_workers_pass_with_an_unreadable_litellm_dsn(clean, tmp_path, monkeypatch):  # noqa: F811
     from agent_history import cli
 
     monkeypatch.delenv("AGENT_HISTORY_LITELLM_DSN", raising=False)
@@ -287,9 +286,8 @@ def test_other_workers_pass_with_an_unreadable_litellm_dsn(clean, tmp_path, monk
     prior = clean.execute("SELECT value FROM ah.meta WHERE key = 'embedding_model'").fetchone()
     clean.execute("DELETE FROM ah.meta WHERE key = 'embedding_model'")
     clean.commit()
-    extra = ["--source-db", str(tmp_path / "absent.db")] if command == "journal-sync" else []
     try:
-        assert cli.main(["--config", str(config), command, *extra]) == 0
+        assert cli.main(["--config", str(config), "embed"]) == 0
     finally:
         clean.execute("DELETE FROM ah.meta WHERE key = 'embedding_model'")
         if prior:

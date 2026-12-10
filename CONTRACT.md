@@ -85,8 +85,11 @@ loses them. Keep your own copies if you want history to survive that.
 Not truncated by `rebuild`: `ah.change_log`, `ah.refresh_log`, `ah.embedding` (a paid cache keyed by
 model and input hash) and the collector tables (`git_commit`, `git_commit_file`, `ci_run`,
 `backlog_task`, `backlog_done_event`, `backlog_done_scan`, `collector_mutation_audit`, `task_prefix`,
-`installed_feature`, `permission_log`, `loop_receipt`, `loop_run_metadata`, `loop_state`, `session_summary`, `session_topic`)
-and the operator-written `live_loop_tasks_scope`.
+`installed_feature`, `permission_log`, `loop_receipt`, `loop_run_metadata`, `loop_state`), the
+enrichment tables (`session_summary`, `session_topic`, `tag_vocab`, `enrich_failure`) and the
+operator-written `live_loop_tasks_scope`. `session_summary` and `session_topic` carry a
+`session_id` that rebuild clears and relinks by natural key; `tag_vocab` and `enrich_failure` have
+no `session_id` and need no relink.
 
 ### Rebuild reader boundary
 
@@ -2027,14 +2030,25 @@ the first four support explicit context filtering. Plain-reader role validation 
 Registering it can disclose unredacted catalogue content to the connected model provider, as
 stated above.
 
-## Journal summary source
+## Session enrichment tables (migration 075)
 
-`journal-sync` reads only `ah_export_session_summary` in an operator-selected SQLite database,
-opened read-only with query-only mode. It stores title, objective, narrative, outcomes, unfinished
-items, classification, project, model and topics without redaction. Session identity joins use
-`(agent, session_uid, agent_id)`; unmatched summaries are retained. Watermarks make ordinary runs
-incremental. A daily full pass reconciles deletions, and a changed source instance identifier
-resets summary/topic rows before resync. Every selected record's required timestamp must parse
-with a timezone before any reset, batch write, deletion or metadata update. Invalid timestamps
-produce a visible skipped reason and preserve the entire previous journal catalogue state.
-It never drops or rewrites catalogue schema.
+`ah.session_summary` and `ah.session_topic` hold session summaries and topic tags. The rows the
+retired `journal-sync` command copied from agentic-journal are kept unchanged; the command, its
+`collector.journal_db` key (now refused as unknown), its `agent-history-journal-sync` service and
+its `journal_sync.pass` and `journal.read` spans are gone. None of these tables has a foreign key to
+`ah.session` (migration 015), so `rebuild` keeps every row.
+
+- `ah.session_summary` gains `source` (`agentic-journal`, the default for existing rows, or
+  `catalogue`), `status`, `work_kind`, `content_fingerprint`, `prompt_version`, `effort`,
+  `input_tokens`, `output_tokens`, `reasoning_tokens` and `cost_usd`, all NULL on journal rows. A
+  unique index on `(agent, session_uid, agent_id)` allows one summary per session; rows whose key is
+  not recorded (NULL) never conflict, per PostgreSQL's NULL semantics.
+- `ah.session_topic` gains `vocab_version` and `content_fingerprint`, NULL on journal rows.
+- `ah.tag_vocab` (`facet` `topic` or `work_kind`, `slug`, `description`, `aliases`, `active`,
+  `added_at`) is the controlled vocabulary, loaded only by `agent-history vocab load` from an
+  operator file; the package ships none. Deactivated rows are kept. The vocabulary version is the
+  sha256 of the active rows sorted by facet and slug, descriptions and aliases included.
+- `ah.enrich_failure` (`agent`, `session_uid`, `agent_id`, `step` `summary` or `tags`,
+  `attempts`, `last_reason`, `last_at`) records a failing enrichment step by natural key.
+- Migration 075 adds `gpt-6-luna` list prices from 2026-09-22 only to a catalogue that already holds
+  prices: list prices stay opt-in (`seed-pricing`), so a fresh or unseeded catalogue stays unpriced.

@@ -63,11 +63,7 @@ _COUNTS = frozenset(
         "repositories",
         "commits",
         "skipped",
-        "journal_rows",
-        "matched",
-        "unmatched",
         "deleted",
-        "bad_json",
         "task_refs",
         "sessions",
         "refresh_id",
@@ -77,15 +73,10 @@ _COUNTS = frozenset(
         "cached",
         "failed_inputs",
         "repos",
-        "journal_matched",
-        "journal_unmatched",
-        "journal_deleted",
-        "journal_bad_json",
     }
 )
 _SERVICES = frozenset(
-    "agent-history-" + name
-    for name in ("index", "postpass", "embed", "journal-sync", "collect-git", "collect")
+    "agent-history-" + name for name in ("index", "postpass", "embed", "collect-git", "collect")
 )
 _ENUMS = {
     "agent_history.outcome": {"success", "skipped", "error"},
@@ -102,7 +93,7 @@ _ENUMS = {
     },
     "error.type": {"config", "io", "lookup", "error", "status"},
     "agent_history.collector": {"archive", "catalogue", "runs", "efficiency", "self"},
-    "db.system.name": {"postgresql", "sqlite"},
+    "db.system.name": {"postgresql"},
     "db.operation.name": {"connect", "query", "copy", "commit", "rollback"},
     "agent_history.usage_source": {"litellm"},
 }
@@ -489,8 +480,6 @@ def instrument_pass(name):
                         if values["skipped"] in _ENUMS["agent_history.skip_reason"]
                         else "gate"
                     )
-                if "journal_skipped_reason" in values:
-                    span.skipped("gate")
                 if isinstance(values.get("skipped"), list):
                     span.counts({"skipped": len(values["skipped"])})
                 return result

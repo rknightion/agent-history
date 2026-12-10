@@ -70,6 +70,8 @@ api_key_file = "{tmp_path / "key"}"
         ({"default_context": "missing"}, "is not a context"),
         ({"embedding": {"dimensions": 1536}}, "must be 1024"),
         ({"surprise": 1}, "unknown top-level keys"),
+        # journal-sync is retired; the strict collector table refuses its old key.
+        ({"collector": {"journal_db": "/tmp/app.db"}}, "unknown collector keys: journal_db"),
     ],
 )
 def test_invalid_config_is_refused(data, message):

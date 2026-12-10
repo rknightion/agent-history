@@ -185,7 +185,7 @@ class CatalogueCollector:
     """Catalogue health gauges, with the table-scanning sections gated on change tokens.
 
     The exporter calls `collect` every `[exporter] refresh_interval` (15 seconds by default) but the
-    catalogue only changes when an index, embed or journal-sync pass commits, roughly every few minutes.
+    catalogue only changes when an index or embed pass commits, roughly every few minutes.
     The cheap sections (refresh, dirty, rows) run on every call. The heavy ones (`GATED_SECTIONS`)
     keep their last published families and recompute only when their inputs have changed:
 

@@ -58,7 +58,7 @@ def _wait_for(marks, text, proc):
         time.sleep(0.05)
 
 
-@pytest.mark.parametrize("command", ["index", "embed", "journal-sync"])
+@pytest.mark.parametrize("command", ["index", "embed"])
 def test_sigterm_mid_pass_finishes_the_pass_and_admits_no_other(tmp_path, command):
     proc, marks = _start(tmp_path, command, pass_seconds=1.5, every=0.1)
     _wait_for(marks, "start", proc)

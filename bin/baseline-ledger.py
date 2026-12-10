@@ -91,6 +91,8 @@ REPLAYED = (
     "073_run_refusal_and_guard_code.sql",
     # Adds orca_run_id/orca_task_id columns and Orca workspace repo_root/repo_name updates.
     "074_orca_workspace_repo_root_and_run_id.sql",
+    # Enrichment columns, ah.tag_vocab and ah.enrich_failure; its price rows need prior opt-in.
+    "075_session_enrichment.sql",
 )
 
 
