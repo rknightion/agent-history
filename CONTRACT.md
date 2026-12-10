@@ -2090,9 +2090,11 @@ writer DSN. It is off unless `[enrich] enabled = true`.
 - **Summary row.** One per session by natural key, upserted in place: an existing row keeps its `id`
   (so `ah.chunk.summary_id` stays valid) and its `journal_conversation_id`; a new row gets
   `'ah:' || agent || ':' || session_uid || ':' || agent_id`. The worker sets `source = 'catalogue'`,
-  `journal_revision_id = content_fingerprint || ':' || prompt_version` (the embedder re-embeds a
-  summary whose revision changes), `model`, `effort`, `status`, `work_kind` (NULL without a
-  vocabulary work kind), token counts, `cost_usd`, `analysed_at = now()`, `classification` (`work`
+  `journal_revision_id = content_fingerprint || ':' || prompt_version || ':' ||` the first 16 hex
+  characters of the sha256 of the generated summary (the embedder re-embeds a summary whose revision
+  changes, so a regenerated summary with new text is re-embedded and an identical one is not),
+  `model`, `effort`, `status`, `work_kind` (NULL without a vocabulary work kind), token counts,
+  `cost_usd`, `analysed_at = now()`, `classification` (`work`
   when the namespace profile is `work` or starts with `work-`, else `personal`) and `project` (the
   session repository's name, else the model's `project`, else NULL).
 - **Tags.** One predicate per active topic (`This coding-agent session substantively involves:

@@ -23,6 +23,7 @@ Off unless configured ([enrich] in the config file, see config.example.toml).
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import http.client
 import importlib
 import json
@@ -763,6 +764,15 @@ def _summary_row(conn, candidate: Candidate, session_id: int | None):
     return row
 
 
+def summary_revision(fingerprint: str, summary: dict) -> str:
+    """The summary row's journal_revision_id: fingerprint, prompt version and a digest of the text.
+
+    The digest makes a regenerated summary (enrich retag --summaries) a new revision, so the embedder
+    re-embeds it; regenerating the same text keeps the revision."""
+    digest = hashlib.sha256(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
+    return f"{fingerprint}:{PROMPT_VERSION}:{digest}"
+
+
 def write_summary(
     conn,
     candidate: Candidate,
@@ -789,7 +799,7 @@ def write_summary(
         values = {
             "session_id": session_id,
             "namespace": candidate.namespace,
-            "revision": f"{candidate.fingerprint}:{PROMPT_VERSION}",
+            "revision": summary_revision(candidate.fingerprint, summary),
             "title": summary.get("title"),
             "objective": summary.get("objective"),
             "narrative": summary.get("narrative"),

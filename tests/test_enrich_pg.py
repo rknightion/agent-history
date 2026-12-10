@@ -270,7 +270,7 @@ def test_one_pass_summarises_and_tags_then_nothing_is_due(db):
         "fp-1",
         enrich.PROMPT_VERSION,
         "ah:claude:s1:",
-        f"fp-1:{enrich.PROMPT_VERSION}",
+        enrich.summary_revision("fp-1", SUMMARY),
         sid,
         NS,
         "personal",
@@ -376,7 +376,13 @@ def test_resummary_keeps_the_row_id_and_its_chunk_link(db):
         "SELECT id, journal_conversation_id, journal_revision_id, source, title FROM ah.session_summary"
     ).fetchall()
     assert row == [
-        (journal, "journal-1", f"fp-1:{enrich.PROMPT_VERSION}", "catalogue", "Synthetic work")
+        (
+            journal,
+            "journal-1",
+            enrich.summary_revision("fp-1", SUMMARY),
+            "catalogue",
+            "Synthetic work",
+        )
     ]
     assert db.execute("SELECT summary_id FROM ah.chunk WHERE id = %s", (chunk,)).fetchone() == (
         journal,
@@ -387,7 +393,45 @@ def test_resummary_keeps_the_row_id_and_its_chunk_link(db):
     ).fetchall() == [("journal-1", "decisions")]
     # The embedder sees the new revision and re-embeds that summary.
     pending = db.execute(embed.SUMMARY_SQL, {"model": "emb", "lim": 10}).fetchall()
-    assert [p[0] for p in pending] == [journal] and pending[0][1] == f"fp-1:{enrich.PROMPT_VERSION}"
+    assert [p[0] for p in pending] == [journal] and pending[0][1] == enrich.summary_revision(
+        "fp-1", SUMMARY
+    )
+    db.commit()
+
+
+def test_regenerated_summary_text_changes_the_revision_and_keeps_the_row(db):
+    make_session(db, "s1")
+    run(db, FakeClient())
+    summary_id, first = db.execute(
+        "SELECT id, journal_revision_id FROM ah.session_summary"
+    ).fetchone()
+    # The embedder has embedded the current revision: nothing is pending.
+    db.execute(
+        "INSERT INTO ah.chunk (summary_id, session_id, namespace, ts, chunk_no, char_start, char_end, "
+        "source_sha256, model, input_sha256) SELECT id, session_id, namespace, now(), 0, 0, 3, "
+        "journal_revision_id, 'emb', 'x' FROM ah.session_summary"
+    )
+    db.commit()
+    assert db.execute(embed.SUMMARY_SQL, {"model": "emb", "lim": 10}).fetchall() == []
+    # enrich retag --summaries: same fingerprint and prompt version, different text.
+    changed = {**SUMMARY, "narrative": "It was done again, another way."}
+    enrich.retag(db, summaries=True)
+    db.commit()
+    run(db, FakeClient(summary=lambda text: usage(value=dict(changed))))
+    second = db.execute(
+        "SELECT id, journal_revision_id, narrative FROM ah.session_summary"
+    ).fetchall()
+    assert len(second) == 1 and second[0][0] == summary_id and second[0][2] == changed["narrative"]
+    assert second[0][1] != first and second[0][1].startswith(f"fp-1:{enrich.PROMPT_VERSION}:")
+    pending = db.execute(embed.SUMMARY_SQL, {"model": "emb", "lim": 10}).fetchall()
+    assert [(p[0], p[1]) for p in pending] == [(summary_id, second[0][1])]
+    # The same text again keeps the revision, so nothing new is embedded.
+    enrich.retag(db, summaries=True)
+    db.commit()
+    run(db, FakeClient(summary=lambda text: usage(value=dict(changed))))
+    assert db.execute("SELECT journal_revision_id FROM ah.session_summary").fetchone() == (
+        second[0][1],
+    )
     db.commit()
 
 
