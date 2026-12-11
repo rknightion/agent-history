@@ -68,6 +68,12 @@ EVENT_KEYS = {"at", "lane", "role", "task_id", "kind", "status"}
 LANDING_KEYS = {"sha", "subject", "at", "task_ids"}
 
 
+def scalar(cursor):
+    row = cursor.fetchone()
+    assert row is not None
+    return row[0]
+
+
 @pytest.fixture
 def conn(db):
     db.execute(
@@ -591,10 +597,7 @@ def test_scoped_role_reads_its_repo_only(conn, tmp_path, role_dsn, admin_dsn):
     identify(conn, 9, OTHER_REPO)
     expected = detail(conn)
     with psycopg.connect(role_dsn) as narrow:
-        assert (
-            narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO.upper(),)).fetchone()[0]
-            == expected
-        )
+        assert scalar(narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO.upper(),))) == expected
         narrow.rollback()
         with pytest.raises(errors.InsufficientPrivilege) as refused:
             narrow.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,))
@@ -616,9 +619,9 @@ def test_scoped_role_reads_its_repo_only(conn, tmp_path, role_dsn, admin_dsn):
         with psycopg.connect(reader) as plain:
             assert [
                 x["loop"]
-                for x in plain.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,)).fetchone()[
-                    0
-                ]["loops"]
+                for x in scalar(plain.execute("SELECT ah.live_loop_detail(%s)", (OTHER_REPO,)))[
+                    "loops"
+                ]
             ] == [9]
 
 
@@ -641,7 +644,7 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     ).fetchone() == (False,)
     conn.commit()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO,)).fetchone()[0] == {
+        assert scalar(narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO,))) == {
             "schema": 1,
             "loops": [],
         }

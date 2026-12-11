@@ -6,6 +6,7 @@ import os
 from dataclasses import replace
 from datetime import datetime, timedelta
 
+import psycopg.types.json
 import pytest
 from test_loop_live_pg import (
     DSN,
