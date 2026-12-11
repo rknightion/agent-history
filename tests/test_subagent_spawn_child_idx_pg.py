@@ -18,6 +18,12 @@ MIGRATION = "046_subagent_spawn_child_session_idx.sql"
 INDEX = "subagent_spawn_child_session_idx"
 
 
+def scalar(cursor):
+    row = cursor.fetchone()
+    assert row is not None
+    return row[0]
+
+
 @pytest.fixture
 def db():
     reset_schema()
@@ -36,10 +42,10 @@ def db():
 def reset_schema():
     assert "agent_history_test" in ADMIN_DSN, "disposable administrative DSN required"
     with psycopg.connect(DSN) as writer:
-        target = writer.execute("SELECT current_database()").fetchone()[0]
+        target = scalar(writer.execute("SELECT current_database()"))
     with psycopg.connect(ADMIN_DSN) as admin:
         # The DSN text alone proves nothing: both connections must land on the same disposable database.
-        actual = admin.execute("SELECT current_database()").fetchone()[0]
+        actual = scalar(admin.execute("SELECT current_database()"))
         assert "agent_history_test" in actual and actual == target, "disposable catalogue required"
         admin.execute("DROP SCHEMA IF EXISTS ah CASCADE")
         admin.execute("CREATE SCHEMA ah AUTHORIZATION ah_writer")

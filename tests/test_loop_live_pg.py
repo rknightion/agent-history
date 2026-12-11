@@ -10,6 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import psycopg.conninfo
+import psycopg.types.json
 import pytest
 
 from agent_history import load, loop_live

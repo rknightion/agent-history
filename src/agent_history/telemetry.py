@@ -216,9 +216,9 @@ def setup(service_name: str) -> Telemetry:
         providers = []
         # Optional SDK setup can fail after acquiring providers. Keep the no-op fallback.
         try:
-            for signal in signals:
+            for signal_name in signals:
                 protocol = os.environ.get(
-                    f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL"
+                    f"OTEL_EXPORTER_OTLP_{signal_name}_PROTOCOL"
                 ) or os.environ.get("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
                 if protocol != "http/protobuf":
                     return _active
@@ -238,8 +238,8 @@ def setup(service_name: str) -> Telemetry:
             diagnostic.addHandler(logging.NullHandler())
             diagnostic.propagate = False
             trace = metric = logger = None
-            for signal in signals:
-                prefix = f"OTEL_EXPORTER_OTLP_{signal}_TIMEOUT"
+            for signal_name in signals:
+                prefix = f"OTEL_EXPORTER_OTLP_{signal_name}_TIMEOUT"
                 timeout = min(
                     10.0,
                     max(
@@ -250,7 +250,7 @@ def setup(service_name: str) -> Telemetry:
                         ),
                     ),
                 )
-                if signal == "TRACES":
+                if signal_name == "TRACES":
                     sdk = importlib.import_module("opentelemetry.sdk.trace")
                     export = importlib.import_module("opentelemetry.sdk.trace.export")
                     http = importlib.import_module(
@@ -262,7 +262,7 @@ def setup(service_name: str) -> Telemetry:
                         export.BatchSpanProcessor(http.OTLPSpanExporter(timeout=timeout))
                     )
                     trace = provider.get_tracer("agent_history", version("agent-history"))
-                elif signal == "METRICS":
+                elif signal_name == "METRICS":
                     sdk = importlib.import_module("opentelemetry.sdk.metrics")
                     export = importlib.import_module("opentelemetry.sdk.metrics.export")
                     http = importlib.import_module(

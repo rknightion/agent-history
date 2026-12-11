@@ -12,6 +12,7 @@ import os
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import LiteralString, cast
 
 import pytest
 
@@ -369,7 +370,7 @@ def test_the_cost_view_sums_a_root_and_its_sub_agents_once_per_tag(tags):
 
 def run_role_script() -> None:
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
-        admin.execute(ROLE_SCRIPT.read_text())
+        admin.execute(cast(LiteralString, ROLE_SCRIPT.read_text()))
 
 
 def drop_tagger() -> None:

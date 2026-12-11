@@ -21,6 +21,12 @@ EXPECTED = [
 ]
 
 
+def scalar(cursor):
+    row = cursor.fetchone()
+    assert row is not None
+    return row[0]
+
+
 @pytest.fixture
 def db():
     reset_schema()
@@ -39,10 +45,10 @@ def db():
 def reset_schema():
     assert "agent_history_test" in ADMIN_DSN, "disposable administrative DSN required"
     with psycopg.connect(DSN) as writer:
-        target = writer.execute("SELECT current_database()").fetchone()[0]
+        target = scalar(writer.execute("SELECT current_database()"))
     with psycopg.connect(ADMIN_DSN) as admin:
         # Both connections must land on the same disposable database, not merely carry the name.
-        actual = admin.execute("SELECT current_database()").fetchone()[0]
+        actual = scalar(admin.execute("SELECT current_database()"))
         assert "agent_history_test" in actual and actual == target, "disposable catalogue required"
         admin.execute("DROP SCHEMA IF EXISTS ah CASCADE")
         admin.execute("CREATE SCHEMA ah AUTHORIZATION ah_writer")

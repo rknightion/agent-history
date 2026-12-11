@@ -12,6 +12,7 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import LiteralString, cast
 
 import pytest
 
@@ -33,6 +34,12 @@ MIGRATION = "043_live_loop_tasks.sql"
 CWD = "/tmp/synthetic-project"
 REPO = "example-owner/example-repo"
 OTHER_REPO = "example-owner/other-repo"
+
+
+def scalar(cursor):
+    row = cursor.fetchone()
+    assert row is not None
+    return row[0]
 
 
 def prompt(n: int) -> str:
@@ -573,7 +580,7 @@ def run_role_script(repo: str | None = None) -> None:
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         if repo is not None:
             admin.execute("SELECT set_config('ah_loop_tasks.repo', %s, false)", (repo,))
-        admin.execute(body if marker else ROLE_SCRIPT.read_text())
+        admin.execute(cast(LiteralString, body if marker else ROLE_SCRIPT.read_text()))
 
 
 def login(role: str) -> None:
@@ -590,7 +597,7 @@ def login(role: str) -> None:
 
 def drop_roles(*roles: str) -> None:
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
-        if admin.execute("SELECT to_regclass('ah.live_loop_tasks_scope')").fetchone()[0]:
+        if scalar(admin.execute("SELECT to_regclass('ah.live_loop_tasks_scope')")):
             admin.execute(
                 "DELETE FROM ah.live_loop_tasks_scope WHERE role_name = ANY(%s)", (list(roles),)
             )
@@ -628,7 +635,7 @@ def test_narrow_role_runs_the_function_and_reads_nothing_else(conn, tmp_path, ro
     expected = live(conn)
     assert simple(expected) == [(7, "running", 1, [{"id": "ABC-0123", "title": "Fix the widget"}])]
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == expected
+        assert scalar(narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))) == expected
         assert narrow.execute("SHOW default_transaction_read_only").fetchone() == ("on",)
         narrow.rollback()
         for statement in (
@@ -678,9 +685,7 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     ).fetchone() == (False, False, True, True, ["search_path=pg_catalog, pg_temp"])
     conn.commit()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {
-            "loops": []
-        }
+        assert scalar(narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))) == {"loops": []}
 
 
 def test_role_script_refuses_a_role_that_can_read_a_column(admin_dsn):
@@ -728,9 +733,9 @@ def test_scoped_role_gets_only_its_repo_and_readers_are_unscoped(conn, tmp_path,
     identify(conn, 9, OTHER_REPO)
     assert scope_rows(conn) == [("ah_loop_tasks", REPO)]
     with psycopg.connect(role_dsn) as narrow:
-        assert simple(
-            narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO.upper(),)).fetchone()[0]
-        ) == [(7, "running", 1, [{"id": "ABC-0700", "title": "Synthetic task"}])]
+        assert simple(scalar(narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO.upper(),)))) == [
+            (7, "running", 1, [{"id": "ABC-0700", "title": "Synthetic task"}])
+        ]
         narrow.rollback()
         with pytest.raises(errors.InsufficientPrivilege) as refused:
             narrow.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,))
@@ -739,7 +744,7 @@ def test_scoped_role_gets_only_its_repo_and_readers_are_unscoped(conn, tmp_path,
     if "agent_history_test" in reader:
         with psycopg.connect(reader) as plain:
             assert simple(
-                plain.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,)).fetchone()[0]
+                scalar(plain.execute("SELECT ah.live_loop_tasks(%s)", (OTHER_REPO,)))
             ) == [(9, "running", 1, [{"id": "ABC-0900", "title": "Synthetic task"}])]
 
 
@@ -757,9 +762,7 @@ def test_scope_follows_the_login_role_not_set_role(conn, role_dsn, admin_dsn):
                 member.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))
             member.rollback()
     with psycopg.connect(role_dsn) as narrow:
-        assert narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,)).fetchone()[0] == {
-            "loops": []
-        }
+        assert scalar(narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))) == {"loops": []}
 
 
 def test_opencode_lane_stays_active_until_its_completion_is_recorded(conn, tmp_path):

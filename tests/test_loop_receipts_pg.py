@@ -16,6 +16,7 @@ import types
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import psycopg.conninfo
 import pytest
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
