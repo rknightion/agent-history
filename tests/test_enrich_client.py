@@ -77,9 +77,12 @@ def script(monkeypatch, *outcomes):
     return calls
 
 
-def http_error(code, body=b"{}"):
+def http_error(code, body=b"{}", retry_after=None):
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
     return urllib.error.HTTPError(
-        "http://gateway.invalid", code, "error", Message(), io.BytesIO(body)
+        "http://gateway.invalid", code, "error", headers, io.BytesIO(body)
     )
 
 
@@ -173,6 +176,22 @@ def test_transient_http_errors_retry_then_succeed(monkeypatch):
     )
     assert summarise().value == SUMMARY
     assert len(calls) == 3
+
+
+def test_a_rate_limit_waits_at_least_its_retry_after(monkeypatch):
+    script(
+        monkeypatch,
+        http_error(429, retry_after="30"),
+        http_error(429, retry_after="soon"),
+        http_error(429, retry_after="9999"),
+    )
+    slept = []
+    monkeypatch.setattr(enrich.time, "sleep", slept.append)
+    with pytest.raises(ProviderError):
+        summarise()
+    # The header wins over the 5 s backoff, junk falls back to the backoff, and a huge value is capped.
+    assert slept == [30.0, 10.0]
+    assert enrich.retry_after({"Retry-After": "9999"}) == 120.0
 
 
 @pytest.mark.parametrize(
