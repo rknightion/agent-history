@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/rknightion/agent-history/compare/v0.20.0...v0.21.0) (2026-12-11)
+
+
+### Features
+
+* **tags:** read Decisions topics at probability 0.9 ([#315](https://github.com/rknightion/agent-history/issues/315)) ([50ed81c](https://github.com/rknightion/agent-history/commit/50ed81c727731d6afb33db629e617e38a763d60d))
+
 ## [0.20.0](https://github.com/rknightion/agent-history/compare/v0.19.1...v0.20.0) (2026-12-10)
 
 
