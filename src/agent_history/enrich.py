@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Generator, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -383,6 +383,15 @@ def genai_call(operation: str, model: str, trusted: frozenset = frozenset()) -> 
                 )
 
 
+def retry_after(headers) -> float:
+    """A rate limit's Retry-After in seconds (0 when absent or not a number), capped at 120."""
+    try:
+        value = float((headers or {}).get("Retry-After") or 0)
+    except TypeError, ValueError:
+        return 0.0
+    return min(max(value, 0.0), 120.0) if math.isfinite(value) else 0.0
+
+
 @dataclass
 class Client:
     """An OpenAI-compatible endpoint: POST <base_url>/responses and <base_url>/decisions."""
@@ -405,6 +414,7 @@ class Client:
         url = self.base_url.rstrip("/") + path
         delay = 5.0
         for attempt in range(self.attempts):
+            wait_for = delay
             request = urllib.request.Request(url, data=data, headers=headers, method="POST")
             try:
                 return urllib.request.urlopen(request, timeout=self.timeout)
@@ -418,10 +428,11 @@ class Client:
                     raise ProviderError(
                         exc.code, "request failed", failure_reason(exc.code, detail)
                     ) from None
+                wait_for = max(delay, retry_after(exc.headers))
             except urllib.error.URLError, TimeoutError, http.client.HTTPException:
                 if attempt == self.attempts - 1:
                     raise ProviderError(0, "network", "network") from None
-            time.sleep(delay)
+            time.sleep(wait_for)
             delay = min(delay * 2, 60)
         raise ProviderError(0, "unreachable", "network")
 
@@ -1107,25 +1118,43 @@ def _pass(
     conn.commit()
     kinds = [slug for slug, _ in vocabulary.work_kinds]
     prompt = instructions(vocabulary.work_kinds)
-    pool = ThreadPoolExecutor(max_workers=max(1, settings.concurrency))
+    width = max(1, settings.concurrency)
+    pool = ThreadPoolExecutor(max_workers=width)
+    # Calls in flight, with their candidate and step. A freed slot starts the next session at once,
+    # so one slow call no longer holds back the rest of its batch.
+    pending: dict[Future, tuple[Candidate, str]] = {}
+    systemic: ProviderError | None = None
+    transient = False
+    halted = False
+    position = 0
     try:
-        position = 0
-        while position < len(queue):
-            if stop_requested():
-                return
-            if conn.execute("SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress'").fetchone():
-                conn.commit()
-                stats.skipped = "rebuild_in_progress"
-                return
-            if spent_today(conn) >= settings.daily_budget_usd:
-                conn.commit()
-                stats.deferred = len(queue) - position
-                stats.skipped = "deferred_budget"
-                return
-            batch = queue[position : position + max(1, settings.concurrency)]
-            position += len(batch)
-            jobs = []
-            for candidate in batch:
+        while True:
+            while (
+                not halted
+                and systemic is None
+                and not transient
+                and position < len(queue)
+                and len(pending) < width
+            ):
+                if stop_requested():
+                    halted = True
+                    break
+                if conn.execute(
+                    "SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress'"
+                ).fetchone():
+                    conn.commit()
+                    stats.skipped = "rebuild_in_progress"
+                    halted = True
+                    break
+                if spent_today(conn) >= settings.daily_budget_usd:
+                    conn.commit()
+                    stats.deferred = len(queue) - position
+                    stats.skipped = "deferred_budget"
+                    halted = True
+                    break
+                candidate = queue[position]
+                position += 1
+                jobs = []
                 stats.sessions += 1
                 packed = pack_session(conn, candidate)
                 conn.commit()
@@ -1180,9 +1209,15 @@ def _pass(
                             ),
                         )
                     )
-            systemic: ProviderError | None = None
-            transient = False
-            for candidate, step, future in jobs:
+                for job_candidate, job_step, job in jobs:
+                    pending[job] = (job_candidate, job_step)
+            if not pending:
+                break
+            # Calls already started finish and are recorded, even after a stop, a budget halt
+            # or an error: they are paid for.
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                candidate, step = pending.pop(future)
                 model = settings.summary_model if step == "summary" else settings.decisions_model
                 version = PROMPT_VERSION if step == "summary" else vocabulary.version
                 error: ProviderError | None = None
@@ -1224,9 +1259,7 @@ def _pass(
                     _count(step, "success")
                 stats.cost_usd += cost or 0.0
                 _spend(step, cost)
-            if systemic is not None:
-                raise systemic
-            if transient:
-                return
+        if systemic is not None:
+            raise systemic
     finally:
         pool.shutdown(wait=True, cancel_futures=True)

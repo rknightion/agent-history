@@ -248,6 +248,27 @@ def test_a_rebuild_starting_mid_pass_stops_it_before_the_next_batch(db):
     db.commit()
 
 
+def test_a_slow_call_does_not_hold_back_the_sessions_after_it(db):
+    # A pass keeps every slot busy: while the newest session's summary is still running, the
+    # sessions queued after it start and finish.
+    make_session(db, "slow", ended="1 hour", prompts=("slowmarker " + PROSE * 10,))
+    make_session(db, "b", ended="2 hours")
+    make_session(db, "c", ended="3 hours", prompts=("lastmarker " + PROSE * 10,))
+    last_started = threading.Event()
+    waited = []
+
+    def summary(text):
+        if "lastmarker" in text:
+            last_started.set()
+        elif "slowmarker" in text:
+            waited.append(last_started.wait(10))
+        return usage(value=dict(SUMMARY))
+
+    stats = run(db, FakeClient(summary=summary), concurrency=2)
+    assert waited == [True]
+    assert (stats.sessions, stats.summarised, stats.tagged) == (3, 3, 3)
+
+
 def test_one_pass_summarises_and_tags_then_nothing_is_due(db):
     sid = make_session(db, "s1")
     client = FakeClient()
