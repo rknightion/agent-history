@@ -1368,7 +1368,7 @@ def build_parser():
     p.add_argument("query", nargs="?", default="")
     p.add_argument(
         "--tag",
-        help="only sessions whose root carries this tag (manual, or Decisions at 0.5 or above); "
+        help="only sessions whose root carries this tag (manual, or Decisions at 0.9 or above); "
         "with no query, the newest tagged sessions",
     )
     p.add_argument("--pick", type=int, default=1, help="resume the Nth match (default 1)")

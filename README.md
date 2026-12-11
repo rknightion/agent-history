@@ -482,7 +482,7 @@ A tag belongs to the root session: a sub-agent's uid tags its root. A sub-agent 
 root tags the root uid it recorded, and is refused when it recorded none. A session the indexer has
 not seen yet needs `--agent`; the tag links itself when the session is indexed and survives a rebuild.
 The enricher never touches manual tags. `find_sessions(tag=...)` in the MCP server and
-`agent-history resume --tag` match them outright, and Decisions topics at probability 0.5 or above;
+`agent-history resume --tag` match them outright, and Decisions topics at probability 0.9 or above;
 the `session` timeline lists both with their source. `ah.v_session_tags` unions the two kinds and
 `ah.v_manual_tag_cost_daily` gives each manual tag's root sessions and priced cost (sub-agents
 included) per UTC day.
