@@ -1,7 +1,7 @@
 """Graceful stop for periodic workers.
 
 SIGTERM or SIGINT asks the worker to drain: the pass in flight runs to its own commit or rollback,
-no new pass (or loop-live job) is admitted, and the worker exits 0. A stopped container is the hold;
+no new pass is admitted, and the worker exits 0. A stopped container is the hold;
 nothing restarts it until the operator does. During a pass the handler only sets a flag, so it never
 interrupts a database transaction, a provider request or a state write part way through; between
 passes it also ends the idle sleep so the stop does not wait out the interval.

@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(
 
 psycopg = pytest.importorskip("psycopg")
 
-from agent_history import load, loop_live, loops  # noqa: E402
+from agent_history import load, loops  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -80,6 +80,37 @@ def launched(clean, tmp_path):
     return sources
 
 
+def heartbeat_log(at, heartbeat=True):
+    """A frozen-v1 open and, optionally, an extension heartbeat carrying the root activity time `at`."""
+    rows = [
+        {
+            "v": 1,
+            "seq": 1,
+            "ts": "2026-01-01T00:00:00Z",
+            "by": "root",
+            "ev": "open",
+            "goal_sha256": "a" * 64,
+            "tier": "guarded",
+            "root": "llm",
+            "root_model": "synthetic",
+            "envelope": [],
+        }
+    ]
+    if heartbeat:
+        # Append observation is not root activity time.
+        rows.append(
+            {
+                "v": 1,
+                "seq": 2,
+                "ts": "2026-01-01T03:00:00Z",
+                "by": "ext",
+                "ev": "heartbeat",
+                "at": at,
+            }
+        )
+    return "".join(json.dumps(row) + "\n" for row in rows)
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -92,12 +123,10 @@ def launched(clean, tmp_path):
         "ambiguous-open",
     ],
 )
-def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
-    """Index only a pi launch, collect state JSONL, then read the real live projection."""
+def test_collected_root_heartbeat_is_not_root_activity(clean, tmp_path, case):
+    """Index only a pi launch, collect state JSONL, then read the loop it attributes to."""
     import subprocess
     import time
-
-    from test_loop_live_native import heartbeat_log
 
     from agent_history import collect_git, collect_receipts
 
@@ -141,9 +170,7 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
     path.write_text("".join(json.dumps(row) + "\n" for row in records))
     sources = {"pi-test": source}
     assert load.refresh(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-    assert clean.execute("SELECT live_phase FROM ah.loops").fetchall() == [(None,)] * (
-        len(records) - 1
-    )
+    assert clean.execute("SELECT count(*) FROM ah.loops").fetchone() == (len(records) - 1,)
     assert clean.execute("SELECT count(*) FROM ah.tool_call").fetchone() == (0,)
     assert clean.execute("SELECT count(*) FROM ah.subagent_spawn").fetchone() == (0,)
     clean.commit()
@@ -188,33 +215,17 @@ def test_authoritative_collected_root_heartbeat_phase(clean, tmp_path, case):
         assert collector.errors == []
     clean.commit()
     assert load.post_passes(clean)["dirty_sessions"] == 0
-    expected = "preparing" if case in ("heartbeat", "duplicate-copy") else None
-    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [
-        (expected,)
-    ] * (len(records) - 1)
-    target = clean.execute(
-        "SELECT id,root_session_id,launch_ts,NULL,report_path FROM ah.loop_run ORDER BY launch_ts LIMIT 1"
-    ).fetchone()
-    events = loop_live._events(clean, *target)
-    if expected:
-        assert [(e["ev"], e["at"]) for e in events] == [("heartbeat", activity)]
-        # The valid collected open establishes zero admits, not transcript lane structure
-        # or root activity. A heartbeat is not a terminal close.
-        assert clean.execute(
-            "SELECT active_lanes,tasks_admitted,status FROM ah.loops"
-        ).fetchone() == (
-            None,
+    if case in ("heartbeat", "duplicate-copy"):
+        # The valid collected open establishes zero admits, not root activity. A heartbeat is not a
+        # terminal close.
+        assert clean.execute("SELECT tasks_admitted,status FROM ah.loops").fetchone() == (
             0,
             "running",
         )
         assert clean.execute("SELECT last_event_at FROM ah.session").fetchone() == (started,)
-    else:
-        assert events == []
     clean.commit()
     assert load.rebuild(clean, sources=sources, textfile=None, log=lambda *_: None).errors == 0
-    assert clean.execute("SELECT live_phase FROM ah.loops ORDER BY launch_ts").fetchall() == [
-        (expected,)
-    ] * (len(records) - 1)
+    assert clean.execute("SELECT count(*) FROM ah.loops").fetchone() == (len(records) - 1,)
 
 
 def test_live_loop_report_write_is_not_terminal_but_next_launch_is(clean, launched):

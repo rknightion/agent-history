@@ -1547,8 +1547,7 @@ Snapshots join only to already observed `repo`, `loop` and `goal_sha256`: origin
 case-insensitively, the explicit filename loop label matches, and a valid frozen-v1
 `open.goal_sha256` matches. Local copy paths need not equal transcript paths. State contents do
 not establish identity or lifecycle root activity. A valid attributed root/dispatcher close can
-establish completion under the outcome rules below. Explicit valid root heartbeat
-records can supply live-phase activity through the exact attribution below, independently of counts. The open must lie at most 120
+establish completion under the outcome rules below. The open must lie at most 120
 seconds before launch and before the next launch of that identity. An open attributable to more
 than one same-identity launch, including overlapping skew windows or equal timestamps, supplies
 no state override; proximity never chooses a root. Count events lie at or after launch and before the next
@@ -1687,152 +1686,38 @@ agree for terminal proof, including returns and non-root closes. Conflicting obs
 an outcome event leave that count NULL rather than choosing a machine by mtime. Same-position
 true/false accepts are contradictory copies and leave acceptance NULL, not a chronological rejection
 of an earlier true accept. Dispatch conflicts also withhold acceptance attribution; unrelated counts
-remain independent. A conflicting open withholds every outcome. Phase refresh uses these projected totals before producing its digest and cannot
-overwrite them with incomplete transcript evidence. A state-only close is structurally closing;
-historical projection does not itself authorise a paid call.
+remain independent. A conflicting open withholds every outcome.
 
 The migration copies existing receipt SELECT grants to the new table and grants only SELECT,
 INSERT and UPDATE to existing `ah_ingest`. Provision these privileges if that role is created
 later. Existing relation grants are unchanged.
 
-### Deterministic live phase and retained summaries
+### Retired live phase and loop summaries
 
-Paid loop admission and execution are retired globally for every harness and configuration,
-including `enabled = true`. Refresh creates no new paid jobs or reservations. `drain_one` claims
-nothing and invokes no provider; `run_pass` does nothing before loading config or connecting.
-The worker CLI retains its accepted arguments and interval validation but exits without a repeat
-loop or worker. Old queued work is not resumed by repaired credentials, a new day or a rebuild.
-There is no instruction to schedule a new worker.
+The live phase projection and the paid loop summariser (`loop_live`) are removed. Refresh no
+longer writes these `ah.loops` columns: `live_phase`, `phase_since`, `jev_phase`,
+`jev_phase_probs`, `active_lanes`, `last_gate`, `last_park`, `last_judgement`,
+`last_judgement_at`, `ops_state`, `headline`, `summary`, `summary_generated_at`,
+`summary_model`, `final_summary` and `summary_error`. Nor does it append to
+`ah.loop_phase_event` or advance the `loops_live_projection_v1` key in `ah.meta`. The columns, the
+phase history table and the `loop_live_job`, `loop_live_cache`, `loop_live_budget` and
+`loop_live_reservation` tables stay, with their grants, as history. A column holds the value the
+projection last wrote before the removal, or NULL; a reader treats either as unknown, not as the
+loop's current state. A rebuild truncates `ah.loops` and, through its cascading foreign key,
+`ah.loop_phase_event`, so afterwards the columns are NULL and the phase history is empty. The paid
+cache keeps the replies it already holds; nothing reads it back. Outcome counts (`parks_total`,
+`tasks_admitted`, `tasks_landed`) are unaffected: they follow the collected-state rules above.
 
-Deterministic structure/phase projection, retained cache application and phase history may
-continue. No table, column, historical queue/cache/budget/reservation row, grant or existing read
-query is removed. Optional corpus embeddings and unrelated collectors are not retired by this
-change. The historical paid rules below explain stored data, not current admission or execution.
+The values that remain keep their historical meaning. `live_phase` and `jev_phase` were one of
+preparing, working, reviewing, gating, landing, waiting or closing, and `phase_since` the observed
+transition time. `active_lanes` was a JSON array of lane, task, title, agent and started_at
+objects, `last_gate` an object of sha, scope, exit and at, and `last_park` an object of task, needs
+and reason. `last_judgement` was at most 500 characters, `headline` at most 120 and `summary` at
+most 600. `summary_error` held finite reason and status labels only.
 
-Additive `ah.loops` fields project retained catalogue evidence from pi roots and linked
-relaunches: successful complete append calls to the recorded state target, structured watches
-and heartbeats, explicit subagent metadata and retained returns. Projection never opens a local
-state file or uses a local path lookup to supply content or identity. Native pi single-agent
-launches use the matched, successfully accepted call-entry dispatch timestamp described under
-nullable transcript telemetry, not message generation, result completion or OS process timing.
-The existing parser and Writer supply these rows; projection does not manufacture a spawn.
-Accepted native `watch_start` results join terminal `loop-watch` observations by exact session
-and watch id, never by label or timing proximity. Their expiry bound is explicitly derived from
-call entry plus the recorded `deadline_s`, not a native process-start or deadline observation.
-A terminal hook without a captured accepted start cannot establish an active watch. Native
-`loop-wake` is activity, not heartbeat. Heartbeats come from explicitly timestamped native
-`loop-heartbeat` evidence or collected `ah.loop_state` records with `ev=heartbeat` and a valid
-UTC activity `at`. State heartbeats reuse the exact origin, filename loop and frozen open-goal
-attribution described above; activity and append-observation times must both belong to that
-launch window. Duplicate machine copies do not inflate heartbeat activity. A heartbeat-only
-root can receive a live phase without inventing lanes, open structure or known counts.
-Missing, truncated, failed, opaque or ambiguously attributable append or watch evidence leaves
-the affected transcript structure unknown independently of enrichment. Outcome totals use the
-complete collected-state normalization above, independently of this transcript structure.
-Projection still uses only collected bytes, not a local state-file lookup; lifecycle root activity
-is unchanged and completion follows the exactly attributed close rule above.
-
-A run with an attributed pi-dialect (v3) state cohort takes its live structure from that log alone,
-whatever the root harness: the loop-state extension writes dispatch, return, watch and heartbeat
-events itself and the root writes none by shell, so transcript appends, native watch records and
-spawn synthesis are not read for it. Machine copies of one event are one observation; an invalid
-copy leaves the structure unknown and disagreeing copies leave the affected kinds unknown. Root
-`judgement` and `park` events in that log supply `last_judgement` and `last_park`. A finished v3
-run whose end evidence is its closeout, completion receipt or report is `closing`. Outcome counts
-are unchanged: absent v3 admits, parks and lands stay NULL.
-
-`live_phase` is nullable and uses preparing, working, reviewing, gating, landing, waiting or
-closing. `phase_since` is the observed transition time. The historical hybrid combined deterministic
-lane/timing evidence with retained Jev yes/no decisions; an explicit unexpired watch overrides nominal
-stale lanes and preparation. Stop/deadline retires the watch. Heartbeat evidence is deduplicated
-to one per five minutes. Independent nullable `jev_phase` and `jev_phase_probs` retain the whole
-phase decision. Jev results are accepted only when their authoritative returned model is
-`jev-1.13.0`, never an inferred alias or a request-field echo.
-
-Nullable structure includes `active_lanes` (lane/task/title/agent/started_at), `last_gate`
-(sha/scope/exit/at), `last_park` (task/needs/reason), `last_judgement` (at most 500 characters),
-`last_judgement_at` and explicit `ops_state`. Unknown stays NULL; an observed transcript open
-establishes known empty structure. `parks_total`, `tasks_admitted` and `tasks_landed` instead
-require a qualifying collected open and valid events under the state-only outcome rules above.
-
-The JSONB producer shape below matches the receiver's nullable member validation. Validation
-never coerces a number, boolean, array or object to text, truncates an overlong member or emits
-only a prefix of an oversized lane list. Source transcript content remains stored unredacted.
-All emitted objects carry every listed key, even when its value is JSON null; absent or explicitly
-null source members become JSON null, not empty text or zero. Unknown containers are SQL NULL.
-No unlisted members are emitted.
-
-| Field | Container and limits | Members |
-|---|---|---|
-| `active_lanes` | JSON array of at most 64 objects; the whole field is SQL NULL if the complete observed active set exceeds 64 or cannot be attributed. Never an object or an array containing non-objects. An observed open with no dispatches, or all observed dispatches returned, establishes `[]`; absence of evidence is NULL. | `lane`, `task`, `title`, `agent`: string of at most 1000 Unicode characters each, otherwise JSON null. `started_at`: UTC timestamp string as described below, otherwise JSON null. |
-| `last_gate` | One JSON object for the latest attributable gate observation, otherwise SQL NULL. Never an array or scalar. | `sha`, `scope`: string with no length or hash/enum format restriction, otherwise JSON null. `exit`: JSON integer in signed Int32 range (`-2147483648` to `2147483647`), otherwise JSON null; booleans, floats and numeric strings are not integers. `at`: UTC timestamp string as described below, otherwise JSON null. |
-
-Strings must be Unicode scalar text encodable as UTF-8 without NUL, matching JSONB and receiver
-storage. Empty strings are valid; limits count characters, not UTF-8 bytes. Timestamp members
-use the Gregorian RFC3339 microsecond UTC profile: `YYYY-MM-DDTHH:MM:SS.ffffffZ` with exactly
-six fractional digits. Recorded timezone-aware instants are converted to UTC without guessing a
-timezone, adding precision or consulting the indexer's clock. `started_at` is the observed dispatch
-time; `last_gate.at` is the observed gate-result time. An unknown or invalid timestamp remains
-JSON null. Canonical UTC output is accepted by the receiver's broader microsecond/offset profile
-and needs no consumer alignment change. Member nulls do not invalidate the remaining object;
-invalid members never reach `ah.loops` verbatim.
-
-### HISTORICAL paid enrichment and stored data
-
-This section specifies retained paid results and the pre-retirement worker. All admission,
-queueing, inference, retry and scheduling descriptions here are historical only. Current refresh
-and worker entrypoints cannot authorise or execute them, even with enabled configuration.
-Deterministic projection and retained cache application are the exceptions described above.
-
-`headline` is at most 120 characters; `summary` is at most 600 characters and two to four
-sentences. Generation time/model/error and `final_summary` accompany them. Failure retains the
-last successful text. Full provider replies, including reasoning, are retained unredacted in
-the independent paid cache. `ah.loop_phase_event` records launch/time/phase/source/headline with
-a surrogate id for equal timestamps and a cascading launch foreign key. Only observed phase
-transitions or changed headlines append history. Rebuild clears derived history, reprojects
-retained evidence and restores cached summaries without another paid call.
-
-Refresh only projects database structure and queues one changed digest per loop/transaction,
-including explicit close. Meaningful phase/watch/quiet-bucket changes, not an exact minute
-schedule, admit work; closed loops do not keep ageing the quiet bucket. Heartbeat timestamps alone
-do not change the paid digest. Historical structural projection may restore existing cache but
-never itself authorises paid work: admission requires a selected running loop or a newly observed
-explicit close of an already tracked/live-admitted loop. Admitted closes take priority.
-The complete digest is
-bounded to 12,000 UTF-8 JSON bytes and the complete serialized inference request to 32,768 bytes;
-oversize is a visible error, not a partial lane list or transcript dump.
-
-Inference requires a separately scheduled worker on an idle autocommit connection, never inline
-on the collector. Results apply on later refreshes, including completed jobs on closed loops.
-Interrupted claims acquire a visible timeout error after five minutes. The collector marks only
-the exact completed outcome or deferral it observed before reading replies; a later completion
-stays unapplied for the following refresh, including on closed loops. Worker updates bind their
-exact claimed job identity. Unpaid auth and daily-cap refusals are recoverable deferrals in
-restricted queue metadata, not permanent cache entries. Unchanged unavailable prerequisites do
-not retry; admission may resume only when auth/routes become available or the refused UTC day
-advances. A successful paid step is reused when the remaining unpaid step is deferred.
-Committed reservations with unknown results remain terminal/uncertain: no inference retry or
-refund on token/day changes, missing usage, timeout or rebuild. Public `summary_error` contains
-finite reason/status labels only; full unredacted provider errors stay in restricted cache.
-Before retirement, enabling enrichment required configured routes and a separately scheduled
-bounded worker. It must not be scheduled to resume paid work under the current contract.
-
-A catalogue-global atomic UTC-day USD 5 ceiling uses independent budget/reservation tables that
-survive refresh and rebuild. Reservations commit before calls and are never refunded, including
-missing usage, timeout or crash. Jev reserves 65,536 input tokens at USD 0.042/M with free output.
-Summary reserves the full 1,048,576-token context at peak USD 0.30/M uncached input and at most
-2,048 generated tokens (including reasoning) at USD 1.20/M. Both include a 1.05 fee allowance.
-This deliberately coarse summary ceiling allows about fourteen complete enrichments per day;
-the request-byte cap alone is not proof of a tighter tokenizer/framing ceiling. Development and
-evaluation calls are exempt from production admission.
-
-No existing reader grant or SELECT is widened. Consumers use additive `ah.loops` columns under
-the existing grant. Migration 029 revokes inherited/default reader and PUBLIC privileges on only
-`loop_live_job`, `loop_live_cache`, `loop_live_budget` and `loop_live_reservation`; existing loops,
-history and other table grants stay unchanged. Paid tables have no
-loop/session foreign keys, so derived-data rebuild cannot cascade into them. Identity,
-collector-key and paid-embedding-cache contracts are unchanged. Lifecycle uses the additional
-exactly attributed collected-state close evidence above.
+Migration 029 revokes inherited and default reader and PUBLIC privileges on only the four
+`loop_live_*` tables; that is unchanged. A configuration file may still carry a `[loop_live]`
+table: loading ignores it.
 
 ## Live loop tasks (`ah.live_loop_tasks`)
 
@@ -1981,9 +1866,8 @@ The collector writes `task_prefix`, `backlog_task`, `backlog_done_event`, `backl
 `git_commit_file`, `ci_run`, `installed_feature`, `permission_log` and `loop_run_metadata`. Git subjects, tracker titles, labels and project values,
 file paths, repository slugs, workflow names and installed-feature names are stored verbatim.
 The collector also writes `loop_state`: complete unredacted JSONL snapshots, including judgement
-text, protected like transcripts. They supply progress counts and explicitly attributed root
-heartbeat activity for live phase and exactly attributed valid close evidence for completion,
-never identity or inferred lifecycle root activity.
+text, protected like transcripts. They supply progress counts and exactly attributed valid close
+evidence for completion, never identity or inferred lifecycle root activity.
 Author emails are compared to configured identities but only `author_is_owner` is stored.
 Permission logs contribute timestamps, line hashes, tool names, command verbs, classifier reasons
 and sub-agent flags, never command arguments or target text. New run metadata contributes only

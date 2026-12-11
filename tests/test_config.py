@@ -114,6 +114,25 @@ def test_invalid_namespace_diagnostics_do_not_echo_configured_value(tmp_path, ca
     )
 
 
+# loop_live is retired, but a deployed config may still carry its table, in any shape it once had.
+# Loading must ignore the table, not stop the indexer on upgrade.
+@pytest.mark.parametrize(
+    "table",
+    [
+        "enabled = false\n",
+        'enabled = true\napi_key_env = "SYNTHETIC_LOOP_TOKEN"\n',
+        'enabled = true\njev_url = "http://example.invalid/jev"\nreasoning = "medium"\ndaily_cap = 50\n',
+    ],
+    ids=["disabled", "enabled-without-routes", "keys-it-once-refused"],
+)
+def test_retired_loop_live_table_is_ignored(tmp_path, table):
+    config_file = tmp_path / "config.toml"
+    config_file.write_text('[sources]\n"pi-test" = "/tmp"\n[loop_live]\n' + table)
+    config = load_config(config_file)
+    assert config.namespaces() == ["pi-test"]
+    assert not hasattr(config, "loop_live")
+
+
 def test_unknown_context_is_refused():
     with pytest.raises(ConfigError, match="unknown context"):
         parse_config({}).namespaces("elsewhere")

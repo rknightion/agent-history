@@ -22,7 +22,6 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from psycopg.types.json import Jsonb
 from test_loop_closeout_counts_pg import DSN, SLUG, observe, wipe
 from test_loop_identity_pg import GOAL, conn  # noqa: F401 - disposable catalogue fixture
 from test_loop_identity_v3 import AT
@@ -38,14 +37,15 @@ pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
 )
 
-CURSORS = ("loops_progress_projection_v1", "loops_live_projection_v1")
+CURSORS = ("loops_progress_projection_v1",)
 WAIT_ROOT = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 LANE_ROOT = "22222222-2222-4222-8222-222222222222"
 STATE_NAME = "report-synthetic-loop1.md"
 CLOSEOUT_NAME = "closeout-synthetic-loop14.md"
 WAIT_NAME = "closeout-synthetic-loop15.md"
 ACTIVE_NAME = "report-synthetic-loop2.md"
-# Captured from the code before the guards existed (the same fixture, three passes after the cursors completed).
+# Captured from the code before the guards existed (the same fixture, three passes after the cursor completed),
+# less the live phase and summary columns the removed loop_live projection used to write.
 EXPECTED = {
     "closeout-synthetic-loop14.md": {
         "end_ts": datetime(2026, 10, 4, 12, 1, tzinfo=UTC),
@@ -53,10 +53,8 @@ EXPECTED = {
         "last_activity_at": datetime(2026, 10, 4, 12, 0, tzinfo=UTC),
         "launch_ts": datetime(2026, 10, 4, 12, 0, tzinfo=UTC),
         "launch_uid": "claude/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/:launch",
-        "live_phase": "closing",
         "loop": "loop14",
         "parks_total": 0,
-        "phase_since": "<now>",
         "repo": "example/project",
         "root_agent": "claude",
         "status": "finished",
@@ -85,10 +83,8 @@ EXPECTED = {
         "last_activity_at": datetime(2026, 10, 4, 12, 0, tzinfo=UTC),
         "launch_ts": datetime(2026, 10, 4, 12, 0, tzinfo=UTC),
         "launch_uid": "pi/synthetic-outcome-root/:synthetic-outcome-root:launch-0",
-        "live_phase": "closing",
         "loop": "loop1",
         "parks_total": 3,
-        "phase_since": "<now>",
         "repo": "example/project",
         "root_agent": "pi",
         "status": "finished",
@@ -100,9 +96,7 @@ EXPECTED = {
         "api_errors": 0,
         "cache_read": 24,
         "cache_write": 54,
-        "final_summary": False,
         "goal_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "headline": "Synthetic progress",
         "input_uncached": 22,
         "lanes_total": 1,
         "last_activity_at": "<ts>",
@@ -114,9 +108,6 @@ EXPECTED = {
         "repo": "example/project",
         "root_agent": "claude",
         "status": "running",
-        "summary": "The loop is working. One lane is attached.",
-        "summary_generated_at": "<ts>",
-        "summary_model": "synthetic-model",
         "tasks_done": 0,
     },
 }
@@ -147,8 +138,7 @@ def reset(db):
         + " RESTART IDENTITY CASCADE"
     )
     wipe(db)
-    for table in ("loop_state", "loop_live_cache", "loop_live_job"):
-        db.execute(f"DELETE FROM ah.{table}")
+    db.execute("DELETE FROM ah.loop_state")
     db.execute("DELETE FROM ah.meta WHERE key LIKE 'loops\\_%'")
     db.commit()
 
@@ -236,20 +226,6 @@ def add_lane(db):
             (uid, sid),
         )
     db.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s)", (child,))
-    # A cached summary for the active loop, so the headline and summary projection has a value to hold.
-    reply = {
-        "headline": "Synthetic progress",
-        "summary": "The loop is working. One lane is attached.",
-    }
-    db.execute(
-        "INSERT INTO ah.loop_live_cache(launch_uid,digest_sha256,kind,response,model,final_summary,requested_at) "
-        "SELECT launch_uid,%s,'summary',%s,'synthetic-model',false,now() FROM ah.loop_run WHERE id=%s",
-        ("e" * 64, Jsonb(summary_reply(reply)), loop_id),
-    )
-
-
-def summary_reply(content):
-    return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(content)}}]}
 
 
 def done_flips(db, *, state_loop_agrees):
@@ -274,7 +250,7 @@ def done_flips(db, *, state_loop_agrees):
 
 
 def build(db, tmp_path, *, state_loop_agrees=False):
-    """Index all four shapes, then run passes until both bounded backfill cursors read complete."""
+    """Index all four shapes, then run passes until the bounded backfill cursor reads complete."""
     now = db.execute("SELECT now()").fetchone()[0]
     launch(db, tmp_path / "state", second=False)  # state-closed pi loop (loop1)
     collect(db, tmp_path / "state", encoded(outcome_events()), copies=2)
@@ -302,10 +278,10 @@ def build(db, tmp_path, *, state_loop_agrees=False):
         done = db.execute(
             "SELECT key, value FROM ah.meta WHERE key = ANY(%s)", (list(CURSORS),)
         ).fetchall()
-        if len(done) == 2 and {value for _, value in done} == {"complete"}:
+        if len(done) == len(CURSORS) and {value for _, value in done} == {"complete"}:
             break
     else:
-        raise AssertionError("bounded backfill cursors did not complete")
+        raise AssertionError("bounded backfill cursor did not complete")
     if state_loop_agrees:
         # The Done-flip pass runs before the state close and sees the lifecycle upsert's end (the root's last
         # activity), so give the state-closed root activity up to the 20th second: one flip is in that window.
@@ -343,11 +319,7 @@ def snapshot(db):
         values.pop("observed_at")  # stamped once per refresh by contract
         relative = name in (WAIT_NAME, ACTIVE_NAME)
         values = {
-            key: "<now>"
-            if key == "phase_since" and value is not None
-            else "<ts>"
-            if relative and isinstance(value, datetime)
-            else value
+            key: "<ts>" if relative and isinstance(value, datetime) else value
             for key, value in values.items()
         }
         # Only the columns that hold a value: the rest stay NULL, which the equality below also pins.
@@ -471,26 +443,12 @@ def test_a_changed_input_still_writes_its_projection(clean, tmp_path):
         (root,),
     )
     clean.execute("INSERT INTO ah.dirty_session (session_id) VALUES (%s)", (root,))
-    clean.execute(
-        "UPDATE ah.loop_live_cache SET response=%s, requested_at=now() + interval '1 second' WHERE kind='summary'",
-        (
-            Jsonb(
-                summary_reply(
-                    {"headline": "Later progress", "summary": "A later summary. Two sentences."}
-                )
-            ),
-        ),
-    )
     clean.commit()
     load.post_passes(clean)
     clean.commit()
     assert clean.execute(
-        "SELECT llm_calls, headline, summary FROM ah.loops WHERE launch_uid=%s", (uid,)
-    ).fetchone() == (
-        3,
-        "Later progress",
-        "A later summary. Two sentences.",
-    )
+        "SELECT llm_calls FROM ah.loops WHERE launch_uid=%s", (uid,)
+    ).fetchone() == (3,)
 
 
 def test_state_close_on_an_already_finished_run_writes_nothing(clean, tmp_path):
