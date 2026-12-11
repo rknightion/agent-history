@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.2](https://github.com/rknightion/agent-history/compare/v0.21.1...v0.21.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **opencode:** recognise the env_secret schema table ([#321](https://github.com/rknightion/agent-history/issues/321)) ([54a9dc4](https://github.com/rknightion/agent-history/commit/54a9dc46569803cfd2506dacb8af1dd0592fece2))
+
 ## [0.21.1](https://github.com/rknightion/agent-history/compare/v0.21.0...v0.21.1) (2026-12-11)
 
 
