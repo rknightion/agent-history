@@ -16,8 +16,8 @@ REPO = Path(__file__).resolve().parents[1]
 SHARED = {"bin/leak-scan", "bin/leak-terms-hash", "bin/test_leak_scan.py"}
 HOOKS = ("pre-commit", "commit-msg", "pre-push")
 MANAGED_SWEEP = ".github/privacy/sweep"
-# rknightion/.github vended/privacy/sweep at ceff78416399d48947d7bd6add1717e954228973.
-MANAGED_SWEEP_SHA256 = "b7c06fbe82e5232f18ceb2d313479ecf75b12561c7cd7907b66f7aae5003ff75"
+# rknightion/.github vended/privacy/sweep at a1f7d7cae68c8097aa01888f296438f46b607605.
+MANAGED_SWEEP_SHA256 = "d4959d1b52bb479d7008afbda1f95f2c494c7f128e91b52d67c04a1b27839341"
 
 
 def tracked_shebangs():
