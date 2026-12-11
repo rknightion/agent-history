@@ -456,9 +456,6 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
     _refresh_progress(conn, list(previous_loops) + _refresh_lane_returns(conn))
     _refresh_state_counts(conn)
     conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
-    from .loop_live import refresh as refresh_phase
-
-    refresh_phase(conn)
     return {"live_loops": count}
 
 

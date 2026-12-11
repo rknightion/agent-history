@@ -166,12 +166,10 @@ fallback, not proof of complete charter coverage. `WAITING` and `PAUSED` root li
 `waiting` and `paused` with nullable `waiting_until`; expiry or new root activity restores the
 ordinary lifecycle, and terminal evidence wins. These are observations, not process liveness.
 
-Paid loop enrichment is retired globally, even with an existing enabled configuration. Refresh
-admits no new paid jobs, draining claims nothing and the worker CLI exits without running a
-worker. Historical summaries, queues, budgets, reservations, phase history, columns, grants and
-read queries remain; deterministic projection can still run. This retirement does not disable
-optional corpus embeddings or unrelated collectors. See [CONTRACT.md](CONTRACT.md) for exact
-evidence and historical compatibility rules.
+The live phase projection and the paid loop summariser (`loop_live`) are removed. Their `ah.loops`
+columns, phase history and paid tables stay as history, and nothing writes them any more. A
+leftover `[loop_live]` table in the configuration file is ignored. See [CONTRACT.md](CONTRACT.md)
+for what the retained values mean.
 
 ### Live loop tasks for a narrow consumer
 

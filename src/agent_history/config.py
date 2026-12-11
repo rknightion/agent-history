@@ -45,13 +45,6 @@ CONFIG_KEYS = frozenset(
         "collector.homes",
         "collector.repo_contexts",
         "collector.workspace_roots",
-        "loop_live",
-        "loop_live.enabled",
-        "loop_live.reasoning",
-        "loop_live.jev_url",
-        "loop_live.summary_url",
-        "loop_live.api_key_env",
-        "loop_live.api_key_file",
         "efficiency",
         "efficiency.workflow_transcripts",
         "litellm",
@@ -205,21 +198,6 @@ def _enrich(value: dict[str, Any]) -> Enrich:
 
 
 @dataclass
-class LoopLive:
-    """Optional paid enrichment. URLs and authentication are operator configuration only."""
-
-    enabled: bool = False
-    jev_url: str | None = None
-    summary_url: str | None = None
-    api_key_env: str | None = "AGENT_HISTORY_LOOP_LIVE_TOKEN"
-    api_key_file: str | None = None
-    reasoning: str | None = None  # Set only after the operator's summary evaluation.
-
-    def token(self) -> str:
-        return _secret(None, self.api_key_file, self.api_key_env, "loop_live.api_key_file") or ""
-
-
-@dataclass
 class Identities:
     owner_emails: frozenset[str] = frozenset()
     git_owners: frozenset[str] = frozenset()  # "host/owner", e.g. "github.com/example-org"
@@ -357,7 +335,6 @@ class Config:
     collector: CollectorConfig = field(default_factory=CollectorConfig)
     embedding: Embedding = field(default_factory=Embedding)
     enrich: Enrich = field(default_factory=Enrich)
-    loop_live: LoopLive = field(default_factory=LoopLive)
     efficiency: Efficiency = field(default_factory=Efficiency)
     litellm: LiteLLM = field(default_factory=LiteLLM)
     exporter: Exporter = field(default_factory=Exporter)
@@ -434,6 +411,11 @@ def _repo_aliases(value: Any) -> dict[str, str]:
     return aliases
 
 
+# Top-level tables of removed features. A deployed config may still carry one, so loading ignores it
+# rather than refusing the whole file and stopping every worker on upgrade.
+RETIRED_TABLES = frozenset({"loop_live"})
+
+
 def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
     known = {
         "dsn",
@@ -449,14 +431,13 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         "collector",
         "embedding",
         "enrich",
-        "loop_live",
         "efficiency",  # lane C
         "litellm",
         "exporter",
         "metrics_labels",
         "classification",
     }
-    unknown = set(data) - known
+    unknown = set(data) - known - RETIRED_TABLES
     if unknown:
         raise ConfigError(f"unknown top-level keys: {', '.join(sorted(unknown))}", key="top_level")
     sources_raw = _table(data, "sources") if "sources" in data else dict(DEFAULT_SOURCES)
@@ -550,45 +531,6 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
             col.get("lock_file", Path.home() / ".local/state/agent-history/collect.lock")
         ).expanduser(),
     )
-    live = _table(data, "loop_live")
-    live_keys = {"enabled", "jev_url", "summary_url", "api_key_env", "api_key_file", "reasoning"}
-    if set(live) - live_keys:
-        raise ConfigError(
-            f"unknown loop_live keys: {', '.join(sorted(set(live) - live_keys))}", key="loop_live"
-        )
-    loop_live = LoopLive(**live)
-    if not isinstance(loop_live.enabled, bool):
-        raise ConfigError("loop_live.enabled must be true or false", key="loop_live.enabled")
-    if loop_live.reasoning not in (None, "off", "low", "high", "max"):
-        raise ConfigError(
-            "loop_live.reasoning must be off, low, high or max", key="loop_live.reasoning"
-        )
-    for key in ("jev_url", "summary_url", "api_key_env", "api_key_file"):
-        value = getattr(loop_live, key)
-        if value is not None and (not isinstance(value, str) or not value):
-            raise ConfigError(f"loop_live.{key} must be a non-empty string", key=f"loop_live.{key}")
-    if loop_live.enabled:
-        from urllib.parse import urlsplit
-
-        for key in ("jev_url", "summary_url"):
-            url = urlsplit(getattr(loop_live, key) or "")
-            if (
-                url.scheme != "https"
-                or not url.netloc
-                or url.username
-                or url.password
-                or url.query
-                or url.fragment
-            ):
-                raise ConfigError(
-                    f"loop_live.{key} requires an explicit HTTPS Gateway route",
-                    key=f"loop_live.{key}",
-                )
-        if loop_live.reasoning is None:
-            raise ConfigError(
-                "loop_live.reasoning must be selected by the summary evaluation before enabling",
-                key="loop_live.reasoning",
-            )
     emb = _table(data, "embedding")
     # Efficiency collector configuration (lane C).
     eff = _table(data, "efficiency")
@@ -732,7 +674,6 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         collector=collector,
         embedding=embedding,
         enrich=_enrich(_table(data, "enrich")),
-        loop_live=loop_live,
         efficiency=efficiency,
         litellm=litellm,
         exporter=exporter,

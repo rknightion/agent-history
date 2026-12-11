@@ -151,35 +151,3 @@ daily_budget_usd = 2.0
 concurrency = 4
 min_probability = 0.2
 
-# Live phase structure is projected from catalogued pi root evidence, not local state files.
-# Paid enrichment is optional and never runs on the indexer's transaction or connection.
-# Run `python -m agent_history.loop_live` in a dedicated independently scheduled service,
-# never as an indexer subcommand or in the collector's transaction/process. Each invocation
-# admits at most 20 jobs and stops admitting jobs after 60 seconds; an in-flight job may finish
-# later. Add a supervisor wall-clock limit, for example systemd Type=exec, RuntimeMaxSec=90
-# and TimeoutStopSec=5 (RuntimeMaxSec does not bound Type=oneshot services). Give this worker
-# its own timer; do not make structural collection depend on its success or completion.
-# A supervisor interruption leaves committed paid reservations uncertain, never refunded/retried.
-# A long-running container can instead run `python -m agent_history.loop_live --every 300`:
-# SIGTERM or SIGINT then stops admitting jobs, lets the job in flight finish and exits 0, so give
-# the stop a grace period longer than one whole job: its jev and summary requests at their
-# timeouts plus the database claim and apply.
-# A failed/slow provider keeps the previous summary and records an error. Inputs and outputs
-# are unredacted. The shared UTC daily reservation ceiling is fixed at USD 5 across both models.
-# Reservations use peak prices, a 5% fee allowance, the whole documented context ceiling and
-# a hard 2048-token generated-output limit (including reasoning); reservations are never refunded.
-# This deliberately limits daily throughput until a verified tighter input-token bound exists.
-[loop_live]
-enabled = false
-# jev_url and summary_url are complete Gateway request URLs supplied in private server config.
-# No default route, account identifier, provider fallback or automatic URL construction exists.
-# api_key_env = "AGENT_HISTORY_LOOP_LIVE_TOKEN"
-# api_key_file is an operator-managed read-only token mount, never a committed credential.
-# For file-only binding keep a valid non-empty api_key_env selector. TOML has no null, and
-# an empty selector is rejected. A populated selected environment variable overrides the file:
-# the dedicated worker must omit/sanitise that variable and unrelated inference credentials.
-# For the default selector, ExecStart can use `env -u AGENT_HISTORY_LOOP_LIVE_TOKEN` before
-# `python -m agent_history.loop_live`; sanitise the indexer's environment too if it shares config.
-# Verify the effective LoopLive.token() source digest equals the mounted file digest without
-# logging either token. A file's presence alone does not prove this service's effective binding.
-# reasoning = "high"  # off, low, high or max; select by observed route evaluation before enabling.

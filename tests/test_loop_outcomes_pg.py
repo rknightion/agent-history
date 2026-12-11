@@ -83,19 +83,18 @@ def collect(db, tmp_path, content, *, copies=1):
     db.commit()
 
 
-def test_complete_outcomes_survive_live_phase_and_idle_refresh(clean, tmp_path):
+def test_complete_outcomes_survive_idle_refresh_and_schema_reapply(clean, tmp_path):
     launch(clean, tmp_path)
     collect(clean, tmp_path, encoded(outcome_events()), copies=2)
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert surface(clean) == [("finished", 2, 1, 3, 1)]
-    assert clean.execute("SELECT live_phase FROM ah.loops").fetchone() == ("closing",)
     assert clean.execute("SELECT repo,loop,goal_sha256 FROM ah.loops").fetchone() == (
         "example/project",
         "loop1",
         GOAL,
     )
     clean.commit()
-    # A collector-only pass after bounded live backfill completed must retain outcomes.
+    # A collector-only pass must retain outcomes.
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert surface(clean) == [("finished", 2, 1, 3, 1)]
     clean.commit()

@@ -128,9 +128,9 @@ weaken the leak gate to make CI green.
 
 V3 recognition coexists with historical v2 evidence; never select the dialect by a cutover date.
 Charter and closeout collection is metadata-only, not a document archive. Keep the current and
-explicitly historical catalogue contracts distinct. Paid loop-live admission and worker entrypoints,
-and new legacy receipt collection, are retired globally; do not re-enable them to make old tests
-pass. Preserve the retained tables, grants and historical read behaviour.
+explicitly historical catalogue contracts distinct. The `loop_live` module is removed and new legacy
+receipt collection is retired; do not bring either back to make old tests pass. Preserve the
+retained tables, grants and historical read behaviour.
 
 ## Content and tests
 

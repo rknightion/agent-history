@@ -8,9 +8,6 @@ import time
 
 import pytest
 
-from agent_history import loop_live
-from agent_history.config import Config, LoopLive
-
 # Drives the real periodic scheduler in its own process; only the single pass is synthetic, so the
 # signal reaches the same handler a container stop does.
 WORKER = textwrap.dedent(
@@ -79,34 +76,3 @@ def test_sigterm_between_passes_exits_without_waiting_out_the_interval(tmp_path)
     assert proc.returncode == 0, err
     assert time.monotonic() - began < 5
     assert marks.read_text().split() == ["start", "end"]
-
-
-def test_retired_loop_live_pass_claims_no_job_even_before_a_drain_request(monkeypatch):
-    config = Config(dsn="synthetic", loop_live=LoopLive(enabled=True))
-    monkeypatch.setattr(loop_live, "load_config", lambda: config)
-    monkeypatch.delenv("AGENT_HISTORY_DSN", raising=False)
-
-    class Connection:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return None
-
-    monkeypatch.setattr(loop_live.psycopg, "connect", lambda dsn, **kw: Connection())
-
-    class Stop:
-        requested = False
-
-    stop = Stop()
-    calls = []
-
-    def drain_one(*_):
-        calls.append(True)
-        stop.requested = True  # the signal lands while this job is in flight
-        return True
-
-    monkeypatch.setattr(loop_live, "drain_one", drain_one)
-    loop_live.run_pass(stop)
-    assert calls == []
-    assert not stop.requested
