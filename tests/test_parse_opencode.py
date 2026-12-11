@@ -468,6 +468,32 @@ def test_opencode_250_schema_tables_raise_no_drift(tmp_path):
     assert _drift(store) == []
 
 
+def test_opencode_251_env_secret_table_raises_no_drift(tmp_path):
+    columns = [
+        "id",
+        "name",
+        "scope",
+        "scope_key",
+        "project_id",
+        "value",
+        "time_created",
+        "time_updated",
+    ]
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "schema",
+            oc.ROOT,
+            oc.T0 + 1,
+            "schema",
+            tables={**SCHEMA_250, "env_secret": columns},
+            opencodeVersion="2.5.1",
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == []
+
+
 def test_unknown_session_column_is_one_issue_per_file_and_column(tmp_path):
     first = oc.session(oc.ROOT, oc.T0)
     first["session"]["time_teleported"] = 5

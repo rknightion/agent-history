@@ -86,9 +86,10 @@ EXPORT_RECORDS = {
     "blob_v2",
     "automation",
 }
-# Every table and column OpenCode 2.5.0 holds (read live on 9 December 2026), exported or not. A
-# name outside it is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue. Update
-# it in the change that adopts a new OpenCode version.
+# Every table and column OpenCode 2.5.0 holds (read live on 9 December 2026), plus the `env_secret`
+# table OpenCode 2.5.1 adds, exported or not. These are names only: nothing here reads a table's rows.
+# A name outside the set is drift: an `unknown_field` (column) or `unknown_type` (table) parse issue.
+# Update it in the change that adopts a new OpenCode version.
 KNOWN_COLUMNS: dict[str, frozenset[str]] = {
     "account_state": frozenset(
         (
@@ -451,6 +452,18 @@ KNOWN_COLUMNS: dict[str, frozenset[str]] = {
             "session_id",
             "time_updated",
             "visible_seq",
+        )
+    ),
+    "env_secret": frozenset(
+        (
+            "id",
+            "name",
+            "project_id",
+            "scope",
+            "scope_key",
+            "time_created",
+            "time_updated",
+            "value",
         )
     ),
 }

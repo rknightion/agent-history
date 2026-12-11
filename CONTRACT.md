@@ -480,8 +480,9 @@ message type or part type is a parse issue (`unknown_type`, its detail naming `f
 `message/` or `part/` and the value), never a crash.
 
 **Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.5.0 (observed
-9 December 2026), exported or not; the agent-history change that adopts a new OpenCode version
-updates it. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
+9 December 2026), plus the `env_secret` table OpenCode 2.5.1 adds, exported or not; the agent-history
+change that adopts a new OpenCode version updates it. `env_secret` is known by name only: it has no export record and the
+parser reads none of its rows. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
 `instruction_entry`, `blob_v2` or `automation` body that is not in its table's set is an `unknown_field` parse issue
 (detail `column/<table>.<column>`, with `session_v2`, `session_message`, `session_part`, `job`, `blob`,
 `session_inbox`, `instruction_entry`, `blob_v2` or `automation` as the table). A `schema` record is checked the same
