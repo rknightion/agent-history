@@ -220,8 +220,8 @@ def tagged(tags):
     tags.commit()
     # A child's uid resolves to its root.
     assert tagging.add(tags, "tagged-child", "project:widget")["session_uid"] == "tagged-root"
-    topic(tags, "decided", "alpha", 0.6)
-    topic(tags, "weak", "alpha", 0.3)
+    topic(tags, "decided", "alpha", 0.92)
+    topic(tags, "weak", "alpha", 0.6)  # above the old 0.5 threshold, below 0.9
     return tags
 
 
@@ -250,7 +250,7 @@ def test_the_session_timeline_lists_both_tag_sources_first(tagged):
         return rows
 
     rows = tag_rows("decided")
-    assert rows[:2] == [("tag", "alpha decisions 0.60"), ("tag", "project:widget manual")]
+    assert rows[:2] == [("tag", "alpha decisions 0.92"), ("tag", "project:widget manual")]
     assert all(kind != "tag" for kind, _ in rows[2:]) and len(rows) > 2
     assert all(kind != "tag" for kind, _ in tag_rows("weak"))
 

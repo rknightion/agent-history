@@ -382,7 +382,7 @@ def find_sessions(
     """Find past sessions by phrase. When a hit is a sub-agent, its root_session_uid is the session
     to resume. `automation` is 'include' (default), 'exclude' or 'only': sessions launched by automation.
     `tag` keeps sessions whose root carries that tag: a manual tag (e.g. 'project:name') outright, or
-    a Decisions topic at probability 0.5 or above. With a tag and no query it lists the tagged root
+    a Decisions topic at probability 0.9 or above. With a tag and no query it lists the tagged root
     sessions, newest first."""
     return find_sessions_impl(query, namespaces or context, automation, tag)
 

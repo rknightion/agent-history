@@ -598,7 +598,7 @@ LANGUAGE sql STABLE AS $$
         UNION ALL
         SELECT NULL::timestamptz, 'tag', concat_ws(' ', vt.tag, vt.source, round(vt.confidence, 2)::text)
         FROM ah.v_session_tags vt, s
-        WHERE vt.session_id = s.id AND (vt.source = 'manual' OR vt.confidence >= 0.5)
+        WHERE vt.session_id = s.id AND (vt.source = 'manual' OR vt.confidence >= 0.9)
     ) x (ts, kind, detail)
     ORDER BY kind <> 'tag', CASE WHEN kind = 'tag' THEN detail END, ts NULLS LAST
     LIMIT lim
@@ -977,7 +977,7 @@ END $$;
 -- Best sessions for a phrase: BM25 over messages (top 300 hits, grouped by session) plus the
 -- journal summaries' title/objective (top 100). Returns the hit session itself; is_subagent and
 -- root_session_uid let a caller resume the root instead. tag keeps only sessions whose root carries
--- that tag in ah.v_session_tags: a manual tag outright, a Decisions tag at probability 0.5 or above.
+-- that tag in ah.v_session_tags: a manual tag outright, a Decisions tag at probability 0.9 or above.
 -- With a tag and no phrase it lists the tagged root sessions, newest first (score NULL, no hits).
 CREATE OR REPLACE FUNCTION ah.find_sessions(q text, namespaces text[] DEFAULT NULL, lim integer DEFAULT 10,
                                             automation text DEFAULT NULL, tag text DEFAULT NULL)
@@ -990,7 +990,7 @@ DECLARE
     sfilter text := '';
     rfilter text := '';
     tagged text := '(SELECT vt.session_id FROM ah.v_session_tags vt WHERE vt.tag = $4 '
-                   'AND (vt.source = ''manual'' OR vt.confidence >= 0.5))';
+                   'AND (vt.source = ''manual'' OR vt.confidence >= 0.9))';
 BEGIN
     IF COALESCE(automation, 'include') NOT IN ('include', 'exclude', 'only') THEN
         RAISE EXCEPTION 'automation must be include, exclude or only' USING ERRCODE = '22023';
