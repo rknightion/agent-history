@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.21.1](https://github.com/rknightion/agent-history/compare/v0.21.0...v0.21.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* pass ruff 0.17.7 and ty 1.4.0 ([#317](https://github.com/rknightion/agent-history/issues/317)) ([212236d](https://github.com/rknightion/agent-history/commit/212236dbe35d55d0915d636beb650e82015dd603))
+
+
+### Performance Improvements
+
+* **enrich:** keep every slot busy and honour Retry-After ([#319](https://github.com/rknightion/agent-history/issues/319)) ([ec500fd](https://github.com/rknightion/agent-history/commit/ec500fd43ecde138ee862f449c8985bcd53460b2))
+
 ## [0.21.0](https://github.com/rknightion/agent-history/compare/v0.20.0...v0.21.0) (2026-12-11)
 
 
