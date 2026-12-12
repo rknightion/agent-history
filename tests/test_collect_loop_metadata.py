@@ -587,3 +587,28 @@ def test_run_folder_changed_during_read_is_rejected(repo, monkeypatch):
     errors = []
     assert list(cm.metadata(repo, "test-machine", errors)) == []
     assert errors and errors[0]["step"] == "loop_run_metadata"
+
+
+def test_absent_checkout_is_skipped_without_error(tmp_path):
+    missing = tmp_path / "absent-checkout"
+    errors = []
+    assert list(cm.metadata(missing, "test-machine", errors)) == []
+    assert errors == []
+
+
+def test_broken_symlink_and_non_directory_checkout_still_report_errors(tmp_path):
+    dangling = tmp_path / "dangling-checkout"
+    dangling.symlink_to(tmp_path / "missing-target")
+    errors = []
+    assert list(cm.metadata(dangling, "test-machine", errors)) == []
+    assert errors == [
+        {"repo": "dangling-checkout", "step": "loop_run_metadata", "error": "FileNotFoundError"}
+    ]
+
+    plain_file = tmp_path / "not-a-dir"
+    plain_file.write_text("x", encoding="utf-8")
+    errors = []
+    assert list(cm.metadata(plain_file, "test-machine", errors)) == []
+    assert errors == [
+        {"repo": "not-a-dir", "step": "loop_run_metadata", "error": "NotADirectoryError"}
+    ]
