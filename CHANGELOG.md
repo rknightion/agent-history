@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/rknightion/agent-history/compare/v0.21.2...v0.22.0) (2026-12-12)
+
+
+### Features
+
+* add git.repo_roots discovery and link remote Orca workers ([#328](https://github.com/rknightion/agent-history/issues/328)) ([bd66522](https://github.com/rknightion/agent-history/commit/bd665223105c0d4623e601c7b73a0703822622dd))
+
 ## [0.21.2](https://github.com/rknightion/agent-history/compare/v0.21.1...v0.21.2) (2026-12-11)
 
 
