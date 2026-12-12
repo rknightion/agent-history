@@ -739,3 +739,176 @@ def test_orca_run_summary_unions_loop_and_session_repositories(db):
     assert "github.com/example-org/repo-a" in repos
     assert "github.com/example-org/repo-b" in repos
     assert repos == sorted(set(repos))
+
+
+def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
+    """Remote paired workers receive `Your task ID is: task_...` with no run ID.
+
+    Coordinator `worker-start` / `task-create` tool I/O links `orca_task_id -> orca_run_id` in
+    `ah.orca_task_run` so remote workers and their subagent children resolve `orca_run_id` whether
+    the coordinator or the remote worker is indexed first.
+    """
+    run_id = "run_f00dbabe1234"
+    task_before = "task_1111aaaa2222"
+    task_after = "task_3333bbbb4444"
+
+    # Arrival order A: remote worker + subagent indexed BEFORE coordinator.
+    remote_first = SessionKey("opencode", "oc-remote-first")
+    remote_first_child = SessionKey("opencode", "oc-remote-first-child")
+    _write(
+        db,
+        [
+            _session(remote_first),
+            _msg(
+                remote_first,
+                "rf-h1",
+                1,
+                "human_prompt",
+                "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\n"
+                "Your coordinator's address here is: peer:peerconv_112233445566\n"
+                f"Your task ID is: {task_before}\n",
+            ),
+        ],
+        rel="oc-remote-first.jsonl",
+        agent="opencode",
+    )
+    _write(
+        db,
+        [
+            _session(
+                remote_first_child,
+                is_subagent=True,
+                root_session_uid=remote_first.session_uid,
+                parent_session_uid=remote_first.session_uid,
+                agent_type="worker",
+            ),
+            _msg(remote_first_child, "rfc-h1", 2, "human_prompt", "Subagent work."),
+        ],
+        rel="oc-remote-first-child.jsonl",
+        agent="opencode",
+    )
+    load.post_passes(db, None)
+    db.commit()
+
+    got_before = {
+        uid: (r, t)
+        for uid, r, t in db.execute(
+            "SELECT session_uid, orca_run_id, orca_task_id FROM ah.v_session_orchestration"
+        )
+    }
+    assert got_before == {
+        "oc-remote-first": (None, task_before),
+        "oc-remote-first-child": (None, task_before),
+    }
+
+    # Coordinator arrives with worker-start for task_before and task-create for task_after.
+    coord = SessionKey("claude", "coord-session")
+    _write(
+        db,
+        [
+            _session(coord),
+            _msg(coord, "c-h1", 3, "human_prompt", "Coordinate remote workers."),
+            ToolCallRow(
+                agent="claude",
+                call_uid="c-ws",
+                session=coord,
+                tool_name="Bash",
+                started_at=T0 + timedelta(seconds=10),
+                ended_at=T0 + timedelta(seconds=11),
+                outcome="ok",
+                byte_offset=300,
+            ),
+            ToolIoRow(
+                agent="claude",
+                io_uid="c-ws",
+                session=coord,
+                ts=T0 + timedelta(seconds=10),
+                byte_offset=300,
+                kind="call",
+                call_uid="c-ws",
+                tool_name="Bash",
+                input_text=json.dumps(
+                    {"command": f"orca orchestration worker-start --task {task_before} --json"}
+                ),
+                stdout_text=json.dumps(
+                    {
+                        "ok": True,
+                        "result": {
+                            "dispatchId": "ctx_aaaa11112222",
+                            "taskId": task_before,
+                            "runId": run_id,
+                            "state": "ready",
+                        },
+                    }
+                ),
+            ),
+            ToolCallRow(
+                agent="claude",
+                call_uid="c-tc",
+                session=coord,
+                tool_name="Bash",
+                started_at=T0 + timedelta(seconds=20),
+                ended_at=T0 + timedelta(seconds=21),
+                outcome="ok",
+                byte_offset=400,
+            ),
+            ToolIoRow(
+                agent="claude",
+                io_uid="c-tc",
+                session=coord,
+                ts=T0 + timedelta(seconds=20),
+                byte_offset=400,
+                kind="call",
+                call_uid="c-tc",
+                tool_name="Bash",
+                input_text=json.dumps(
+                    {"command": f"orca orchestration task-create --run {run_id} --json"}
+                ),
+                stdout_text=json.dumps(
+                    {"ok": True, "result": {"taskId": task_after, "status": "ready"}}
+                ),
+            ),
+        ],
+        rel="coord-session.jsonl",
+        agent="claude",
+    )
+    load.post_passes(db, None)
+    db.commit()
+
+    # Arrival order B: second remote worker arrives AFTER coordinator populated ah.orca_task_run.
+    remote_after = SessionKey("opencode", "oc-remote-after")
+    _write(
+        db,
+        [
+            _session(remote_after),
+            _msg(
+                remote_after,
+                "ra-h1",
+                4,
+                "human_prompt",
+                f"You are working inside Orca.\nYour task ID is: {task_after}\n",
+            ),
+        ],
+        rel="oc-remote-after.jsonl",
+        agent="opencode",
+    )
+    load.post_passes(db, None)
+    db.commit()
+
+    got = {
+        uid: (r, t)
+        for uid, r, t in db.execute(
+            "SELECT session_uid, orca_run_id, orca_task_id FROM ah.v_session_orchestration"
+        )
+    }
+    assert got == {
+        "coord-session": (None, None),
+        "oc-remote-first": (run_id, task_before),
+        "oc-remote-first-child": (run_id, task_before),
+        "oc-remote-after": (run_id, task_after),
+    }
+
+    tasks, sessions = db.execute(
+        "SELECT tasks, sessions FROM ah.v_orca_run_summary WHERE orca_run_id = %s", (run_id,)
+    ).fetchone()
+    assert (tasks, sessions) == (2, 3)

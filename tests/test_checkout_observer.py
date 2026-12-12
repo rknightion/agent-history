@@ -146,3 +146,27 @@ def test_snapshot_staleness_and_config_change(tmp_path):
     config.identities.git_repos = frozenset()
     config.git_repos = [tmp_path / "new"]
     assert checkout.summary_fields(config)["loop_checkout_observation"] == "unavailable"
+
+
+def test_git_repo_roots_satisfies_configured_checkouts_and_changes_fingerprint(tmp_path):
+    root = tmp_path / "repos"
+    root.mkdir()
+    repo = _git(root / "widget")
+    config = Config()
+    config.identities.git_owners = frozenset({"github.com/example"})
+    launch = "You are the root. Write codex/closeout-widget-loop1.md"
+    sources = {
+        "claude-example/projects/root.jsonl": _source(
+            tmp_path,
+            "claude.jsonl",
+            [{"type": "user", "cwd": str(repo), "message": {"content": launch}}],
+        )
+    }
+    before_fp = checkout.fingerprint(config)
+    assert checkout.observe(config, sources, {})["count"] == 1
+
+    config.git_repo_roots = [root]
+    assert checkout.fingerprint(config) != before_fp
+    summary = checkout.observe(config, sources, {})
+    assert summary["complete"]
+    assert summary["count"] == 0

@@ -67,6 +67,7 @@ CONFIG_KEYS = frozenset(
         "exporter.collectors",
         "exporter.refresh_interval",
         "git",
+        "git.repo_roots",
         "identities",
         "metrics_labels",
         "classification",
@@ -329,6 +330,7 @@ class Config:
     default_context: str = "default"
     identities: Identities = field(default_factory=Identities)
     git_repos: list[Path] = field(default_factory=list)
+    git_repo_roots: list[Path] = field(default_factory=list)
     git_days: int = 180
     git_extra_branches: dict[str, tuple[str, ...]] = field(default_factory=dict)
     git_repo_aliases: dict[str, str] = field(default_factory=dict)
@@ -657,6 +659,14 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
             f"embedding.dimensions must be {DIMENSIONS} (the ah.embedding column type)",
             key="embedding.dimensions",
         )
+    git_repo_roots_raw = git.get("repo_roots", [])
+    if not isinstance(git_repo_roots_raw, list) or not all(
+        isinstance(p, str) and p.strip() for p in git_repo_roots_raw
+    ):
+        raise ConfigError(
+            "git.repo_roots must be a list of directory paths",
+            key="git.repo_roots",
+        )
     return Config(
         dsn=_secret(data.get("dsn"), data.get("dsn_file"), None, "dsn_file"),
         reader_dsn=_secret(
@@ -668,6 +678,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         default_context=default_context,
         identities=identities,
         git_repos=[Path(p).expanduser() for p in git.get("repos", [])],
+        git_repo_roots=[Path(p).expanduser() for p in git_repo_roots_raw],
         git_days=int(git.get("days", 180)),
         git_extra_branches=_read_branches(git.get("extra_branches", {})),
         git_repo_aliases=_repo_aliases(git.get("repo_aliases", {})),
