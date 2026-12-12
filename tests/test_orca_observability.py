@@ -221,6 +221,18 @@ def test_fanout_unprefixed_roles_scoped_to_antigravity_and_opencode():
             ("run_deadbeef0102", "task_cafebabe0304"),
         ),
         (
+            (
+                "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\n"
+                "Your coordinator's address here is: peer:peerconv_84196ea0a01b\n"
+                "Your task ID is: task_7277b68f623a\n"
+            ),
+            (None, "task_7277b68f623a"),
+        ),
+        (
+            "Your run ID is: run_4a1990bc3e85\nYour task ID is task_3ec23e863282\n",
+            ("run_4a1990bc3e85", "task_3ec23e863282"),
+        ),
+        (
             "Ordinary prompt mentioning def run_deadbeef01() and task_11223344 without Orca prefix.",
             (None, None),
         ),
@@ -356,4 +368,153 @@ def test_extract_orca_ids_admits_child_dispatch_brief_and_rejects_parent_spawn_b
         role="user",
         detail_source="subagent_task",
         event_uid="msg-1",
+    )
+
+
+def test_config_parses_and_validates_git_repo_roots(tmp_path):
+    cfg = parse_config({"git": {"repo_roots": [str(tmp_path / "repos"), "~/more-repos"]}})
+    assert cfg.git_repo_roots == [
+        tmp_path / "repos",
+        Path("~/more-repos").expanduser(),
+    ]
+    for bad in ("not-a-list", [""], [123], ["   "]):
+        with pytest.raises(ConfigError) as exc:
+            parse_config({"git": {"repo_roots": bad}})
+        assert exc.value.key == "git.repo_roots"
+
+
+def test_git_repo_roots_discovers_full_clones_and_skips_worktrees_symlinks_and_deep(tmp_path):
+    explicit = _init_git(tmp_path / "outside" / "cfg", "https://github.com/example-org/cfg.git")
+    root = tmp_path / "repos"
+    depth1 = _init_git(root / "widget", "https://github.com/example-org/widget.git")
+    depth2 = _init_git(root / "group" / "nested", "https://github.com/example-org/nested.git")
+    too_deep = _init_git(root / "a" / "b" / "c", "https://github.com/example-org/deep.git")
+
+    linked_wt = root / "widget-wt"
+    subprocess.run(
+        ["git", "-C", str(depth1), "worktree", "add", "-q", "-b", "wt", str(linked_wt)],
+        check=True,
+    )
+    symlinked = root / "linked-widget"
+    symlinked.symlink_to(depth1)
+
+    cfg = parse_config(
+        {
+            "identities": {"git_owners": ["github.com/example-org"]},
+            "git": {"repos": [str(explicit)], "repo_roots": [str(root)]},
+        }
+    )
+    collect_git.configure(cfg)
+    discovered = collect_git.repo_roots()
+    resolved = [p.resolve() for p in discovered]
+
+    assert resolved[0] == explicit.resolve()
+    assert depth1.resolve() in resolved
+    assert depth2.resolve() in resolved
+    assert linked_wt.resolve() not in resolved
+    assert too_deep.resolve() not in resolved
+    assert len(resolved) == 3
+
+    # Duplicate explicit entry under a scanned root stays single and preserves explicit precedence.
+    cfg_dup = parse_config(
+        {
+            "identities": {"git_owners": ["github.com/example-org"]},
+            "git": {"repos": [str(depth1)], "repo_roots": [str(root)]},
+        }
+    )
+    collect_git.configure(cfg_dup)
+    dup_resolved = [p.resolve() for p in collect_git.repo_roots()]
+    assert dup_resolved == [depth1.resolve(), depth2.resolve()]
+
+
+def test_metadata_roots_filters_git_repo_roots_through_allowlist(tmp_path):
+    root = tmp_path / "repos"
+    allowed = _init_git(root / "widget", "https://github.com/example-org/widget.git")
+    _write_v5_run(allowed, "run-20261208-1")
+    unlisted = _init_git(root / "third-party", "https://github.com/untrusted-org/other.git")
+    _write_v5_run(unlisted, "run-20261208-2")
+    allowed_wt = tmp_path / "wt-allowed"
+    subprocess.run(
+        ["git", "-C", str(allowed), "worktree", "add", "-q", "-b", "wt", str(allowed_wt)],
+        check=True,
+    )
+    _write_v5_run(allowed_wt, "run-20261208-3")
+
+    cfg = parse_config(
+        {
+            "identities": {"git_owners": ["github.com/example-org"]},
+            "git": {"repo_roots": [str(root)]},
+        }
+    )
+    collect_git.configure(cfg)
+    meta = {p.resolve() for p in collect_git.metadata_roots()}
+    assert allowed.resolve() in meta
+    assert allowed_wt.resolve() in meta
+    assert unlisted.resolve() not in meta
+
+
+def test_collect_writer_enforces_allowlist_for_scanned_repo_roots_when_identities_empty(tmp_path):
+    root = tmp_path / "repos"
+    _init_git(root / "third-party", "https://github.com/untrusted-org/other.git")
+    cfg = parse_config({"git": {"repo_roots": [str(root)]}})
+    result = collect_git.collect(None, cfg)
+    assert result["repos"] == 0
+    assert result["skipped"] == ["third-party: owner not in [identities] git_owners"]
+
+
+def test_find_local_checkout_uses_git_repo_roots(tmp_path, monkeypatch):
+    from agent_history import reader
+
+    root = tmp_path / "repos"
+    repo = _init_git(root / "widget", "https://github.com/example-org/widget.git")
+    cfg = parse_config({"git": {"repo_roots": [str(root)]}})
+    monkeypatch.setattr("agent_history.config.load_config", lambda *a, **kw: cfg)
+    assert reader.find_local_checkout("github.com/example-org/widget") == repo
+
+
+def test_extract_orca_task_run_links():
+    # worker-start JSON carries both taskId and runId directly (even with CLI wrapper lines).
+    worker_start_out = (
+        "Command exited with code 0.\n\nCommand output:\n"
+        '{"ok":true,"result":{"dispatchId":"ctx_112233445566","taskId":"task_aaaa11112222",'
+        '"runId":"run_deadbeef0102","state":"ready"}}'
+    )
+    assert structure.extract_orca_task_run_links(
+        '{"command":"orca orchestration worker-start --task task_aaaa11112222 --json"}',
+        worker_start_out,
+    ) == [("task_aaaa11112222", "run_deadbeef0102")]
+
+    # task-create names --run in input_text and returns taskId in stdout_text.
+    assert structure.extract_orca_task_run_links(
+        '{"command":"orca orchestration task-create --run run_deadbeef0102 --json"}',
+        "",
+        '{"ok":true,"result":{"taskId":"task_bbbb33334444","status":"ready"}}',
+    ) == [("task_bbbb33334444", "run_deadbeef0102")]
+
+    # worker-list carries scope.run alongside workers[].taskId.
+    worker_list_out = (
+        '{"ok":true,"result":{"workers":[{"taskId":"task_cccc55556666"},'
+        '{"taskId":"task_dddd77778888"}],"scope":{"run":"run_cafebabe9900","source":"flag"}}}'
+    )
+    assert structure.extract_orca_task_run_links(None, worker_list_out) == [
+        ("task_cccc55556666", "run_cafebabe9900"),
+        ("task_dddd77778888", "run_cafebabe9900"),
+    ]
+
+    # Ambiguous multi-run command must not guess a run for bare taskId output.
+    assert (
+        structure.extract_orca_task_run_links(
+            "orca orchestration check --run run_111122223333 && orca orchestration check --run run_444455556666",
+            '{"ok":true,"result":{"taskId":"task_eeee99990000"}}',
+        )
+        == []
+    )
+
+    # Non-orchestration output with only taskId is ignored.
+    assert (
+        structure.extract_orca_task_run_links(
+            '{"command":"echo test"}',
+            '{"taskId":"task_ffff00001111"}',
+        )
+        == []
     )

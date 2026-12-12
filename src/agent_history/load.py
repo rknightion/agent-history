@@ -2527,7 +2527,7 @@ def now_utc() -> datetime:
 
 # Progress observations survive source rewrites (multiple independent sources can observe a
 # request), but remain derived data and are explicitly truncated on a full rebuild.
-DATA_TABLES = ("request_progress", "request_recovery", "request_incident", "loops", "lane", "loop_run", "session_rollup", "dirty_session", "parse_issue", "record_type_seen", "cost_state",
+DATA_TABLES = ("request_progress", "request_recovery", "request_incident", "loops", "lane", "loop_run", "orca_task_run", "session_rollup", "dirty_session", "parse_issue", "record_type_seen", "cost_state",
                "pi_run_response", "rate_limit_sample", "session_event", "artifact", "git_event", "compaction", "hook_event",
                "subagent_spawn", "subagent_meta", "tool_op", "tool_call", "llm_call", "message", "turn", "tool_io", "attachment",
                "file_touch", "session_continuation", "session_embedding", "session", "repo", "source_file")

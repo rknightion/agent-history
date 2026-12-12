@@ -10,6 +10,7 @@ Helper functions and views are in structure.sql.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -506,15 +507,119 @@ ORCA_MESSAGE_CLASSES = frozenset({
 ORCA_CHILD_MESSAGE_CLASSES = ORCA_MESSAGE_CLASSES | {"subagent_brief"}
 ORCA_PARENT_BRIEF_UID_RE = re.compile(r":brief(?::|$)")
 ORCA_RUN_ID_RE = re.compile(
-    r"(?:\b(?:orca[_\s-]?)?run(?:\s+id|_?id)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
+    r"(?:\b(?:orca[_\s-]?)?run(?:\s+id|_?id)?[*_`'\"]*(?:\s+is)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
     r"|--run(?:\s+|=)|\brun:)[*_`'\"]*(run_[0-9a-f]{8,64})(?![0-9a-z_-])",
     re.IGNORECASE,
 )
 ORCA_TASK_ID_RE = re.compile(
-    r"(?:\b(?:orca[_\s-]?)?task(?:\s+id|_?id)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
+    r"(?:\b(?:orca[_\s-]?)?task(?:\s+id|_?id)?[*_`'\"]*(?:\s+is)?[*_`'\"]*(?:\s*[:=][*_`'\"]*\s*|\s+)"
     r"|--task(?:\s+|=)|\btask:)[*_`'\"]*(task_[0-9a-f]{8,64})(?![0-9a-z_-])",
     re.IGNORECASE,
 )
+_EXACT_ORCA_RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$", re.IGNORECASE)
+_EXACT_ORCA_TASK_ID_RE = re.compile(r"^task_[0-9a-f]{8,64}$", re.IGNORECASE)
+
+
+def _exact_orca_id(value: object, pattern: re.Pattern[str]) -> str | None:
+    if isinstance(value, str) and pattern.fullmatch(value):
+        return value.lower()
+    return None
+
+
+def _iter_json_objects(text: str) -> Iterable[object]:
+    decoder = json.JSONDecoder()
+    pos = 0
+    length = len(text)
+    while pos < length:
+        start = text.find("{", pos)
+        if start < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            pos = start + 1
+            continue
+        yield obj
+        pos = end
+
+
+def _collect_json_task_run_links(
+    obj: object,
+    *,
+    inherited_run: str | None,
+    fallback_run: str | None,
+    seen: set[str],
+    out: list[tuple[str, str]],
+) -> None:
+    if isinstance(obj, list):
+        for item in obj:
+            _collect_json_task_run_links(
+                item,
+                inherited_run=inherited_run,
+                fallback_run=fallback_run,
+                seen=seen,
+                out=out,
+            )
+        return
+    if not isinstance(obj, dict):
+        return
+    own_run = _exact_orca_id(obj.get("runId"), _EXACT_ORCA_RUN_ID_RE) or _exact_orca_id(
+        obj.get("run_id"), _EXACT_ORCA_RUN_ID_RE
+    )
+    scope = obj.get("scope")
+    scope_run = (
+        _exact_orca_id(scope.get("run"), _EXACT_ORCA_RUN_ID_RE)
+        if isinstance(scope, dict)
+        else None
+    )
+    effective_run = own_run or scope_run or inherited_run
+    task_id = _exact_orca_id(obj.get("taskId"), _EXACT_ORCA_TASK_ID_RE) or _exact_orca_id(
+        obj.get("task_id"), _EXACT_ORCA_TASK_ID_RE
+    )
+    if task_id is not None:
+        resolved_run = effective_run or fallback_run
+        if resolved_run is not None and task_id not in seen:
+            seen.add(task_id)
+            out.append((task_id, resolved_run))
+    for key, value in obj.items():
+        if key != "scope" and isinstance(value, (dict, list)):
+            _collect_json_task_run_links(
+                value,
+                inherited_run=effective_run,
+                fallback_run=fallback_run,
+                seen=seen,
+                out=out,
+            )
+
+
+def extract_orca_task_run_links(
+    input_text: str | None, *output_texts: str | None
+) -> list[tuple[str, str]]:
+    """Extract deterministic `(orca_task_id, orca_run_id)` links from Orca CLI tool I/O.
+
+    Admits JSON objects carrying both `taskId`/`task_id` and `runId`/`run_id` (or an enclosing
+    `scope.run`), plus `taskId` JSON objects from an Orca `orchestration` command whose `input_text`
+    names exactly one `run_<hex>` identifier.
+    """
+    fallback_run: str | None = None
+    if input_text and "orchestration" in input_text.lower():
+        runs = {m.lower() for m in ORCA_RUN_ID_RE.findall(input_text)}
+        if len(runs) == 1:
+            fallback_run = next(iter(runs))
+    seen: set[str] = set()
+    links: list[tuple[str, str]] = []
+    for text in output_texts:
+        if not text or ("taskId" not in text and "task_id" not in text):
+            continue
+        for obj in _iter_json_objects(text):
+            _collect_json_task_run_links(
+                obj,
+                inherited_run=None,
+                fallback_run=fallback_run,
+                seen=seen,
+                out=links,
+            )
+    return links
 
 
 def is_orca_source_message(
@@ -575,9 +680,10 @@ def extract_session_orca_ids(
     return run_id, task_id
 
 
-def refresh_orca_ids(conn: psycopg.Connection) -> int:
-    """Extract Orca run/task IDs for sessions in `orch_tree`, propagate from roots to descendants
-    and sync them onto owned `ah.loop_run` rows."""
+def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
+    """Extract Orca run/task IDs for sessions in `orch_tree`, link cross-host remote workers via
+    `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run`
+    rows. Returns the session IDs whose `orca_run_id` or `orca_task_id` changed."""
     by_session: dict[int, list[tuple[str | None, str | None]]] = {}
     for session_id, cls, text in conn.execute(
         "SELECT m.session_id, m.message_class, m.text "
@@ -602,15 +708,52 @@ def refresh_orca_ids(conn: psycopg.Connection) -> int:
         sid: extract_session_orca_ids(msgs, allow_subagent_brief=True)
         for sid, msgs in by_session.items()
     }
+    discovered_links: dict[str, tuple[str, int]] = {}
+    for sid, (own_run, own_task) in direct.items():
+        if own_run and own_task:
+            discovered_links.setdefault(own_task, (own_run, sid))
+    for session_id, input_text, output_text, stdout_text in conn.execute(
+        "SELECT io.session_id, io.input_text, io.output_text, io.stdout_text "
+        "FROM orch_tree t "
+        "JOIN ah.tool_io io ON io.session_id = t.session_id "
+        "WHERE (io.output_text ~* 'task_[0-9a-f]{8,}' OR io.stdout_text ~* 'task_[0-9a-f]{8,}') "
+        "ORDER BY io.session_id, io.seq NULLS LAST, io.ts, io.io_uid"
+    ):
+        for task_id, run_id in extract_orca_task_run_links(input_text, output_text, stdout_text):
+            discovered_links.setdefault(task_id, (run_id, session_id))
+    if discovered_links:
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO ah.orca_task_run (orca_task_id, orca_run_id, source_session_id) "
+                "VALUES (%s, %s, %s) ON CONFLICT (orca_task_id) DO NOTHING",
+                [(task_id, run_id, sid) for task_id, (run_id, sid) in discovered_links.items()],
+            )
     members = conn.execute(
         "SELECT t.session_id, t.root_id, s.orca_run_id, s.orca_task_id "
         "FROM orch_tree t JOIN ah.session s ON s.id = t.session_id"
     ).fetchall()
+    unresolved_tasks: set[str] = set()
+    for session_id, root_id, _, _ in members:
+        own_run, own_task = direct.get(session_id, (None, None))
+        root_run, root_task = direct.get(root_id, (None, None))
+        if own_run is None and own_task:
+            unresolved_tasks.add(own_task)
+        if root_run is None and root_task:
+            unresolved_tasks.add(root_task)
+    task_to_run: dict[str, str] = {}
+    if unresolved_tasks:
+        for task_id, run_id in conn.execute(
+            "SELECT orca_task_id, orca_run_id FROM ah.orca_task_run WHERE orca_task_id = ANY(%s)",
+            (sorted(unresolved_tasks),),
+        ):
+            task_to_run[task_id] = run_id
     updates: list[tuple[str | None, str | None, int]] = []
     for session_id, root_id, old_run, old_task in members:
         own_run, own_task = direct.get(session_id, (None, None))
         root_run, root_task = direct.get(root_id, (None, None))
-        new_run = own_run or root_run
+        resolved_own_run = own_run or (task_to_run.get(own_task) if own_task else None)
+        resolved_root_run = root_run or (task_to_run.get(root_task) if root_task else None)
+        new_run = resolved_own_run or resolved_root_run
         new_task = own_task or root_task
         if (new_run, new_task) != (old_run, old_task):
             updates.append((new_run, new_task, session_id))
@@ -626,7 +769,46 @@ def refresh_orca_ids(conn: psycopg.Connection) -> int:
         "WHERE l.root_session_id = r.root_id "
         "AND (l.orca_run_id IS DISTINCT FROM s.orca_run_id OR l.orca_task_id IS DISTINCT FROM s.orca_task_id)"
     )
-    return len(updates)
+    changed_ids: set[int] = {session_id for _, _, session_id in updates}
+    if discovered_links:
+        task_ids = sorted(discovered_links)
+        matched_rows = conn.execute(
+            "UPDATE ah.session s SET orca_run_id = r.orca_run_id "
+            "FROM ah.orca_task_run r "
+            "WHERE r.orca_task_id = ANY(%s) "
+            "AND s.orca_task_id = r.orca_task_id "
+            "AND s.orca_run_id IS NULL "
+            "RETURNING s.id, COALESCE(s.root_session_id, s.id), s.orca_run_id",
+            (task_ids,),
+        ).fetchall()
+        changed_ids.update(session_id for session_id, _, _ in matched_rows)
+        if matched_rows:
+            unique_roots: dict[int, str] = {}
+            for _, root_id, run_id in matched_rows:
+                unique_roots.setdefault(root_id, run_id)
+            root_ids = sorted(unique_roots)
+            root_runs = [unique_roots[r] for r in root_ids]
+            desc = conn.execute(
+                "UPDATE ah.session d SET orca_run_id = m.run_id "
+                "FROM unnest(%s::bigint[], %s::text[]) AS m(root_id, run_id) "
+                "WHERE d.root_session_id = m.root_id AND d.orca_run_id IS NULL "
+                "RETURNING d.id",
+                (root_ids, root_runs),
+            ).fetchall()
+            changed_ids.update(row[0] for row in desc)
+            conn.execute(
+                "UPDATE ah.loop_run l SET orca_run_id = m.run_id "
+                "FROM unnest(%s::bigint[], %s::text[]) AS m(root_id, run_id) "
+                "WHERE l.root_session_id = m.root_id AND l.orca_run_id IS NULL",
+                (root_ids, root_runs),
+            )
+    return sorted(changed_ids)
+
+
+def refresh_orca_ids(conn: psycopg.Connection) -> int:
+    """Extract Orca run/task IDs for sessions in `orch_tree`, link cross-host remote workers via
+    `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run` rows."""
+    return len(_refresh_orca_ids(conn))
 
 # --- change feed -----------------------------------------------------------------------------
 
@@ -734,9 +916,10 @@ def run(conn: psycopg.Connection, refresh_id: int) -> dict[str, int]:
     for statement in ORCH_SQL:
         conn.execute(statement)
     changed = [row[0] for row in conn.execute(ORCH_APPLY_SQL)]
-    refresh_orca_ids(conn)
+    orca_changed = _refresh_orca_ids(conn)
+    orch_notify = sorted(set(changed) | set(orca_changed))
     for statement in CHANGE_SQL:
-        conn.execute(statement, {"rid": refresh_id, "orch": changed})
+        conn.execute(statement, {"rid": refresh_id, "orch": orch_notify})
     result = {"orchestration_changed": len(changed)}
     result.update(session_embeddings(conn))
     return result

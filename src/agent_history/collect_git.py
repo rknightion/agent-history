@@ -60,6 +60,7 @@ OWNER_IDENTITIES = set()
 HOMES = ()
 HOME_NAMESPACES = {}
 REPOSITORIES = []
+REPO_ROOTS: list[Path] = []
 WORKSPACE_ROOTS: list[Path] = []
 MACHINE = None
 
@@ -507,8 +508,43 @@ def shallow_boundary(repo: Path) -> set[str]:
         return set()
 
 
+def discover_git_repos(
+    explicit: Iterable[Path], roots: Iterable[Path] = (), check_time=None
+) -> list[Path]:
+    """Explicit `[git].repos` checkouts plus full clones found at bounded depth 2 under `[git].repo_roots`.
+
+    Explicit entries keep their order and precedence (including any misconfigured linked worktree, so
+    `classify_repo` still reports it as skipped). Scanned roots admit only full clones (`.git`
+    directory, never linked worktrees or symlinks); `classify_repo` still enforces owner/repo
+    allowlisting, fork exclusion and duplicate-slug deduplication.
+    """
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for repo in explicit:
+        if check_time is not None:
+            check_time()
+        key = _canonical_path(repo)
+        if key not in seen:
+            seen.add(key)
+            found.append(repo)
+    for base in roots:
+        if check_time is not None:
+            check_time()
+        for candidate in _scan_workspace_root(base, check_time=check_time):
+            if check_time is not None:
+                check_time()
+            dotgit = candidate / ".git"
+            if dotgit.is_symlink() or not dotgit.is_dir():
+                continue
+            key = _canonical_path(candidate)
+            if key not in seen:
+                seen.add(key)
+                found.append(candidate)
+    return found
+
+
 def repo_roots() -> list[Path]:
-    return list(REPOSITORIES)
+    return discover_git_repos(REPOSITORIES, REPO_ROOTS)
 
 
 def _canonical_path(path: Path) -> Path:
@@ -593,18 +629,20 @@ def _linked_worktrees(repo: Path) -> list[Path]:
 def metadata_roots(check_time=None) -> list[Path]:
     """Checkouts fed to loop metadata/state collection (never to `collector.repositories()`).
 
-    Starts with every configured `[git].repos` checkout, then adds allowlisted checkouts holding
-    `codex/` discovered at bounded depth 2 under `[collector].workspace_roots` or via
-    `git worktree list --porcelain` on configured repositories.
+    Starts with every explicitly configured `[git].repos` checkout, then adds allowlisted checkouts
+    holding `codex/` discovered at bounded depth 2 under `[git].repo_roots` or
+    `[collector].workspace_roots`, or via `git worktree list --porcelain` on configured/discovered
+    repositories.
     """
-    roots = list(repo_roots())
+    roots = discover_git_repos(REPOSITORIES, (), check_time=check_time)
     seen = {_canonical_path(path) for path in roots}
-    candidates: list[Path] = []
+    scanned_repos = discover_git_repos((), REPO_ROOTS, check_time=check_time)
+    candidates: list[Path] = list(scanned_repos)
     for base in WORKSPACE_ROOTS:
         if check_time is not None:
             check_time()
         candidates.extend(_scan_workspace_root(base, check_time=check_time))
-    for repo in repo_roots():
+    for repo in [*roots, *scanned_repos]:
         if check_time is not None:
             check_time()
         candidates.extend(_linked_worktrees(repo))
@@ -1973,6 +2011,7 @@ class Collector:
 def configure(config) -> None:
     global \
         REPOSITORIES, \
+        REPO_ROOTS, \
         WORKSPACE_ROOTS, \
         ALLOWED_OWNERS, \
         ALLOWED_REPOS, \
@@ -1981,6 +2020,7 @@ def configure(config) -> None:
         OWNER_IDENTITIES
     global CONTEXT, REPO_CONTEXTS, HOMES, HOME_NAMESPACES, MACHINE, LOCK_FILE
     REPOSITORIES = config.git_repos
+    REPO_ROOTS = list(config.git_repo_roots)
     ALLOWED_OWNERS = {tuple(owner.split("/", 1)) for owner in config.identities.git_owners}
     ALLOWED_REPOS = set(config.identities.git_repos)
     EXTRA_BRANCHES = config.git_extra_branches
@@ -2029,7 +2069,9 @@ def collect(conn, config, context=None):
     configure(config)
     publish_repo_aliases(conn, config)
     result = {"repos": 0, "skipped": [], "commits": 0, "files": 0}
-    for repo in config.git_repos:
+    explicit_keys = {_canonical_path(repo) for repo in config.git_repos}
+    slugs_seen: set[str] = set()
+    for repo in discover_git_repos(config.git_repos, config.git_repo_roots):
         if not (repo / ".git").exists():
             result["skipped"].append(f"{repo.name}: not a git checkout")
             continue
@@ -2037,9 +2079,16 @@ def collect(conn, config, context=None):
             repo_slug(git(repo, "remote", "get-url", "origin", check=False))
             or f"local/{repo.name.lower()}"
         )
-        if (config.identities.git_owners or config.identities.git_repos) and not allowlisted(slug):
+        from_scan = _canonical_path(repo) not in explicit_keys
+        if (
+            from_scan or config.identities.git_owners or config.identities.git_repos
+        ) and not allowlisted(slug):
             result["skipped"].append(f"{repo.name}: owner not in [identities] git_owners")
             continue
+        if slug in slugs_seen:
+            result["skipped"].append(f"{repo.name}: duplicate slug")
+            continue
+        slugs_seen.add(slug)
         ref = (
             git(
                 repo, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD", check=False

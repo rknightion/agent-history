@@ -83,9 +83,13 @@ owner_emails = []
 # git_owners = ["github.com/your-user"]
 # git_repos = ["github.com/example-team/widget"]
 
-# Local checkouts whose default-branch history `collect-git` ingests.
+# Local checkouts whose default-branch history `collect-git` ingests. `repos` names explicit
+# checkouts (for clones outside any scan root); `repo_roots` scans directories at bounded depth 2
+# for full clones (`.git` directory, skipping symlinks and linked worktrees), gated by
+# [identities].git_owners / git_repos and fork exclusion.
 [git]
 repos = []
+# repo_roots = ["~/repos"]
 days = 180
 
 # collector.journal_db went with the retired journal-sync command; a config that sets it is refused.

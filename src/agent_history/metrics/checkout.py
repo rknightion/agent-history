@@ -16,7 +16,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 
-from agent_history.collect_git import GIT_ENV, repo_admitted, repo_slug
+from agent_history.collect_git import GIT_ENV, discover_git_repos, repo_admitted, repo_slug
 from agent_history.efficiency import parser
 from agent_history.loop_launch import recognize_inline
 from agent_history.metrics import Family, Sample
@@ -64,6 +64,7 @@ def fingerprint(config):
     value = [
         sorted((key, str(path.absolute())) for key, path in config.sources.items()),
         sorted(str(path.absolute()) for path in config.git_repos),
+        sorted(str(path.absolute()) for path in config.git_repo_roots),
         sorted(config.identities.git_owners),
         sorted(config.identities.git_repos),
     ]
@@ -234,11 +235,22 @@ def observe(
             complete = False
     configured = set()
     configuration_complete = True
-    for path in config.git_repos:
+
+    class _ConfigTimeout(Exception):
+        pass
+
+    def _check_config_deadline():
         if monotonic() >= deadline:
-            complete = configuration_complete = False
-            break
-        configured.add(path.resolve())
+            raise _ConfigTimeout
+
+    try:
+        for path in discover_git_repos(
+            config.git_repos, config.git_repo_roots, check_time=_check_config_deadline
+        ):
+            _check_config_deadline()
+            configured.add(path.resolve())
+    except _ConfigTimeout:
+        complete = configuration_complete = False
     count = 0
     roots = {
         entry["root_cwd"]

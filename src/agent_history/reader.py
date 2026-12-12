@@ -414,9 +414,11 @@ def find_local_checkout(repo_slug: str) -> Path | None:
 
     Scans configured git repositories using the collector slug grammar.
     """
+    from .collect_git import discover_git_repos
     from .config import load_config
 
-    candidates = load_config().git_repos
+    cfg = load_config()
+    candidates = discover_git_repos(cfg.git_repos, cfg.git_repo_roots)
     for path in candidates:
         if not (path / ".git").exists():
             continue
