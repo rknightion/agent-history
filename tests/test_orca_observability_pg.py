@@ -884,8 +884,12 @@ def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
     }
     assert {"oc-remote-first", "oc-remote-first-child"} <= orch_events
 
-    # Arrival order B: second remote worker arrives AFTER coordinator populated ah.orca_task_run.
+    # Arrival order B: second remote worker arrives AFTER coordinator populated ah.orca_task_run,
+    # and spawns a child with its own unmapped task-only dispatch brief: the child must still
+    # inherit the root's resolved run across refreshes.
     remote_after = SessionKey("opencode", "oc-remote-after")
+    remote_after_child = SessionKey("opencode", "oc-remote-after-child")
+    child_only_task = "task_5555cccc6666"
     _write(
         db,
         [
@@ -899,6 +903,28 @@ def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
             ),
         ],
         rel="oc-remote-after.jsonl",
+        agent="opencode",
+    )
+    _write(
+        db,
+        [
+            _session(
+                remote_after_child,
+                is_subagent=True,
+                root_session_uid=remote_after.session_uid,
+                parent_session_uid=remote_after.session_uid,
+                agent_type="worker",
+            ),
+            _msg(
+                remote_after_child,
+                "rac-h1",
+                5,
+                "subagent_brief",
+                f"Task ID: {child_only_task}\nChild task brief.",
+                detail={"source": "subagent_task"},
+            ),
+        ],
+        rel="oc-remote-after-child.jsonl",
         agent="opencode",
     )
     load.post_passes(db, None)
@@ -915,9 +941,10 @@ def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
         "oc-remote-first": (run_id, task_before),
         "oc-remote-first-child": (run_id, task_before),
         "oc-remote-after": (run_id, task_after),
+        "oc-remote-after-child": (run_id, child_only_task),
     }
 
     tasks, sessions = db.execute(
         "SELECT tasks, sessions FROM ah.v_orca_run_summary WHERE orca_run_id = %s", (run_id,)
     ).fetchone()
-    assert (tasks, sessions) == (2, 3)
+    assert (tasks, sessions) == (3, 4)

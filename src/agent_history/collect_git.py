@@ -2069,6 +2069,7 @@ def collect(conn, config, context=None):
     configure(config)
     publish_repo_aliases(conn, config)
     result = {"repos": 0, "skipped": [], "commits": 0, "files": 0}
+    explicit_keys = {_canonical_path(repo) for repo in config.git_repos}
     slugs_seen: set[str] = set()
     for repo in discover_git_repos(config.git_repos, config.git_repo_roots):
         if not (repo / ".git").exists():
@@ -2078,7 +2079,10 @@ def collect(conn, config, context=None):
             repo_slug(git(repo, "remote", "get-url", "origin", check=False))
             or f"local/{repo.name.lower()}"
         )
-        if (config.identities.git_owners or config.identities.git_repos) and not allowlisted(slug):
+        from_scan = _canonical_path(repo) not in explicit_keys
+        if (
+            from_scan or config.identities.git_owners or config.identities.git_repos
+        ) and not allowlisted(slug):
             result["skipped"].append(f"{repo.name}: owner not in [identities] git_owners")
             continue
         if slug in slugs_seen:

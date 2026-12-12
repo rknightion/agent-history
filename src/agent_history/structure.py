@@ -736,10 +736,10 @@ def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
     for session_id, root_id, _, _ in members:
         own_run, own_task = direct.get(session_id, (None, None))
         root_run, root_task = direct.get(root_id, (None, None))
-        if not (own_run or root_run):
-            candidate_task = own_task or root_task
-            if candidate_task:
-                unresolved_tasks.add(candidate_task)
+        if own_run is None and own_task:
+            unresolved_tasks.add(own_task)
+        if root_run is None and root_task:
+            unresolved_tasks.add(root_task)
     task_to_run: dict[str, str] = {}
     if unresolved_tasks:
         for task_id, run_id in conn.execute(
@@ -751,8 +751,10 @@ def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
     for session_id, root_id, old_run, old_task in members:
         own_run, own_task = direct.get(session_id, (None, None))
         root_run, root_task = direct.get(root_id, (None, None))
+        resolved_own_run = own_run or (task_to_run.get(own_task) if own_task else None)
+        resolved_root_run = root_run or (task_to_run.get(root_task) if root_task else None)
+        new_run = resolved_own_run or resolved_root_run
         new_task = own_task or root_task
-        new_run = own_run or root_run or (task_to_run.get(new_task) if new_task else None)
         if (new_run, new_task) != (old_run, old_task):
             updates.append((new_run, new_task, session_id))
     if updates:

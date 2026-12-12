@@ -453,6 +453,15 @@ def test_metadata_roots_filters_git_repo_roots_through_allowlist(tmp_path):
     assert unlisted.resolve() not in meta
 
 
+def test_collect_writer_enforces_allowlist_for_scanned_repo_roots_when_identities_empty(tmp_path):
+    root = tmp_path / "repos"
+    _init_git(root / "third-party", "https://github.com/untrusted-org/other.git")
+    cfg = parse_config({"git": {"repo_roots": [str(root)]}})
+    result = collect_git.collect(None, cfg)
+    assert result["repos"] == 0
+    assert result["skipped"] == ["third-party: owner not in [identities] git_owners"]
+
+
 def test_find_local_checkout_uses_git_repo_roots(tmp_path, monkeypatch):
     from agent_history import reader
 
