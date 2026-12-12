@@ -321,7 +321,12 @@ def metadata(
             )
 
     try:
-        repo = repo.resolve(strict=True)
+        try:
+            repo = repo.resolve(strict=True)
+        except FileNotFoundError:
+            if not repo.is_symlink():
+                return  # A configured repository need not exist on every host.
+            raise
         repo_fd = os.open(repo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             root = _version(os.fstat(repo_fd))
