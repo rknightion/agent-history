@@ -115,7 +115,7 @@ jobs:
     name: secret-scan
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/secret-scan.yml@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+    uses: rknightion/.github/.github/workflows/secret-scan.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
   # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
@@ -123,7 +123,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+    uses: rknightion/.github/.github/workflows/actionlint.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
   zizmor:
     name: zizmor
@@ -131,7 +131,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@41b53d78ad8142acf49daaca75bff262ff923e7a # v1.49.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
 
   ci-success:
     name: ci-success
