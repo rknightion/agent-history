@@ -680,9 +680,10 @@ def extract_session_orca_ids(
     return run_id, task_id
 
 
-def refresh_orca_ids(conn: psycopg.Connection) -> int:
+def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
     """Extract Orca run/task IDs for sessions in `orch_tree`, link cross-host remote workers via
-    `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run` rows."""
+    `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run`
+    rows. Returns the session IDs whose `orca_run_id` or `orca_task_id` changed."""
     by_session: dict[int, list[tuple[str | None, str | None]]] = {}
     for session_id, cls, text in conn.execute(
         "SELECT m.session_id, m.message_class, m.text "
@@ -766,22 +767,22 @@ def refresh_orca_ids(conn: psycopg.Connection) -> int:
         "WHERE l.root_session_id = r.root_id "
         "AND (l.orca_run_id IS DISTINCT FROM s.orca_run_id OR l.orca_task_id IS DISTINCT FROM s.orca_task_id)"
     )
-    linked_count = 0
+    changed_ids: set[int] = {session_id for _, _, session_id in updates}
     if discovered_links:
         task_ids = sorted(discovered_links)
-        matched_roots = conn.execute(
+        matched_rows = conn.execute(
             "UPDATE ah.session s SET orca_run_id = r.orca_run_id "
             "FROM ah.orca_task_run r "
             "WHERE r.orca_task_id = ANY(%s) "
             "AND s.orca_task_id = r.orca_task_id "
             "AND s.orca_run_id IS NULL "
-            "RETURNING COALESCE(s.root_session_id, s.id), s.orca_run_id",
+            "RETURNING s.id, COALESCE(s.root_session_id, s.id), s.orca_run_id",
             (task_ids,),
         ).fetchall()
-        linked_count += len(matched_roots)
-        if matched_roots:
+        changed_ids.update(session_id for session_id, _, _ in matched_rows)
+        if matched_rows:
             unique_roots: dict[int, str] = {}
-            for root_id, run_id in matched_roots:
+            for _, root_id, run_id in matched_rows:
                 unique_roots.setdefault(root_id, run_id)
             root_ids = sorted(unique_roots)
             root_runs = [unique_roots[r] for r in root_ids]
@@ -792,14 +793,20 @@ def refresh_orca_ids(conn: psycopg.Connection) -> int:
                 "RETURNING d.id",
                 (root_ids, root_runs),
             ).fetchall()
-            linked_count += len(desc)
+            changed_ids.update(row[0] for row in desc)
             conn.execute(
                 "UPDATE ah.loop_run l SET orca_run_id = m.run_id "
                 "FROM unnest(%s::bigint[], %s::text[]) AS m(root_id, run_id) "
                 "WHERE l.root_session_id = m.root_id AND l.orca_run_id IS NULL",
                 (root_ids, root_runs),
             )
-    return len(updates) + linked_count
+    return sorted(changed_ids)
+
+
+def refresh_orca_ids(conn: psycopg.Connection) -> int:
+    """Extract Orca run/task IDs for sessions in `orch_tree`, link cross-host remote workers via
+    `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run` rows."""
+    return len(_refresh_orca_ids(conn))
 
 # --- change feed -----------------------------------------------------------------------------
 
@@ -907,9 +914,10 @@ def run(conn: psycopg.Connection, refresh_id: int) -> dict[str, int]:
     for statement in ORCH_SQL:
         conn.execute(statement)
     changed = [row[0] for row in conn.execute(ORCH_APPLY_SQL)]
-    refresh_orca_ids(conn)
+    orca_changed = _refresh_orca_ids(conn)
+    orch_notify = sorted(set(changed) | set(orca_changed))
     for statement in CHANGE_SQL:
-        conn.execute(statement, {"rid": refresh_id, "orch": changed})
+        conn.execute(statement, {"rid": refresh_id, "orch": orch_notify})
     result = {"orchestration_changed": len(changed)}
     result.update(session_embeddings(conn))
     return result

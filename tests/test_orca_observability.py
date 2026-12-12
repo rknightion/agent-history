@@ -427,6 +427,32 @@ def test_git_repo_roots_discovers_full_clones_and_skips_worktrees_symlinks_and_d
     assert dup_resolved == [depth1.resolve(), depth2.resolve()]
 
 
+def test_metadata_roots_filters_git_repo_roots_through_allowlist(tmp_path):
+    root = tmp_path / "repos"
+    allowed = _init_git(root / "widget", "https://github.com/example-org/widget.git")
+    _write_v5_run(allowed, "run-20261208-1")
+    unlisted = _init_git(root / "third-party", "https://github.com/untrusted-org/other.git")
+    _write_v5_run(unlisted, "run-20261208-2")
+    allowed_wt = tmp_path / "wt-allowed"
+    subprocess.run(
+        ["git", "-C", str(allowed), "worktree", "add", "-q", "-b", "wt", str(allowed_wt)],
+        check=True,
+    )
+    _write_v5_run(allowed_wt, "run-20261208-3")
+
+    cfg = parse_config(
+        {
+            "identities": {"git_owners": ["github.com/example-org"]},
+            "git": {"repo_roots": [str(root)]},
+        }
+    )
+    collect_git.configure(cfg)
+    meta = {p.resolve() for p in collect_git.metadata_roots()}
+    assert allowed.resolve() in meta
+    assert allowed_wt.resolve() in meta
+    assert unlisted.resolve() not in meta
+
+
 def test_find_local_checkout_uses_git_repo_roots(tmp_path, monkeypatch):
     from agent_history import reader
 

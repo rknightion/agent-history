@@ -629,18 +629,20 @@ def _linked_worktrees(repo: Path) -> list[Path]:
 def metadata_roots(check_time=None) -> list[Path]:
     """Checkouts fed to loop metadata/state collection (never to `collector.repositories()`).
 
-    Starts with every configured `[git].repos` checkout, then adds allowlisted checkouts holding
-    `codex/` discovered at bounded depth 2 under `[collector].workspace_roots` or via
-    `git worktree list --porcelain` on configured repositories.
+    Starts with every explicitly configured `[git].repos` checkout, then adds allowlisted checkouts
+    holding `codex/` discovered at bounded depth 2 under `[git].repo_roots` or
+    `[collector].workspace_roots`, or via `git worktree list --porcelain` on configured/discovered
+    repositories.
     """
-    roots = list(repo_roots())
+    roots = discover_git_repos(REPOSITORIES, (), check_time=check_time)
     seen = {_canonical_path(path) for path in roots}
-    candidates: list[Path] = []
+    scanned_repos = discover_git_repos((), REPO_ROOTS, check_time=check_time)
+    candidates: list[Path] = list(scanned_repos)
     for base in WORKSPACE_ROOTS:
         if check_time is not None:
             check_time()
         candidates.extend(_scan_workspace_root(base, check_time=check_time))
-    for repo in repo_roots():
+    for repo in [*roots, *scanned_repos]:
         if check_time is not None:
             check_time()
         candidates.extend(_linked_worktrees(repo))

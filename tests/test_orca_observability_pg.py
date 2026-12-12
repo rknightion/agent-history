@@ -875,6 +875,15 @@ def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
     load.post_passes(db, None)
     db.commit()
 
+    # Remote workers linked outside orch_tree/dirty_now must publish orchestration change_log rows.
+    orch_events = {
+        uid
+        for (uid,) in db.execute(
+            "SELECT session_uid FROM ah.change_log WHERE kind = 'orchestration'"
+        )
+    }
+    assert {"oc-remote-first", "oc-remote-first-child"} <= orch_events
+
     # Arrival order B: second remote worker arrives AFTER coordinator populated ah.orca_task_run.
     remote_after = SessionKey("opencode", "oc-remote-after")
     _write(
