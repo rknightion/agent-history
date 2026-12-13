@@ -68,3 +68,43 @@ def test_shared_namespace_sessions_carry_the_sidecar_machine(clean, tmp_path, wi
         CODEX_SID: "host-b" if with_sidecars else None,
         STANDALONE_SID: "host-c",
     }
+
+
+def tiers(tmp_path):
+    """A hot home holding the transcript and a cold home holding it with its sidecar only."""
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    place(
+        cold, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", "host-a"
+    )
+    return {"claude-personal": hot / "claude-personal"}, {
+        "claude-personal": cold / "claude-personal"
+    }
+
+
+def test_configured_refresh_reads_a_sidecar_only_the_cold_tier_holds(clean, tmp_path):  # noqa: F811
+    sources, cold_sources = tiers(tmp_path)
+    result = load.refresh(
+        clean, None, None, sources=sources, cold_sources=cold_sources, log=lambda *_: None
+    )
+    assert result.errors == 0
+    assert clean.execute("SELECT machine FROM ah.source_file").fetchall() == [("host-a",)]
+    assert clean.execute(
+        "SELECT machine FROM ah.session WHERE session_uid = %s AND parent_session_id IS NULL",
+        (CLAUDE_SID,),
+    ).fetchall() == [("host-a",)]
+
+
+def test_configured_rebuild_preserves_a_sidecar_only_the_cold_tier_holds(clean, tmp_path):  # noqa: F811
+    sources, cold_sources = tiers(tmp_path)
+    entries, _ = load.check_rebuild_sources(clean, sources, cold_sources)
+    assert {rel: e.machine for rel, e in entries.items()} == {f"{CLAUDE}.jsonl": "host-a"}
+    result = load.rebuild(
+        clean, sources=sources, cold_sources=cold_sources, textfile=None, log=lambda *_: None
+    )
+    assert result.errors == 0
+    assert clean.execute("SELECT machine FROM ah.source_file").fetchall() == [("host-a",)]
+    assert clean.execute(
+        "SELECT machine FROM ah.session WHERE session_uid = %s AND parent_session_id IS NULL",
+        (CLAUDE_SID,),
+    ).fetchall() == [("host-a",)]
