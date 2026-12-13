@@ -173,3 +173,63 @@ def test_a_standalone_namespace_and_a_bad_sidecar_are_left_alone_on_refresh(clea
     assert sources == {f"{STANDALONE}.jsonl": "host-c", f"{CLAUDE}.jsonl": None}
     assert sessions[STANDALONE_SID] == "host-c"
     assert sessions[CLAUDE_SID] is None
+
+
+def test_a_session_fed_by_sources_with_different_machines_stays_unset(clean, tmp_path):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    # A second source of the same session, already known to be on another machine.
+    clean.execute(
+        "INSERT INTO ah.source_file (rel_path, namespace, agent, profile, machine, file_role, tier, parser_version)"
+        " SELECT 'other.jsonl', namespace, agent, profile, 'host-b', file_role, tier, parser_version"
+        " FROM ah.source_file"
+    )
+    clean.execute(
+        "UPDATE ah.message SET source_id = (SELECT id FROM ah.source_file WHERE rel_path = 'other.jsonl')"
+        " WHERE id = (SELECT min(id) FROM ah.message)"
+    )
+    clean.commit()
+    sidecar(hot, CLAUDE, "host-a")
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sources, sessions = machines(clean)
+    assert sources[f"{CLAUDE}.jsonl"] == "host-a"
+    assert sessions[CLAUDE_SID] is None
+
+
+class _Recorder:
+    def __init__(self, inner):
+        self.inner, self.sql = inner, []
+
+    def execute(self, sql, *args):
+        self.sql.append(sql)
+        return self.inner.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def test_session_fill_runs_once_a_pass(clean, tmp_path, monkeypatch):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    place(hot, CODEX, FIXTURES / "codex/main_v155.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sidecar(hot, CLAUDE, "host-a")
+    sidecar(hot, CODEX, "host-b")
+    calls = []
+    real = load._fill_session_machines
+    monkeypatch.setattr(load, "_fill_session_machines", lambda c: calls.append(1) or real(c))
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    assert len(calls) == 1
+    assert machines(clean)[1][CLAUDE_SID] == "host-a"
+    # No late sidecar this pass: the set-based fill does not run at all.
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    assert len(calls) == 1
+    rec = _Recorder(clean)
+    stats = load.RunStats()
+    clean.execute("UPDATE ah.source_file SET machine = NULL")
+    clean.commit()
+    sid = clean.execute("SELECT id FROM ah.source_file LIMIT 1").fetchone()[0]
+    load._fill_machine(rec, sid, "host-a", stats)
+    assert stats.machines_filled == 1
+    assert not any("ah.session" in s for s in rec.sql)
