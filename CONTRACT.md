@@ -171,7 +171,10 @@ exactly `{"version": 1, "machine": "<name>"}`, the name lowercase letters, digit
 missing, linked, oversized or malformed sidecar leaves the machine NULL, as before, and a sidecar
 never overrides a standalone namespace's machine. Sidecars are not source files. `source_file.machine`
 is set when the row is created; `session.machine` keeps the first machine written (`COALESCE`).
-Transcripts indexed before their sidecar existed are not repaired; `rebuild` reads the sidecars again.
+A sidecar that appears after its transcript was indexed is picked up by the next refresh: for a shared-namespace
+source whose `machine` is NULL it sets `source_file.machine` and fills `session.machine` where NULL for the
+sessions the source feeds (through `message`, `llm_call`, `session_event` and `turn`), without a reparse. A
+machine already set is never replaced, and a changed sidecar does not move it; `rebuild` reads the sidecars again.
 
 ## Roles
 

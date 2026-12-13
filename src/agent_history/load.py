@@ -955,6 +955,8 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
     else:
         source_id = existing["id"]
         offset = existing["indexed_offset"]
+        if existing.get("machine") is None and entry.host_sidecar is not None and entry.namespace_machine is None:
+            _fill_machine(conn, source_id, entry.machine)
         if entry.role == "pi_artifact" and existing["parser_version"] == "6" and parser_version == "6-links1":
             # Additive metadata-only replay: PiArtifactParser emits no session/content rows. KEEP
             # fills only the previously unknown agent name, without replacing known evidence.
@@ -1038,6 +1040,23 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
 
     _parse_batches(conn, writer, path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
                    offset, line_base, state, stats)
+
+
+def _fill_machine(conn: psycopg.Connection, source_id: int, machine: str | None) -> None:
+    """A host sidecar that appeared after the source was indexed: set the machine on the source and on the
+    sessions it feeds, only where it is NULL. One transaction, no reparse."""
+    if machine is None:
+        return
+    with conn.transaction():
+        conn.execute("UPDATE ah.source_file SET machine=%s WHERE id=%s AND machine IS NULL", (machine, source_id))
+        conn.execute(
+            "UPDATE ah.session SET machine=%s WHERE machine IS NULL AND id IN ("
+            "SELECT session_id FROM ah.message WHERE source_id=%s "
+            "UNION SELECT session_id FROM ah.llm_call WHERE source_id=%s "
+            "UNION SELECT session_id FROM ah.session_event WHERE source_id=%s "
+            "UNION SELECT session_id FROM ah.turn WHERE source_id=%s)",
+            (machine, source_id, source_id, source_id, source_id))
+    conn.commit()
 
 
 # Rows of a superseded line are deleted from these tables. Turn and spawn rows merge across lines and
@@ -2241,10 +2260,11 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
         # was hundreds of megabytes read on every pass for the few files that actually grew.
         existing = {r[1]: dict(zip(("id", "rel_path", "indexed_offset", "line_count", "checkpoint_start",
                                      "checkpoint_sha256", "head_sha256", "parser_version",
-                                     "status", "mtime_ns", "tier", "available_hot", "available_cold"), r))
+                                     "status", "mtime_ns", "tier", "available_hot", "available_cold", "machine"), r))
                     for r in conn.execute(
                         "SELECT id, rel_path, indexed_offset, line_count, checkpoint_start, checkpoint_sha256, "
-                        "head_sha256, parser_version, status, mtime_ns, tier, available_hot, available_cold FROM ah.source_file")}
+                        "head_sha256, parser_version, status, mtime_ns, tier, available_hot, available_cold, machine "
+                        "FROM ah.source_file")}
         conn.commit()
         mark_superseded(entries, existing)
         if sources is not None and cold_sources is not None:
