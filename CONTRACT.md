@@ -162,6 +162,17 @@ and any reader granted SELECT on these tables can read every row. Use separate d
 separation. Different reader roles on this shared schema do not isolate contexts without additional
 row-level security or table-level partitioning, neither of which this package implements.
 
+A namespace named `<agent>-standalone-<machine>` holds one machine's files, and its sessions and
+source files carry that machine. A shared namespace (any other name) can hold several machines'
+uploads in one tree, so its `source_file.machine` and `session.machine` come from a host sidecar
+when one is present: `<transcript stem>.host.json` in the same directory as the transcript, in
+either tier (`s.jsonl` has `s.host.json`, `ses_a.v2.jsonl` has `ses_a.v2.host.json`). It holds
+exactly `{"version": 1, "machine": "<name>"}`, the name lowercase letters, digits and hyphens. A
+missing, linked, oversized or malformed sidecar leaves the machine NULL, as before, and a sidecar
+never overrides a standalone namespace's machine. Sidecars are not source files. `source_file.machine`
+is set when the row is created; `session.machine` keeps the first machine written (`COALESCE`).
+Transcripts indexed before their sidecar existed are not repaired; `rebuild` reads the sidecars again.
+
 ## Roles
 
 `sql/roles.sql` creates `ah_writer` (owns schema `ah`, runs the indexer,

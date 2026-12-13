@@ -1,0 +1,110 @@
+"""Host sidecars reach ah.source_file.machine and ah.session.machine (disposable database only)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+# Pytest finds these fixtures and the disposable database guard by name.
+from test_loader_pg import clean, conn, pytestmark  # noqa: F401
+
+from agent_history import load
+
+FIXTURES = Path(__file__).parent / "fixtures"
+CLAUDE_SID = "11111111-1111-4111-8111-111111111111"
+CODEX_SID = "44444444-4444-4444-8444-444444444444"
+STANDALONE_SID = "77777777-7777-4777-8777-777777777777"
+CLAUDE = f"claude-personal/projects/-home-tester-repo/{CLAUDE_SID}"
+CODEX = f"codex-personal/sessions/2026/09/25/rollout-2026-09-25T00-00-00-{CODEX_SID}"
+STANDALONE = (
+    f"codex-standalone-host-c/sessions/2026/09/25/rollout-2026-09-25T00-00-00-{STANDALONE_SID}"
+)
+
+
+def place(hot: Path, stem: str, source: Path, machine: str | None) -> None:
+    target = hot / f"{stem}.jsonl"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(source, target)
+    if machine is not None:
+        (hot / f"{stem}.host.json").write_text(
+            json.dumps({"version": 1, "machine": machine}) + "\n"
+        )
+
+
+@pytest.mark.parametrize("with_sidecars", [True, False])
+def test_shared_namespace_sessions_carry_the_sidecar_machine(clean, tmp_path, with_sidecars):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(
+        hot,
+        CLAUDE,
+        FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl",
+        "host-a" if with_sidecars else None,
+    )
+    place(hot, CODEX, FIXTURES / "codex/main_v155.jsonl", "host-b" if with_sidecars else None)
+    # A standalone namespace keeps the machine its name carries, whatever a sidecar says.
+    place(
+        hot,
+        STANDALONE,
+        FIXTURES / "codex/nullable_telemetry.jsonl",
+        "host-a" if with_sidecars else None,
+    )
+    result = load.refresh(clean, hot, None, log=lambda *_: None)
+    assert result.errors == 0
+    assert dict(clean.execute("SELECT rel_path, machine FROM ah.source_file").fetchall()) == {
+        f"{CLAUDE}.jsonl": "host-a" if with_sidecars else None,
+        f"{CODEX}.jsonl": "host-b" if with_sidecars else None,
+        f"{STANDALONE}.jsonl": "host-c",
+    }
+    assert dict(
+        clean.execute(
+            "SELECT session_uid, machine FROM ah.session WHERE session_uid = ANY(%s) AND parent_session_id IS NULL",
+            ([CLAUDE_SID, CODEX_SID, STANDALONE_SID],),
+        ).fetchall()
+    ) == {
+        CLAUDE_SID: "host-a" if with_sidecars else None,
+        CODEX_SID: "host-b" if with_sidecars else None,
+        STANDALONE_SID: "host-c",
+    }
+
+
+def tiers(tmp_path):
+    """A hot home holding the transcript and a cold home holding it with its sidecar only."""
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    place(
+        cold, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", "host-a"
+    )
+    return {"claude-personal": hot / "claude-personal"}, {
+        "claude-personal": cold / "claude-personal"
+    }
+
+
+def test_configured_refresh_reads_a_sidecar_only_the_cold_tier_holds(clean, tmp_path):  # noqa: F811
+    sources, cold_sources = tiers(tmp_path)
+    result = load.refresh(
+        clean, None, None, sources=sources, cold_sources=cold_sources, log=lambda *_: None
+    )
+    assert result.errors == 0
+    assert clean.execute("SELECT machine FROM ah.source_file").fetchall() == [("host-a",)]
+    assert clean.execute(
+        "SELECT machine FROM ah.session WHERE session_uid = %s AND parent_session_id IS NULL",
+        (CLAUDE_SID,),
+    ).fetchall() == [("host-a",)]
+
+
+def test_configured_rebuild_preserves_a_sidecar_only_the_cold_tier_holds(clean, tmp_path):  # noqa: F811
+    sources, cold_sources = tiers(tmp_path)
+    entries, _ = load.check_rebuild_sources(clean, sources, cold_sources)
+    assert {rel: e.machine for rel, e in entries.items()} == {f"{CLAUDE}.jsonl": "host-a"}
+    result = load.rebuild(
+        clean, sources=sources, cold_sources=cold_sources, textfile=None, log=lambda *_: None
+    )
+    assert result.errors == 0
+    assert clean.execute("SELECT machine FROM ah.source_file").fetchall() == [("host-a",)]
+    assert clean.execute(
+        "SELECT machine FROM ah.session WHERE session_uid = %s AND parent_session_id IS NULL",
+        (CLAUDE_SID,),
+    ).fetchall() == [("host-a",)]
