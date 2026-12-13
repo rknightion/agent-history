@@ -853,6 +853,9 @@ class RunStats:
     # The fixed label of a usage source that could not be read this pass (e.g. "litellm.connect"):
     # its usage stays unknown and the pass carries on.
     usage_fill_failed: str | None = None
+    # (source id -> machine) a late host sidecar supplied this pass. Nothing is written per source: the end of
+    # the pass applies them and fills the sessions in one transaction, so an interrupted pass loses nothing.
+    machine_fills: dict[int, str] = field(default_factory=dict)
 
 
 AGENT_PI = "pi"
@@ -956,7 +959,7 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
         source_id = existing["id"]
         offset = existing["indexed_offset"]
         if existing.get("machine") is None and entry.host_sidecar is not None and entry.namespace_machine is None:
-            _fill_machine(conn, source_id, entry.machine)
+            _fill_machine(source_id, entry.machine, stats)
         if entry.role == "pi_artifact" and existing["parser_version"] == "6" and parser_version == "6-links1":
             # Additive metadata-only replay: PiArtifactParser emits no session/content rows. KEEP
             # fills only the previously unknown agent name, without replacing known evidence.
@@ -1042,21 +1045,45 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
                    offset, line_base, state, stats)
 
 
-def _fill_machine(conn: psycopg.Connection, source_id: int, machine: str | None) -> None:
-    """A host sidecar that appeared after the source was indexed: set the machine on the source and on the
-    sessions it feeds, only where it is NULL. One transaction, no reparse."""
-    if machine is None:
+def _fill_machine(source_id: int, machine: str | None, stats: RunStats) -> None:
+    """A host sidecar that appeared after the source was indexed: record its machine for the end of the pass
+    (_apply_machine_fills). Nothing is written here, so a pass interrupted before the end leaves the source
+    machine NULL and the next pass records it again. No reparse."""
+    if machine is not None:
+        stats.machine_fills[source_id] = machine
+
+
+def _apply_machine_fills(conn: psycopg.Connection, stats: RunStats) -> None:
+    """One transaction: set the recorded machines on their sources, only where NULL, then fill the sessions
+    they feed (a per-source session update seq-scanned the unindexed source_id of the big tables)."""
+    if not stats.machine_fills:
         return
+    ids = list(stats.machine_fills)
     with conn.transaction():
-        conn.execute("UPDATE ah.source_file SET machine=%s WHERE id=%s AND machine IS NULL", (machine, source_id))
-        conn.execute(
-            "UPDATE ah.session SET machine=%s WHERE machine IS NULL AND id IN ("
-            "SELECT session_id FROM ah.message WHERE source_id=%s "
-            "UNION SELECT session_id FROM ah.llm_call WHERE source_id=%s "
-            "UNION SELECT session_id FROM ah.session_event WHERE source_id=%s "
-            "UNION SELECT session_id FROM ah.turn WHERE source_id=%s)",
-            (machine, source_id, source_id, source_id, source_id))
-    conn.commit()
+        cur = conn.execute(
+            "UPDATE ah.source_file sf SET machine = v.machine "
+            "FROM unnest(%s::bigint[], %s::text[]) AS v(id, machine) WHERE sf.id = v.id AND sf.machine IS NULL",
+            (ids, [stats.machine_fills[i] for i in ids]))
+        if cur.rowcount:
+            _fill_session_machines(conn)
+    stats.machine_fills.clear()
+
+
+def _fill_session_machines(conn: psycopg.Connection) -> int:
+    """One set-based statement: a session without a machine takes the machine of the sources feeding it, only
+    when every machine-bearing source agrees on one. A set machine is never replaced."""
+    with conn.transaction():
+        cur = conn.execute(
+            "UPDATE ah.session s SET machine = f.machine FROM ("
+            "SELECT u.session_id, min(sf.machine) AS machine FROM ("
+            "SELECT DISTINCT session_id, source_id FROM ah.message "
+            "UNION SELECT DISTINCT session_id, source_id FROM ah.llm_call "
+            "UNION SELECT DISTINCT session_id, source_id FROM ah.session_event "
+            "UNION SELECT DISTINCT session_id, source_id FROM ah.turn) u "
+            "JOIN ah.source_file sf ON sf.id = u.source_id AND sf.machine IS NOT NULL "
+            "GROUP BY u.session_id HAVING count(DISTINCT sf.machine) = 1) f "
+            "WHERE s.id = f.session_id AND s.machine IS NULL")
+        return cur.rowcount
 
 
 # Rows of a superseded line are deleted from these tables. Turn and spawn rows merge across lines and
@@ -2292,6 +2319,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                 with conn.cursor() as cur:
                     cur.executemany("UPDATE ah.source_file SET status='unavailable', available_hot=false, "
                                     "available_cold=false WHERE rel_path=%s", [(m,) for m in missing])
+        _apply_machine_fills(conn, stats)
         conn.commit()
         filled = None
         if usage_fill is not None:
