@@ -38,6 +38,7 @@ NEW_RATES = {
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("0.10"), Decimal("2.50"), None, Decimal("10.00")),
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), None, Decimal("5.00")),
     "gpt-6.2-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
+    "gpt-6.3-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
     "claude-fable-5-2": (
         Decimal("8.00"),
         Decimal("0.20"),
@@ -365,6 +366,7 @@ def test_gpt_62_speed_tier_rates(catalogue):
     cases = [
         ("gpt-6.2-sol", "priority", "2026-12-02", Decimal(20)),
         ("gpt-6.2-astra", "fast", "2026-12-02", Decimal(80)),
+        ("gpt-6.3-astra", "fast", "2026-12-13", Decimal(80)),
         ("gpt-6.2-sol", "ultrafast", "2027-02-28", Decimal(30)),
         ("gpt-6.2-astra", "ultrafast", "2027-03-01", Decimal(240)),
         ("gpt-6.2-sol", None, "2026-12-02", Decimal(10)),

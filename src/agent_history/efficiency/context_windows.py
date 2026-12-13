@@ -39,4 +39,5 @@ PI_CONTEXT_WINDOWS: dict[str, int] = {
     # No overlay override: pi's own catalogue value for the openai provider.
     "gpt-6.1-terra": 272000,
     "gpt-6.2-astra": 272000,
+    "gpt-6.3-astra": 272000,
 }

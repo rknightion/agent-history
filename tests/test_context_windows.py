@@ -31,6 +31,7 @@ def test_unsupported_model_has_no_context_window(agent, model):
         ("pi", "gpt-6.2-sol", 600000),
         ("pi", "gpt-6.1-terra", 272000),
         ("pi", "gpt-6.2-astra", 272000),
+        ("pi", "gpt-6.3-astra", 272000),
         ("pi", "unknown-model", None),
         ("pi", None, None),
         ("codex", "gpt-6.1-sol", 100000),
