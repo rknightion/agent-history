@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/rknightion/agent-history/compare/v0.24.0...v0.24.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **load:** fill session machines once per pass, not per source ([#346](https://github.com/rknightion/agent-history/issues/346)) ([8d5d8d7](https://github.com/rknightion/agent-history/commit/8d5d8d7b0e62bb6b9f2773a3c3038f16273e6c4d))
+
 ## [0.24.0](https://github.com/rknightion/agent-history/compare/v0.23.0...v0.24.0) (2026-12-13)
 
 
