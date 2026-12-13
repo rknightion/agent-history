@@ -125,7 +125,10 @@ def test_truncate_is_seen_although_it_moves_no_tuple_counter(conn, scratch_catal
     assert before[0] != after[0] and before[1:] == after[1:]
 
 
-def test_recent_sessions_count_only_shared_namespaces_started_in_the_last_day(conn, scratch_catalogue):  # noqa: F811
+def test_recent_sessions_count_only_shared_namespaces_started_in_the_last_day(
+    conn,
+    scratch_catalogue,  # noqa: F811 - imported fixture
+):
     rows = [
         # (uid, namespace, machine, is_stub, age): only the first three are counted.
         ("a", "claude-personal", None, False, "1 hour"),

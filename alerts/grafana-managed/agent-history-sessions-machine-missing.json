@@ -1,0 +1,91 @@
+{
+  "apiVersion": "rules.alerting.grafana.app/v0alpha1",
+  "kind": "AlertRule",
+  "metadata": {
+    "annotations": {
+      "grafana.app/folder": "REPLACE_WITH_FOLDER_UID"
+    },
+    "labels": {
+      "grafana.app/folder": "REPLACE_WITH_FOLDER_UID"
+    },
+    "name": "agent-history-sessions-machine-missing"
+  },
+  "spec": {
+    "annotations": {
+      "description": "More than 50% of the sessions that started in the last 24 hours in shared namespaces (at least 5 of them) have no machine. A shared namespace takes the machine from the host sidecar beside each transcript, so the uploading hosts are probably not writing sidecars, or the indexer is not reading them. Standalone namespaces are not counted: they carry the machine in their name.",
+      "summary": "Share of recent shared-namespace sessions with no machine: {{ $values.A.Value | printf \"%.2f\" }}"
+    },
+    "execErrState": "Error",
+    "expressions": {
+      "A": {
+        "datasourceUID": "grafanacloud-prom",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "grafanacloud-prom"
+          },
+          "expr": "(sum(agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}) / sum(agent_history_recent_sessions{job=\"agent-history-index\"}) > 0.5) and on() (sum(agent_history_recent_sessions{job=\"agent-history-index\"}) >= 5)",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        },
+        "queryType": "instant",
+        "relativeTimeRange": {
+          "from": "15m",
+          "to": "0s"
+        }
+      },
+      "B": {
+        "datasourceUID": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      "C": {
+        "datasourceUID": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "refId": "C",
+          "type": "threshold"
+        },
+        "source": true
+      }
+    },
+    "for": "6h",
+    "labels": {
+      "domain": "observability",
+      "page": "false",
+      "service": "agent-history",
+      "severity": "warning",
+      "skipinvestigation": "true",
+      "source": "agent-history"
+    },
+    "noDataState": "Ok",
+    "paused": false,
+    "title": "agent-history sessions without a machine",
+    "trigger": {
+      "interval": "1m"
+    }
+  }
+}

@@ -60,6 +60,7 @@ OVERRIDES = {
     ("agent_history_sources", "status"): list(STATUSES),
     ("agent_history_parse_issues_total", "kind"): list(PARSE_KINDS),
     ("agent_history_unresolved_links", "kind"): ["spawn_child", "session_root"],
+    ("agent_history_recent_sessions", "machine_state"): ["known", "missing"],
     ("agent_history_rows", "table"): list(TABLES),
     ("agent_sessions_filesystem_bytes", "kind"): ["total", "free"],
     ("agent_sessions_filesystem_inodes", "kind"): ["total", "free"],

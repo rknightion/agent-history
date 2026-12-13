@@ -41,6 +41,7 @@ STORED = {
     "agent_history_lag_bytes": "agent_history_lag_bytes",
     "agent_history_actionable_lag_bytes": "agent_history_actionable_lag_bytes",
     "agent_history_parse_issues_total": "agent_history_parse_issues_total",
+    "agent_history_recent_sessions": "agent_history_recent_sessions",
     "agent_sessions_archive_receipt_timestamp_seconds": "agent_sessions_archive_receipt_timestamp_seconds",
     "agent_sessions_cold_nfs_mounted": "agent_sessions_cold_nfs_mounted_ratio",
     "agent_sessions_filesystem_bytes": "agent_sessions_filesystem_bytes",
@@ -149,6 +150,18 @@ INDEX_RUN_FAILED = f"1 - max({INDEX_RUN_SUCCESS}) > 0"
 # Older collectors publish only raw lag. Prefer actionable lag when it exists, including zero;
 # keep the raw fallback during rolling adoption so missing new telemetry never hides a backlog.
 LAG_STUCK = f"min_over_time((max({ACTIONABLE_LAG}) or on() max({LAG}))[{LAG_WINDOW}:1m]) > 0"
+# Share of the sessions that started in the last 24 hours in shared namespaces with no machine, while
+# the share is above MACHINE_GAP_SHARE and at least MACHINE_GAP_MIN_SESSIONS were counted (a quiet day
+# must not alert on one session). Standalone namespaces carry their machine in their name and are not
+# counted. Absent: the collector's own staleness alerts cover it.
+MACHINE_GAP_SHARE = 0.5
+MACHINE_GAP_MIN_SESSIONS = 5
+RECENT_SESSIONS = stored("agent_history_recent_sessions")
+RECENT_MISSING = RECENT_SESSIONS.replace("{", '{machine_state="missing",', 1)
+MACHINE_GAP = (
+    f"(sum({RECENT_MISSING}) / sum({RECENT_SESSIONS}) > {MACHINE_GAP_SHARE})"
+    f" and on() (sum({RECENT_SESSIONS}) >= {MACHINE_GAP_MIN_SESSIONS})"
+)
 ARCHIVE_STALE = f"time() - max({ARCHIVE_RECEIPT}) > {ARCHIVE_STALE_SECONDS}"
 ARCHIVE_JOB_FAILED = f"max({SERVICE_FAILED}) > 0"
 # 1 while the timer is not active or its state series is absent (the exporter or the unit is gone).
@@ -279,6 +292,21 @@ RULES = [
         ),
         "expr": LAG_STUCK,
         "for": "5m",
+        "severity": "warning",
+    },
+    {
+        "name": "agent-history-sessions-machine-missing",
+        "title": "agent-history sessions without a machine",
+        "summary": 'Share of recent shared-namespace sessions with no machine: {{ $values.A.Value | printf "%.2f" }}',
+        "description": (
+            f"More than {int(MACHINE_GAP_SHARE * 100)}% of the sessions that started in the last 24 hours in"
+            f" shared namespaces (at least {MACHINE_GAP_MIN_SESSIONS} of them) have no machine."
+            " A shared namespace takes the machine from the host sidecar beside each transcript, so"
+            " the uploading hosts are probably not writing sidecars, or the indexer is not reading them."
+            " Standalone namespaces are not counted: they carry the machine in their name."
+        ),
+        "expr": MACHINE_GAP,
+        "for": "6h",
         "severity": "warning",
     },
     {
@@ -629,6 +657,29 @@ def indexer_fixtures() -> dict:
         [(LAG, "9005x90"), (ACTIONABLE_LAG, "5x40 0 5x50")],
         LAG_STUCK,
         "80m",
+        [],
+    )
+    missing = RECENT_MISSING
+    known = RECENT_SESSIONS.replace("{", '{machine_state="known",', 1)
+    case(
+        "most recent sessions lack a machine",
+        [(missing, "8x20"), (known, "2x20")],
+        MACHINE_GAP,
+        "10m",
+        one(0.8),
+    )
+    case(
+        "most recent sessions have a machine",
+        [(missing, "1x20"), (known, "9x20")],
+        MACHINE_GAP,
+        "10m",
+        [],
+    )
+    case(
+        "a quiet day is too small a sample",
+        [(missing, "3x20"), (known, "0x20")],
+        MACHINE_GAP,
+        "10m",
         [],
     )
     section = SECTION_SUCCESS.replace("{", '{section="runs",', 1)
