@@ -108,3 +108,66 @@ def test_configured_rebuild_preserves_a_sidecar_only_the_cold_tier_holds(clean, 
         "SELECT machine FROM ah.session WHERE session_uid = %s AND parent_session_id IS NULL",
         (CLAUDE_SID,),
     ).fetchall() == [("host-a",)]
+
+
+def sidecar(hot: Path, stem: str, machine: str) -> None:
+    (hot / f"{stem}.host.json").write_text(json.dumps({"version": 1, "machine": machine}) + "\n")
+
+
+def machines(conn):
+    return (
+        dict(conn.execute("SELECT rel_path, machine FROM ah.source_file").fetchall()),
+        dict(
+            conn.execute(
+                "SELECT session_uid, machine FROM ah.session WHERE session_uid = ANY(%s)"
+                " AND parent_session_id IS NULL",
+                ([CLAUDE_SID, CODEX_SID, STANDALONE_SID],),
+            ).fetchall()
+        ),
+    )
+
+
+def test_a_sidecar_arriving_after_indexing_fills_the_machine_without_a_reparse(clean, tmp_path):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    assert machines(clean) == ({f"{CLAUDE}.jsonl": None}, {CLAUDE_SID: None})
+    messages = clean.execute("SELECT count(*) FROM ah.message").fetchone()
+    parsed = clean.execute("SELECT indexed_offset, line_count FROM ah.source_file").fetchall()
+    sidecar(hot, CLAUDE, "host-a")
+    result = load.refresh(clean, hot, None, log=lambda *_: None)
+    assert result.errors == 0
+    assert machines(clean) == ({f"{CLAUDE}.jsonl": "host-a"}, {CLAUDE_SID: "host-a"})
+    assert clean.execute("SELECT count(*) FROM ah.message").fetchone() == messages
+    assert clean.execute("SELECT indexed_offset, line_count FROM ah.source_file").fetchall() == parsed
+
+
+def test_a_later_sidecar_never_replaces_a_machine_already_set(clean, tmp_path):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", "host-a")
+    place(hot, CODEX, FIXTURES / "codex/main_v155.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sidecar(hot, CLAUDE, "host-z")
+    # A session that already carries a machine keeps it when a source still without one is filled.
+    clean.execute("UPDATE ah.session SET machine = 'host-q' WHERE session_uid = %s", (CODEX_SID,))
+    clean.commit()
+    sidecar(hot, CODEX, "host-b")
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sources, sessions = machines(clean)
+    assert sources == {f"{CLAUDE}.jsonl": "host-a", f"{CODEX}.jsonl": "host-b"}
+    assert sessions[CLAUDE_SID] == "host-a"
+    assert sessions[CODEX_SID] == "host-q"
+
+
+def test_a_standalone_namespace_and_a_bad_sidecar_are_left_alone_on_refresh(clean, tmp_path):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, STANDALONE, FIXTURES / "codex/nullable_telemetry.jsonl", None)
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sidecar(hot, STANDALONE, "host-a")
+    (hot / f"{CLAUDE}.host.json").write_text("{not json")
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sources, sessions = machines(clean)
+    assert sources == {f"{STANDALONE}.jsonl": "host-c", f"{CLAUDE}.jsonl": None}
+    assert sessions[STANDALONE_SID] == "host-c"
+    assert sessions[CLAUDE_SID] is None
