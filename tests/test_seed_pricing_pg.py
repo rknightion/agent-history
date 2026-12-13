@@ -31,7 +31,8 @@ MODEL_61 = "gpt-6.1-sol"
 RATE_61 = (Decimal("2.00"), Decimal("0.10"), Decimal("2.50"), None, Decimal("10.00"))
 
 
-# The vendor list prices of the models added from the pricing pages on 2026-11-23, USD per million
+# The vendor list prices of the models added from the pricing pages, on 2026-11-23 unless SOURCE_DATES
+# says otherwise, USD per million
 # tokens: input, cached input, cache write, 1-hour cache write, output. The OpenAI page publishes a
 # 12-hour write price, which no column models, so the 1-hour column stays NULL for those rows.
 NEW_RATES = {
@@ -47,6 +48,7 @@ NEW_RATES = {
         Decimal("40.00"),
     ),
 }
+SOURCE_DATES = {"gpt-6.3-astra": "2026-12-13"}
 
 
 def insert_session(conn, model):
@@ -244,7 +246,8 @@ def test_explicit_seed_prices_each_added_model_with_a_dated_source(model):
             (model,),
         ).fetchall()
         assert [row[:6] for row in rows] == [(*NEW_RATES[model], "2000-01-01")]
-        assert re.fullmatch(r"(openai|anthropic) pricing 2026-11-23 \(.+\)", rows[0][6])
+        date = SOURCE_DATES.get(model, "2026-11-23")
+        assert re.fullmatch(rf"(openai|anthropic) pricing {date} \(.+\)", rows[0][6])
         # 1M uncached input, 1M cached input and 1M output tokens.
         total = NEW_RATES[model][0] + NEW_RATES[model][1] + NEW_RATES[model][4]
         assert cost(conn, session) == (1, None, total, total)
