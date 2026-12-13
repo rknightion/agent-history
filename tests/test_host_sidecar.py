@@ -53,7 +53,11 @@ def test_shared_namespace_takes_the_machine_from_its_sidecar_in_either_tier(tmp_
     place(hot, f"opencode-personal/{OPENCODE}.jsonl", "{}\n")
     place(hot, f"opencode-personal/{OPENCODE}.host.json", sidecar("host-a"))
     # No sidecar: unknown, as before.
-    place(hot, "claude-personal/projects/-home-tester-repo/22222222-2222-4222-8222-222222222222.jsonl", "{}\n")
+    place(
+        hot,
+        "claude-personal/projects/-home-tester-repo/22222222-2222-4222-8222-222222222222.jsonl",
+        "{}\n",
+    )
     entries = load.inventory(hot, cold, strict=strict)
     assert machines(entries) == {
         f"claude-personal/{CLAUDE}.jsonl": "host-a",
@@ -115,5 +119,5 @@ def test_a_linked_sidecar_names_no_machine(tmp_path):
 def test_a_sidecar_is_never_a_source_file(tmp_path):
     hot = tmp_path / "hot"
     place(hot, f"claude-personal/{CLAUDE}.host.json", sidecar("host-a"))
-    place(hot, f"pi-personal/sessions/--p--/2026-09-01T10-00-00-000Z_s.host.json", sidecar("host-a"))
+    place(hot, "pi-personal/sessions/--p--/2026-09-01T10-00-00-000Z_s.host.json", sidecar("host-a"))
     assert load.inventory(hot, None) == {}

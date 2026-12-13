@@ -67,6 +67,32 @@ OPENCODE_V2_SUFFIX = ".v2.jsonl"
 OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
 # The Antigravity capture's raw file, one per conversation (parse_antigravity).
 ANTIGRAVITY_RAW_SUFFIX = ".agy.jsonl"
+# A shared namespace (no machine in its name) holds several machines' uploads in one tree. The uploader
+# puts `<transcript stem>.host.json` beside each new transcript, holding {"version": 1, "machine": "<name>"}.
+HOST_SIDECAR_SUFFIX = ".host.json"
+HOST_SIDECAR_MAX_BYTES = 4096
+MACHINE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
+def host_sidecar_name(name: str) -> str:
+    """The host sidecar's file name, or relative path, for a transcript's."""
+    return name.removesuffix(".jsonl") + HOST_SIDECAR_SUFFIX
+
+
+def read_host_sidecar(path: Path) -> str | None:
+    """The machine a host sidecar names, or None for anything but a small regular file holding
+    exactly version 1 and a lowercase machine name."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat_mode.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(HOST_SIDECAR_MAX_BYTES + 1)
+        data = json.loads(raw) if len(raw) <= HOST_SIDECAR_MAX_BYTES else None
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    machine = data.get("machine") if isinstance(data, dict) and data.get("version") == 1 else None
+    return machine if isinstance(machine, str) and MACHINE_NAME.fullmatch(machine) else None
 
 
 def namespace_details(namespace: str) -> tuple[str, str, str | None]:
@@ -151,12 +177,20 @@ class SourceEntry:
     namespace: str
     agent: str
     profile: str
-    machine: str | None
+    namespace_machine: str | None   # a standalone namespace's machine; None for a shared one
     role: str
     logical_uid: str | None
     hot: Path | None = None
     cold: Path | None = None
     superseded: bool = False   # a legacy file whose native (OpenCode .v2.jsonl, Antigravity .agy.jsonl) sibling exists
+    host_sidecar: Path | None = None   # a shared namespace's <stem>.host.json, in either tier
+
+    @property
+    def machine(self) -> str | None:
+        """The namespace's machine, else the one the host sidecar names (read only when a row is written)."""
+        if self.namespace_machine is not None or self.host_sidecar is None:
+            return self.namespace_machine
+        return read_host_sidecar(self.host_sidecar)
 
     @property
     def path(self) -> Path:
@@ -201,10 +235,13 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
                 raise
             for rel, entry in inventory_map(mapped, strict=True).items():
                 source_path = entry.path
+                sidecar = entry.host_sidecar
                 if rel not in result:
                     result[rel] = entry
                     entry.hot, entry.cold = None, None
                 setattr(result[rel], tier, source_path)
+                if sidecar is not None:
+                    result[rel].host_sidecar = sidecar
         return mark_superseded(result)
     selected = list(namespaces) if namespaces else list_namespaces(hot, cold)
     for tier, root in (("cold", cold), ("hot", hot)):
@@ -217,6 +254,7 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
             agent, profile, machine = namespace_details(namespace)
             for dirpath, dirnames, filenames in os.walk(base):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "_history"]
+                names = set(filenames)
                 for name in filenames:
                     if not name.endswith((".jsonl", ".json")):
                         continue
@@ -233,6 +271,8 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
                         entry = result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
                                                           logical_uid(agent, role, parts))
                     setattr(entry, tier, path)
+                    if machine is None and (sidecar := host_sidecar_name(name)) in names:
+                        entry.host_sidecar = Path(dirpath) / sidecar
     return mark_superseded(result)
 
 
@@ -269,6 +309,7 @@ def inventory_map(sources: dict[str, Path], *, strict: bool = False) -> dict[str
                     raise exc
             for dirpath, dirnames, filenames in os.walk(start, onerror=walk_error):
                 dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "_history")
+                names = set(filenames)
                 for name in sorted(filenames):
                     if not name.endswith((".jsonl", ".json")):
                         continue
@@ -283,8 +324,11 @@ def inventory_map(sources: dict[str, Path], *, strict: bool = False) -> dict[str
                         with path.open('rb'):
                             pass
                     rel = f"{namespace}/{'/'.join(parts)}"
+                    sidecar = host_sidecar_name(name)
                     result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
-                                              logical_uid(agent, role, parts), hot=path)
+                                              logical_uid(agent, role, parts), hot=path,
+                                              host_sidecar=Path(dirpath) / sidecar
+                                              if machine is None and sidecar in names else None)
     return mark_superseded(result)
 
 
