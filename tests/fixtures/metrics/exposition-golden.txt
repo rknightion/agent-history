@@ -787,6 +787,10 @@ agent_history_parse_issues_total{kind="parser_exception"} 5
 agent_history_parse_issues_total{kind="session_mismatch"} 10
 agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
+# HELP agent_history_recent_sessions Synthetic agent_history_recent_sessions.
+# TYPE agent_history_recent_sessions gauge
+agent_history_recent_sessions{machine_state="known"} 0.142857142857
+agent_history_recent_sessions{machine_state="missing"} 2.5
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge
 agent_history_rows{table="attachment"} 15
@@ -1932,6 +1936,10 @@ agent_history_parse_issues_total{kind="parser_exception"} 5
 agent_history_parse_issues_total{kind="session_mismatch"} 10
 agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
+# HELP agent_history_recent_sessions Synthetic agent_history_recent_sessions.
+# TYPE agent_history_recent_sessions gauge
+agent_history_recent_sessions{machine_state="known"} 0.142857142857
+agent_history_recent_sessions{machine_state="missing"} 2.5
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge
 agent_history_rows{table="attachment"} 15
@@ -3186,6 +3194,10 @@ agent_history_parse_issues_total{kind="parser_exception"} 5
 agent_history_parse_issues_total{kind="session_mismatch"} 10
 agent_history_parse_issues_total{kind="unknown_field"} 8.75
 agent_history_parse_issues_total{kind="unknown_type"} 0.857142857143
+# HELP agent_history_recent_sessions Synthetic agent_history_recent_sessions.
+# TYPE agent_history_recent_sessions gauge
+agent_history_recent_sessions{machine_state="known"} 0.142857142857
+agent_history_recent_sessions{machine_state="missing"} 2.5
 # HELP agent_history_rows Synthetic agent_history_rows.
 # TYPE agent_history_rows gauge
 agent_history_rows{table="attachment"} 15

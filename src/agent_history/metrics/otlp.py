@@ -82,6 +82,7 @@ agent_history_actionable_lag_bytes By -
 agent_history_parse_issues_total {issue} kind
 agent_history_unresolved_links {link} kind
 agent_history_dirty_sessions {session} -
+agent_history_recent_sessions {session} machine_state
 agent_history_rows {row} table
 agent_history_embed_pending_messages {chunk} -
 agent_history_embed_failed_inputs {input} -
@@ -268,6 +269,7 @@ SECTIONS = COLLECTORS | {
     "catalogue_embed_failures",
     "catalogue_embed_vectors",
     "catalogue_loop_health",
+    "catalogue_machine_gap",
 }
 TIERS = frozenset({"hot", "cold", "incoming", "conflicts"})
 EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", "inherit", "other"})
@@ -280,6 +282,7 @@ ENUMS: dict[tuple[str, str], frozenset[str]] = {
     ("agent_history_sources", "status"): frozenset(STATUSES),
     ("agent_history_parse_issues_total", "kind"): PARSE_ISSUE_KINDS,
     ("agent_history_unresolved_links", "kind"): frozenset({"spawn_child", "session_root"}),
+    ("agent_history_recent_sessions", "machine_state"): frozenset({"known", "missing"}),
     ("agent_history_rows", "table"): frozenset(TABLES),
     ("agent_sessions_filesystem_bytes", "kind"): frozenset({"total", "free", "available", "used"}),
     ("agent_sessions_filesystem_inodes", "kind"): frozenset({"total", "free"}),

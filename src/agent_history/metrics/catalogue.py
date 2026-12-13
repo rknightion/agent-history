@@ -153,6 +153,8 @@ GATED_SECTIONS = {
         "message",
         "lane",
     ),
+    # Recent shared-namespace sessions, by whether a machine was recorded.
+    "machine_gap": ("session",),
 }
 # Token per table: the file node (changes on TRUNCATE, VACUUM FULL, CLUSTER and rewriting ALTERs, none of
 # which move the tuple counters) and the cumulative insert, update and delete counts.
@@ -491,4 +493,28 @@ class CatalogueCollector:
             with self.section(conn, result, "loop_health") as gate:
                 if not gate.reused:
                     result.extend(loop_health.collect(conn))
+            with self.section(conn, result, "machine_gap") as gate:
+                if not gate.reused:
+                    # A standalone namespace carries its machine in its name, so only a shared
+                    # namespace can lack one. first_event_at is when the session began, not when
+                    # it was indexed: an upload of old sessions does not count.
+                    counts = dict(
+                        conn.execute(
+                            "SELECT machine IS NULL, count(*) FROM ah.session "
+                            "WHERE NOT is_stub AND namespace IS NOT NULL "
+                            "AND position('-standalone-' in namespace) = 0 "
+                            "AND first_event_at >= now() - interval '24 hours' GROUP BY 1"
+                        )
+                    )
+                    result.append(
+                        Family(
+                            "agent_history_recent_sessions",
+                            "gauge",
+                            "Sessions started in the last 24 hours in shared namespaces, by machine state.",
+                            (
+                                Sample((("machine_state", "known"),), counts.get(False, 0)),
+                                Sample((("machine_state", "missing"),), counts.get(True, 0)),
+                            ),
+                        )
+                    )
             return result

@@ -123,3 +123,31 @@ def test_truncate_is_seen_although_it_moves_no_tuple_counter(conn, scratch_catal
     # Only the file node differs: the insert, update and delete counters are all unchanged.
     (before,), (after,) = token, collector.cache["embed_failures"].token
     assert before[0] != after[0] and before[1:] == after[1:]
+
+
+def test_recent_sessions_count_only_shared_namespaces_started_in_the_last_day(
+    conn,
+    scratch_catalogue,  # noqa: F811 - imported fixture
+):
+    rows = [
+        # (uid, namespace, machine, is_stub, age): only the first three are counted.
+        ("a", "claude-personal", None, False, "1 hour"),
+        ("b", "claude-personal", "laptop", False, "2 hours"),
+        ("c", "codex-personal", None, False, "23 hours"),
+        ("d", "claude-standalone-laptop", "laptop", False, "1 hour"),
+        ("e", "claude-personal", None, False, "25 hours"),
+        ("f", "claude-personal", None, True, "1 hour"),
+    ]
+    for uid, namespace, machine, stub, age in rows:
+        conn.execute(
+            "INSERT INTO ah.session (agent, session_uid, is_stub, namespace, machine, first_event_at) "
+            "VALUES ('claude', %s, %s, %s, %s, now() - %s::interval)",
+            (uid, stub, namespace, machine, age),
+        )
+    flush_stats(conn)
+    conn.commit()
+    got = values(CatalogueCollector(scratch_catalogue.reader, clock=Clock()))
+    assert got["agent_history_recent_sessions"] == {
+        (("machine_state", "known"),): 1,
+        (("machine_state", "missing"),): 2,
+    }

@@ -237,6 +237,74 @@
     {
       "input_series": [
         {
+          "series": "agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}",
+          "values": "8x20"
+        },
+        {
+          "series": "agent_history_recent_sessions{machine_state=\"known\",job=\"agent-history-index\"}",
+          "values": "2x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "most recent sessions lack a machine",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0.8
+            }
+          ],
+          "expr": "(sum(agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}) / sum(agent_history_recent_sessions{job=\"agent-history-index\"}) > 0.5) and on() (sum(agent_history_recent_sessions{job=\"agent-history-index\"}) >= 5)"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}",
+          "values": "1x20"
+        },
+        {
+          "series": "agent_history_recent_sessions{machine_state=\"known\",job=\"agent-history-index\"}",
+          "values": "9x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "most recent sessions have a machine",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [],
+          "expr": "(sum(agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}) / sum(agent_history_recent_sessions{job=\"agent-history-index\"}) > 0.5) and on() (sum(agent_history_recent_sessions{job=\"agent-history-index\"}) >= 5)"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
+          "series": "agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}",
+          "values": "3x20"
+        },
+        {
+          "series": "agent_history_recent_sessions{machine_state=\"known\",job=\"agent-history-index\"}",
+          "values": "0x20"
+        }
+      ],
+      "interval": "1m",
+      "name": "a quiet day is too small a sample",
+      "promql_expr_test": [
+        {
+          "eval_time": "10m",
+          "exp_samples": [],
+          "expr": "(sum(agent_history_recent_sessions{machine_state=\"missing\",job=\"agent-history-index\"}) / sum(agent_history_recent_sessions{job=\"agent-history-index\"}) > 0.5) and on() (sum(agent_history_recent_sessions{job=\"agent-history-index\"}) >= 5)"
+        }
+      ]
+    },
+    {
+      "input_series": [
+        {
           "series": "agent_sessions_metrics_section_success_ratio{section=\"runs\",job=\"agent-history-index\"}",
           "values": "1x60"
         },

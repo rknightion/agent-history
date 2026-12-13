@@ -19,6 +19,7 @@ HEAVY = {
     "embed_failures": "count(*) FROM ah.embed_failure",
     "embed_vectors": "count(*) FROM ah.embedding",
     "loop_health": "SELECT w.repo, w.harness",
+    "machine_gap": "FROM ah.session WHERE NOT is_stub AND namespace IS NOT NULL",
 }
 TABLES = sorted({table for tables in GATED_SECTIONS.values() for table in tables})
 
@@ -132,6 +133,8 @@ class Connection:
             return Result([("indexed", 3 + self.db.value)])
         if "GROUP BY kind" in query:
             return Result([("json_error", 2)])
+        if "FROM ah.session WHERE NOT is_stub AND namespace IS NOT NULL" in query:
+            return Result([(True, 3 + self.db.value), (False, 2)])
         if "pg_class WHERE oid" in query:
             return Result([(7,)])
         return Result([(self.db.value,)])
@@ -208,7 +211,7 @@ def test_shared_tables_recompute_sections_unless_completed_scope_is_unchanged(da
     mark = len(database.log)
     clock.advance(61)
     render(collector)
-    assert database.heavy(mark) == ["links"]
+    assert database.heavy(mark) == ["links", "machine_gap"]
     database.touch("source_file")
     mark = len(database.log)
     clock.advance(61)
@@ -310,3 +313,12 @@ def test_completed_dependency_failure_and_relation_rewrite_never_reuse_stale_suc
     mark = len(database.log)
     render(collector)
     assert "loop_health" in database.heavy(mark)
+
+
+def test_recent_sessions_split_by_whether_the_machine_is_known(database):
+    collector, _ = build()
+    samples = render(collector)["agent_history_recent_sessions"]
+    assert {s.labels: s.value for s in samples} == {
+        (("machine_state", "known"),): 2,
+        (("machine_state", "missing"),): 3,
+    }
