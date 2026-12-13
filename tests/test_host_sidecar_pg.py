@@ -197,18 +197,6 @@ def test_a_session_fed_by_sources_with_different_machines_stays_unset(clean, tmp
     assert sessions[CLAUDE_SID] is None
 
 
-class _Recorder:
-    def __init__(self, inner):
-        self.inner, self.sql = inner, []
-
-    def execute(self, sql, *args):
-        self.sql.append(sql)
-        return self.inner.execute(sql, *args)
-
-    def __getattr__(self, name):
-        return getattr(self.inner, name)
-
-
 def test_session_fill_runs_once_a_pass(clean, tmp_path, monkeypatch):  # noqa: F811
     hot = tmp_path / "hot"
     place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
@@ -225,11 +213,37 @@ def test_session_fill_runs_once_a_pass(clean, tmp_path, monkeypatch):  # noqa: F
     # No late sidecar this pass: the set-based fill does not run at all.
     assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
     assert len(calls) == 1
-    rec = _Recorder(clean)
-    stats = load.RunStats()
+    # Recording a late machine writes nothing: only the end of the pass does.
     clean.execute("UPDATE ah.source_file SET machine = NULL")
     clean.commit()
     sid = clean.execute("SELECT id FROM ah.source_file LIMIT 1").fetchone()[0]
-    load._fill_machine(rec, sid, "host-a", stats)
-    assert stats.machines_filled == 1
-    assert not any("ah.session" in s for s in rec.sql)
+    stats = load.RunStats()
+    load._fill_machine(sid, "host-a", stats)
+    assert stats.machine_fills == {sid: "host-a"}
+    assert (
+        clean.execute("SELECT count(*) FROM ah.source_file WHERE machine IS NOT NULL").fetchone()[0]
+        == 0
+    )
+
+
+def test_an_interrupted_pass_fills_on_the_next(clean, tmp_path, monkeypatch):  # noqa: F811
+    hot = tmp_path / "hot"
+    place(hot, CLAUDE, FIXTURES / f"claude/projects/-home-tester-repo/{CLAUDE_SID}.jsonl", None)
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sidecar(hot, CLAUDE, "host-a")
+    with monkeypatch.context() as m:
+
+        def boom(_conn):
+            raise RuntimeError("interrupted")
+
+        m.setattr(load, "_fill_session_machines", boom)
+        with pytest.raises(RuntimeError):
+            load.refresh(clean, hot, None, log=lambda *_: None)
+    clean.rollback()
+    sources, sessions = machines(clean)
+    assert sources[f"{CLAUDE}.jsonl"] is None
+    assert sessions[CLAUDE_SID] is None
+    assert load.refresh(clean, hot, None, log=lambda *_: None).errors == 0
+    sources, sessions = machines(clean)
+    assert sources[f"{CLAUDE}.jsonl"] == "host-a"
+    assert sessions[CLAUDE_SID] == "host-a"
