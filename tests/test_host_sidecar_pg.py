@@ -114,11 +114,11 @@ def sidecar(hot: Path, stem: str, machine: str) -> None:
     (hot / f"{stem}.host.json").write_text(json.dumps({"version": 1, "machine": machine}) + "\n")
 
 
-def machines(conn):
+def machines(db):
     return (
-        dict(conn.execute("SELECT rel_path, machine FROM ah.source_file").fetchall()),
+        dict(db.execute("SELECT rel_path, machine FROM ah.source_file").fetchall()),
         dict(
-            conn.execute(
+            db.execute(
                 "SELECT session_uid, machine FROM ah.session WHERE session_uid = ANY(%s)"
                 " AND parent_session_id IS NULL",
                 ([CLAUDE_SID, CODEX_SID, STANDALONE_SID],),
@@ -139,7 +139,9 @@ def test_a_sidecar_arriving_after_indexing_fills_the_machine_without_a_reparse(c
     assert result.errors == 0
     assert machines(clean) == ({f"{CLAUDE}.jsonl": "host-a"}, {CLAUDE_SID: "host-a"})
     assert clean.execute("SELECT count(*) FROM ah.message").fetchone() == messages
-    assert clean.execute("SELECT indexed_offset, line_count FROM ah.source_file").fetchall() == parsed
+    assert (
+        clean.execute("SELECT indexed_offset, line_count FROM ah.source_file").fetchall() == parsed
+    )
 
 
 def test_a_later_sidecar_never_replaces_a_machine_already_set(clean, tmp_path):  # noqa: F811
