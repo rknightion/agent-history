@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.24.0](https://github.com/rknightion/agent-history/compare/v0.23.0...v0.24.0) (2026-12-13)
+
+
+### Features
+
+* **load:** fill a NULL machine from a late host sidecar ([#345](https://github.com/rknightion/agent-history/issues/345)) ([551675e](https://github.com/rknightion/agent-history/commit/551675e7849266ebb93528008a1240a2dbf0e7db))
+* **metrics:** report recent shared-namespace sessions with no machine ([#344](https://github.com/rknightion/agent-history/issues/344)) ([a1cdfd4](https://github.com/rknightion/agent-history/commit/a1cdfd42c27282f6197ab23a3a5c43643f42f85b))
+* price GPT-6.3 Astra ([#342](https://github.com/rknightion/agent-history/issues/342)) ([5283d33](https://github.com/rknightion/agent-history/commit/5283d33e3609befbccf6172c63df511613d190ea))
+
 ## [0.23.0](https://github.com/rknightion/agent-history/compare/v0.22.0...v0.23.0) (2026-12-13)
 
 
