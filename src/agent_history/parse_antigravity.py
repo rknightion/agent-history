@@ -72,7 +72,18 @@ SUFFIX = ".agy.jsonl"
 # whose stored version differs (the files own all their rows).
 # 2: call_mcp_tool records its MCP server and tool.
 # 3: CHECKPOINT records compaction pre_tokens and compaction LlmCallRow usage.
-PARSER_VERSION = "3"
+# 4: the session's model_provider, named from its latest planner model.
+PARSER_VERSION = "4"
+
+# agy records no provider, only each planner response's model id. The id's family names the vendor
+# that serves it; a family not listed leaves the provider unset rather than guessing.
+MODEL_PROVIDERS = (("gemini-", "google"), ("claude-", "anthropic"))
+
+
+def model_provider(model: str | None) -> str | None:
+    lowered = model.lower() if model else ""
+    return next((vendor for prefix, vendor in MODEL_PROVIDERS if lowered.startswith(prefix)), None)
+
 
 # Record kind -> the envelope field that carries its body.
 RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
@@ -316,6 +327,7 @@ class AntigravityParser:
                     cli_version_first=self.s["version"],
                     cli_version_last=self.s["version"],
                     entrypoint="antigravity",
+                    model_provider=model_provider(self.s["model"]),
                     first_event_at=self._first,
                     last_event_at=self._last,
                     first_human_at=self._first_human,

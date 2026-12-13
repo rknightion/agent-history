@@ -669,8 +669,10 @@ session row until a rebuild, as OpenCode's legacy lanes do.
 
 - Session `(antigravity, conversationId, '')` for every conversation. `cwd` is the first path of the
   `hook` workspace record, else `history`, else `cli_log`; `cli_version_*` = `agyVersion`;
-  `entrypoint` `antigravity`. A conversation whose step 0 is a `SYSTEM_MESSAGE` from
-  `sender=<id>` is a subagent of `<id>` (`is_subagent`, `parent_session_uid`, `spawn_kind`
+  `entrypoint` `antigravity`; `model_provider` from the latest planner response's model id (`gemini-` is
+  `google`, `claude-` is `anthropic`, any other family stays NULL), because agy records no provider (parser
+  version 4 added this and reparses every raw file once). The session table has no model column.
+  A conversation whose step 0 is a `SYSTEM_MESSAGE` from `sender=<id>` is a subagent of `<id>` (`is_subagent`, `parent_session_uid`, `spawn_kind`
   `subagent`). Parent, root, depth, the spawn link and, for a lane with no workspace, the nearest
   ancestor's `cwd` are resolved after each pass with OpenCode's native lineage, so a child indexed
   before its parent (at any depth) links when the parent arrives. The `cwd` precedence holds across
