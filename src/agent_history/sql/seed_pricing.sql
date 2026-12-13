@@ -9,6 +9,7 @@ SET search_path = ah, public;
 
 INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_per_mtok, cache_write_per_mtok,
                            cache_write_1h_per_mtok, output_per_mtok, source) VALUES
+    ('gpt-6.3-astra',            '2000-01-01',  8.00, 0.40,  10.00, NULL, 40.00, 'openai pricing 2026-12-13 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),
     ('gpt-6.2-astra',            '2000-01-01',  8.00, 0.40,  10.00, NULL, 40.00, 'openai pricing 2026-11-23 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),
     ('gpt-6-astra',              '2000-01-01', 10.00, 1.00,  12.50, NULL, 50.00, 'openai pricing 2026-09-25'),
     ('gpt-6.2-sol',              '2000-01-01',  2.00, 0.10,   2.50, NULL, 10.00, 'openai pricing 2026-11-23 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),

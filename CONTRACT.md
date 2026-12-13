@@ -1144,7 +1144,7 @@ the list price times `ah.price_factor(namespace, day)`, the multiplier of the na
 `ah.price_adjustment` row in effect on that day (1 when it has none), and the service tier multiplier.
 The [OpenAI API token rates](https://developers.openai.com/api/docs/pricing) put Fast (`priority`
 or `fast`) at 2× Standard. GPT-6.2 Astra and Sol Ultrafast use 3× through the pricing day of
-2027-02-28 and 6× from 2027-03-01. GPT-6 Astra and GPT-6.1 Sol Ultrafast use 6×.
+2027-02-28 and 6× from 2027-03-01. GPT-6 Astra and GPT-6.1 Sol Ultrafast use 6×. GPT-6.3 Astra has no Ultrafast tier.
 These USD estimates are based on known rates and tier evidence. Subscription allowance and credit
 consumption follow the account's own terms. A model with no catalogue price falls back to
 `recorded`, the sum of the calls' `llm_call.cost_usd` when every call recorded one,

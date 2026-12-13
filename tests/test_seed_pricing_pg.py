@@ -31,13 +31,15 @@ MODEL_61 = "gpt-6.1-sol"
 RATE_61 = (Decimal("2.00"), Decimal("0.10"), Decimal("2.50"), None, Decimal("10.00"))
 
 
-# The vendor list prices of the models added from the pricing pages on 2026-11-23, USD per million
+# The vendor list prices of the models added from the pricing pages, on 2026-11-23 unless SOURCE_DATES
+# says otherwise, USD per million
 # tokens: input, cached input, cache write, 1-hour cache write, output. The OpenAI page publishes a
 # 12-hour write price, which no column models, so the 1-hour column stays NULL for those rows.
 NEW_RATES = {
     "gpt-6.2-sol": (Decimal("2.00"), Decimal("0.10"), Decimal("2.50"), None, Decimal("10.00")),
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), None, Decimal("5.00")),
     "gpt-6.2-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
+    "gpt-6.3-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
     "claude-fable-5-2": (
         Decimal("8.00"),
         Decimal("0.20"),
@@ -46,6 +48,7 @@ NEW_RATES = {
         Decimal("40.00"),
     ),
 }
+SOURCE_DATES = {"gpt-6.3-astra": "2026-12-13"}
 
 
 def insert_session(conn, model):
@@ -243,7 +246,8 @@ def test_explicit_seed_prices_each_added_model_with_a_dated_source(model):
             (model,),
         ).fetchall()
         assert [row[:6] for row in rows] == [(*NEW_RATES[model], "2000-01-01")]
-        assert re.fullmatch(r"(openai|anthropic) pricing 2026-11-23 \(.+\)", rows[0][6])
+        date = SOURCE_DATES.get(model, "2026-11-23")
+        assert re.fullmatch(rf"(openai|anthropic) pricing {date} \(.+\)", rows[0][6])
         # 1M uncached input, 1M cached input and 1M output tokens.
         total = NEW_RATES[model][0] + NEW_RATES[model][1] + NEW_RATES[model][4]
         assert cost(conn, session) == (1, None, total, total)
@@ -365,6 +369,7 @@ def test_gpt_62_speed_tier_rates(catalogue):
     cases = [
         ("gpt-6.2-sol", "priority", "2026-12-02", Decimal(20)),
         ("gpt-6.2-astra", "fast", "2026-12-02", Decimal(80)),
+        ("gpt-6.3-astra", "fast", "2026-12-13", Decimal(80)),
         ("gpt-6.2-sol", "ultrafast", "2027-02-28", Decimal(30)),
         ("gpt-6.2-astra", "ultrafast", "2027-03-01", Decimal(240)),
         ("gpt-6.2-sol", None, "2026-12-02", Decimal(10)),
