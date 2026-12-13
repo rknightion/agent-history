@@ -452,7 +452,7 @@ def test_invalid_status_is_known_and_leaves_the_result_unsettled(tmp_path):
 def test_checkpoint_tokens_populate_pre_tokens_and_compaction_llm_call(tmp_path):
     from agent_history import parse_antigravity
 
-    assert parse_antigravity.PARSER_VERSION == "3"
+    assert parse_antigravity.PARSER_VERSION == "4"
     c = ag.ROOT
     records = [
         ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>start</USER_REQUEST>"),
@@ -515,3 +515,35 @@ def test_checkpoint_tokens_populate_pre_tokens_and_compaction_llm_call(tmp_path)
         c3["output"],
     ) == ("compaction", "synthetic-compactor", None, None, 400)
     assert f"{c}:4:compaction" not in calls
+
+
+def test_model_provider_follows_the_latest_planner_model(tmp_path):
+    """agy records no provider, only the model of each planner response: the session's provider is
+    the one the latest model belongs to, and a model of no known family leaves it unset."""
+
+    def planner(cid: str, index: int, model: str | None) -> dict:
+        fields = {"model": model} if model else {}
+        return ag.step(cid, index, "PLANNER_RESPONSE", "MODEL", content="ok", **fields)
+
+    def prompt(cid: str) -> dict:
+        return ag.step(
+            cid, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"
+        )
+
+    cases = {
+        "agygemini0001synth": (["gemini-9-synthetic-high"], "google"),
+        "agyclaude0002synth": (["claude-synthetic-medium"], "anthropic"),
+        "agyswitch0003synth": (
+            ["gemini-9-synthetic-high", "claude-synthetic-medium"],
+            "anthropic",
+        ),
+        "agyunknown004synth": ([ag.MODEL], None),
+        "agynomodel005synth": ([None], None),
+    }
+    store = MemStore()
+    for cid, (models, _) in cases.items():
+        records = [prompt(cid)] + [planner(cid, i, m) for i, m in enumerate(models, start=1)]
+        parse(ag.write(tmp_path, cid, records), store)
+    providers = {r["session"].session_uid: r["model_provider"] for r in store.rows("session")}
+    assert providers == {cid: expected for cid, (_, expected) in cases.items()}
+    assert issues(store) == []
