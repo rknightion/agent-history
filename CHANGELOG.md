@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.0](https://github.com/rknightion/agent-history/compare/v0.22.0...v0.23.0) (2026-12-13)
+
+
+### Features
+
+* **load:** fill the machine of shared namespaces from host sidecars ([#339](https://github.com/rknightion/agent-history/issues/339)) ([23adcfc](https://github.com/rknightion/agent-history/commit/23adcfc9d88afef671d4cd213e4ad348e4807df4))
+
+
+### Documentation
+
+* **dashboards:** neutral wording in two code comments ([#340](https://github.com/rknightion/agent-history/issues/340)) ([4acee46](https://github.com/rknightion/agent-history/commit/4acee46e278151ccce0bc7dfe3be0563d3a0197b))
+
 ## [0.22.0](https://github.com/rknightion/agent-history/compare/v0.21.2...v0.22.0) (2026-12-13)
 
 
