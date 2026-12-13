@@ -3529,7 +3529,7 @@ tab(
 )
 
 # ==========================================================================
-# TAB: Jevgrep (jg, the Jev-ranked code search in rob/agents; derived from tool I/O, nothing extra collected)
+# TAB: Jevgrep (jg, the Jev-ranked code search in the private estate repository; derived from tool I/O, nothing extra collected)
 # ==========================================================================
 # A jg run is a Claude Bash call or a Codex CommandExecution whose command invokes `jg` as a command
 # word (start of the command, or after whitespace, ; & | or (). The command is unwrapped from the
@@ -3538,7 +3538,7 @@ tab(
 # headline panels count only runs whose output carries a jg or wrapper message; the rest are shown
 # as "no jg output" in the result chart and the log.
 # The result comes from jg's own stdout: "Jevgrep: N relevant files[; discovery incomplete]." for a
-# search, "Jev connection verified" for doctor, and the rob/agents wrapper's "jg: refusing to search".
+# search, "Jev connection verified" for doctor, and the private wrapper's "jg: refusing to search".
 JG_WORD = r"(^|[\s;&|(])jg\s"
 JG_ADMIN = r"(^|[\s;&|(])jg\s+(doctor|auth|skill|--version|--help|-h)"
 # The session that built and tested jg (2026-09-27): its test runs and greps are not usage.
