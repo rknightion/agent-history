@@ -450,6 +450,8 @@ def check_rebuild_sources(conn: psycopg.Connection, sources: dict[str, Path],
         for rel, cold_entry in cold_entries.items():
             if rel in entries:
                 entries[rel].cold = cold_entry.path
+                if entries[rel].host_sidecar is None:
+                    entries[rel].host_sidecar = cold_entry.host_sidecar
             else:
                 cold_entry.cold, cold_entry.hot = cold_entry.path, None
                 entries[rel] = cold_entry
@@ -2640,6 +2642,8 @@ def rebuild(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                 for rel, entry in strict_hot.items():
                     if rel in source_entries:
                         entry.cold = source_entries[rel].cold
+                        if entry.host_sidecar is None:
+                            entry.host_sidecar = source_entries[rel].host_sidecar
                     source_entries[rel] = entry
         else:
             source_entries = inventory(hot, cold, strict=True)

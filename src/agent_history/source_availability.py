@@ -10,6 +10,8 @@ import stat
 import time
 from pathlib import Path
 
+from .load import host_sidecar_name
+
 CENSUS_INTERVAL = 3600
 CENSUS_KEY = "cold_availability_census"
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -139,6 +141,14 @@ def reconcile(conn, entries, existing, sources, cold_sources, log=print):
             entry.cold = (
                 root / Path(rel).relative_to(ns) if available and root is not None else None
             )
+            if (
+                entry.cold is not None
+                and entry.host_sidecar is None
+                and entry.namespace_machine is None
+            ):
+                # A shared namespace's sidecar may already be pruned to the archive; reading is bounded
+                # and refuses anything but a small regular file, so an absent one names no machine.
+                entry.host_sidecar = entry.cold.with_name(host_sidecar_name(entry.cold.name))
             if prior is not None and prior["available_cold"] != available:
                 changes.append((prior["id"], available))
     # A first census can update the whole catalogue. Avoid per-file parser transactions and reads.
