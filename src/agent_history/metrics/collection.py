@@ -76,6 +76,7 @@ PUBLIC_MODELS = frozenset(
         "gemini-4-neon-low",
         "gemini-4-hydrogen-tiered-high",
         "gemini-4-hydrogen-tiered-xhigh",
+        "deepseek/deepseek-flash",
     }
 )
 

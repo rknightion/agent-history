@@ -66,6 +66,7 @@ def test_the_seed_names_the_models_it_prices():
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
         "claude-opus-5-5-medium",
+        "deepseek/deepseek-flash",
         "gpt-6.2-sol",
     } | GEMINI_MODELS <= set(PRICED_MODELS)
 
