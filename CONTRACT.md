@@ -1475,10 +1475,12 @@ A `report` or `final_message` without a fenced block is a return only when its f
 `{"status": <status>, "form": "status_line"}` and nothing else of the message is projected. No status is
 inferred from any other text. Lanes indexed before these two sources are re-read once, in bounded batches
 behind a transactional cursor, without a rebuild.
-A v2 or v3 block (`"v"` the JSON integer 2 or 3, with `lane` and `status` in
-`complete|partial|blocked|failed`) is stored whole and gives `return_status` only when both are valid;
-an object with any other `v` is stored whole with no `return_status`; the earlier free-form object (no
-`v`) keeps any string `status`. The block's JSON is decoded, so a fence inside a string never ends it;
+A versioned block needs a non-blank string `lane` and a JSON integer `v`. Version 2 accepts
+`complete|partial|blocked|failed`. Version 3 also accepts `candidate` for a change awaiting checks.
+Every object is stored whole. A new block with an invalid version, lane or status clears an earlier
+`return_status`. A refresh with no return preserves the previous pair. This change starts no historical
+replay. The earlier free-form object (no `v`) keeps any string `status`.
+The block's JSON is decoded, so a fence inside a string never ends it;
 the closing fence may sit on its own line or end the JSON's last line, and CRLF line endings are
 accepted. `ah.lane.lane_name` is the `lane` of the latest valid v2 or v3 block when the lane has one, else the
 spawn name, agent path or agent type as before.

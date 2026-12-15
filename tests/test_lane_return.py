@@ -73,7 +73,7 @@ def test_only_supported_integer_versions_give_status(version):
     assert parse_lane_return(block(value)) == (value, None)
 
 
-@pytest.mark.parametrize("status", ["complete", "partial", "blocked", "failed"])
+@pytest.mark.parametrize("status", ["complete", "candidate", "partial", "blocked", "failed"])
 @pytest.mark.parametrize("form", ["patch", "sha"])
 def test_v3_final_message_through_pi_parser(tmp_path, status, form):
     from agent_history.memstore import MemStore, run_file
@@ -130,6 +130,13 @@ def test_v3_final_message_through_pi_parser(tmp_path, status, form):
     assert (parsed, return_status) == (value, status)
     assert (parsed["lane"], parsed["task"]) == ("parser", "TASK-123")
     assert parsed[form] == value[form]
+
+
+def test_candidate_is_versioned_and_requires_a_lane():
+    for fields in [{"v": 2}, {"v": 3, "lane": "  "}, {"v": 3, "lane": None}]:
+        value = {**V2, "status": "candidate", **fields}
+        assert parse_lane_return(block(value)) == (value, None)
+    assert parse_status_line("Status: candidate") is None
 
 
 @pytest.mark.parametrize("bad", [{"lane": 7}, {"status": "accepted"}, {"status": None}])

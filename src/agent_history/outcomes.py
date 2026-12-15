@@ -1,0 +1,290 @@
+"""Compare declared handovers with observed call settings and explicit root evidence."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from datetime import datetime
+
+from . import run_refusals
+from .loops import lane_status
+
+# One snapshot for sessions, root dispatches and root tool output. Never send transcripts or
+# command lines to the report. Read the recorded return, not the historical status projection.
+SQL = """
+WITH runs AS (
+    -- An unfinished launch's fallback end is only the root's last observed event.
+    SELECT r.id AS run, r.root_session_id AS root, r.launch_ts,
+           COALESCE(CASE WHEN live.status='finished' THEN r.end_ts END,'infinity') AS end_ts,
+           s.namespace, s.profile
+    FROM ah.loop_run r JOIN ah.session s ON s.id=r.root_session_id
+    LEFT JOIN ah.loops live USING (launch_uid)
+    WHERE r.id=ANY({ids}) AND ({ns} IS NULL OR s.namespace=ANY({ns}))
+), roots AS (
+    SELECT * FROM runs
+    UNION ALL
+    SELECT r.run, s.id, r.launch_ts, r.end_ts, s.namespace, s.profile
+    FROM runs r JOIN ah.session s ON s.loop_run_id=r.run AND s.loop_link_method='relaunch'
+    WHERE s.id<>r.root AND ({ns} IS NULL OR s.namespace=ANY({ns}))
+), members AS (
+    SELECT r.run, r.root AS sid, r.launch_ts, r.end_ts, r.namespace, r.profile,
+           'root' AS role, NULL::jsonb AS raw FROM roots r
+    UNION ALL
+    SELECT r.run, s.id, r.launch_ts, r.end_ts, s.namespace, s.profile, l.role, l.lane_return
+    FROM runs r
+    JOIN ah.lane l ON l.loop_run_id=r.run
+    JOIN ah.session s ON s.id=l.session_id
+    WHERE EXISTS (SELECT 1 FROM roots x WHERE x.run=r.run AND x.namespace=s.namespace)
+      AND NOT EXISTS (SELECT 1 FROM roots x WHERE x.run=r.run AND x.root=s.id)
+), spawns AS (
+    SELECT r.run, p.child_session_id, p.spawned_at, p.requested_model, p.reasoning_effort
+    FROM roots r JOIN ah.subagent_spawn p ON p.parent_session_id=r.root
+    WHERE p.spawned_at>=r.launch_ts AND p.spawned_at<r.end_ts
+      AND (p.child_session_id IS NOT NULL OR p.launch_status IN ('launched','async_launched'))
+      AND (p.child_session_id IS NULL OR EXISTS (
+        SELECT 1 FROM ah.session c WHERE c.id=p.child_session_id AND c.namespace=r.namespace))
+      AND coalesce(p.launch_status,'') NOT IN ('error','failed')
+), sessions AS (
+    SELECT m.run, m.sid, m.namespace, m.profile, m.role, s.agent,
+           (SELECT jsonb_object_agg(k,v) FROM jsonb_each(
+               CASE WHEN jsonb_typeof(m.raw)='object' THEN m.raw END) AS raw(k,v)
+            WHERE k IN ('v','lane','status','task','sha','patch_sha256')) AS raw,
+           (SELECT jsonb_agg(DISTINCT jsonb_build_array(p.requested_model,p.reasoning_effort))
+            FROM spawns p WHERE p.run=m.run AND p.child_session_id=m.sid) AS requests,
+           (SELECT jsonb_agg(groups) FROM (
+               SELECT c.model, c.effort, c.requested_model, count(*) AS calls
+               FROM ah.llm_call c
+               WHERE c.session_id=m.sid AND c.ts>=m.launch_ts AND c.ts<m.end_ts
+                 AND c.model IS DISTINCT FROM '<synthetic>' AND NOT c.is_api_error
+                 AND c.stop_reason IS DISTINCT FROM 'usage:subagent'
+               GROUP BY 1,2,3 ORDER BY 1,2,3
+           ) groups) AS settings
+    FROM members m JOIN ah.session s ON s.id=m.sid
+)
+SELECT run, 'session' AS kind, NULL::timestamptz AS at, NULL::text AS args,
+       row_to_json(s)::text AS payload, NULL::bigint AS sequence FROM sessions s
+UNION ALL
+SELECT run,'spawn',spawned_at,NULL,NULL,NULL FROM spawns
+UNION ALL
+SELECT r.run, io.agent, io.ts, io.input_text, o.body, io.id
+FROM roots r JOIN ah.tool_io io ON io.session_id=r.root AND io.namespace=r.namespace
+CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(io.stdout_text,''),io.output_text) AS body) o
+WHERE io.ts>=r.launch_ts AND io.ts<r.end_ts AND io.kind='call'
+  AND io.tool_name IN ('bash','Bash','run_command','exec_command')
+  AND io.input_truncated IS NOT TRUE AND io.output_truncated IS NOT TRUE
+  AND octet_length(io.input_text)<=16384 AND octet_length(o.body)<=120000
+  AND (o.body LIKE '%"outcomes"%' OR o.body LIKE '%"capacity"%')
+ORDER BY run, at NULLS FIRST, sequence
+"""
+
+
+def _setting(values):
+    known = {value for value in values if value}
+    if not known:
+        return "unknown"
+    if len(known) > 1 or not all(values):
+        return "mixed"
+    return known.pop()
+
+
+def _digest(value, length=40):
+    if isinstance(value, str) and re.fullmatch(f"[a-fA-F0-9]{{{length}}}", value):
+        return value.lower()
+    return None
+
+
+def _session(record):
+    groups = record.pop("settings") or []
+    requests = record.pop("requests") or []
+    raw = record.pop("raw") or {}
+    model = _setting([g["model"] for g in groups])
+    effort = _setting([g["effort"] for g in groups])
+    requested = [m for m, _ in requests]
+    if not any(requested):
+        requested = [g["requested_model"] for g in groups]
+    status = lane_status(raw)
+    return dict(
+        **record,
+        calls=sum(g["calls"] for g in groups),
+        settings=groups,
+        requested_model=_setting(requested),
+        requested_effort=_setting([e for _, e in requests]),
+        model=model,
+        effort=effort,
+        status=status,
+        task=raw.get("task") if isinstance(raw.get("task"), str) else None,
+        sha=_digest(raw.get("sha")) if status else None,
+        patch_sha256=_digest(raw.get("patch_sha256"), 64) if status else None,
+    )
+
+
+def _count(n):
+    return type(n) is int and n >= 0
+
+
+def _name(value):
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _capacity(run, data, event_at):
+    cap = data.get("capacity")
+    if not isinstance(cap, dict):
+        return None
+    when = data.get("at")
+    try:
+        at = datetime.fromisoformat(when)
+    except ValueError, TypeError:
+        return None
+    if not at.tzinfo or abs((at - event_at).total_seconds()) > 120:
+        return None
+    return {
+        "run": run,
+        "at": when,
+        "effective_ceiling": cap.get("effective_ceiling"),
+        "ceiling_source": cap.get("ceiling_source"),
+        "live": cap.get("live"),
+        "runnable": cap.get("runnable"),
+        "held_tasks": cap.get("held_tasks", data.get("held_tasks")),
+        "hold_reasons": cap.get("hold_reasons", data.get("hold_reasons")),
+        "dispatched_at": None,
+        "dispatch_delay_s": None,
+    }
+
+
+def _evidence(events):
+    latest = {}
+    capacity = {}
+    previous = {}
+    for row in events:
+        run = int(row["run"])
+        event_at = datetime.fromisoformat(row["at"])
+        if row["kind"] == "spawn":
+            # Count one dispatch per observed interval. A later snapshot closes the interval
+            # even if no work was dispatched, so elapsed time never crosses a known hold.
+            if cap := previous.pop(run, None):
+                live, limit, ready = (cap[k] for k in ("live", "effective_ceiling", "runnable"))
+                delay = (event_at - datetime.fromisoformat(cap["at"])).total_seconds()
+                if (
+                    all(_count(n) for n in (live, limit, ready))
+                    and ready
+                    and live < limit
+                    and delay >= 0
+                ):
+                    cap["dispatched_at"] = row["at"]
+                    cap["dispatch_delay_s"] = delay
+            continue
+        command = run_refusals._invocation(row["kind"], run_refusals._object(row["args"]))
+        if not command or not command[1]:
+            continue
+        body = row["payload"]
+        if row["kind"] == "codex" and (frame := run_refusals.CODEX_FRAME.match(body)):
+            if int(frame[1]):
+                continue
+            body = body[frame.end() :]
+        try:
+            data = json.loads(body, object_pairs_hook=run_refusals._unique)
+        except ValueError, RecursionError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if (
+            command[0] == "run-coordinator"
+            and (cap := _capacity(run, data, event_at))
+            and (run, cap["at"]) not in capacity
+        ):
+            previous[run] = capacity[run, cap["at"]] = cap
+        if command[0] != "run-drive" or not isinstance(data.get("outcomes"), list):
+            continue
+        # One observation can carry several origins for the same final head. Replace all
+        # earlier origins for that PR together, so stale heads cannot survive a repair.
+        observed = defaultdict(list)
+        for item in data["outcomes"]:
+            if not isinstance(item, dict):
+                continue
+            repo, pr = item.get("repo"), item.get("pr")
+            if not (
+                isinstance(repo, str)
+                and re.fullmatch(r"[\w.-]+/[\w.-]+", repo)
+                and _count(pr)
+                and pr
+            ):
+                continue
+            group = observed[run, repo.lower(), pr]
+            if item not in group:
+                group.append(item)
+        latest.update(observed)
+    return latest, list(capacity.values())
+
+
+def _link(session, latest):
+    """Only an unambiguous full commit or patch digest joins a task to a PR."""
+    sha, patch = session["sha"], session["patch_sha256"]
+    matches = []
+    for (run, repo, pr), items in latest.items():
+        if run != session["run"]:
+            continue
+        heads = {_digest(i.get("head")) for i in items}
+        for item in items:
+            commit, digest = _digest(item.get("sha")), _digest(item.get("patch_sha256"), 64)
+            if (sha and sha == commit or patch and patch == digest) and not (
+                sha and commit and sha != commit or patch and digest and patch != digest
+            ):
+                if len(heads) != 1:
+                    return
+                matches.append((repo, pr, item, len(items) > 1))
+    if len(matches) != 1:
+        return
+    repo, pr, item, shared = matches[0]
+    head, review = _digest(item.get("head")), _digest(item.get("review_head"))
+    session.update(repo=repo, pr=pr, sha=sha or _digest(item.get("sha")), head=head, shared=shared)
+    if head:
+        session.update(
+            review_head=review,
+            review_changed=review != head if review else None,
+            verdict=_name(item.get("verdict")) if review == head else None,
+            checks=_name(item.get("checks")),
+            merged=item.get("merged") if isinstance(item.get("merged"), bool) else None,
+            repairs=item.get("repairs") if _count(item.get("repairs")) else None,
+        )
+
+
+def report(ids, ns, query):
+    """Return scoped launch observations. Never substitute process completion for a result."""
+    sessions, events = [], []
+    for row in query(SQL.format(ids=ids, ns=ns), {}):
+        if row["kind"] == "session":
+            sessions.append(_session(json.loads(row["payload"])))
+        else:
+            events.append(row)
+    latest, capacity = _evidence(events)
+    heads = defaultdict(list)
+    for s in sessions:
+        _link(s, latest)
+        if s.get("head"):
+            heads["github.com/" + s["repo"], s["head"]].append(s)
+    if heads:
+        # CI context belongs to the repository collector, not the launching agent profile.
+        targets = [{"repo_slug": r, "head_sha": h} for r, h in heads]
+        counts = query(
+            """
+            SELECT t.*,count(c.run_id) AS runs
+            FROM jsonb_to_recordset(:'targets'::jsonb) t(repo_slug text,head_sha text)
+            LEFT JOIN ah.ci_run c USING(repo_slug,head_sha)
+            GROUP BY 1,2
+        """,
+            {"targets": json.dumps(targets)},
+        )
+        for row in counts:
+            linked = heads[row["repo_slug"], row["head_sha"]]
+            for session in linked:
+                session["ci_runs"] = int(row["runs"])
+                session["shared"] |= len(linked) > 1
+    sessions.sort(key=lambda s: (s["run"], s["role"] != "root", s["sid"]))
+    lanes = [s for s in sessions if s["role"] != "root"]
+    gaps = {
+        field: sum(s.get(field) is None for s in lanes)
+        for field in ("status", "task", "sha", "head", "checks", "verdict", "merged", "repairs")
+    }
+    gaps["ci_runs"] = sum(not s.get("ci_runs") for s in lanes)
+    return {"sessions": sessions, "capacity": capacity, "missing": gaps}
