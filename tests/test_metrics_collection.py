@@ -52,7 +52,9 @@ def test_trusted_labels_through_shared_and_mcp_loader(tmp_path, monkeypatch):
 SEED_PRICING = files("agent_history").joinpath("sql/seed_pricing.sql").read_text(encoding="utf-8")
 PRICED_MODELS = re.findall(r"^    \('([^']+)',", SEED_PRICING, re.MULTILINE)
 GEMINI_MODELS = {
+    "gemini-4-neon-xhigh",
     "gemini-4-neon-high",
+    "gemini-4-neon-medium",
     "gemini-4-neon-low",
     "gemini-4-hydrogen-tiered-high",
     "gemini-4-hydrogen-tiered-xhigh",
@@ -60,9 +62,12 @@ GEMINI_MODELS = {
 
 
 def test_the_seed_names_the_models_it_prices():
-    assert {"claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol"} | GEMINI_MODELS <= set(
-        PRICED_MODELS
-    )
+    assert {
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-opus-5-5-medium",
+        "gpt-6.2-sol",
+    } | GEMINI_MODELS <= set(PRICED_MODELS)
 
 
 @pytest.mark.parametrize("model", PRICED_MODELS)
