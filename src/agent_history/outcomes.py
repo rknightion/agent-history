@@ -14,20 +14,33 @@ from .loops import lane_status
 # command lines to the report. Read the recorded return, not the historical status projection.
 SQL = """
 WITH runs AS (
-    SELECT r.id AS run, r.root_session_id AS root, r.launch_ts, r.end_ts, s.namespace, s.profile
+    -- An unfinished launch's fallback end is only the root's last observed event.
+    SELECT r.id AS run, r.root_session_id AS root, r.launch_ts,
+           COALESCE(CASE WHEN live.status='finished' THEN r.end_ts END,'infinity') AS end_ts,
+           s.namespace, s.profile
     FROM ah.loop_run r JOIN ah.session s ON s.id=r.root_session_id
+    LEFT JOIN ah.loops live USING (launch_uid)
     WHERE r.id=ANY({ids}) AND ({ns} IS NULL OR s.namespace=ANY({ns}))
-), members AS (
-    SELECT r.*, r.root AS sid, 'root' AS role, NULL::jsonb AS raw FROM runs r
+), roots AS (
+    SELECT * FROM runs
     UNION ALL
-    SELECT r.*, l.session_id, l.role, l.lane_return FROM runs r
+    SELECT r.run, s.id, r.launch_ts, r.end_ts, s.namespace, s.profile
+    FROM runs r JOIN ah.session s ON s.loop_run_id=r.run AND s.loop_link_method='relaunch'
+    WHERE s.id<>r.root AND ({ns} IS NULL OR s.namespace=ANY({ns}))
+), members AS (
+    SELECT r.run, r.root AS sid, r.launch_ts, r.end_ts, r.namespace, r.profile,
+           'root' AS role, NULL::jsonb AS raw FROM roots r
+    UNION ALL
+    SELECT r.run, s.id, r.launch_ts, r.end_ts, s.namespace, s.profile, l.role, l.lane_return
+    FROM runs r
     JOIN ah.lane l ON l.loop_run_id=r.run
-    JOIN ah.session s ON s.id=l.session_id AND s.namespace=r.namespace
-    WHERE s.id<>r.root
+    JOIN ah.session s ON s.id=l.session_id
+    WHERE EXISTS (SELECT 1 FROM roots x WHERE x.run=r.run AND x.namespace=s.namespace)
+      AND NOT EXISTS (SELECT 1 FROM roots x WHERE x.run=r.run AND x.root=s.id)
 ), spawns AS (
     SELECT r.run, p.child_session_id, p.spawned_at, p.requested_model, p.reasoning_effort
-    FROM runs r JOIN ah.subagent_spawn p ON p.parent_session_id=r.root
-    WHERE p.spawned_at BETWEEN r.launch_ts AND r.end_ts
+    FROM roots r JOIN ah.subagent_spawn p ON p.parent_session_id=r.root
+    WHERE p.spawned_at>=r.launch_ts AND p.spawned_at<r.end_ts
       AND (p.child_session_id IS NOT NULL OR p.launch_status IN ('launched','async_launched'))
       AND (p.child_session_id IS NULL OR EXISTS (
         SELECT 1 FROM ah.session c WHERE c.id=p.child_session_id AND c.namespace=r.namespace))
@@ -42,7 +55,7 @@ WITH runs AS (
            (SELECT jsonb_agg(groups) FROM (
                SELECT c.model, c.effort, c.requested_model, count(*) AS calls
                FROM ah.llm_call c
-               WHERE c.session_id=m.sid AND c.ts BETWEEN m.launch_ts AND m.end_ts
+               WHERE c.session_id=m.sid AND c.ts>=m.launch_ts AND c.ts<m.end_ts
                  AND c.model IS DISTINCT FROM '<synthetic>' AND NOT c.is_api_error
                  AND c.stop_reason IS DISTINCT FROM 'usage:subagent'
                GROUP BY 1,2,3 ORDER BY 1,2,3
@@ -55,9 +68,9 @@ UNION ALL
 SELECT run,'spawn',spawned_at,NULL,NULL,NULL FROM spawns
 UNION ALL
 SELECT r.run, io.agent, io.ts, io.input_text, o.body, io.id
-FROM runs r JOIN ah.tool_io io ON io.session_id=r.root AND io.namespace=r.namespace
+FROM roots r JOIN ah.tool_io io ON io.session_id=r.root AND io.namespace=r.namespace
 CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(io.stdout_text,''),io.output_text) AS body) o
-WHERE io.ts BETWEEN r.launch_ts AND r.end_ts AND io.kind='call'
+WHERE io.ts>=r.launch_ts AND io.ts<r.end_ts AND io.kind='call'
   AND io.tool_name IN ('bash','Bash','run_command','exec_command')
   AND io.input_truncated IS NOT TRUE AND io.output_truncated IS NOT TRUE
   AND octet_length(io.input_text)<=16384 AND octet_length(o.body)<=120000

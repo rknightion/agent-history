@@ -326,6 +326,37 @@ def test_a_relaunch_session_on_another_harness_is_read_as_a_root(clean, monkeypa
     assert "- Denials by class: recorded for claude sessions only, not for pi" in lines
 
 
+def test_outcomes_leave_unfinished_windows_open(clean, monkeypatch, capsys):
+    import json
+
+    db = clean
+    root_id = session(db, "open-root")
+    last = AT + timedelta(seconds=25)
+    loop = launch(db, "run:open", root_id, AT, last)
+    child = session(db, "active-lane", loop_id=loop, method="lineage")
+    db.execute("UPDATE ah.session SET namespace='claude-test', profile='test'")
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,role,link_method) VALUES (%s,%s,'worker','lineage')",
+        (loop, child),
+    )
+    db.execute("UPDATE ah.loop_run SET end_evidence='root_last_event'")
+    db.execute("UPDATE ah.loops SET status='running', end_ts=NULL")
+    call(db, root_id, "root-last", last, "small")
+    call(db, child, "active", last + timedelta(seconds=1), "large")
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
+
+    def models():
+        db.commit()
+        assert reader.main(["--format", "json", "outcomes", str(loop), "--ns", "claude-test"]) == 0
+        return [s["model"] for s in json.loads(capsys.readouterr().out)["sessions"]]
+
+    assert models() == ["small", "large"]
+    # A replacement launch starts exactly at the upper boundary.
+    db.execute("UPDATE ah.loop_run SET end_evidence='next_launch'")
+    db.execute("UPDATE ah.loops SET status='finished', end_ts=%s", (last,))
+    assert models() == ["unknown", "unknown"]
+
+
 def test_outcomes_use_original_return_and_exact_head_only(clean, monkeypatch, capsys):
     import json
 
@@ -404,8 +435,9 @@ def test_outcomes_use_original_return_and_exact_head_only(clean, monkeypatch, ca
     db.commit()
     monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
 
-    def report():
-        assert reader.main(["--format", "json", "outcomes", str(loop), "--ns", "claude-test"]) == 0
+    def report(*extra):
+        args = ["--format", "json", "outcomes", str(loop), "--ns", "claude-test", *extra]
+        assert reader.main(args) == 0
         return json.loads(capsys.readouterr().out)
 
     result = report()
@@ -430,3 +462,22 @@ def test_outcomes_use_original_return_and_exact_head_only(clean, monkeypatch, ca
     restricted = report()
     assert len(restricted["sessions"]) == 1
     assert restricted["capacity"][0]["dispatch_delay_s"] is None
+
+    # A linked continuation is a root even when there is no lane row for it.
+    resumed = session(db, "continued", loop_id=loop, method="relaunch")
+    db.execute(
+        "UPDATE ah.session SET namespace='claude-other', profile='other' WHERE id=%s", (resumed,)
+    )
+    db.execute("UPDATE ah.subagent_spawn SET parent_session_id=%s", (resumed,))
+    db.execute(
+        "UPDATE ah.tool_io SET namespace='claude-other',profile='other',session_id=%s", (resumed,)
+    )
+    call(db, resumed, "resumed", AT + timedelta(minutes=1), "continued-model")
+    db.commit()
+    assert report()["capacity"] == []
+    continuation = report("--ns", "claude-other")
+    assert [s["role"] for s in continuation["sessions"]] == ["root", "root", "worker"]
+    _, resumed_row, worker = continuation["sessions"]
+    assert resumed_row["model"] == "continued-model"
+    assert worker["requested_effort"] == "medium" and worker["head"] == head
+    assert continuation["capacity"][0]["dispatch_delay_s"] == 40

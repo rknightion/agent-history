@@ -432,8 +432,9 @@ no prompt text or lane names. An unknown id or path exits non-zero with a one-li
 `agent-history --format json outcomes 12 13` reads the specified launch ids in the current context.
 Use `--ns pi-lab` (repeatable) or `--all` to change scope. The JSON has three sections.
 
-- `sessions` lists each root and its lanes in the same namespace. It compares requests recorded at
-  dispatch with the model and effort on calls inside the launch window. The call groups preserve
+- `sessions` lists the launch root, linked relaunch roots in scope and lanes in their namespaces.
+  It compares dispatch requests with model and effort on calls from launch up to the finish time
+  (exclusive). An unfinished run stays open beyond the root's last event. The call groups preserve
   changes and gaps. A single value with gaps counts as `mixed`, all gaps as `unknown`. API errors,
   synthetic calls and pi subagent usage summaries are excluded. The reader interprets the latest raw
   return without rewriting stored history. A `candidate` still needs checks.
