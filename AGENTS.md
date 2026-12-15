@@ -57,8 +57,16 @@ id into a file, commit message or pull request.
   their portable Python fallback so the leak gate can run without uv or a project environment.
   The managed `.github/privacy/sweep` also retains its upstream launcher and is checked byte for byte.
 - `leak-patterns.public.txt` holds generic shapes only; the private term list lives outside the
-  repository. Public code may name `camden` and system paths under `/opt`, `/etc`, `/usr/local`,
-  `/var/lib` and `/nasmount`. Never commit credentials or credential paths, real transcripts or
+  repository (`~/.config/leak-scan/<repo>.txt`, in CI the `LEAK_TERMS` secret). An optional
+  machine-wide list at `~/.config/leak-scan/shared.txt` (same format) is read beside it, never instead
+  of it: a missing file is fine, a present one that is empty or unreadable exits 2.
+- `leak-scan.history-allow` lists findings accepted in already published
+  history, one per line as `<sha12> <path>:<line> <label>` (the blob or commit, where in it, the label
+  the scan prints; never the matched text). Only `--history` reads it, a finding not listed still fails,
+  and an entry that matches nothing is counted on stderr but never fails, because CI holds fewer terms
+  than a machine with the shared list. Add an entry only for a finding in commits already pushed.
+- Public code may name `camden` and system paths under `/opt`, `/etc`, `/usr/local`, `/var/lib` and
+  `/nasmount`. Never commit credentials or credential paths, real transcripts or
   session files, personal emails or home paths, IP addresses, tailnet or private domains, Grafana
   tenant or stack identifiers, customer, employer or work-organisation names, or private repository
   names. Synthetic example identities remain subject to the public patterns and private-term gate.
