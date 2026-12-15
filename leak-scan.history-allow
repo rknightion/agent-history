@@ -1,0 +1,28 @@
+# Accepted findings in already published history (see the --history notes in bin/leak-scan).
+# One per line: <sha12> <path>:<line> <label>. The sha is the blob (or commit) the finding is in; the
+# label is what leak-scan prints. Never write matched text here. Only --history reads this file, and
+# an entry that matches nothing is counted but never fails.
+0a6037a08455 grafana/build_catalogue_dashboard.py:3262 private-forgejo-agents
+0a6037a08455 grafana/build_catalogue_dashboard.py:3271 private-forgejo-agents
+0c5024122e23 grafana/build_catalogue_dashboard.py:3262 private-forgejo-agents
+0c5024122e23 grafana/build_catalogue_dashboard.py:3271 private-forgejo-agents
+3a4084fe2519 grafana/build_catalogue_dashboard.py:3262 private-forgejo-agents
+3a4084fe2519 grafana/build_catalogue_dashboard.py:3271 private-forgejo-agents
+4865f9244778 grafana/build_catalogue_dashboard.py:3262 private-forgejo-agents
+4865f9244778 grafana/build_catalogue_dashboard.py:3271 private-forgejo-agents
+55daddc09f5c grafana/build_catalogue_dashboard.py:3268 private-forgejo-agents
+55daddc09f5c grafana/build_catalogue_dashboard.py:3277 private-forgejo-agents
+5f9a21e19a1c grafana/build_catalogue_dashboard.py:3269 private-forgejo-agents
+5f9a21e19a1c grafana/build_catalogue_dashboard.py:3278 private-forgejo-agents
+a1f5c7a094d9 grafana/build_catalogue_dashboard.py:3532 private-forgejo-agents
+a1f5c7a094d9 grafana/build_catalogue_dashboard.py:3541 private-forgejo-agents
+a2cad1e2ca06 grafana/build_catalogue_dashboard.py:3267 private-forgejo-agents
+a2cad1e2ca06 grafana/build_catalogue_dashboard.py:3276 private-forgejo-agents
+bd5433224c9a grafana/build_catalogue_dashboard.py:3267 private-forgejo-agents
+bd5433224c9a grafana/build_catalogue_dashboard.py:3276 private-forgejo-agents
+f850b024bf40 grafana/build_catalogue_dashboard.py:3532 private-forgejo-agents
+f850b024bf40 grafana/build_catalogue_dashboard.py:3541 private-forgejo-agents
+f959d3115ca4 grafana/build_catalogue_dashboard.py:3262 private-forgejo-agents
+f959d3115ca4 grafana/build_catalogue_dashboard.py:3271 private-forgejo-agents
+fc9c9eca659d grafana/build_catalogue_dashboard.py:3269 private-forgejo-agents
+fc9c9eca659d grafana/build_catalogue_dashboard.py:3278 private-forgejo-agents

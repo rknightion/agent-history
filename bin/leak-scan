@@ -3,8 +3,19 @@
 
 Terms come from, in order: the LEAK_TERMS environment variable (the list itself), the file named by
 LEAK_TERMS_FILE, or ${XDG_CONFIG_HOME:-~/.config}/leak-scan/<repo>.txt, where <repo> is the first
-line of leak-scan.repo. The committed leak-patterns.public.txt is always added. See README-leak-scan
-or the file format section of the repository's AGENTS.md.
+line of leak-scan.repo. The committed leak-patterns.public.txt is always added, and so is the
+optional shared list ${XDG_CONFIG_HOME:-~/.config}/leak-scan/shared.txt (same format; the terms
+every repository on the machine shares). A missing shared file is fine; one that is present but
+empty or unreadable exits 2. Neither list is read with --public-only. See the file format section
+of the repository's AGENTS.md.
+
+--history also reads the committed leak-scan.history-allow: accepted findings in already published
+history, one per line as `<sha12> <path>:<line> <label>` (the blob or commit the finding is in, where
+in it, and the label the scan prints; never the matched text). A finding listed there is not
+reported; every other finding still fails. Blank lines and lines starting with # are ignored (no
+trailing comments: labels may contain #). A malformed line exits 2. An entry that matches nothing
+is only counted on stderr and never fails, because the term lists differ between machines and CI.
+No other mode reads the file.
 
 Exit 0 clean, 1 on a finding, 2 when the scan cannot be trusted (no term source, an empty or
 malformed list, zero files, a shallow repository, any internal error). A finding prints
@@ -27,6 +38,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FILE = "leak-patterns.public.txt"
 REPO_FILE = "leak-scan.repo"
+HISTORY_ALLOW_FILE = "leak-scan.history-allow"
+SHARED_FILE = "shared.txt"
 BINARY_ALLOW_FILE = "leak-scan.binary-allow"
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
 MAX_NGRAM = 4
@@ -118,6 +131,22 @@ def repo_name(root: Path) -> str:
     return name
 
 
+def config_dir() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "leak-scan"
+
+
+def load_shared_terms(terms: Terms) -> None:
+    """Add the optional machine-wide list. Absent is fine; present but empty or unreadable is not."""
+    try:
+        text = (config_dir() / SHARED_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return
+    except (OSError, UnicodeError):
+        raise ScanError("the shared term list cannot be read") from None
+    if terms.add_lines(text, SHARED_FILE) == 0:
+        raise ScanError("the shared term list is empty")
+
+
 def load_terms(root: Path, public_only: bool) -> Terms:
     terms = Terms()
     try:
@@ -135,8 +164,7 @@ def load_terms(root: Path, public_only: bool) -> Terms:
         if os.environ.get("LEAK_TERMS_FILE"):
             path = Path(os.environ["LEAK_TERMS_FILE"]).expanduser()
         else:
-            config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-            path = config / "leak-scan" / f"{repo_name(root)}.txt"
+            path = config_dir() / f"{repo_name(root)}.txt"
         try:
             text, source = path.read_text(encoding="utf-8"), "term file"
         except OSError:
@@ -144,7 +172,32 @@ def load_terms(root: Path, public_only: bool) -> Terms:
                             f"~/.config/leak-scan/{repo_name(root)}.txt") from None
     if terms.add_lines(text, source) == 0:
         raise ScanError("the private term list is empty")
+    load_shared_terms(terms)
     return terms
+
+
+ALLOW_LINE = re.compile(r"([0-9a-f]{12}) (\S+):(\d+) (\S.*)")
+
+
+def history_allow(root: Path) -> set[tuple[str, str, str]]:
+    """(sha12, path:line, label) for every accepted history finding; a missing file accepts nothing."""
+    try:
+        text = (root / HISTORY_ALLOW_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    except (OSError, UnicodeError):
+        raise ScanError(f"{HISTORY_ALLOW_FILE} cannot be read") from None
+    entries = set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = ALLOW_LINE.fullmatch(line)
+        if not match:
+            raise ScanError(f"{HISTORY_ALLOW_FILE}:{number}: malformed entry (expected <sha12> <path>:<line> <label>)")
+        sha, path, where, label = match.groups()
+        entries.add((sha, f"{path}:{where}", label.strip()))
+    return entries
 
 
 def binary_allow(root: Path) -> list[str]:
@@ -158,12 +211,18 @@ def binary_allow(root: Path) -> list[str]:
 # ---------------------------------------------------------------- matching
 
 class Scanner:
-    def __init__(self, terms: Terms, allow: list[str]) -> None:
+    def __init__(self, terms: Terms, allow: list[str], accepted: set[tuple[str, str, str]] | None = None) -> None:
         self.terms = terms
         self.allow = allow
+        self.accepted = accepted or set()  # history findings accepted by leak-scan.history-allow
+        self.matched: set[tuple[str, str, str]] = set()
         self.findings: list[str] = []
 
-    def report(self, where: str, label: str) -> None:
+    def report(self, where: str, label: str, key: tuple[str, str] | None = None) -> None:
+        """key is (sha12, path:line) for a history finding that leak-scan.history-allow can accept."""
+        if key is not None and (*key, label) in self.accepted:
+            self.matched.add((*key, label))
+            return
         entry = f"{where}: {label}"
         if entry not in self.findings:
             self.findings.append(entry)
@@ -393,7 +452,7 @@ def scan_history(scanner: Scanner, cwd: Path) -> str:
     for commit in commits:
         meta = git(["show", "-s", "--format=%an%n%ae%n%cn%n%ce%n%B", commit], top).decode("utf-8", "replace")
         for _, label in scanner.text_hits(meta):
-            scanner.report(f"{commit[:12]}: commit metadata", label)
+            scanner.report(f"{commit[:12]}: commit metadata", label, (commit[:12], "commit-metadata:0"))
     names: set[str] = set()
     for commit in commits:
         listing = git(["ls-tree", "-r", "-z", "--name-only", commit], top).decode("utf-8", "surrogateescape")
@@ -412,9 +471,10 @@ def scan_history(scanner: Scanner, cwd: Path) -> str:
         text = as_text(data)
         if text is None:
             if not any(fnmatch.fnmatch(rel, glob) for glob in scanner.allow):
-                scanner.report(f"{rel}@{sha[:12]}:0", "binary-not-allowed")
+                scanner.report(f"{rel}@{sha[:12]}:0", "binary-not-allowed", (sha[:12], f"{rel}:0"))
             continue
-        scanner.scan_text(f"{rel}@{sha[:12]}", text)
+        for number, label in scanner.text_hits(text):
+            scanner.report(f"{rel}@{sha[:12]}:{number}", label, (sha[:12], f"{rel}:{number}"))
     refs = git(["for-each-ref", "--format=%(objecttype) %(refname)"], top).decode().splitlines()
     for ref in refs:
         kind, _, name = ref.partition(" ")
@@ -444,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         terms = load_terms(args.root, args.public_only)
-        scanner = Scanner(terms, binary_allow(args.root))
+        scanner = Scanner(terms, binary_allow(args.root), history_allow(args.root) if args.history else None)
         cwd = Path.cwd()
         if args.path is not None:
             summary = scan_path(scanner, args.path.resolve())
@@ -460,6 +520,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # never echo content: type name only
         print(f"leak-scan: internal error ({type(error).__name__}); failing closed", file=sys.stderr)
         return 2
+    if scanner.accepted:
+        unused = len(scanner.accepted) - len(scanner.matched)
+        summary += f", {len(scanner.matched)} accepted by {HISTORY_ALLOW_FILE}"
+        if unused:
+            print(f"leak-scan: {unused} of {len(scanner.accepted)} {HISTORY_ALLOW_FILE} entries matched nothing", file=sys.stderr)
     for finding in scanner.findings:
         print(finding)
     if scanner.findings:

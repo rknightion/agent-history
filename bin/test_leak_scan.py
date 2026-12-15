@@ -483,5 +483,226 @@ class GitModes(LeakScanTestCase):
         self.assertClean(self.repo.scan("--message", str(msg)))
 
 
+class SharedTerms(LeakScanTestCase):
+    """The optional machine-wide shared.txt next to the per-repository list."""
+
+    SHARED = "shared#1\tlit:Wombat Cooperative\n"
+
+    def write_shared(self, text: str | bytes) -> Path:
+        path = self.repo.config / "leak-scan/shared.txt"
+        if isinstance(text, bytes):
+            path.write_bytes(text)
+        else:
+            path.write_text(text)
+        return path
+
+    def test_shared_terms_are_added_to_the_repository_list(self):
+        self.write_shared(self.SHARED)
+        self.repo.write("a.txt", "Wombat Cooperative\nZebracorp Holdings\n")
+        proc = self.repo.scan("--path", ".")
+        self.assertHit(proc, "a.txt:1: shared#1", "a.txt:2: customer#1")
+        self.assertNotIn("Wombat", proc.stdout + proc.stderr)
+
+    def test_shared_terms_apply_beside_every_repository_source(self):
+        self.write_shared(self.SHARED)
+        self.repo.write("a.txt", "Wombat Cooperative\nonly-in-env-term\n")
+        terms = self.tmp / "t.txt"
+        terms.write_text("filterm\tlit:only-in-env-term\n")
+        for env, label in (
+            ({"LEAK_TERMS": "envterm\tlit:only-in-env-term\n"}, "a.txt:2: envterm"),
+            ({"LEAK_TERMS_FILE": str(terms)}, "a.txt:2: filterm"),
+        ):
+            with self.subTest(env=sorted(env)):
+                self.assertHit(self.repo.scan("--path", ".", env=env), "a.txt:1: shared#1", label)
+
+    def test_a_missing_shared_file_is_fine(self):
+        self.assertFalse((self.repo.config / "leak-scan/shared.txt").exists())
+        self.repo.write("a.txt", "Wombat Cooperative\n")
+        self.assertClean(self.repo.scan("--path", "."))
+
+    def test_shared_terms_never_replace_the_repository_list(self):
+        self.write_shared(self.SHARED)
+        (self.repo.config / "leak-scan/demo.txt").unlink()
+        self.repo.write("a.txt", "hello\n")
+        proc = self.repo.scan("--path", ".")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("no private term source", proc.stderr)
+
+    def test_an_empty_shared_file_exits_2(self):
+        self.repo.write("a.txt", "hello\n")
+        for text in ("", "# only a comment\n\n"):
+            with self.subTest(text=text):
+                self.write_shared(text)
+                proc = self.repo.scan("--path", ".")
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn("shared term list is empty", proc.stderr)
+
+    def test_an_unreadable_shared_file_exits_2(self):
+        self.repo.write("a.txt", "hello\n")
+        path = self.write_shared(b"\xff\xfe not utf-8\n")
+        proc = self.repo.scan("--path", ".")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("shared term list cannot be read", proc.stderr)
+        path.unlink()
+        path.mkdir()
+        self.assertEqual(self.repo.scan("--path", ".").returncode, 2)
+
+    def test_a_malformed_shared_line_exits_2_without_echoing_it(self):
+        self.write_shared("Wombat Cooperative without a tab\n")
+        self.repo.write("a.txt", "hello\n")
+        proc = self.repo.scan("--path", ".")
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Wombat", proc.stdout + proc.stderr)
+
+    def test_public_only_skips_the_shared_file_too(self):
+        self.write_shared("")
+        self.repo.write("a.txt", "Wombat Cooperative\n")
+        proc = self.repo.scan("--path", ".", "--public-only")
+        self.assertClean(proc)
+        self.assertIn("PUBLIC PATTERNS ONLY", proc.stderr)
+
+    def test_shared_terms_apply_to_staged_and_history_scans(self):
+        self.write_shared(self.SHARED)
+        self.repo.init()
+        self.repo.write("a.txt", "Wombat Cooperative\n")
+        self.repo.git("add", "a.txt")
+        self.assertHit(self.repo.scan("--staged"), "a.txt:1: shared#1")
+        self.repo.git("commit", "-q", "-m", "init")
+        self.assertHit(self.repo.scan("--history"), "a.txt@", ":1: shared#1")
+
+
+class HistoryAllow(LeakScanTestCase):
+    """leak-scan.history-allow accepts findings in published history, in --history only."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo.init()
+        self.repo.write("a.txt", "clean\n")
+        self.repo.git("add", "-A")
+        self.repo.git("commit", "-q", "-m", "init")
+        # A term that was committed and later removed, as in published history.
+        self.repo.write("old.txt", "intro\nZebracorp Holdings\n")
+        self.repo.git("add", "old.txt")
+        self.repo.git("commit", "-q", "-m", "add")
+        self.blob = self.repo.git("rev-parse", "HEAD:old.txt").strip()[:12]
+        self.repo.git("rm", "-q", "old.txt")
+        self.repo.git("commit", "-q", "-m", "remove")
+
+    def allow(self, *lines: str) -> None:
+        self.repo.write("leak-scan.history-allow", "\n".join(lines) + "\n")
+
+    def entry(self, label: str = "customer#1", where: str = "old.txt:2") -> str:
+        return f"{self.blob} {where} {label}"
+
+    def test_the_finding_fails_until_it_is_listed(self):
+        self.assertHit(self.repo.scan("--history"), f"old.txt@{self.blob}:2: customer#1")
+
+    def test_a_listed_finding_is_accepted_and_counted(self):
+        self.allow(self.entry())
+        proc = self.repo.scan("--history")
+        self.assertClean(proc)
+        self.assertRegex(proc.stdout, r"clean \(\d+ commits, \d+ blobs, 1 accepted by")
+        self.assertNotIn("matched nothing", proc.stderr)
+        self.assertNotIn("Zebracorp", proc.stdout + proc.stderr)
+
+    def test_an_unlisted_finding_still_fails(self):
+        self.allow(self.entry())
+        self.repo.write("later.txt", "Zebracorp Holdings\n")
+        self.repo.git("add", "later.txt")
+        self.repo.git("commit", "-q", "-m", "again")
+        proc = self.repo.scan("--history")
+        self.assertHit(proc, "later.txt@")
+        self.assertNotIn("old.txt", proc.stdout)
+
+    def test_an_entry_accepts_only_its_exact_sha_path_line_and_label(self):
+        other = "0" * 12
+        for wrong in (
+            f"{other} old.txt:2 customer#1",
+            f"{self.blob} elsewhere.txt:2 customer#1",
+            f"{self.blob} old.txt:3 customer#1",
+            f"{self.blob} old.txt:2 customer#2",
+        ):
+            with self.subTest(entry=wrong):
+                self.allow(wrong)
+                proc = self.repo.scan("--history")
+                self.assertHit(proc, f"old.txt@{self.blob}:2: customer#1")
+                self.assertIn("1 of 1", proc.stderr)
+
+    def test_comments_and_blank_lines_are_ignored_and_a_trailing_comment_is_part_of_the_label(self):
+        self.allow("# accepted after review", "", "   ", self.entry())
+        self.assertClean(self.repo.scan("--history"))
+        self.allow(self.entry() + "  # same finding")
+        self.assertHit(self.repo.scan("--history"), f"old.txt@{self.blob}:2: customer#1")
+
+    def test_labels_with_spaces_and_base64_findings_are_accepted(self):
+        encoded = base64.b64encode(b"note: Zebracorp Holdings owns this").decode()
+        self.repo.write("enc.txt", f"data = {encoded}\n")
+        self.repo.git("add", "enc.txt")
+        self.repo.git("commit", "-q", "-m", "enc")
+        blob = self.repo.git("rev-parse", "HEAD:enc.txt").strip()[:12]
+        self.allow(self.entry(), f"{blob} enc.txt:1 customer#1 (base64)")
+        self.assertClean(self.repo.scan("--history"))
+
+    def test_commit_metadata_and_binary_findings_can_be_accepted(self):
+        self.repo.git("commit", "-q", "--allow-empty", "-m", "fix QRX-1234")
+        commit = self.repo.git("rev-parse", "HEAD").strip()[:12]
+        self.repo.write("dist/blob.bin", b"\x00\x01\x02")
+        self.repo.git("add", "dist/blob.bin")
+        self.repo.git("commit", "-q", "-m", "binary")
+        binary = self.repo.git("rev-parse", "HEAD:dist/blob.bin").strip()[:12]
+        self.assertHit(self.repo.scan("--history"), "commit metadata: task#1", "dist/blob.bin@")
+        self.allow(
+            self.entry(),
+            f"{commit} commit-metadata:0 task#1",
+            f"{binary} dist/blob.bin:0 binary-not-allowed",
+        )
+        self.assertClean(self.repo.scan("--history"))
+
+    def test_a_stale_entry_is_counted_on_stderr_and_never_fails(self):
+        self.allow(self.entry(), f"{'0' * 12} gone.txt:1 customer#1")
+        proc = self.repo.scan("--history")
+        self.assertClean(proc)
+        self.assertIn("1 of 2 leak-scan.history-allow entries matched nothing", proc.stderr)
+
+    def test_a_malformed_entry_exits_2_without_echoing_it(self):
+        for bad in (
+            "Zebracorp Holdings",
+            f"{self.blob} old.txt customer#1",
+            f"{self.blob[:8]} old.txt:2 customer#1",
+            f"{self.blob} old.txt:2",
+            "zzzzzzzzzzzz old.txt:2 customer#1",
+        ):
+            with self.subTest(entry=bad):
+                self.allow(bad)
+                proc = self.repo.scan("--history")
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("history-allow:1: malformed entry", proc.stderr)
+                self.assertNotIn("Zebracorp", proc.stdout + proc.stderr)
+
+    def test_only_history_consults_the_allow_file(self):
+        self.repo.write("a.txt", "Zebracorp Holdings\n")
+        self.allow(f"{self.blob} a.txt:1 customer#1")
+        self.assertHit(self.repo.scan("--path", "."), "a.txt:1: customer#1")
+        self.repo.git("add", "a.txt")
+        self.assertHit(self.repo.scan("--staged"), "a.txt:1: customer#1")
+        msg = self.tmp / "MSG"
+        msg.write_text("for Zebracorp Holdings\n")
+        self.assertHit(self.repo.scan("--message", str(msg)), "commit message:1: customer#1")
+        # A malformed file is not read outside --history.
+        self.allow("not an entry")
+        self.assertHit(self.repo.scan("--path", "."), "a.txt:1: customer#1")
+
+    def test_public_only_history_still_honours_the_allow_file(self):
+        self.repo.write("net.txt", f"gateway {private_ip()}\n")
+        self.repo.git("add", "net.txt")
+        self.repo.git("commit", "-q", "-m", "net")
+        blob = self.repo.git("rev-parse", "HEAD:net.txt").strip()[:12]
+        self.assertHit(self.repo.scan("--history", "--public-only"), f"net.txt@{blob}:1: rfc1918")
+        self.allow(f"{blob} net.txt:1 rfc1918")
+        proc = self.repo.scan("--history", "--public-only")
+        self.assertClean(proc)
+        self.assertIn("1 accepted by", proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
