@@ -257,6 +257,26 @@ def test_return_relayed_as_an_agent_message_is_parsed(conn, tmp_path):  # noqa: 
     )
 
 
+def test_latest_return_replaces_status_even_when_invalid(conn, tmp_path):  # noqa: F811
+    root(conn, tmp_path, "Progress.")
+    loop_id, root_id = loop_and_root(conn)
+    lane = claude_lane(conn, loop_id, root_id, "aaaaaaaaaaaaaaaaa")
+    states = [(2, "complete"), (3, "candidate"), (3, "complete"), (2, "candidate")]
+    for index, (version, status) in enumerate(states):
+        report = block(v=version, status=status)
+        add_message(conn, lane, str(index), "subagent_report", report, offset=index)
+        for _ in range(2):  # replaying a refresh must not duplicate a return
+            loops._lane(conn, loop_id, lane, "lineage")
+            current, raw, returns = conn.execute(
+                "SELECT return_status, lane_return, returns FROM ah.lane WHERE session_id = %s",
+                (lane,),
+            ).fetchone()
+            assert current == (None if index == 3 else status)
+            assert (raw["v"], raw["status"]) == (version, status)
+            assert len(returns) == index + 1
+            assert returns[-1]["status"] == current
+
+
 def test_lane_without_a_return_keeps_its_spawn_derived_name(conn, tmp_path):  # noqa: F811
     root(conn, tmp_path, "Progress.")
     loop_id, root_id = loop_and_root(conn)

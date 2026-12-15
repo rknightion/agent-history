@@ -429,6 +429,26 @@ the run, as the landing tool keys it; the ledger has no repository key, so two r
 requests with one number are not told apart. The file is read locally and never stored. Unpriced calls and heuristic-linked sessions are stated when non-zero. It prints
 no prompt text or lane names. An unknown id or path exits non-zero with a one-line reason. The catalogue lags the transcripts by an indexer pass, hence the timestamp.
 
+`agent-history --format json outcomes 12 13` reads the specified launch ids in the current context.
+Use `--ns pi-lab` (repeatable) or `--all` to change scope. The JSON has three sections.
+
+- `sessions` lists each root and its lanes in the same namespace. It compares requests recorded at
+  dispatch with the model and effort on calls inside the launch window. The call groups preserve
+  changes and gaps. A single value with gaps counts as `mixed`, all gaps as `unknown`. API errors,
+  synthetic calls and pi subagent usage summaries are excluded. The reader interprets the latest raw
+  return without rewriting stored history. A `candidate` still needs checks.
+- `capacity` reads recorded `run-coordinator` snapshots. With runnable work below the effective
+  ceiling, it measures seconds to the first observed root dispatch before the next snapshot.
+  A missing dispatch or insufficient evidence leaves the delay null.
+- `missing` counts lanes without each piece of evidence. A full commit SHA or SHA-256 patch digest
+  must match a unique origin in the latest recorded `run-drive` outcomes for a pull request.
+  Shared heads are marked. A review on a previous head has no current verdict. The count of CI
+  runs matches the exact GitHub repository and head. Required check status, repairs and merge
+  come from the recorded outcome. A CI run alone proves none of these.
+
+The reader uses complete JSON results of attributable root shell calls. It leaves missing or
+conflicting evidence unresolved and makes no network requests to the code host.
+
 Private command add-ons can import `agent_history.reader.main(argv, register, dispatch)`.
 `register(subparsers)` adds parsers; `dispatch(args)` returns an integer status when handled or
 `None` for public dispatch. The public reader exposes `run`, `query`, `since_sql`, `namespaces`

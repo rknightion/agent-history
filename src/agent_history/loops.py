@@ -43,6 +43,7 @@ LANE_CLOSE = re.compile(r"\s*```")
 FENCE_LINE_END = re.compile(r"```[ \t]*\r?$", re.MULTILINE)
 UNPARSED = object()
 LANE_STATUS_V2 = ("complete", "partial", "blocked", "failed")
+LANE_STATUS_V3 = (*LANE_STATUS_V2, "candidate")
 # The plain return a lane gives without a fenced block: its first non-empty line, exactly this.
 STATUS_LINE = re.compile(r"Status: (complete|partial|blocked|failed)[ \t]*")
 CAMPAIGN = re.compile(r"^(?:report|closeout)-(.*?)-(?:loop|wave)\d+\.md$")
@@ -1932,9 +1933,8 @@ def _lane_blocks(text: str) -> list[Any]:
     return values
 
 
-def _projected(value: Any) -> tuple[Any, str | None]:
-    if value is UNPARSED:
-        return {"unparsed": True}, None
+def lane_status(value: dict[str, Any]) -> str | None:
+    """Read the declared status from a raw return, including one stored before v3 candidate support."""
     status = value.get("status")
     if "v" in value:
         # Only supported integer versions project status; unknown versions never fall back to the
@@ -1943,10 +1943,17 @@ def _projected(value: Any) -> tuple[Any, str | None]:
             type(value["v"]) is int
             and value["v"] in (2, 3)
             and isinstance(value.get("lane"), str)
-            and status in LANE_STATUS_V2
+            and value["lane"].strip()
+            and status in (LANE_STATUS_V3 if value["v"] == 3 else LANE_STATUS_V2)
         )
-        return value, status if valid else None
-    return value, status if isinstance(status, str) else None
+        return status if valid else None
+    return status if isinstance(status, str) else None
+
+
+def _projected(value: Any) -> tuple[Any, str | None]:
+    if value is UNPARSED:
+        return {"unparsed": True}, None
+    return value, lane_status(value)
 
 
 def parse_lane_returns(text: str) -> list[tuple[Any, str | None]]:
@@ -1971,7 +1978,7 @@ def parse_lane_return(text: str) -> tuple[Any, str | None]:
     """(lane_return, return_status) of the last ```lane-return block in a lane's final message.
 
     The earlier free-form object (no `v` key) keeps any string `status`. Versioned v2 and v3 objects
-    (`"v"` the integer 2 or 3, with a string `lane` and `status` in complete|partial|blocked|failed) are
+    (`"v"` the integer 2 or 3, with a non-blank `lane` and a status allowed by that version) are
     stored whole and give return_status only when both are valid. Other versions are stored whole
     with no return_status. A block that is not a JSON object is {"unparsed": true}. CRLF line endings
     and a closing fence on the JSON's last line are accepted.
@@ -2128,7 +2135,8 @@ def _lane(conn: psycopg.Connection, loop_id: int, session_id: int, method: str) 
         "INSERT INTO ah.lane (loop_run_id, session_id, lane_name, role, link_method, return_status, lane_return, returns) "
         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (loop_run_id, session_id) DO UPDATE SET "
         "lane_name = COALESCE(EXCLUDED.lane_name, lane.lane_name), role = COALESCE(EXCLUDED.role, lane.role), "
-        "return_status = COALESCE(EXCLUDED.return_status, lane.return_status), "
+        # A new invalid report clears the previous status. No report preserves the previous pair.
+        "return_status = CASE WHEN EXCLUDED.lane_return IS NULL THEN lane.return_status ELSE EXCLUDED.return_status END, "
         "lane_return = COALESCE(EXCLUDED.lane_return, lane.lane_return), "
         "returns = COALESCE(EXCLUDED.returns, lane.returns)",
         (

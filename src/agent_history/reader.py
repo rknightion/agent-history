@@ -1331,6 +1331,8 @@ def build_parser():
     )
     p = sub.add_parser("compare", help="loops side by side")
     p.add_argument("ids", type=int, nargs="+")
+    p = scoped(sub.add_parser("outcomes", help="JSON run evidence by session and dispatch"))
+    p.add_argument("ids", type=int, nargs="+", help="numeric loop_run_id")
     p = sub.add_parser("session", help="structural timeline of one session")
     p.add_argument("uid")
     p.add_argument("--agent-id", default="")
@@ -1538,6 +1540,11 @@ def execute(args) -> int:
             {},
             fmt,
         )
+    if args.cmd == "outcomes":
+        from .outcomes import report
+
+        print(json.dumps(report(loop_id_array(args.ids), ns_literal(namespaces(args)), query)))
+        return 0
     if args.cmd == "compare":
         ids = ",".join(str(int(i)) for i in args.ids)
         return run(

@@ -28,10 +28,12 @@ def clean(conn):  # noqa: F811
         + " RESTART IDENTITY CASCADE"
     )
     conn.execute("DELETE FROM ah.model_pricing WHERE model=%s", (PRICED,))
+    conn.execute("DELETE FROM ah.ci_run WHERE context='synthetic-outcomes'")
     conn.commit()
     yield conn
     conn.rollback()
     conn.execute("DELETE FROM ah.model_pricing WHERE model=%s", (PRICED,))
+    conn.execute("DELETE FROM ah.ci_run WHERE context='synthetic-outcomes'")
     conn.commit()
 
 
@@ -322,3 +324,109 @@ def test_a_relaunch_session_on_another_harness_is_read_as_a_root(clean, monkeypa
     assert "- Harness: claude 2.1.4, pi 1.5.0" in lines
     assert "- Root question-tool calls: 1 (blocked 0.00 hours, not recorded for pi)" in lines
     assert "- Denials by class: recorded for claude sessions only, not for pi" in lines
+
+
+def test_outcomes_use_original_return_and_exact_head_only(clean, monkeypatch, capsys):
+    import json
+
+    db = clean
+    root_id = session(db, "run-root")
+    loop = launch(db, "run:first", root_id, AT, AT + timedelta(hours=1))
+    child = session(db, "worker", loop_id=loop, method="lineage")
+    db.execute("UPDATE ah.session SET namespace='claude-test', profile='test'")
+    patch = "1" * 64
+    raw = {"v": 3, "lane": "worker", "task": "T-1", "status": "candidate", "patch_sha256": patch}
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,role,link_method,lane_return,return_status) "
+        "VALUES (%s,%s,'worker','lineage',%s,'complete')",
+        (loop, child, json.dumps(raw)),
+    )
+    db.execute(
+        "INSERT INTO ah.subagent_spawn (agent,spawn_uid,parent_session_id,child_session_id,"
+        "spawned_at,requested_model,reasoning_effort,source_id,byte_offset) "
+        "VALUES ('claude','s',%s,%s,%s,'small','medium',0,0)",
+        (root_id, child, AT + timedelta(seconds=55)),
+    )
+    call(db, root_id, "out-of-window", AT - timedelta(seconds=1))
+    call(db, child, "response-a", AT + timedelta(minutes=1), "small")
+    call(db, child, "response-b", AT + timedelta(minutes=2), "large")
+    db.execute("UPDATE ah.llm_call SET effort='high' WHERE session_id=%s", (child,))
+
+    def command(uid, seconds, tool, result):
+        db.execute(
+            "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,ts,"
+            "input_text,output_text,source_id,byte_offset) "
+            "VALUES ('claude',%s,%s,'claude-test','test','call','Bash',%s,%s,%s,0,0)",
+            (
+                uid,
+                root_id,
+                AT + timedelta(seconds=seconds),
+                json.dumps({"command": tool + " status --json"}),
+                json.dumps(result),
+            ),
+        )
+
+    command(
+        "cap",
+        15,
+        "run-coordinator",
+        {
+            "at": (AT + timedelta(seconds=15)).isoformat(),
+            "capacity": {
+                "effective_ceiling": 3,
+                "ceiling_source": "launch",
+                "live": 1,
+                "runnable": 2,
+            },
+        },
+    )
+    old, head = "a" * 40, "b" * 40
+    origin = {
+        "repo": "example/test",
+        "pr": 7,
+        "sha": old,
+        "patch_sha256": patch,
+        "review_head": old,
+        "verdict": "clear",
+        "checks": "pending",
+        "repairs": 1,
+    }
+    command("first", 155, "run-drive", {"outcomes": [dict(origin, head=old)]})
+    command("second", 230, "run-drive", {"outcomes": [dict(origin, head=head, merged=False)]})
+    for i, (repo, sha) in enumerate(
+        [("example/test", old), ("example/other", head), ("example/test", head)]
+    ):
+        db.execute(
+            "INSERT INTO ah.ci_run (run_id,repo_slug,context,head_sha,workflow,conclusion) "
+            "VALUES (%s,%s,'synthetic-outcomes',%s,'verify','success')",
+            (i + 701, "github.com/" + repo, sha),
+        )
+    db.commit()
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
+
+    def report():
+        assert reader.main(["--format", "json", "outcomes", str(loop), "--ns", "claude-test"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    result = report()
+    root_row, lane = result["sessions"]
+    assert root_row["calls"] == 0 and root_row["model"] == "unknown"
+    assert lane["requested_model"] == "small" and lane["requested_effort"] == "medium"
+    assert lane["model"] == "mixed" and lane["effort"] == "high"
+    assert lane["status"] == "candidate" and lane["task"] == "T-1"
+    assert lane["sha"] == old and lane["head"] == head and lane["patch_sha256"] == patch
+    assert lane["review_changed"] and lane["verdict"] is None
+    assert lane["ci_runs"] == 1 and lane["merged"] is False
+    assert result["capacity"][0]["dispatch_delay_s"] == 40
+    assert db.execute("SELECT return_status FROM ah.lane").fetchone() == ("complete",)
+    db.execute("UPDATE ah.subagent_spawn SET requested_model=NULL")
+    db.execute("UPDATE ah.llm_call SET requested_model='small' WHERE session_id=%s", (child,))
+    db.execute("UPDATE ah.llm_call SET effort=NULL WHERE response_id='response-a'")
+    db.commit()
+    changed = report()["sessions"][1]
+    assert changed["requested_model"] == "small" and changed["effort"] == "mixed"
+    db.execute("UPDATE ah.session SET namespace='claude-other' WHERE id=%s", (child,))
+    db.commit()
+    restricted = report()
+    assert len(restricted["sessions"]) == 1
+    assert restricted["capacity"][0]["dispatch_delay_s"] is None
