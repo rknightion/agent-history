@@ -45,6 +45,7 @@ PUBLIC_MODELS = frozenset(
         "gpt-5.6-luna",
         "gpt-5.5",
         "claude-opus-5-5",
+        "claude-opus-5-5-medium",
         "claude-opus-5",
         "claude-opus-4-8",
         "claude-opus-4-7",
@@ -69,10 +70,13 @@ PUBLIC_MODELS = frozenset(
         "claude-haiku-4-5-20251001",
         "claude-3-5-haiku-20241022",
         "claude-3-haiku-20240307",
+        "gemini-4-neon-xhigh",
         "gemini-4-neon-high",
+        "gemini-4-neon-medium",
         "gemini-4-neon-low",
         "gemini-4-hydrogen-tiered-high",
         "gemini-4-hydrogen-tiered-xhigh",
+        "deepseek/deepseek-flash",
     }
 )
 

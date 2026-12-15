@@ -23,6 +23,7 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('gpt-5.6-luna',             '2000-01-01',  0.20, 0.02,   0.25, NULL,  1.20, 'openai model page 2026-09-25'),
     ('gpt-5.5',                  '2000-01-01',  5.00, 0.50,   NULL, NULL, 30.00, 'openai model page 2026-09-25'),
     ('claude-opus-5-5',          '2000-01-01',  4.00, 0.20,   5.00, 8.00, 20.00, 'anthropic pricing 2026-09-25'),
+    ('claude-opus-5-5-medium',   '2000-01-01',  4.00, 0.20,   5.00, 8.00, 20.00, 'anthropic pricing 2026-09-25 (as claude-opus-5-5)'),
     ('claude-opus-5',            '2000-01-01',  5.00, 0.50,   6.25, 10.00, 25.00, 'anthropic pricing 2026-09-25'),
     ('claude-opus-4-8',          '2000-01-01',  5.00, 0.50,   6.25, 10.00, 25.00, 'anthropic pricing 2026-09-25'),
     ('claude-opus-4-7',          '2000-01-01',  5.00, 0.50,   6.25, 10.00, 25.00, 'anthropic pricing 2026-09-25'),
@@ -34,8 +35,11 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('claude-fable-5',           '2000-01-01', 10.00, 1.00,  12.50, 20.00, 50.00, 'anthropic pricing 2026-09-25'),
     ('claude-haiku-5-5',         '2000-01-01',  0.10, 0.01,  0.125, 0.20,  0.50, 'anthropic pricing 2026-10-14 (prompts up to 100k tokens; longer prompts cost 5x)'),
     ('claude-haiku-4-5-20251001','2000-01-01',  1.00, 0.10,   1.25, 2.00,  5.00, 'anthropic pricing 2026-09-25 (Haiku 4.5)'),
+    ('gemini-4-neon-xhigh',      '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-12-09 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
     ('gemini-4-neon-high',       '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
+    ('gemini-4-neon-medium',     '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-12-09 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
     ('gemini-4-neon-low',        '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
     ('gemini-4-hydrogen-tiered-high', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)'),
-    ('gemini-4-hydrogen-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)')
+    ('gemini-4-hydrogen-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)'),
+    ('deepseek/deepseek-flash',  '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-14 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash = DeepSeek-V4.1-Flash-1214, off-peak; peak is double)')
 ON CONFLICT (model, effective_from) DO NOTHING;
