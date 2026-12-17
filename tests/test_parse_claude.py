@@ -879,6 +879,20 @@ def test_request_capture_tools_used_and_session_owner_records_are_known(tmp_path
     assert {"api-request", "api-request-blob", "api-request-shape", "tools-used", "session-owner"} <= types
 
 
+def test_call_started_record_is_known_and_duplicates_the_tool_use(tmp_path):
+    sid = "call-started-session"
+    records = [
+        {"type": "call-started", "sessionId": sid, "timestamp": "2026-12-16T19:00:00.000Z",
+         "toolUseId": "toolu_synthetic", "name": "REPL", "input": {"code": "synthetic"},
+         "promptUuid": "prompt-synthetic", "lastRowUuid": "row-synthetic"},
+    ]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
+    types = {r["record_type"] for r in store.rows("record_type_seen")}
+    assert "call-started" in types
+    assert not store.rows("tool_call")
+
+
 def test_repl_data_flow_and_derived_from_records_are_known(tmp_path):
     sid = "meta-session"
     records = [

@@ -186,6 +186,9 @@ KNOWN_TYPES = {
     "session-owner",
     # Client resume bookkeeping (isolation latch), REPL mode, tool data-flow capture and session lineage.
     "isolation-latch", "repl-mode", "data-flow-records", "data-flow-incomplete", "derived-from",
+    # Start marker for a tool call: repeats the tool_use block's id, name and input, which the
+    # assistant record already carries and the catalogue indexes.
+    "call-started",
 }
 DERIVED_VIA = {"clear": "clear", "compact": "compaction_continuation"}
 PENDING_EVENTS_MAX = 64
