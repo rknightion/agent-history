@@ -1082,14 +1082,27 @@ paths and document bytes can be identical across machines. Neither this reposito
 reads these rows, and no rule of this dialect reads rows of another dialect: on a shared root, a run of
 one dialect never bounds a window, tie or lifecycle line of the other.
 
-A run planned in one session and run by a pi root moves to the pi root. When the session that wrote
-`AUTHORITY.md` has no lane of its own, the earliest top-level pi session that started after the write,
-completed a `read` of that exact path (a direct call or a codemode nested call, relative paths
-resolved against the session's working directory) and has lanes becomes the run's
-`root_session_id`. Its lanes link as above, the planning session stays on the run with
-`ah.session.loop_link_method = 'plan'`, and the run keeps its `launch_uid` and `launch_ts`. A pi root
-that writes the file itself, including from a codemode script, is the root like any other. No schema
-change is involved.
+A planning session can hand over to the harness named by a single `Root:` line in the original
+authority write. The first top-level session of that harness in the same profile must start after
+launch, complete a structured read of the exact authority path and dispatch lanes. Relative reads
+resolve against the reader's working directory. A planner's scouts do not prevent a handover to a
+different named harness. Without a declaration, only a pi reader can take over. That fallback
+and a same-harness handover require the planner to have no lane during execution. The run keeps
+its `launch_uid` and `launch_ts`. The planner's link becomes `plan`. For the new root, a verified
+closeout or next launch bounds lane starts, whichever comes first.
+
+A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
+and profile. Its first human or queued prompt must name its own task ID and the exact run folder.
+The task mapping must come from the root, or from an active coordinator in the same checkout
+with a matching run branch on the worker. For a task with no mapping, the root must have recorded
+that exact task ID in its tool output during the run. Working directory and time alone never
+establish a link. The worker retains its native session lineage.
+
+A separate unversioned `batch` has one top-level root, a single linked
+`codex/batch-<YYYYMMDD>-<n>/PLAN.md` in its checkout and a matching folder name in a spawned
+child's report. Its date and sequence follow the run-folder rules. The root must have no competing
+launch. Its session start supplies the window start, so early spawns count even if the plan link
+comes later. The plan supplies neither protocol nor terminal evidence.
 
 The run ends with `end_evidence = 'closeout'` when its `CLOSEOUT.md` qualifies in the half-open
 window bounded by the next run on the same root or exact path. Every in-window collected
@@ -1104,7 +1117,14 @@ run's start or the root's last event. For a run finished by its closeout, a qual
 `run_closeout` with the same protocol supplies `tasks_landed`, `tasks_done` and `parks_total` exactly
 as v3 closeout counts do, on every refresh; counts come only from collected copies.
 
-The migration marks for one recomputation every session that holds a `<synthetic>` model call and
+Migration `080_loop_execution.sql` adds `ah.loop_run.merged_prs` and queues retained run roots and
+linked batch plans for refresh. A verified full closeout write supplies this count only when
+`## Landed` contains one explicit bullet such as `- 4 pull requests merged.` or
+`- 4 project PRs merged.` Task counts and repository activity are independent. Both
+`ah.v_loop_summary` and `ah.loop_compare` report this value and `lanes_per_merge`, the lane count
+divided by positive merged PRs to three decimal places. An unknown or zero denominator yields NULL.
+
+Migration `053_loop_protocol.sql` marks for one recomputation every session that holds a `<synthetic>` model call and
 every root that wrote a run folder's `AUTHORITY.md`, so existing roots are recognised without a
 rebuild. `session_rollup.synthetic_calls` counts a session's `llm_call` rows whose model is Claude
 Code's `<synthetic>` marker; it is NULL until the session is rolled up by a rollup that writes it.

@@ -297,7 +297,7 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        act.active_s,
        live.tasks_admitted, live.tasks_landed, live.tasks_done, live.parks_total,
        root.agent AS root_agent, root.namespace, root.session_uid AS root_session_uid,
-       (SELECT count(*) FROM ah.lane x WHERE x.loop_run_id = l.id) AS lanes,
+       lane_count.lanes,
        1 + COALESCE(m.sessions, 0) AS sessions,
        COALESCE(m.heuristic_sessions, 0) AS heuristic_sessions,
        COALESCE(rw.turns_human, 0) + COALESCE(m.turns_human, 0) AS turns_human,
@@ -323,8 +323,10 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        COALESCE(rw.pushes, 0) + COALESCE(m.pushes, 0) AS pushes,
        COALESCE(u.api_errors, 0) AS api_errors, u.peak_context_tokens,
        COALESCE(u.priced_cost_usd, 0) AS priced_cost_usd,
-       l.orca_run_id, l.orca_task_id
+       l.orca_run_id, l.orca_task_id, l.merged_prs,
+       round(lane_count.lanes::numeric / NULLIF(l.merged_prs, 0), 3) AS lanes_per_merge
 FROM ah.loop_run l
+CROSS JOIN LATERAL (SELECT count(*) AS lanes FROM ah.lane x WHERE x.loop_run_id = l.id) lane_count
 LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
 LEFT JOIN ah.session root ON root.id = l.root_session_id
 LEFT JOIN LATERAL (

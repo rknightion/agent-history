@@ -2026,6 +2026,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         result.update(loops.refresh_live(conn, previous_loops))
         guard_codes.project_pending(conn)
         result.update(structure.run(conn, refresh_id))
+        loops.refresh_orca_lanes(conn)
         conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
         if standalone:
             finish_refresh(conn, refresh_id, True)

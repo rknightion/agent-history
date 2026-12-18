@@ -255,6 +255,25 @@ def test_collected_authority_cannot_change_the_protocol_of_the_run():
     assert check([authority_row(protocol="v5.5"), collected()]).end is None
 
 
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        ("## Landed\n- 4 pull requests merged.", 4),
+        ("## Landed\n- 0 PRs merged.", 0),
+        ("## Landed\n- #1 task\n## Other\n- 2 PRs merged.", None),
+        ("## Landed\n- 1 PRs merged.\n- 2 PRs merged.", None),
+        ("## Landed\n- 9 proposed pull requests.", None),
+    ],
+)
+def test_merge_count_requires_a_unique_explicit_landed_total(report, expected):
+    body = CLOSEOUT_BODY.split("## Landed")[0] + report
+    observed = closeout_write(
+        "Write", write(CLOSEOUT, body), CLOSEOUT, CWD, AT, AT + timedelta(seconds=1)
+    )
+    assert observed is not None
+    assert check(writes=[observed]).merged_prs == expected
+
+
 def test_transcript_write_alone_ends_the_run():
     observed = closeout_write(
         "Write",
