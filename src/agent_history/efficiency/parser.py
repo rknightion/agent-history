@@ -253,6 +253,7 @@ EFFICIENCY_ROUTE_KEYS = ("model", "reasoning_effort", "agent_type", "fork_turns"
 # v1.3: the loop protocol a thread's first human prompt declares, and the stalled-loop windows.
 EFFICIENCY_PROTOCOL_RE = re.compile(r"Contract:\s*`?loop-v(\d+(?:\.\d+)*)")
 EFFICIENCY_PROTOCOLS = frozenset({"v5.5", "v5", "v4", "v3", "v2.1", "v2.0", "other", "none"})
+EFFICIENCY_PROTOCOL_SHAPE_VERSION = 4
 EFFICIENCY_PROTOCOL_SCAN_BYTES = 16 * 1024 * 1024
 EFFICIENCY_CHILD_FLIGHT_SECONDS = 3600
 EFFICIENCY_LIVE_ROOT_SECONDS = 1500
@@ -1327,18 +1328,20 @@ def efficiency_file_state(relative: str, skip: float) -> dict[str, Any]:
         "pi_spawns": [],
         "pi_launch_ts": None,
         "quiet": None,
-        "protocol_shape_version": 3,
+        "protocol_shape_version": EFFICIENCY_PROTOCOL_SHAPE_VERSION,
     }
 
 
 def efficiency_upgrade_file(file_state: dict[str, Any]) -> None:
     """Give a v1.1 per-file state the v1.2 fields without touching its offsets or counters."""
-    if file_state.get("protocol_shape_version") != 3:
-        # Revisit retained first prompts without replaying cumulative counters. Force
-        # scheduling even when a fully indexed transcript has not changed on disk.
-        file_state["proto"] = "?"
-        file_state["size"] = -1
-        file_state["protocol_shape_version"] = 3
+    shape = file_state.get("protocol_shape_version")
+    if shape != EFFICIENCY_PROTOCOL_SHAPE_VERSION:
+        # Only "other" can hide v5.5 in shape 3. Older shapes still need full recovery.
+        # Revisit the consumed prefix even on unchanged files, leaving the offset intact.
+        if shape != 3 or file_state.get("proto") == "other":
+            file_state["proto"] = "?"
+            file_state["size"] = -1
+        file_state["protocol_shape_version"] = EFFICIENCY_PROTOCOL_SHAPE_VERSION
     for key, default in EFFICIENCY_FILE_UPGRADE.items():
         if key not in file_state:
             file_state[key] = default.copy() if isinstance(default, dict) else default

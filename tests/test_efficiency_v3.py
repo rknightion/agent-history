@@ -322,3 +322,40 @@ def test_old_cached_prompt_is_recovered_without_recounting(eff, agent):
     recovered = eff.saved()
     assert {entry["proto"] for entry in recovered["files"].values()} == {"v3"}
     assert recovered["totals"] == totals
+
+
+def test_consumed_minor_contract_is_recovered_before_the_next_call(eff):
+    path, append = root(eff, "codex", "Working", prompt="Contract: loop-v5.5")
+    now = eff.baseline + 1400
+    eff.collect(now)
+    saved = eff.saved()
+    (entry,) = saved["files"].values()
+    entry.update(protocol_shape_version=3, proto="other")
+    # The previous collector has already counted the first call under "other".
+    for metric, series in saved["totals"].items():
+        if "_by_protocol_" in metric:
+            saved["totals"][metric] = {k.replace("v5.5", "other"): v for k, v in series.items()}
+    eff.state.write_text(json.dumps(saved))
+
+    eff.collect(now + 1)
+    recovered = eff.saved()
+    (current,) = recovered["files"].values()
+    assert current["proto"] == "v5.5"
+    assert current["offset"] == entry["offset"]
+    assert recovered["totals"] == saved["totals"]
+
+    with path.open("a") as handle:
+        handle.write(append(now + 2))
+    samples = eff.collect(now + 3)
+    for protocol in ("other", "v5.5"):
+        assert (
+            value(
+                samples,
+                "agent_efficiency_root_llm_calls_by_protocol_total",
+                namespace="codex-local",
+                agent="codex",
+                protocol=protocol,
+                poll="false",
+            )
+            == 1
+        )

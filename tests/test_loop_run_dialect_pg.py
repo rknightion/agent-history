@@ -524,3 +524,23 @@ def test_a_late_root_on_the_same_folder_reprojects_the_finished_run(clean, tmp_p
     # The first run's window now ends where the late run starts, before the closeout was saved.
     assert rows[0] == (T0 + timedelta(seconds=10), "next_launch")
     assert rows[1] == (T0 + timedelta(minutes=30), "closeout")
+
+
+def test_upgrade_recovers_a_retained_minor_run_without_a_transcript_change(clean, tmp_path):
+    run_root(tmp_path, authority=AUTHORITY_BODY.replace("v5", "v5.5"))
+    refresh(clean, tmp_path)
+    # Before this protocol was supported the transcript was indexed, but no run was linked.
+    clean.execute("UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL")
+    clean.execute("DELETE FROM ah.loops")
+    clean.execute("DELETE FROM ah.loop_run")
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute(
+        "INSERT INTO ah.meta VALUES ('loops_links_projection_v3','complete') "
+        "ON CONFLICT (key) DO UPDATE SET value='complete'"
+    )
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:079_requeue_run_authorities.sql'")
+    collect(clean, body=CLOSEOUT_BODY.replace("v5", "v5.5"), protocol="v5.5")
+    load.apply_schema(clean, force=True)
+    refresh(clean)
+    assert [row[1] for row in run_row(clean)] == ["v5.5"]
+    assert counts(clean)[:5] == (2, 2, 1, "finished", "closeout")

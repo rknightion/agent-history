@@ -1111,6 +1111,11 @@ Migration `054_requeue_synthetic_rollups.sql` marks those sessions once more wit
 so a catalogue that applied 053 before its rollup wrote `synthetic_calls` is recomputed without a
 manual step or a rebuild; on any other catalogue it only recomputes them again.
 
+Migration `079_requeue_run_authorities.sql` schedules retained roots with possible authority
+writes for recognition on the next refresh, including writes nested in pi tool calls.
+The efficiency collector rechecks earlier `other` labels against retained first prompts.
+Only subsequent calls use the recovered protocol. Previous counts keep their original labels.
+
 ### pi lane usage summaries
 
 A pi `usage` entry retains its recorded provider on the `ah.llm_call` row. For a `subagent`

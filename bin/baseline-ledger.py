@@ -99,6 +99,8 @@ REPLAYED = (
     "077_session_manual_tag.sql",
     # Derived Orca task -> run links and session_orca_task_id_idx; the baseline dump has neither.
     "078_orca_task_run_links.sql",
+    # Revisit retained authority writes. A fresh catalogue has none.
+    "079_requeue_run_authorities.sql",
 )
 
 
