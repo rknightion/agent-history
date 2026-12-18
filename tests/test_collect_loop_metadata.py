@@ -471,11 +471,12 @@ def test_charter_and_closeout_carry_their_declared_protocol(repo):
     assert (rows["closeout"]["protocol"], rows["closeout"]["landed_count"]) == (None, 1)
 
 
-def test_run_folder_documents_are_collected_with_counts_and_protocol(repo):
-    authority = (AUTHORITY_HEADER + "\n\nprotocol: v5\n\nPrivate scope.\n").encode()
+@pytest.mark.parametrize("protocol", ["v5", "v5.5"])
+def test_run_folder_documents_are_collected_with_counts_and_protocol(repo, protocol):
+    authority = (AUTHORITY_HEADER + f"\n\nprotocol: {protocol}\n\nPrivate scope.\n").encode()
     closeout = (
         RUN_CLOSEOUT_HEADER
-        + "\nprotocol: v5\n\n## Landed\n- #12 First change\n- #13 Second change\n\n## Parked\n- #14 Waits\n\n"
+        + f"\nprotocol: {protocol}\n\n## Landed\n- #12 First change\n- #13 Second change\n\n## Parked\n- #14 Waits\n\n"
         "## Decisions needed\n- #15 is only a reference.\n\n## Spend by role\n| role | calls |\n"
     ).encode()
     run_file(repo, RUN, "AUTHORITY.md", authority)
@@ -492,7 +493,7 @@ def test_run_folder_documents_are_collected_with_counts_and_protocol(repo):
             "authority",
             str(repo / "codex" / RUN / "AUTHORITY.md"),
             AUTHORITY_HEADER,
-            "v5",
+            protocol,
             None,
             None,
         ),
@@ -500,7 +501,7 @@ def test_run_folder_documents_are_collected_with_counts_and_protocol(repo):
             "run_closeout",
             str(repo / "codex" / RUN / "CLOSEOUT.md"),
             RUN_CLOSEOUT_HEADER,
-            "v5",
+            protocol,
             2,
             1,
         ),

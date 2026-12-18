@@ -1,4 +1,4 @@
-"""Run-folder dialect (protocol v5): recognition and closeout evidence, without a local file lookup."""
+"""Run-folder dialect: recognition and closeout evidence, without a local file lookup."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -49,7 +49,7 @@ def write(path, content):
     ],
 )
 def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
-    assert authority_targets(tool, raw, CWD) == [AUTHORITY]
+    assert authority_targets(tool, raw, CWD) == [(AUTHORITY, "v5")]
 
 
 @pytest.mark.parametrize(
@@ -60,7 +60,7 @@ def test_a_complete_qualified_authority_write_starts_a_run(tool, raw):
             "Edit",
             json.dumps({"file_path": AUTHORITY, "old_string": "a", "new_string": AUTHORITY_BODY}),
         ),
-        # The header must name this folder's run, and the protocol must be v5 on the next non-empty line.
+        # The header must name this folder's run, and the next non-empty line must declare a supported protocol.
         (
             "Write",
             write(AUTHORITY, AUTHORITY_BODY.replace(f"project {RUN}", "project run-20261123-2")),
@@ -163,7 +163,7 @@ ESCAPED = '/tmp/synthétique "quoted"/codex/' + RUN + "/AUTHORITY.md"
 )
 def test_authority_paths_come_from_the_decoded_arguments(target, shape):
     tool, raw = shape(target)
-    assert authority_targets(tool, raw, CWD) == [target]
+    assert authority_targets(tool, raw, CWD) == [(target, "v5")]
 
 
 def test_relative_paths_need_an_absolute_cwd():
@@ -201,8 +201,8 @@ def authority_row(**changes):
     return row
 
 
-def check(rows=(), writes=(), **kwargs):
-    return project(AUTHORITY, AT, rows, writes, **kwargs)
+def check(rows=(), writes=(), *, protocol="v5", **kwargs):
+    return project(AUTHORITY, AT, rows, writes, protocol=protocol, **kwargs)
 
 
 def test_collected_closeout_ends_the_run_and_names_the_repository():
@@ -222,6 +222,7 @@ def test_collected_closeout_ends_the_run_and_names_the_repository():
         {"line1": CLOSEOUT_HEADER.replace(RUN, "run-20261123-2")},
         {"protocol": None},
         {"protocol": "v4"},
+        {"protocol": "v5.5"},
     ],
 )
 def test_unqualified_collected_closeout_does_not_end_the_run(bad):
@@ -250,6 +251,10 @@ def test_closeout_outside_the_window_is_ignored():
     assert check([collected()], tied=True).end is None
 
 
+def test_collected_authority_cannot_change_the_protocol_of_the_run():
+    assert check([authority_row(protocol="v5.5"), collected()]).end is None
+
+
 def test_transcript_write_alone_ends_the_run():
     observed = closeout_write(
         "Write",
@@ -259,7 +264,7 @@ def test_transcript_write_alone_ends_the_run():
         AT + timedelta(hours=3),
         AT + timedelta(hours=3, seconds=1),
     )
-    assert observed is not None and observed.valid and observed.sha256
+    assert observed is not None and observed.protocol == "v5" and observed.sha256
     assert check(writes=[observed]).end == observed.ended
     # The collected copy of the same bytes keeps the earliest evidence; different bytes fail closed.
     same = collected(sha256=observed.sha256, file_mtime=AT + timedelta(hours=3, seconds=2))
@@ -284,7 +289,7 @@ def test_unqualified_closeout_write_does_not_end_the_run(body):
         AT + timedelta(hours=1),
         AT + timedelta(hours=1),
     )
-    assert observed is not None and not observed.valid
+    assert observed is not None and observed.protocol is None
     assert check(writes=[observed]).end is None
 
 
@@ -297,7 +302,7 @@ def test_an_edit_needs_a_later_collected_copy():
         AT + timedelta(hours=2, microseconds=500),
         AT + timedelta(hours=2, seconds=1),
     )
-    assert edit is not None and edit == CloseoutWrite(edit.started, edit.ended, None, False)
+    assert edit is not None and edit == CloseoutWrite(edit.started, edit.ended, None, None)
     assert check(writes=[edit]).end is None
     assert check([collected(file_mtime=AT + timedelta(hours=1))], [edit]).end is None
     # A copy saved in the same whole second as the edit's start stands in for it.
@@ -307,9 +312,9 @@ def test_an_edit_needs_a_later_collected_copy():
 
 
 def test_latest_write_must_be_unique_and_other_paths_are_untouched():
-    first = CloseoutWrite(AT + timedelta(hours=1), AT + timedelta(hours=2), "d" * 64, True)
+    first = CloseoutWrite(AT + timedelta(hours=1), AT + timedelta(hours=2), "d" * 64, "v5")
     second = CloseoutWrite(
-        AT + timedelta(hours=1, minutes=1), AT + timedelta(hours=2), "e" * 64, True
+        AT + timedelta(hours=1, minutes=1), AT + timedelta(hours=2), "e" * 64, "v5"
     )
     assert check(writes=[first, second]).end is None
     assert closeout_write("Write", write(AUTHORITY, CLOSEOUT_BODY), CLOSEOUT, CWD, AT, AT) is None

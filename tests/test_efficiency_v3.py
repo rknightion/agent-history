@@ -41,6 +41,7 @@ def test_protocol_recognition_never_checks_local_launch_files(monkeypatch):
     ("text", "expected"),
     [
         ("Contract: loop-v5", "v5"),
+        ("Contract: loop-v5.5", "v5.5"),
         ("Contract: `loop-v4` for this run", "v4"),
         ("Contract: loop-v2.1", "v2.1"),
         ("Contract: loop-v3.1", "other"),
@@ -48,7 +49,7 @@ def test_protocol_recognition_never_checks_local_launch_files(monkeypatch):
         ("Read codex/run-20261123-1/AUTHORITY.md and start.", "none"),
     ],
 )
-def test_declared_contract_labels_include_v4_and_v5(text, expected):
+def test_declared_contract_labels(text, expected):
     from agent_history.efficiency.parser import EFFICIENCY_PROTOCOLS
 
     assert efficiency_protocol(text) == expected
@@ -148,6 +149,22 @@ def root(eff, agent, text, legacy=False, *, prompt=None):
     with path.open("a") as handle:
         handle.write(reply(start + 1300, text))
     return path, activity
+
+
+def test_minor_protocol_reaches_root_call_metrics(eff):
+    root(eff, "codex", "Working", prompt="Contract: loop-v5.5")
+    samples = eff.collect(eff.baseline + 1400)
+    assert (
+        value(
+            samples,
+            "agent_efficiency_root_llm_calls_by_protocol_total",
+            namespace="codex-local",
+            agent="codex",
+            protocol="v5.5",
+            poll="false",
+        )
+        == 1
+    )
 
 
 @pytest.mark.parametrize("agent", ["codex", "claude", "pi"])

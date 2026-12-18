@@ -1032,7 +1032,7 @@ lifecycle unless independent replacement or qualified state-close evidence still
 end. A v3 closeout does not require a legacy notification receipt. Projection reads retained
 catalogue evidence only, never the indexer's local document paths.
 
-### Run-folder dialect (protocol v5) and declared protocol (migration 053)
+### Run-folder dialect (protocols v5 and v5.5) and declared protocol (migration 053)
 
 Migration `053_loop_protocol.sql` adds nullable `ah.loop_run.protocol`, nullable
 `ah.loop_run_metadata.protocol`, the metadata kinds `authority` and `run_closeout`, and nullable
@@ -1055,7 +1055,8 @@ The run-folder dialect has no charter and no launch text. A run folder is
 `n` counting from 1. Its documents are `AUTHORITY.md`, whose first line is
 `# Authority: <repo> run-<YYYYMMDD>-<n>`, and `CLOSEOUT.md`, whose first line is
 `# Closeout: <repo> run-<YYYYMMDD>-<n>`; in both the run name must equal the folder name and the
-declared protocol must be `v5`. The collector records them for configured checkouts as kinds
+declared protocol must be `v5` or `v5.5`. Both documents must declare the same version.
+The collector records them for configured checkouts as kinds
 `authority` and `run_closeout` under the same metadata-only rules as charters and closeouts:
 anchored no-follow descriptors for `codex/`, the run folder and the file, a qualified line 1 or
 NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` and
@@ -1065,10 +1066,10 @@ NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` 
 A run of this dialect is recognised from the root's own transcript, never from a collected file.
 Its root is the top-level session whose complete successful structured write (`Write`/`write`,
 `apply_patch` Add File or executed FileChange add) creates an exact `AUTHORITY.md` path of a run
-folder with the qualified first line and `protocol: v5`. Edits, shell text, a subagent's write (also
+folder with the qualified first line and a supported protocol. Edits, shell text, a subagent's write (also
 while its parent is not yet indexed), one write that creates several `AUTHORITY.md` files and any
 other path start nothing. One `ah.loop_run` row per folder and root, keyed by the root and the
-first such write's tool I/O uid, has `mode = 'run'`, `protocol = 'v5'`, `naming = 'run'`,
+first such write's tool I/O uid, has `mode = 'run'`, `protocol` from that write, `naming = 'run'`,
 `goal_path` the `AUTHORITY.md` path, `report_path` the sibling `CLOSEOUT.md` path, `launch_ts` the
 write's time and no loop number or launch hash. Its lanes are the root's sessions that start in
 the half-open window up to the root's next run. `ah.loops.loop` holds the run name and
@@ -1090,15 +1091,16 @@ that writes the file itself, including from a codemode script, is the root like 
 change is involved.
 
 The run ends with `end_evidence = 'closeout'` when its `CLOSEOUT.md` qualifies in the half-open
-window bounded by the next run on the same root or exact path: every in-window collected
-`run_closeout` must have the run's qualified line 1 and `protocol = 'v5'` and share one hash, and
-the latest in-window captured mutation of the exact path must be unique, with complete qualified
-bytes that match a collected copy when one exists, or be an edit followed by a collected copy saved
-at or after it. The end is the earliest remaining evidence, which may be the transcript write
-alone. A later lane start does not move or block it. Malformed or conflicting collected origins,
+window bounded by the next run on the same root or exact path. Every in-window collected
+authority and closeout must agree with the original protocol. Collected closeouts must have
+the run's qualified line 1 and share one hash. The latest in-window captured mutation of the
+exact path must be unique. Its complete bytes must qualify and match a collected copy when
+one exists. An edit needs a collected copy saved at or after it. The end is the earliest
+remaining evidence, which may be the transcript write alone. A later lane start does not move
+or block it. Malformed or conflicting collected origins,
 tied starts and any failed condition leave no closeout end; revoked, the end returns to the next
 run's start or the root's last event. For a run finished by its closeout, a qualified collected
-`run_closeout` with `protocol = 'v5'` supplies `tasks_landed`, `tasks_done` and `parks_total` exactly
+`run_closeout` with the same protocol supplies `tasks_landed`, `tasks_done` and `parks_total` exactly
 as v3 closeout counts do, on every refresh; counts come only from collected copies.
 
 The migration marks for one recomputation every session that holds a `<synthetic>` model call and
@@ -1301,8 +1303,9 @@ later activity at tied timestamps. Child-only activity cannot set, invalidate or
 Expiry is re-evaluated without new transcript bytes and restores ordinary running/stale semantics;
 paused has no invented expiry. Terminal evidence wins and clears `waiting_until`.
 
-The efficiency collector recognises v3 inline launches through the same pure target grammar,
-retains historical protocol labels and adds only the finite `v3` label. Explicit unexpired waits
+The efficiency collector recognises v3 inline launches through the same pure target grammar.
+It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5` or `other` and uses `none`
+when no contract or v3 launch is recognised. Explicit unexpired waits
 and pauses suppress stalled-root observations, not token/call accounting. Expiry or new root
 activity restores the existing stall rules; missing or invalid quiet evidence never suppresses
 by inference. Cache upgrades recover retained launch/quiet evidence in bounded scans without

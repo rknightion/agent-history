@@ -1,4 +1,4 @@
-"""The run-folder dialect (protocol v5) and Claude lane returns through the real refresh post-pass."""
+"""The run-folder dialect and Claude lane returns through the real refresh post-pass."""
 
 import hashlib
 import os
@@ -242,14 +242,22 @@ def test_authority_write_starts_a_v5_run_and_its_lanes_return(clean, tmp_path):
     assert clean.execute("SELECT lanes_total, lanes_returned FROM ah.loops").fetchone() == (3, 2)
 
 
-def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_path):
-    run_root(tmp_path, tool_write("closeout", T0 + timedelta(hours=2), CLOSEOUT, CLOSEOUT_BODY))
+@pytest.mark.parametrize("protocol", ["v5", "v5.5"])
+def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_path, protocol):
+    body = CLOSEOUT_BODY.replace("v5", protocol)
+    run_root(
+        tmp_path,
+        tool_write("closeout", T0 + timedelta(hours=2), CLOSEOUT, body),
+        authority=AUTHORITY_BODY.replace("v5", protocol),
+    )
     refresh(clean, tmp_path)
+    assert [row[1] for row in run_row(clean)] == [protocol]
     assert counts(clean)[3:] == ("finished", "closeout", T0 + timedelta(hours=2, seconds=1))
     assert counts(clean)[:3] == (None, None, None)
-    collect(clean)
+    collect(clean, body=body, protocol=protocol)
     for _ in range(2):
         refresh(clean)
+        assert [row[1] for row in run_row(clean)] == [protocol]
         assert counts(clean) == (
             2,
             2,
@@ -260,10 +268,27 @@ def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_p
         )
     assert clean.execute("SELECT repo FROM ah.loops").fetchone() == ("example/project",)
     # A second machine's different bytes revoke the closeout end and its counts.
-    collect(clean, machine="machine-b", body=CLOSEOUT_BODY + "More.\n", counts=(5, 0))
+    collect(clean, machine="machine-b", body=body + "More.\n", protocol=protocol, counts=(5, 0))
     refresh(clean)
     landed, _, parked, status, evidence, _ = counts(clean)
     assert (landed, parked, evidence) == (None, None, "root_last_event") and status != "finished"
+
+
+@pytest.mark.parametrize("captured", [True, False])
+def test_mixed_protocol_never_finishes_or_counts(clean, tmp_path, captured):
+    writes = (
+        [tool_write("closeout", T0 + timedelta(hours=2), CLOSEOUT, CLOSEOUT_BODY)]
+        if captured
+        else []
+    )
+    run_root(tmp_path, *writes, authority=AUTHORITY_BODY.replace("v5", "v5.5"))
+    refresh(clean, tmp_path)
+    if not captured:
+        collect(clean)
+        refresh(clean)
+    assert [row[1] for row in run_row(clean)] == ["v5.5"]
+    assert counts(clean)[:3] == (None, None, None)
+    assert counts(clean)[4] == "root_last_event"
 
 
 def test_collected_closeout_alone_finishes_the_run(clean, tmp_path):
@@ -287,11 +312,12 @@ def test_unqualified_collected_closeout_does_not_finish(clean, tmp_path, line1, 
 
 @pytest.mark.parametrize(
     "variant",
-    ["protocol_v4", "other_run", "no_protocol", "edit"],
+    ["protocol_v4", "unknown", "other_run", "no_protocol", "edit"],
 )
 def test_unqualified_authority_writes_start_no_run(clean, tmp_path, variant):
     body = {
         "protocol_v4": AUTHORITY_BODY.replace("protocol: v5", "protocol: v4"),
+        "unknown": AUTHORITY_BODY.replace("protocol: v5", "protocol: v6"),
         "other_run": AUTHORITY_BODY.replace(RUN, "run-20261123-2"),
         "no_protocol": AUTHORITY_BODY.replace("protocol: v5\n", ""),
         "edit": AUTHORITY_BODY,
