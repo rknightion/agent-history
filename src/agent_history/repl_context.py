@@ -91,6 +91,7 @@ _AUTH_SCHEME_PREFIX_RE = re.compile(
     r"mutual|negotiate|ntlm|vapid|mac|aws4-hmac-sha256|scram-sha-(?:1|256))\s++"
 )
 _BEARER_BASIC_PREFIX_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:bearer|basic)\s++")
+_STANDALONE_TOKEN_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])token\s++([A-Za-z0-9._\-+/=]{20,})")
 _CLI_USER_FLAG_RE = re.compile(r"(?<!\S)(?:-u(?:[ \t]++)?|--user(?:=|[ \t]++))")
 _PARAM_KEY_RE = re.compile(r"[A-Za-z0-9_.-]++[ \t]*+=[ \t]*+")
 _COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_.!$#%`*+\-^|~]++[ \t]*+=")
@@ -344,16 +345,61 @@ def _scan_value(
                 return pos + 1, i, i + 1
             i += 1
         return pos + 1, i, i
-    # Unquoted token: keep embedded quotes inside the span; strip only an outer closing quote.
-    stop_chars = ",}])"
+    # Unquoted token: consume embedded quoted segments and non-delimiter chars; strip only
+    # trailing structural closing delimiters/quotes so `password=abc]def` and
+    # `PASSWORD=abc";hunter2"` stay whole.
+    trailing_delims = ",}])"
     if not allow_semicolon:
-        stop_chars += ";"
-    if stop_at_amp:
-        stop_chars += "&"
+        trailing_delims += ";"
     i = pos
-    while i < n and not text[i].isspace() and text[i] not in stop_chars:
+    while i < n and not text[i].isspace():
+        ch = text[i]
+        if stop_at_amp and ch == "&":
+            break
+        if ch in ('"', "'"):
+            nxt = text[i + 1] if i + 1 < n else ""
+            if not nxt or nxt.isspace():
+                break
+            if nxt in ",;)}]":
+                scan = i + 1
+                found_close = False
+                while scan < n and not text[scan].isspace():
+                    if text[scan] == "\\":
+                        scan += 2 if scan + 1 < n else 1
+                        continue
+                    if text[scan] == ch:
+                        found_close = True
+                        break
+                    scan += 1
+                if not found_close:
+                    break
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2 if j + 1 < n else 1
+                    continue
+                if text[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            i = j
+            continue
+        if ch == "\\" and i + 1 < n and text[i + 1] == '"':
+            nxt = text[i + 2] if i + 2 < n else ""
+            if not nxt or nxt.isspace() or nxt in ",;)}]":
+                break
+        if ch == ";" and not allow_semicolon:
+            break
+        if (
+            ch == ","
+            and not allow_semicolon
+            and (i + 1 >= n or text[i + 1].isspace() or text[i + 1] in "\"'}])")
+        ):
+            break
         i += 1
     val_end = i
+    while val_end > pos and text[val_end - 1] in trailing_delims:
+        val_end -= 1
     if (
         val_end - pos >= 2
         and text[val_end - 2 : val_end] == '\\"'
@@ -557,13 +603,15 @@ def _desc_scrub_spans(text: str) -> list[tuple[int, int]]:
         vs, ve, _ = _scan_value(text, pos, allow_semicolon=is_auth_hdr, stop_at_amp=not is_auth_hdr)
         if ve > vs:
             spans.append((vs, ve))
-    # 5. Standalone Bearer / Basic scheme tokens (quoted or unquoted, including :, %, ;).
+    # 5. Standalone Bearer / Basic / Token scheme credentials (quoted or unquoted, including :, %, ;).
     for m in _BEARER_BASIC_PREFIX_RE.finditer(text):
         pos = m.end()
         is_quoted = pos < len(text) and (text[pos] in ('"', "'") or text.startswith('\\"', pos))
         vs, ve, _ = _scan_value(text, pos, allow_semicolon=True, stop_at_amp=False)
         if ve > vs and (is_quoted or ve - vs >= 4):
             spans.append((vs, ve))
+    for m in _STANDALONE_TOKEN_RE.finditer(text):
+        spans.append(m.span(1))
     # 6. CLI basic-auth flags: -uuser:pass, -u user:pass, --user=user:pass, --user user:pass.
     for m in _CLI_USER_FLAG_RE.finditer(text):
         vs, ve, _ = _scan_value(text, m.end(), allow_semicolon=True, stop_at_amp=False)

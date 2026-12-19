@@ -267,6 +267,7 @@ def test_redact_description_auth_headers_and_schemes():
         (f"Bearer abc123%2F{sec}", ["abc123", sec]),
         ("Basic alice:" + "hunter" + "2", ["alice", "hunter" + "2"]),
         ("Bearer " + "s3cr3t" + ";tail", ["s3cr3t", "tail"]),
+        ("Token " + "abcdefghijklmnopqrstuvwx" + " keep_tail", ["abcdefghijklmnopqrstuvwx"]),
     ]
     for raw, forbidden in cases:
         out = rc.redact_description(raw)
@@ -295,6 +296,8 @@ def test_redact_description_kv_json_escaped_unclosed_quotes_stems_and_cookies():
         (f"Cookie:\n  session=aaa111; tok={sec}", ["aaa111", sec]),
         (f"Authorization:\n  Bearer\n  {sec} tail", [sec]),
         (f'PASSWORD=abc"{sec}', ["abc", sec]),
+        (f'PASSWORD=abc";{sec}" keep_tail', ["abc", sec]),
+        ("password=abc]def keep_tail", ["abc", "def"]),
         ("DB_PWD=" + "p@ss" + "1", ["p@ss" + "1"]),
         (f"DB_PASS={sec} SSH_PASS=ssh_{sec}", [sec]),
         (
