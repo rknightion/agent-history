@@ -1001,3 +1001,48 @@ def test_automation_record_emits_session_event_and_checks_column_drift(tmp_path)
     }
     assert "last_output" not in first["detail"] and "action" not in first["detail"]
     assert events[1]["value"] == "paused" and events[1]["detail"]["id"] == "auto_2"
+
+
+def test_multiple_unknown_columns_and_tables_on_same_line_keep_every_issue(tmp_path):
+    changed = {
+        **SCHEMA_245,
+        "telemetry_sink": ["id"],
+        "future_audit": ["id"],
+        "session_v2": [*SCHEMA_245["session_v2"], "time_levitated"],
+        "credential": [*SCHEMA_245["credential"], "vault"],
+    }
+    msg = oc.assistant(oc.ROOT, "msg_a1", oc.T0 + 1000, [oc.text(0, "hi", oc.T0 + 1000)])
+    msg["message"]["extra_msg_a"] = 1
+    msg["message"]["extra_msg_b"] = 2
+    msg["parts"][0]["extra_part_a"] = 3
+    msg["parts"][0]["extra_part_b"] = 4
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope("schema", oc.ROOT, oc.T0 + 1, "schema", tables=changed, opencodeVersion="9.9"),
+        msg,
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    expected = [
+        ("unknown_field", "column/credential.vault"),
+        ("unknown_field", "column/session_message.extra_msg_a"),
+        ("unknown_field", "column/session_message.extra_msg_b"),
+        ("unknown_field", "column/session_part.extra_part_a"),
+        ("unknown_field", "column/session_part.extra_part_b"),
+        ("unknown_field", "column/session_v2.time_levitated"),
+        ("unknown_type", "table/future_audit"),
+        ("unknown_type", "table/telemetry_sink"),
+    ]
+    assert _drift(store) == expected
+    assert sorted((r["kind"], r["detail"]) for r in store.rows("parse_issue")) == expected
+    assert {
+        i.line_number
+        for i in store.issues
+        if i.detail is not None
+        and i.detail.startswith(("table/", "column/credential.", "column/session_v2."))
+    } == {2}
+    assert {
+        i.line_number
+        for i in store.issues
+        if i.detail is not None
+        and i.detail.startswith(("column/session_message.", "column/session_part."))
+    } == {3}

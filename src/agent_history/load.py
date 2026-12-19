@@ -617,7 +617,7 @@ class Writer:
     @staticmethod
     def key_columns(row_cls: type[Row]) -> tuple[str, ...]:
         if row_cls is ParseIssueRow:
-            return ("source_id", "byte_offset", "kind")
+            return ("source_id", "byte_offset", "kind", "detail")
         ref = SESSION_REF_COLUMN.get(row_cls.TABLE, "session_id")
         return tuple(ref if k == "session" else k for k in row_cls.KEY)
 
@@ -915,7 +915,8 @@ def process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry,
             if row:
                 conn.execute(
                     "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'load_error',%s) "
-                    "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
+                    "ON CONFLICT (source_id, byte_offset, kind) WHERE byte_offset = -1 OR kind = 'nul_tail' "
+                    "DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
                     (row[0], f"{type(exc).__name__}:{getattr(exc, 'sqlstate', '') or ''}"))
                 conn.execute("UPDATE ah.source_file SET status='error' WHERE id=%s", (row[0],))
             conn.commit()
@@ -1002,7 +1003,8 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
                 purge_source(conn, source_id)
                 conn.execute(
                     "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'parser_reparsed',%s) "
-                    "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
+                    "ON CONFLICT (source_id, byte_offset, kind) WHERE byte_offset = -1 OR kind = 'nul_tail' "
+                    "DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
                     (source_id, f"{existing['parser_version']}->{parser_version}"))
                 if entry.agent == AGENT_PI:
                     # Commit the purge, replay and tier restoration together so a failed replay
@@ -1030,7 +1032,8 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
             # `agent-history rebuild`. Refuse, loudly, rather than mix parser versions.
             conn.execute(
                 "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'parser_upgraded',%s) "
-                "ON CONFLICT DO NOTHING", (source_id, f"{existing['parser_version']}->{parser_version}"))
+                "ON CONFLICT (source_id, byte_offset, kind) WHERE byte_offset = -1 OR kind = 'nul_tail' DO NOTHING",
+                (source_id, f"{existing['parser_version']}->{parser_version}"))
             conn.execute("UPDATE ah.source_file SET status='error' WHERE id=%s", (source_id,))
             conn.commit()
             stats.errors += 1
@@ -1082,7 +1085,8 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
                     purge_source(conn, source_id)
                     conn.execute(
                         "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'source_rewritten',%s) "
-                        "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
+                        "ON CONFLICT (source_id, byte_offset, kind) WHERE byte_offset = -1 OR kind = 'nul_tail' "
+                        "DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
                         (source_id, f"size={stat.st_size} offset={offset}"))
                 conn.commit()
             offset, line_base, state = 0, 0, {}
@@ -1290,7 +1294,8 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
         if nul_bytes:
             conn.execute(
                 "INSERT INTO ah.parse_issue (source_id,byte_offset,kind,detail) VALUES (%s,%s,'nul_tail',%s) "
-                "ON CONFLICT (source_id,byte_offset,kind) DO UPDATE SET detail=EXCLUDED.detail,created_at=now() "
+                "ON CONFLICT (source_id,byte_offset,kind) WHERE byte_offset=-1 OR kind='nul_tail' "
+                "DO UPDATE SET detail=EXCLUDED.detail,created_at=now() "
                 "WHERE ah.parse_issue.detail IS DISTINCT FROM EXCLUDED.detail",
                 (source_id, consumed, f"bytes={nul_bytes}"))
     if commit:
@@ -2980,7 +2985,8 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
                                0, 0, {}, stats, commit=False, skip_nested_calls=entry.skip_nested_calls)
                 conn.execute(
                     "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'prompt_reclassified',%s) "
-                    "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
+                    "ON CONFLICT (source_id, byte_offset, kind) WHERE byte_offset = -1 OR kind = 'nul_tail' "
+                    "DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",
                     (source_id, parser_version))
             post_passes(conn, refresh_id)
             finish_refresh(conn, refresh_id, True)

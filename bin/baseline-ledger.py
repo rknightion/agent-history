@@ -105,6 +105,8 @@ REPLAYED = (
     "080_loop_execution.sql",
     # Replaces ah.v_review_carry from 071 (which replays) to require explicit exit 0 for agy run_command.
     "081_review_carry_agy_exit_code.sql",
+    # Keys ah.parse_issue on (source_id, byte_offset, kind, detail) with a partial sentinel index.
+    "082_parse_issue_detail_key.sql",
 )
 
 

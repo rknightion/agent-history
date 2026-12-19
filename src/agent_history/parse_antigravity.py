@@ -257,7 +257,6 @@ class AntigravityParser:
         self.reparse = False
         self._fold: dict[int, tuple[dict[str, Any], LinePos, datetime | None]] = {}
         self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
-        self._line_kinds: set[str] = set()
         self._touched = False
         self._first: datetime | None = None
         self._last: datetime | None = None
@@ -271,7 +270,6 @@ class AntigravityParser:
 
     def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]:
         rows: list[Row] = []
-        self._line_kinds = set()
         captured = parse_ts(record.get("capturedAt"))
         if record.get("format") != FORMAT:
             self._issue(rows, pos, "unknown_type", f"format/{as_str(record.get('format'))}")
@@ -365,12 +363,10 @@ class AntigravityParser:
         return next((self.s["ws"][k] for k in WORKSPACE_KEYS if self.s["ws"].get(k)), None)
 
     def _issue(self, rows: list[Row], pos: LinePos, kind: str, detail: str) -> None:
-        """Once per file and value. One line holds one issue of each kind (the table's key), so a
-        second value of the same kind on that line waits for the next line that carries it."""
+        """Once per file and value."""
         mark = f"{kind}:{detail}"
-        if mark in self.s["issues"] or kind in self._line_kinds:
+        if mark in self.s["issues"]:
             return
-        self._line_kinds.add(kind)
         self.s["issues"].append(mark)
         rows.append(ParseIssueRow(pos.byte_offset, kind, pos.line_number, detail))
 
@@ -446,7 +442,6 @@ class AntigravityParser:
         self, index: int, step: dict[str, Any], pos: LinePos, captured: datetime | None
     ) -> list[Row]:
         rows: list[Row] = []
-        self._line_kinds = set()
         if index != self.s["max"] + 1:
             self._issue(rows, pos, "unknown_type", "capture/step_gap")
         self.s["max"] = index

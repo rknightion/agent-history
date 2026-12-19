@@ -459,3 +459,52 @@ def test_notify_lag_includes_raw_antigravity_reports_only(conn, tmp_path):
         )
     ]
     assert triggers == ["user", "agent_msg", "event", "agent_msg"]
+
+
+def test_multiple_drift_issues_on_one_step_line_survive_in_postgres(conn, tmp_path):
+    hot = tmp_path / "hot"
+    ag.write(
+        hot,
+        ag.ROOT,
+        [
+            ag.step(
+                ag.ROOT,
+                0,
+                "USER_INPUT",
+                "USER_EXPLICIT",
+                content="<USER_REQUEST>hi</USER_REQUEST>",
+            ),
+            ag.step(
+                ag.ROOT,
+                2,
+                "PLANNER_RESPONSE",
+                "NEW_SOURCE",
+                "PAUSED",
+                tool_calls=[
+                    {
+                        "name": "read_file",
+                        "args": {"Path": "/tmp/x"},
+                        "glitter": True,
+                        "shimmer": True,
+                    }
+                ],
+                model=ag.MODEL,
+                sparkle=1,
+                twinkle=2,
+            ),
+        ],
+    )
+    index(conn, hot)
+    rows = conn.execute(
+        "SELECT kind, detail, line_number, byte_offset FROM ah.parse_issue ORDER BY kind, detail"
+    ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("unknown_field", "step/sparkle", 2),
+        ("unknown_field", "step/twinkle", 2),
+        ("unknown_field", "tool_call/glitter", 2),
+        ("unknown_field", "tool_call/shimmer", 2),
+        ("unknown_type", "capture/step_gap", 2),
+        ("unknown_type", "source/NEW_SOURCE", 2),
+        ("unknown_type", "status/PAUSED", 2),
+    ]
+    assert len({r[3] for r in rows}) == 1

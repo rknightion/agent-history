@@ -805,7 +805,7 @@ class RetractRow(Row):
 @dataclass
 class ParseIssueRow(Row):
     TABLE: ClassVar[str] = "parse_issue"
-    KEY: ClassVar[tuple[str, ...]] = ("source", "byte_offset", "kind")
+    KEY: ClassVar[tuple[str, ...]] = ("source", "byte_offset", "kind", "detail")
     DEFAULT_POLICY: ClassVar[str] = NOTHING
     byte_offset: int
     kind: str
