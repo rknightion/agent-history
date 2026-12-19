@@ -404,8 +404,8 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
     # A root and its continuation may arrive together with either source order.
     for root_id in roots:
         _link_relaunch(conn, root_id)
-    _refresh_executor_runs(conn, roots)
-    _bind_run_executors(conn)
+    _bind_run_executors(conn, roots)
+    found += _tag_batches(conn, roots)
     return {"loop_roots": len(roots), "launches": found}
 
 
@@ -423,6 +423,8 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
     # Run-folder runs are finished by their own closeout before lifecycle status.
     run_projected = loop_identity_run.projections(conn)
     loop_identity_run.refresh_completion(conn, run_projected)
+    executors = _refresh_executor_runs(conn, run_projected)
+    detached = _retract_late_orca_lanes(conn, list(run_projected))
     result = conn.execute("""
         INSERT INTO ah.loops (launch_uid, status, launch_ts, end_ts, observed_at)
         SELECT l.launch_uid,
@@ -454,7 +456,12 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
     _refresh_identity(conn, finished, v3_projected)
     loop_identity_run.refresh_identity(conn, run_projected)
     loop_identity_run.refresh_protocol(conn)
-    _refresh_progress(conn, list(previous_loops) + _refresh_lane_returns(conn))
+    conn.execute("""
+        UPDATE ah.loops live SET loop=split_part(l.goal_path, '/', -2)
+        FROM ah.loop_run l WHERE l.mode='batch' AND l.launch_uid=live.launch_uid
+        AND live.loop IS DISTINCT FROM split_part(l.goal_path, '/', -2)
+    """)
+    _refresh_progress(conn, list(previous_loops) + executors + detached + _refresh_lane_returns(conn))
     _refresh_state_counts(conn)
     conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
     return {"live_loops": count}
@@ -739,7 +746,7 @@ def _refresh_identity(
             FROM ah.loop_run l JOIN ah.session s ON s.id = l.root_session_id
             LEFT JOIN ah.message m ON m.session_id = s.id
                 AND l.launch_uid = s.agent || '/' || s.session_uid || '/' || s.agent_id || ':' || m.event_uid
-            WHERE l.launch_ts IS NOT NULL AND l.mode IS DISTINCT FROM 'run'
+            WHERE l.launch_ts IS NOT NULL AND l.mode IS DISTINCT FROM 'run' AND l.mode IS DISTINCT FROM 'batch'
         )
         SELECT l.launch_uid, l.root_session_id, l.number, l.goal_path, l.report_path,
                l.launch_ts, l.text, l.following, l.window_known, l.tied_start
@@ -1744,36 +1751,163 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
     return len(runs)
 
 
+def _retract_late_orca_lanes(conn: psycopg.Connection, projected: list[str]) -> list[str]:
+    """A late closeout or successor can shorten an existing dispatch window."""
+    rows = conn.execute(
+        """
+        WITH detached AS (
+            UPDATE ah.session s SET loop_run_id=NULL, loop_link_method=NULL
+            FROM ah.loop_run l WHERE l.launch_uid=ANY(%s) AND l.id=s.loop_run_id
+              AND l.end_evidence IN ('next_launch','closeout') AND s.loop_link_method='orca'
+              AND s.first_event_at >= l.end_ts
+            RETURNING s.id, l.id AS run_id, l.launch_uid
+        )
+        DELETE FROM ah.lane ln USING detached d
+        WHERE ln.loop_run_id=d.run_id AND ln.session_id=d.id RETURNING d.launch_uid
+        """,
+        (projected,),
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def refresh_orca_lanes(conn: psycopg.Connection) -> None:
+    """Match dispatched roots after structure has resolved task IDs, in either arrival order.
+
+    The first worker prompt must name its own task and this exact run folder. A coordinator
+    separate from the root also needs the same checkout and a run-specific worker branch.
+    Some task-only dispatches have no task/run pair: require the root's own output in that case.
+    """
+    rows = conn.execute("""
+        WITH windows AS MATERIALIZED (
+            SELECT l.id, l.root_session_id, l.launch_ts, l.end_ts, r.profile, r.cwd,
+                   split_part(l.goal_path, '/', -2) AS folder
+            FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
+            WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
+        ), candidates AS (
+            SELECT s.id AS worker, w.id AS loop_id
+            FROM windows w JOIN ah.session s
+              ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.end_ts
+             AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
+             AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
+             AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
+            LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=s.orca_task_id
+            LEFT JOIN ah.session c ON c.id=tr.source_session_id
+            CROSS JOIN LATERAL (
+                SELECT m.text FROM ah.message m WHERE m.session_id=s.id
+                AND m.message_class IN ('human_prompt','queued_prompt')
+                ORDER BY m.seq NULLS LAST,m.ts,m.event_uid LIMIT 1
+            ) brief
+            WHERE brief.text ~ ('(^|[^[:alnum:]_.-])' || w.folder || '/')
+              AND brief.text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)')
+              AND NOT EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=s.id)
+              AND (c.id=w.root_session_id
+                   OR (c.id<>s.id AND NOT c.is_subagent AND c.profile=w.profile AND c.cwd=w.cwd
+                       AND s.first_event_at BETWEEN c.first_event_at AND c.last_event_at
+                       AND starts_with(s.git_branch,w.folder || '/'))
+                   OR (tr.source_session_id IS NULL AND EXISTS (
+                       SELECT 1 FROM ah.tool_io i WHERE i.session_id=w.root_session_id
+                         AND i.ts>=w.launch_ts AND i.ts<w.end_ts
+                         AND i.output_text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)'))))
+        ), owned AS (
+            SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1
+        )
+        UPDATE ah.session s SET loop_run_id=o.loop_id, loop_link_method='orca'
+        FROM owned o JOIN ah.loop_run l ON l.id=o.loop_id WHERE s.id=o.worker
+        RETURNING s.id, l.id, l.launch_uid
+    """).fetchall()
+    # A worker may finish on a later refresh, after the first task ID was linked.
+    rows.extend(conn.execute(
+        "SELECT s.id, l.id, l.launch_uid FROM dirty_now d JOIN ah.session s ON d.session_id=s.id "
+        "JOIN ah.loop_run l ON l.id=s.loop_run_id WHERE s.loop_link_method='orca' "
+        "AND NOT s.id=ANY(%s)",
+        ([r[0] for r in rows],),
+    ).fetchall())
+    for sid, loop_id, _ in rows:
+        _lane(conn, loop_id, sid, "orca")
+    if rows:
+        _refresh_progress(conn, [uid for _, _, uid in rows])
+
+
+def _tag_batches(conn: psycopg.Connection, roots: list[int]) -> int:
+    """An unversioned batch requires both a linked plan and a spawned child's matching report."""
+    found = 0
+    for sid, key, plan, started, last in conn.execute(
+        r"""
+        SELECT s.id, s.agent || '/' || s.session_uid || '/' || s.agent_id, min(a.path),
+               s.first_event_at, s.last_event_at
+        FROM ah.session s JOIN ah.artifact a ON a.session_id=s.id
+        WHERE s.id=ANY(%s) AND NOT s.is_subagent AND s.first_event_at IS NOT NULL
+          AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
+          AND a.action='linked' AND a.kind='document' AND a.evidence_type='assistant_link'
+          AND a.path=s.cwd || '/codex/' || split_part(a.path,'/',-2) || '/PLAN.md'
+          AND a.path ~ '/codex/batch-[0-9]{8}-[1-9][0-9]{0,3}/PLAN[.]md$'
+          AND NOT EXISTS (SELECT 1 FROM ah.loop_run l WHERE l.root_session_id=s.id
+                          AND (l.mode IS DISTINCT FROM 'batch' OR l.goal_path<>a.path))
+          AND EXISTS (
+              SELECT 1 FROM ah.subagent_spawn sp JOIN ah.message m ON m.session_id=sp.child_session_id
+              WHERE sp.parent_session_id=s.id AND m.message_class='subagent_report'
+                AND m.text ~ ('(^|[^[:alnum:]_.-])' || split_part(a.path,'/',-2) || '([^[:alnum:]_.-]|$)'))
+        GROUP BY s.id HAVING count(DISTINCT a.path)=1
+        """,
+        (roots,),
+    ).fetchall():
+        folder = PurePosixPath(plan).parent
+        if not loop_identity_run.run_name(folder.name.replace("batch-", "run-", 1)):
+            continue
+        loop = _one_row(conn.execute(
+            "INSERT INTO ah.loop_run(launch_uid,root_session_id,repo_slug,naming,mode,goal_path,"
+            "launch_ts,end_ts,end_evidence) VALUES (%s,%s,%s,'batch','batch',%s,%s,%s,'root_last_event') "
+            "ON CONFLICT (launch_uid) DO UPDATE SET launch_ts=EXCLUDED.launch_ts, end_ts=EXCLUDED.end_ts "
+            "RETURNING id",
+            (f"{key}:{folder.name}", sid, folder.parent.parent.name, plan, started, last),
+        ))[0]
+        _tag_tree(conn, loop, sid, started, None)
+        found += 1
+    return found
+
+
 EXECUTOR_CANDIDATES_SQL = """
-    SELECT l.id, l.goal_path, l.launch_ts, x.id, x.cwd, i.input_text
+    SELECT l.id, l.goal_path, x.id, x.agent, x.cwd, i.input_text,
+           p.agent, p.cwd, w.tool_name, w.input_text,
+           EXISTS (SELECT 1 FROM ah.session k
+                   WHERE k.root_session_id=p.id AND k.id<>p.id AND k.is_subagent
+                     AND k.first_event_at >= l.launch_ts AND k.first_event_at <= x.last_event_at)
     FROM ah.loop_run l
     JOIN ah.session p ON p.id = l.root_session_id
-    JOIN ah.session x ON x.agent = 'pi' AND NOT COALESCE(x.is_subagent, false)
+    JOIN ah.tool_io w ON w.session_id=p.id
+         AND l.launch_uid=p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || w.io_uid
+    JOIN ah.session x ON NOT x.is_subagent AND x.profile IS NOT DISTINCT FROM p.profile
          AND (x.root_session_id IS NULL OR x.root_session_id = x.id) AND x.id <> p.id
          AND x.first_event_at >= l.launch_ts
-         AND EXISTS (SELECT 1 FROM ah.session k WHERE k.root_session_id = x.id AND k.id <> x.id AND k.is_subagent)
-         AND NOT EXISTS (
-             SELECT 1 FROM ah.session k
-             WHERE k.root_session_id = p.id AND k.id <> p.id AND k.is_subagent
-               AND k.first_event_at >= l.launch_ts AND k.first_event_at <= x.last_event_at)
-    JOIN ah.tool_io i ON i.session_id = x.id AND i.agent = 'pi' AND lower(i.tool_name) = 'read'
+         AND (l.end_evidence IS DISTINCT FROM 'closeout' OR x.first_event_at<l.end_ts)
+         AND EXISTS (SELECT 1 FROM ah.session k WHERE k.root_session_id=x.id AND k.id<>x.id AND k.is_subagent
+                     AND k.first_event_at >= l.launch_ts
+                     AND (l.end_evidence IS DISTINCT FROM 'closeout' OR k.first_event_at < l.end_ts))
+    JOIN ah.tool_io i ON i.session_id=x.id AND lower(i.tool_name) IN ('read','read_file')
          AND position(%s in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
+         AND (position(split_part(l.goal_path,'/',-2) in i.input_text)>0
+              OR starts_with(x.cwd || '/',left(l.goal_path,-length('AUTHORITY.md'))))
     JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
          AND t.outcome = 'ok' AND t.ended_at IS NOT NULL
+         AND (l.end_evidence IS DISTINCT FROM 'closeout' OR t.ended_at < l.end_ts)
     WHERE l.mode = %s AND l.launch_ts IS NOT NULL AND l.goal_path IS NOT NULL
+      AND (p.id=ANY(%s) OR x.id=ANY(%s))
     ORDER BY l.id, x.first_event_at, x.id, i.ts, i.id
 """
 
 
 def _read_path(raw: str | None, cwd: str | None) -> str | None:
-    """The normalised absolute path a pi read call's recorded arguments name, else None."""
+    """The normalised absolute path a read call's recorded arguments name, else None."""
+    from .loop_identity_v3 import _unique
+
     try:
-        args = json.loads(raw or "")
+        args = json.loads(raw or "", object_pairs_hook=_unique)
     except ValueError, RecursionError:
         return None
-    path = args.get("path") if isinstance(args, dict) else None
-    if not isinstance(path, str) or not path:
+    paths = [args[k] for k in ("path", "file_path", "Path") if isinstance(args, dict) and k in args]
+    if len(paths) != 1 or not isinstance(paths[0], str) or not paths[0]:
         return None
+    path = paths[0]
     if not path.startswith("/"):
         if not cwd:
             return None
@@ -1781,31 +1915,31 @@ def _read_path(raw: str | None, cwd: str | None) -> str | None:
     return os.path.normpath(path)
 
 
-def _bind_run_executors(conn: psycopg.Connection) -> None:
-    """Hand a run planned in one harness to the pi root that ran it.
+def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
+    """Prefer the named executing harness over the writer. Keep the original pi fallback."""
+    from .loop_identity_v3 import structured_content
 
-    A run-folder run starts at the AUTHORITY.md write, so its root is the session that wrote it. When
-    that session dispatched no subagents while the executor was running (none with a first event from the
-    run's launch to the executor's last event; subagents it dispatched before the launch or after the
-    executor's last event, for example scouts for its next run, do not count) and a pi top-level session that
-    started after the write read the same file and dispatched lanes, the pi session is the one that ran it: the run's root becomes
-    that session, so its lanes (the sessions under it) and its spend belong to the run. The earliest
-    such session wins. The planning session stays on the run with `loop_link_method = 'plan'`; the
-    run keeps its `launch_uid`, which still names the AUTHORITY.md write.
-    """
-    chosen: dict[int, tuple[Any, int]] = {}
-    for loop_id, authority, started, session_id, cwd, raw in conn.execute(
-        EXECUTOR_CANDIDATES_SQL, ("AUTHORITY.md", loop_identity_run.MODE)
+    aliases = {"claude code": "claude", "agy": "antigravity"}
+    chosen: dict[int, int] = {}
+    for loop_id, authority, sid, agent, cwd, raw, writer, base, tool, write, busy in conn.execute(
+        EXECUTOR_CANDIDATES_SQL, ("AUTHORITY.md", loop_identity_run.MODE, roots, roots)
     ).fetchall():
-        if loop_id not in chosen and _read_path(raw, cwd) == authority:
-            chosen[loop_id] = (started, session_id)
-    # Hand over every selected run before refreshing any: one executor may take several run folders,
-    # and each run's end and lanes depend on the others already being its own.
-    handed: list[tuple[int, int, Any, Any]] = []
-    for loop_id, (started, session_id) in chosen.items():
-        planner, report = _one_row(
-            conn.execute("SELECT root_session_id, report_path FROM ah.loop_run WHERE id = %s", (loop_id,))
-        )
+        if loop_id in chosen or _read_path(raw, cwd) != authority:
+            continue
+        _, body = structured_content(tool, write, authority, base)
+        if not body:
+            continue
+        declarations = re.findall(r"(?im)^Root:[ \t]*([^\r\n]*)", body)
+        if declarations:
+            name = declarations[0].strip().casefold()
+            if len(declarations) != 1 or aliases.get(name, name) != agent or (writer == agent and busy):
+                continue
+        elif agent != "pi" or busy:
+            continue
+        chosen[loop_id] = sid
+    # All handovers precede the completion pass, so one executor may take several run folders.
+    for loop_id, session_id in chosen.items():
+        planner = _one_row(conn.execute("SELECT root_session_id FROM ah.loop_run WHERE id=%s", (loop_id,)))[0]
         # What the planner's own tree tagged onto the run (its scouts, heuristic matches) is not the
         # executor's work: detach it, and the executor's tree is tagged on below.
         detached = [
@@ -1823,59 +1957,50 @@ def _bind_run_executors(conn: psycopg.Connection) -> None:
         conn.execute(
             "UPDATE ah.session SET loop_link_method = 'plan' WHERE id = %s AND loop_run_id = %s", (planner, loop_id)
         )
-        handed.append((loop_id, session_id, started, report))
-    for loop_id, session_id, started, report in handed:
-        _refresh_executor_run(conn, loop_id, session_id, started, report)
+        conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (session_id,))
 
 
-def _refresh_executor_run(conn: psycopg.Connection, loop_id: int, owner_id: int, started: Any, report: Any) -> None:
-    """Recompute an executor-owned run's end and lane membership against its current owner.
-
-    The end the planner computed (the planner's next run, or its last event) says nothing about the
-    executor, so a run that still carries one of those is recomputed from the executor's own next
-    run or last event. Closeout and receipt evidence belongs to the passes that set it.
-    """
-    following = _one_row(
-        conn.execute(
-            "SELECT min(n.launch_ts) FROM ah.loop_run n WHERE n.mode = %s AND n.launch_ts > %s AND n.id <> %s "
-            "AND (n.report_path = %s OR n.root_session_id = %s)",
-            (loop_identity_run.MODE, started, loop_id, report, owner_id),
-        )
-    )[0]
-    if following is not None:
-        conn.execute(
-            "UPDATE ah.loop_run SET end_ts = %s, end_evidence = 'next_launch' WHERE id = %s "
-            "AND (end_evidence IS NULL OR end_evidence IN ('root_last_event', 'next_launch')) "
-            "AND (end_ts, end_evidence) IS DISTINCT FROM (%s::timestamptz, 'next_launch')",
-            (following, loop_id, following),
-        )
-    else:
-        conn.execute(
-            "UPDATE ah.loop_run l SET end_evidence = 'root_last_event', end_ts = ("
-            "SELECT greatest(max(s.last_event_at), l.launch_ts) FROM ah.session s "
-            "WHERE s.id = l.root_session_id OR (s.loop_run_id = l.id AND s.loop_link_method = 'relaunch')) "
-            "WHERE l.id = %s AND (l.end_evidence IS NULL OR l.end_evidence IN ('root_last_event', 'next_launch'))",
-            (loop_id,),
-        )
-    _tag_tree(conn, loop_id, owner_id, started, following)
-
-
-def _refresh_executor_runs(conn: psycopg.Connection, roots: list[int]) -> None:
-    """Re-tag the runs a pi root executes when that root or one of its lanes changed.
-
-    A handed-over run is no longer selectable as an executor candidate (its owner has lanes) and its
-    planner no longer rewrites it, so lanes whose transcripts arrive later are picked up here.
-    """
-    if not roots:
-        return
-    for loop_id, owner, started, report in conn.execute(
-        "SELECT l.id, l.root_session_id, l.launch_ts, l.report_path FROM ah.loop_run l "
-        "WHERE l.mode = %s AND l.launch_ts IS NOT NULL AND l.root_session_id = ANY(%s) "
-        "AND EXISTS (SELECT 1 FROM ah.session p WHERE p.loop_run_id = l.id AND p.loop_link_method = 'plan' "
-        "AND p.id <> l.root_session_id) ORDER BY l.id",
-        (loop_identity_run.MODE, roots),
+def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_identity_run.RunProjection]) -> list[str]:
+    """Re-tag a handed-over execution after its exact closeout and successor are known."""
+    changed = []
+    for uid, loop, owner, start in conn.execute(
+        """
+        SELECT l.launch_uid,l.id,l.root_session_id,l.launch_ts
+        FROM ah.loop_run l JOIN ah.session x ON l.root_session_id=x.id
+        WHERE l.launch_uid=ANY(%s) AND l.mode='run'
+          AND NOT starts_with(l.launch_uid,x.agent || '/' || x.session_uid || '/' || x.agent_id || ':')
+          AND (EXISTS (SELECT 1 FROM dirty_now d JOIN ah.session s ON s.id=d.session_id
+                       WHERE COALESCE(s.root_session_id,s.id)=x.id)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.loop_run_id=l.id
+                          AND s.loop_link_method IN ('lineage','heuristic')
+                          AND l.end_evidence IN ('closeout','next_launch') AND s.first_event_at>=l.end_ts)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.root_session_id=x.id AND s.id<>x.id
+                          AND s.loop_run_id IS NULL AND s.first_event_at>=l.launch_ts
+                          AND s.first_event_at<l.end_ts))
+        ORDER BY l.launch_ts, l.id
+        """,
+        (list(projected),),
     ).fetchall():
-        _refresh_executor_run(conn, loop_id, owner, started, report)
+        value = projected[uid]
+        end = value.end or value.following
+        conn.execute(
+            "UPDATE ah.loop_run l SET end_ts=COALESCE(%s, ("
+            "SELECT greatest(max(s.last_event_at),l.launch_ts) FROM ah.session s "
+            "WHERE s.id=l.root_session_id OR (s.loop_run_id=l.id AND s.loop_link_method='relaunch'))), "
+            "end_evidence=CASE WHEN %s::timestamptz IS NULL THEN 'root_last_event' ELSE 'next_launch' END "
+            "WHERE l.id=%s AND (l.end_evidence IS NULL OR l.end_evidence IN ('root_last_event','next_launch'))",
+            (end, end, loop),
+        )
+        if end is not None:
+            conn.execute(
+                "WITH detached AS (UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL "
+                "WHERE loop_run_id=%s AND loop_link_method IN ('lineage','heuristic') AND first_event_at >= %s "
+                "RETURNING id) DELETE FROM ah.lane WHERE loop_run_id=%s AND session_id IN (SELECT id FROM detached)",
+                (loop, end, loop),
+            )
+        _tag_tree(conn, loop, owner, start, end)
+        changed.append(uid)
+    return changed
 
 
 def _tag_tree(conn: psycopg.Connection, loop_id: int, root_id: int, start: Any, end: Any) -> None:

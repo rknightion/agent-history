@@ -166,6 +166,20 @@ class CloseoutWrite:
     ended: datetime
     sha256: str | None  # None: the mutation hides the final bytes (an edit)
     protocol: str | None  # Only a complete document with a qualified header can declare a version.
+    merged_prs: int | None = None
+
+
+def _landed_merges(content: str) -> int | None:
+    """One explicit PR total in Landed. Neither task entries nor repository traffic supply it."""
+    sections = re.split(r"(?m)^##[ \t]+", content)
+    landed = [s for s in sections[1:] if s.partition("\n")[0].strip().casefold() == "landed"]
+    if len(landed) != 1:
+        return None
+    counts = re.findall(
+        r"(?im)^[ \t]*[-*][ \t]+([0-9]{1,7}) (?:[a-z0-9_.-]+ )?(?:pull requests|PRs) merged\b",
+        landed[0],
+    )
+    return int(counts[0]) if len(counts) == 1 else None
 
 
 def closeout_write(
@@ -185,7 +199,11 @@ def closeout_write(
     except UnicodeEncodeError:
         return None
     return CloseoutWrite(
-        started, ended, digest, _document_protocol("run_closeout", place[1], content)
+        started,
+        ended,
+        digest,
+        _document_protocol("run_closeout", place[1], content),
+        _landed_merges(content),
     )
 
 
@@ -194,6 +212,7 @@ class RunProjection:
     repo: str | None
     end: datetime | None
     following: datetime | None = None
+    merged_prs: int | None = None
 
 
 def project(
@@ -267,6 +286,7 @@ def project(
     if len(snapshots) > 1:
         return RunProjection(repo, None, following)
     eligible = [w for w in writes if inside(w.started) and inside(w.ended)]
+    merged_prs = None
     if eligible:
         latest = max(w.ended for w in eligible)
         latest_writes = {w for w in eligible if w.ended == latest}
@@ -281,8 +301,9 @@ def project(
                 return RunProjection(repo, None, following)
         elif written.protocol != protocol or (snapshots and written.sha256 not in snapshots):
             return RunProjection(repo, None, following)
+        merged_prs = written.merged_prs
         ends.append(written.ended)
-    return RunProjection(repo, min(ends) if ends else None, following)
+    return RunProjection(repo, min(ends) if ends else None, following, merged_prs)
 
 
 MARKER = "loops_run_projection_v1"
@@ -405,6 +426,11 @@ def refresh_completion(conn, projected: Mapping[str, RunProjection]) -> None:
     returns to the next run's start when there is one, else to the root's last event.
     """
     for uid, value in projected.items():
+        conn.execute(
+            "UPDATE ah.loop_run SET merged_prs=%s WHERE launch_uid=%s AND mode=%s "
+            "AND merged_prs IS DISTINCT FROM %s",
+            (value.merged_prs, uid, MODE, value.merged_prs),
+        )
         if value.end is not None:
             conn.execute(
                 "UPDATE ah.loop_run SET end_ts=%s,end_evidence='closeout' WHERE launch_uid=%s AND mode=%s "

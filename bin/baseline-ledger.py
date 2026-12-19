@@ -101,6 +101,8 @@ REPLAYED = (
     "078_orca_task_run_links.sql",
     # Revisit retained authority writes. A fresh catalogue has none.
     "079_requeue_run_authorities.sql",
+    # Adds the closeout merge count and enqueues retained run and batch roots.
+    "080_loop_execution.sql",
 )
 
 
