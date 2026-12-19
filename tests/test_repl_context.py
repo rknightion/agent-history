@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from agent_history import repl_context as rc
 
 
@@ -226,3 +228,246 @@ def test_sanitize_identifier():
     assert rc.sanitize_identifier("x" * 129, 128) is None
     assert rc.sanitize_identifier("   ", 64) is None
     assert rc.sanitize_identifier(123, 64) is None
+
+
+def test_redact_description_linear_time_no_redos():
+    cases = [
+        ("token" * 20000 + "!", 0.1),
+        ("a" * 100000 + ":", 0.1),
+        ("token_" * 4000 + "!", 0.1),
+        ("://a:" * 4000, 0.1),
+    ]
+    for raw, budget in cases:
+        t0 = time.perf_counter()
+        out = rc.redact_description(raw)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < budget, f"slow redaction ({elapsed:.3f}s >= {budget}s) on len={len(raw)}"
+        assert out is not None and len(out) <= 200
+
+
+def test_redact_description_auth_headers_and_schemes():
+    sec = "super_s3cret_" + "val_99"
+    short_sec = "s3cret" + "123"
+    cases = [
+        (
+            f'Authorization: Digest username="alice", response="{sec}"',
+            ["alice", sec],
+        ),
+        (f'Authorization: Bearer "{sec}"', [sec]),
+        (f"Authorization: Basic '{sec}'", [sec]),
+        (f"Authorization: Bot {sec}", [sec]),
+        (f"Authorization: SSWS {sec}", [sec]),
+        (f"Authorization: ApiKey {sec}", [sec]),
+        (f"Authorization: Key {sec}", [sec]),
+        (f"Authorization: Token {sec}", [sec]),
+        (f'X-API-Key: Bearer "{sec}"', [sec]),
+        (f'X-API-Key: Basic "{short_sec}"', [short_sec]),
+        (f'AUTH=Bearer "{short_sec}"', [short_sec]),
+        (f"Bearer abc123:{sec}", ["abc123", sec]),
+        (f"Bearer abc123%2F{sec}", ["abc123", sec]),
+        ("Basic alice:" + "hunter" + "2", ["alice", "hunter" + "2"]),
+        ("Bearer " + "s3cr3t" + ";tail", ["s3cr3t", "tail"]),
+    ]
+    for raw, forbidden in cases:
+        out = rc.redact_description(raw)
+        assert out is not None
+        assert "[REDACTED]" in out, f"not redacted: {raw!r} -> {out!r}"
+        for leaked in forbidden:
+            assert leaked not in out, f"leaked {leaked!r} in {out!r} from {raw!r}"
+
+
+def test_redact_description_kv_json_escaped_unclosed_quotes_stems_and_cookies():
+    sec = "super_s3cret_" + "val_99"
+    cases = [
+        (r"{\"password\": \"" + sec + r"\"}", [sec]),
+        (r"{\"api_token\": \"alpha " + sec + r"\"}", ["alpha", sec]),
+        (f'password="alpha {sec}', ["alpha", sec]),
+        (f"token='my {sec}", ["my", sec]),
+        (f'PASSWORD=abc"{sec}', ["abc", sec]),
+        ("DB_PWD=" + "p@ss" + "1", ["p@ss" + "1"]),
+        (f"DB_PASS={sec} SSH_PASS=ssh_{sec}", [sec]),
+        (
+            "https://api.example.test/dl?sig="
+            + "abc123def"
+            + "&X-Amz-Signature="
+            + "deadbeef1234567890"
+            + "&page=1",
+            ["abc123def", "deadbeef1234567890"],
+        ),
+        (
+            f"Cookie: session=aaa111; cf_clearance={sec}",
+            ["aaa111", sec],
+        ),
+        (
+            f"Set-Cookie: session=aaa111; cf_clearance={sec}",
+            ["aaa111", sec],
+        ),
+    ]
+    for raw, forbidden in cases:
+        out = rc.redact_description(raw)
+        assert out is not None
+        assert "[REDACTED]" in out, f"not redacted: {raw!r} -> {out!r}"
+        for leaked in forbidden:
+            assert leaked not in out, f"leaked {leaked!r} in {out!r} from {raw!r}"
+
+    # Non-secret words containing short stems must not be corrupted.
+    safe = "run build with bypass=true design=v2 signal=SIGTERM passed=10"
+    assert rc.redact_description(safe) == safe
+
+
+def test_redact_description_url_bare_and_cli_credentials():
+    sec = "super_s3cret_" + "val_99"
+    cases = [
+        ("https://" + "p@" + sec + "@example.test/repo", [sec], "example.test/repo"),
+        (
+            "https://" + "my_super_secret_token" + "@" + "github.com/org/repo.git",
+            ["my_super_secret_"],
+            "github.com/org/repo.git",
+        ),
+        ("https://" + "user:p/" + sec + "@example.test/repo", [sec], "example.test/repo"),
+        ("psql " + "user:" + sec + "@db.example.test:5432", [sec], "db.example.test:5432"),
+        ("curl -u" + "admin:" + sec + " https://example.test", [sec], "https://example.test"),
+        ("curl -u " + "admin:" + sec + " https://example.test", [sec], "https://example.test"),
+        ("curl --user=" + "admin:" + sec + " https://example.test", [sec], "https://example.test"),
+        ("curl --user " + "admin:" + sec + " https://example.test", [sec], "https://example.test"),
+    ]
+    for raw, forbidden, keep in cases:
+        out = rc.redact_description(raw)
+        assert out is not None
+        assert "[REDACTED]" in out, f"not redacted: {raw!r} -> {out!r}"
+        assert keep in out, f"expected {keep!r} preserved in {out!r}"
+        for leaked in forbidden:
+            assert leaked not in out, f"leaked {leaked!r} in {out!r}"
+
+    # Ordinary emails and non-credential -u flags remain intact.
+    assert rc.redact_description("notify user@example.com about build") == (
+        "notify user@example.com about build"
+    )
+    assert rc.redact_description("sudo -u app pytest") == "sudo -u app pytest"
+    assert rc.redact_description("git push -u origin main") == "git push -u origin main"
+
+
+def test_redact_description_pem_prefixes_and_opaque_segments():
+    pgp_key = (
+        "-----"
+        + "BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYtestBody12345\n-----"
+        + "END PGP PRIVATE KEY BLOCK-----"
+    )
+    ec_hyphen = "-----" + "BEGIN EC-PRIVATE KEY----- MIIHyphenTruncated"
+    stripe_sk = "sk" + "_live_" + "abcDEF1234567890"
+    stripe_sk_t = "sk" + "_test_" + "abcDEF1234567890"
+    stripe_rk = "rk" + "_live_" + "abcDEF1234567890"
+    stripe_rk_t = "rk" + "_test_" + "abcDEF1234567890"
+    gl_gldt = "gl" + "dt-" + "abcDEF123456_xyz"
+    gl_gloas = "gl" + "oas-" + "abcDEF123456_xyz"
+    gl_glc = "gl" + "c_" + "AbCd+/=_-1234567890"
+    gl_glsa = "gl" + "sa_" + "AbCd+/=_-1234567890"
+    lead_slash_b64 = "/" + "aB3dE6gH" + "9jK2mN5p" + "Q8sT1vW4" + "yZ7bC0eF"
+    seg_tok = "aB3dE6gH" + "9jK2mN5p" + "Q8sT1vW4" + "yZ7bC0eF"
+    webhook_tok = "aB3dE6gH" + "9jK2mN5p" + "Q8sT1vW4"
+    lower_digit = "abcdefg12" + "hijklmn34" + "opqrstu56" + "vwxyz78"
+
+    cases = [
+        (f"import {pgp_key} ok", ["lQOYtestBody12345"]),
+        (f"import {ec_hyphen}", ["MIIHyphenTruncated"]),
+        (
+            f"stripe {stripe_sk} {stripe_sk_t} {stripe_rk} {stripe_rk_t}",
+            [stripe_sk[:12], stripe_sk_t[:12], stripe_rk[:12], stripe_rk_t[:12]],
+        ),
+        (
+            f"gitlab {gl_gldt} {gl_gloas} {gl_glc} {gl_glsa}",
+            [gl_gldt[:10], gl_gloas[:10], gl_glc[:10], gl_glsa[:10]],
+        ),
+        (f"tok {lead_slash_b64}", [seg_tok[:12]]),
+        (f"GET /v1/{seg_tok}", [seg_tok[:12]]),
+        (
+            f"POST https://hooks.example.test/services/T0A1B2C3D/B4E5F6G7H/{webhook_tok}",
+            [webhook_tok[:12]],
+        ),
+        (f"secret {lower_digit}", [lower_digit[:12]]),
+    ]
+    for raw, forbidden in cases:
+        out = rc.redact_description(raw)
+        assert out is not None
+        assert "[REDACTED]" in out, f"not redacted: {raw!r} -> {out!r}"
+        for leaked in forbidden:
+            assert leaked not in out, f"leaked {leaked!r} in {out!r}"
+
+    # Readable file paths stay intact.
+    path = "Inspect /home/dev/repos/my-project/src/module.py for errors"
+    assert rc.redact_description(path) == path
+
+
+def test_redact_description_strips_nul_surrogates_and_control_chars():
+    sec = "super_s3cret_" + "val_99"
+    raw = f"\x1b[31mRun\x00\x07\x7f\ud800 tests\x1b[0m\twith\nBearer \x1b[1m{sec}\x1b[0m"
+    out = rc.redact_description(raw)
+    assert out == "Run tests with Bearer [REDACTED]"
+    assert "\x00" not in out
+    assert not any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in out)
+    assert rc.redact_description("\x00\x07\x7f\ud800\x1b[31m\x1b[0m   ") is None
+
+
+def test_validate_tool_name_and_cmd_verb_reject_colon_secrets_and_urls():
+    for bad in ("token:abc", "password:pw12", "API_KEY:1234", "secret:xyz"):
+        assert rc.validate_tool_name(bad) is None, f"tool name should reject {bad!r}"
+        assert rc.validate_cmd_verb(bad) is None, f"cmd verb should reject {bad!r}"
+    for url in ("https://example.test", "http://localhost:8080/x"):
+        assert rc.validate_cmd_verb(url) is None, f"cmd verb should reject {url!r}"
+    assert rc.validate_tool_name("Bash") == "Bash"
+    assert rc.validate_tool_name("ok.Tool") == "ok.Tool"
+    assert rc.validate_cmd_verb("git") == "git"
+    assert rc.validate_cmd_verb("pytest") == "pytest"
+
+
+def test_extract_repl_context_non_executed_operands_and_shell_depth_cap():
+    nested_deep = "git status"
+    for _ in range(6):
+        escaped = nested_deep.replace("\\", "\\\\").replace('"', '\\"')
+        nested_deep = f'sh -c "{escaped}"'
+    code = f"""
+    tools.Bash({{ command: "command -v private_secret_bin" }});
+    tools.Bash({{ command: "command -V private_secret_bin_2" }});
+    tools.Bash({{ command: "command -pv private_secret_bin_3" }});
+    tools.Bash({{ command: "command -p rg foo" }});
+    tools.Bash({{ command: "uv run --module private_corp.secret_tool" }});
+    tools.Bash({{ command: "uv run -m private_corp.other_secret" }});
+    tools.Bash({{ command: {nested_deep!r} }});
+    """
+    inner_tools, cmd_verbs = rc.extract_repl_context(code)
+    assert inner_tools == ["Bash"]
+    assert "rg" in cmd_verbs
+    assert "git" not in cmd_verbs
+    joined = " ".join(cmd_verbs)
+    for leaked in (
+        "private_secret_bin",
+        "private_secret_bin_2",
+        "private_secret_bin_3",
+        "private_corp",
+        "secret_tool",
+        "other_secret",
+    ):
+        assert leaked not in joined
+
+
+def test_extract_repl_context_js_regex_and_method_definitions():
+    code = """
+    if (x) { a(); } /tools.Bash({command: "evil"})/.test(s);
+    if (a) /tools.Bash({command: "evil2"})/.test(s);
+    while (ok) /tools.Write({file_path: "x"})/.test(s);
+    for (let i = 0; i < 1; i++) /tools.Read({file_path: "y"})/.test(s);
+    class C {
+        Bash({ command }) { return command; }
+        async Read({ file_path }) { return file_path; }
+    }
+    const o = {
+        Bash(x) { return x; },
+        Write({ file_path }) { return file_path; },
+        mcp__srv__op({ x }) { return x; },
+    };
+    """
+    assert rc.extract_repl_context(code) == ([], [])
+
+    # Ordinary division after ')' must not swallow a real call on the same line.
+    div_code = 'const r = (a + b) / 2; await tools.Bash({ command: "git status" });'
+    assert rc.extract_repl_context(div_code) == (["Bash"], ["git"])
