@@ -27,7 +27,7 @@ from typing import Any, LiteralString, cast
 from zoneinfo import ZoneInfo
 
 from . import telemetry
-from .common import cmd_verb
+from .common import clean_text, cmd_verb
 from .repl_context import (
     MAX_ENTRIES,
     extract_repl_context,
@@ -468,8 +468,8 @@ def permission_row(line: str) -> dict[str, Any] | None:
         return None
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
-    tool = d.get("tool") if isinstance(d.get("tool"), str) else None
-    mode = d.get("mode") if isinstance(d.get("mode"), str) else None
+    tool = clean_text(d["tool"]) or None if isinstance(d.get("tool"), str) else None
+    mode = clean_text(d["mode"]) or None if isinstance(d.get("mode"), str) else None
     description = redact_description(
         d.get("description") if isinstance(d.get("description"), str) else None
     )
@@ -489,17 +489,25 @@ def permission_row(line: str) -> dict[str, Any] | None:
             cmd_verbs_list = _validated_list(raw_verbs, validate_cmd_verb)
         target = d.get("target")
         if (not has_tools or not has_verbs) and isinstance(target, str) and target.strip():
-            ext_tools, ext_verbs = extract_repl_context(target)
+            ext_tools, ext_verbs = extract_repl_context(clean_text(target))
             if not has_tools:
                 inner_tools_list = ext_tools
             if not has_verbs:
                 cmd_verbs_list = ext_verbs
         verb = cmd_verbs_list[0] if cmd_verbs_list else None
     else:
-        verb = cmd_verb(d.get("target")) if tool == "Bash" else None
+        raw_target = d.get("target")
+        if isinstance(raw_target, str):
+            cleaned_target: Any = clean_text(raw_target)
+        elif isinstance(raw_target, list):
+            cleaned_target = [clean_text(item) for item in raw_target if isinstance(item, str)]
+        else:
+            cleaned_target = raw_target
+        raw_verb = cmd_verb(cleaned_target) if tool == "Bash" else None
+        verb = clean_text(raw_verb) or None if isinstance(raw_verb, str) else None
     return {
         "ts": when,
-        "line_hash": hashlib.sha256(raw.encode()).hexdigest(),
+        "line_hash": hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest(),
         "tool_name": tool,
         "cmd_verb": verb,
         "reason": f"classifier:{mode}" if mode else "classifier",
