@@ -85,14 +85,12 @@ _PGPASS_RE = re.compile(
     r"(?:\d{2,5}|\*):[A-Za-z0-9_*\-]++:[A-Za-z0-9_*\-]++:(\S{4,})$"
 )
 
-_KV_PREFIX_RE = re.compile(
-    r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]++)(?:\\?[\"'])?[ \t]*+[:=](?:[ \t]++|\n[ \t]*+(?=\\?[\"']))?"
-)
+_KV_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]++)(?:\\?[\"'])?\s*+[:=]\s*+")
 _AUTH_SCHEME_PREFIX_RE = re.compile(
     r"(?i)(?:bearer|basic|token|bot|ssws|api[-_]?key|key|digest|oauth|hawk|dpop|gnap|hoba|"
-    r"mutual|negotiate|ntlm|vapid|mac|aws4-hmac-sha256|scram-sha-(?:1|256))[ \t]++"
+    r"mutual|negotiate|ntlm|vapid|mac|aws4-hmac-sha256|scram-sha-(?:1|256))\s++"
 )
-_BEARER_BASIC_PREFIX_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:bearer|basic)[ \t]++")
+_BEARER_BASIC_PREFIX_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:bearer|basic)\s++")
 _CLI_USER_FLAG_RE = re.compile(r"(?<!\S)(?:-u(?:[ \t]++)?|--user(?:=|[ \t]++))")
 _PARAM_KEY_RE = re.compile(r"[A-Za-z0-9_.-]++[ \t]*+=[ \t]*+")
 _COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_.!$#%`*+\-^|~]++[ \t]*+=")
