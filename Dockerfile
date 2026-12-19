@@ -1,5 +1,5 @@
 # Build against the same Python and libc as the minimal runtime.
-FROM cgr.dev/chainguard/python:latest-dev@sha256:debc96cee31cdff9b5b26fb8cc95c5bf7ebcd3ed13ec8f4f04d010ade64ef4e6 AS builder
+FROM cgr.dev/chainguard/python:latest-dev@sha256:d9fb149cce4021cf6b36c8db5e4223c69feac73462c1932b79e2773360b70daa AS builder
 USER 0
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
