@@ -90,8 +90,8 @@ _AUTH_SCHEME_PREFIX_RE = re.compile(
     r"(?i)(?:bearer|basic|token|bot|ssws|api[-_]?key|key|digest|oauth|hawk|dpop|gnap|hoba|"
     r"mutual|negotiate|ntlm|vapid|mac|aws4-hmac-sha256|scram-sha-(?:1|256))\s++"
 )
-_BEARER_BASIC_PREFIX_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:bearer|basic)\s++")
-_STANDALONE_TOKEN_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.-])token\s++([A-Za-z0-9._\-+/=]{20,})")
+_BEARER_BASIC_PREFIX_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.])(?:bearer|basic)\s++")
+_STANDALONE_TOKEN_RE = re.compile(r"(?i)(?<![A-Za-z0-9_.])token\s++([A-Za-z0-9._\-+/=]{20,})")
 _CLI_USER_FLAG_RE = re.compile(r"(?<!\S)(?:-u(?:[ \t]++)?|--user(?:=|[ \t]++))")
 _PARAM_KEY_RE = re.compile(r"[A-Za-z0-9_.-]++[ \t]*+=[ \t]*+")
 _COOKIE_NAME_RE = re.compile(r"[A-Za-z0-9_.!$#%`*+\-^|~]++[ \t]*+=")
@@ -506,7 +506,9 @@ def _scan_url_and_bare_creds(text: str, spans: list[tuple[int, int]]) -> None:
                 if closer is not None:
                     idx = tok.find(closer, u_start, u_end)
                     if idx != -1:
-                        u_end = idx
+                        after_c = tok[idx + 1 : u_end]
+                        if not after_c or after_c[0] in ",;)}]":
+                            u_end = idx
                 body = tok[u_start:u_end].rstrip(",;)}]>\"'`")
                 if "@" not in body:
                     continue
@@ -694,7 +696,7 @@ def _clean_description_input(text: str, raw_limit: int) -> str:
     if len(s) > raw_limit:
         if not s[raw_limit].isspace() and not s[raw_limit - 1].isspace():
             ws = max(s.rfind(" ", 0, raw_limit), s.rfind("\n", 0, raw_limit))
-            s = s[:ws].rstrip() if ws > 0 else s[:raw_limit]
+            s = s[:ws].rstrip() if ws > 0 else "[REDACTED]"
         else:
             s = s[:raw_limit].rstrip()
     return s

@@ -244,6 +244,12 @@ def test_redact_description_linear_time_no_redos():
         assert elapsed < budget, f"slow redaction ({elapsed:.3f}s >= {budget}s) on len={len(raw)}"
         assert out is not None and len(out) <= 200
 
+    # Oversized credential URL whose @host lies past MAX_RAW_DESC_CHARS must fail closed.
+    long_url = "https://" + "alice:shortpassword" + ("a" * 17000) + "@example.test/repo"
+    out_url = rc.redact_description(long_url)
+    assert out_url == "[REDACTED]"
+    assert "shortpassword" not in out_url
+
 
 def test_redact_description_auth_headers_and_schemes():
     sec = "super_s3cret_" + "val_99"
@@ -268,6 +274,7 @@ def test_redact_description_auth_headers_and_schemes():
         ("Basic alice:" + "hunter" + "2", ["alice", "hunter" + "2"]),
         ("Bearer " + "s3cr3t" + ";tail", ["s3cr3t", "tail"]),
         ("Token " + "abcdefghijklmnopqrstuvwx" + " keep_tail", ["abcdefghijklmnopqrstuvwx"]),
+        ("--token " + "abcdefghijklmnopqrstuvwx" + " keep_tail", ["abcdefghijklmnopqrstuvwx"]),
     ]
     for raw, forbidden in cases:
         out = rc.redact_description(raw)
@@ -365,6 +372,11 @@ def test_redact_description_url_bare_and_cli_credentials():
         (
             'connect "https://' + "alice:abc'" + sec + '@example.test/repo"',
             ["abc", sec],
+            "example.test/repo",
+        ),
+        (
+            "curl 'https://" + "alice:" + sec + "'@example.test/repo",
+            ["alice", sec],
             "example.test/repo",
         ),
         (
