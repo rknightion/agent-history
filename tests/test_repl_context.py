@@ -87,6 +87,12 @@ def test_extract_repl_context_env_assignments_wrappers_and_fail_closed():
     tools.Bash({{ command: "`which ls` -la" }});
     tools.Bash({{ command: "echo \\"$(cat /tmp/safe)\\"" }});
     tools.Bash({{ command: "uv run --with pkg black ." }});
+    tools.Bash({{ command: "uv run --env-file /tmp/private-credential.env pytest" }});
+    tools.Bash({{ command: "uv run --package private_project ruff check" }});
+    tools.Bash({{ command: "uv run --unknown-flag secret_uv_arg pytest" }});
+    tools.Bash({{ command: ">/tmp/private_report git status" }});
+    tools.Bash({{ command: "2>/tmp/private_err ls -la" }});
+    tools.Bash({{ command: "< /tmp/private_in cat" }});
     tools.Bash({{ command: "{gh_tok} status" }});
     tools.Bash({{ command: "{hex_tok} status" }});
     tools.Bash({{ command: dynamicVar }});
@@ -95,7 +101,7 @@ def test_extract_repl_context_env_assignments_wrappers_and_fail_closed():
     """
     inner_tools, cmd_verbs = rc.extract_repl_context(code)
     assert inner_tools == ["Bash"]
-    assert cmd_verbs == ["pytest", "git", "rg", "curl", "echo", "black"]
+    assert cmd_verbs == ["pytest", "git", "rg", "curl", "echo", "black", "ruff"]
     joined = " ".join(cmd_verbs)
     for leaked in (
         "secret_value",
@@ -107,6 +113,12 @@ def test_extract_repl_context_env_assignments_wrappers_and_fail_closed():
         "private_value_2",
         "bad_duration",
         "secret_cmd",
+        "private-credential.env",
+        "private_project",
+        "secret_uv_arg",
+        "private_report",
+        "private_err",
+        "private_in",
         gh_tok[:10],
         hex_tok[:10],
     ):
@@ -162,6 +174,10 @@ def test_redact_description_redacts_secrets_collapses_whitespace_and_bounds():
         (
             "env FOO_TOKEN=tok123 MY_SECRET='s3c' API_KEY=\"k9\" PASSWD=pw AUTH=a1 CREDENTIAL=c1 COOKIE=ck PRIVATE=pv",
             ["tok123", "s3c", "k9", "pw", "a1", "c1", "ck", "pv"],
+        ),
+        (
+            'password: "alpha beta gamma" and {"password": "abc", \'api_token\': \'def ghi\'}',
+            ["alpha", "beta", "gamma", "abc", "def", "ghi"],
         ),
         (f"load {priv} now", ["MIIEowIBAAKCAQEA"]),
         (f"broken {trunc_priv}", ["MIIBase64WithoutEnd"]),

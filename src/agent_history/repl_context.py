@@ -80,8 +80,9 @@ _EXTRA_DESC_PATTERNS = (
 )
 
 _KEY_EQ_RE = re.compile(
-    r"(?i)\b[A-Za-z0-9_.-]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|AUTH|CREDENTIAL|COOKIE|PRIVATE)"
-    r"[A-Za-z0-9_.-]*[\"']?\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s,;\"'}{)]{1,}))"
+    r"(?i)\b[A-Za-z0-9_.-]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|PASSPHRASE|AUTH|CREDENTIAL|COOKIE|PRIVATE)"
+    r"[A-Za-z0-9_.-]*[\"']?\s*[:=]\s*(?!(?:bearer|basic)\s+)"
+    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s,;\"'}{)]{1,}))"
 )
 
 _REGEX_PREV_PUNC = frozenset(
@@ -455,7 +456,7 @@ def _tokenize_js(code: str) -> list[tuple[str, str]]:
 
 
 def _scan_shell_prefix(cmd: str) -> list[tuple[str, bool, bool]]:
-    """Tokenise `cmd` into (word_or_op, is_op, has_dynamic) for leading dynamic-expression guard."""
+    """Tokenise `cmd` into (word_or_op, is_op, has_dynamic_or_redir) for leading safety guard."""
     text = cmd[: common.MAX_SHELL_TEXT]
     n = len(text)
     out: list[tuple[str, bool, bool]] = []
@@ -482,7 +483,7 @@ def _scan_shell_prefix(cmd: str) -> list[tuple[str, bool, bool]]:
                 i += 1
             continue
         buf: list[str] = []
-        has_dynamic = False
+        has_unsafe = False
         while i < n:
             c = text[i]
             if c.isspace() or c in ";|&()":
@@ -514,17 +515,17 @@ def _scan_shell_prefix(cmd: str) -> list[tuple[str, bool, bool]]:
                             i += 1
                         continue
                     if dc in ("$", "`"):
-                        has_dynamic = True
+                        has_unsafe = True
                     buf.append(dc)
                     i += 1
                 if i < n:
                     i += 1
                 continue
-            if c in ("$", "`"):
-                has_dynamic = True
+            if c in ("$", "`", "<", ">"):
+                has_unsafe = True
             buf.append(c)
             i += 1
-        out.append(("".join(buf), False, has_dynamic))
+        out.append(("".join(buf), False, has_unsafe))
     return out
 
 
@@ -599,6 +600,53 @@ _WRAPPER_BOOL_FLAGS: dict[str, frozenset[str]] = {
         }
     ),
 }
+
+
+_UV_RUN_ARG_FLAGS = frozenset(
+    {
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--python",
+        "-p",
+        "--project",
+        "--directory",
+        "--group",
+        "--only-group",
+        "--no-group",
+        "--extra",
+        "--package",
+        "--env-file",
+        "--index",
+        "--default-index",
+        "--find-links",
+        "--refresh-package",
+        "--python-preference",
+        "--cache-dir",
+    }
+)
+_UV_RUN_BOOL_FLAGS = frozenset(
+    {
+        "--locked",
+        "--frozen",
+        "--offline",
+        "--no-sync",
+        "--no-project",
+        "--isolated",
+        "--quiet",
+        "-q",
+        "--verbose",
+        "-v",
+        "--all-extras",
+        "--all-groups",
+        "--no-dev",
+        "--no-default-groups",
+        "--module",
+        "-m",
+        "--gui-script",
+        "--script",
+    }
+)
 
 
 def _extract_segment_verb_strict(words: list[tuple[str, bool]]) -> tuple[str | None, bool]:
@@ -683,13 +731,21 @@ def _extract_segment_verb_strict(words: list[tuple[str, bool]]) -> tuple[str | N
                 if w == "--":
                     i += 1
                     break
-                takes_arg = w in {"--with", "--python", "--project", "--directory"}
-                if takes_arg:
+                if w in _UV_RUN_ARG_FLAGS:
                     if i + 1 >= n or words[i + 1][1]:
                         return None, True
                     i += 2
-                else:
+                    continue
+                if w in _UV_RUN_BOOL_FLAGS:
                     i += 1
+                    continue
+                if w.startswith("--") and "=" in w:
+                    opt = w.split("=", 1)[0]
+                    if opt in _UV_RUN_ARG_FLAGS or opt in _UV_RUN_BOOL_FLAGS:
+                        i += 1
+                        continue
+                    return None, True
+                return None, True
             continue
         if name in common.SKIP_VERBS:
             if any(wd for _, wd in words[i + 1 :]):
