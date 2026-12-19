@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/rknightion/agent-history/compare/v0.26.0...v0.26.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **loops:** attribute execution, dispatched workers and explicit merge totals ([#388](https://github.com/rknightion/agent-history/issues/388)) ([2e0e1ae](https://github.com/rknightion/agent-history/commit/2e0e1ae6583b77f172ae0401a14d65fc3ccb0064))
+
 ## [0.26.0](https://github.com/rknightion/agent-history/compare/v0.25.0...v0.26.0) (2026-12-19)
 
 
