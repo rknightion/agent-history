@@ -461,6 +461,7 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
         FROM ah.loop_run l WHERE l.mode='batch' AND l.launch_uid=live.launch_uid
         AND live.loop IS DISTINCT FROM split_part(l.goal_path, '/', -2)
     """)
+    refresh_repo_fallback(conn)
     _refresh_progress(conn, list(previous_loops) + executors + detached + _refresh_lane_returns(conn))
     _refresh_state_counts(conn)
     conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
@@ -561,37 +562,107 @@ def _refresh_completion_receipts(conn: psycopg.Connection, v3_projected: dict[st
 UNKNOWN = {"repo": None, "loop": None, "goal_sha256": None}
 
 # The repository a launch is attributable to when exact identity (receipts, collected charter and
-# closeout origins, the launch text) names none: the checkout holding its report path, else its
-# root session's repository. A repository the collector only knew as `local/<name>` has no
-# owner/name and never counts. `%s` is the launch uid. A NULL repo reads as "every repo" to the
-# readers that arm per-repository work (the factory lease), so a known checkout must not leave it NULL.
+# closeout origins, the launch text) names none: first the root session's own git_remote_url, then
+# the exact checkout root before `/codex/` (via collected loop_run_metadata origins, unique
+# canonicalised git_commit basename match, or ah.repo), else the root session's ah.repo. Every
+# candidate is canonicalised through ah.canonical_repo and `local/<name>` slugs never count. `%s`
+# is the launch uid. A NULL repo reads as "every repo" to readers that arm per-repository work, so
+# a known checkout must not leave it NULL.
 REPO_FALLBACK_SQL = r"""(
-    SELECT pick.repo FROM (
-        SELECT 1 AS rank, lower(regexp_replace(r.slug, '^[^/]+/', '')) AS repo
-        FROM ah.loop_run lr JOIN ah.repo r ON r.local_root = ah.repo_root(lr.report_path)
-        WHERE lr.launch_uid = %s AND r.slug ~ '^[^/]+/[^/]+/[^/]+$'
+    WITH target AS (
+        SELECT lr.root_session_id,
+               lr.report_path,
+               lr.goal_path,
+               COALESCE(lr.report_path, lr.goal_path) AS doc_path,
+               substring(COALESCE(lr.report_path, lr.goal_path) FROM '^(/.+)/codex/') AS checkout_root
+        FROM ah.loop_run lr
+        WHERE lr.launch_uid = %s
+    ),
+    meta_origins AS (
+        -- Sibling documents in the same checkout's codex/ directory only: never bypass a
+        -- fail-closed rejection of this run's own charter, authority or closeout document.
+        SELECT count(DISTINCT ah.canonical_repo(m.repo_origin)) AS n,
+               bool_and(m.repo_origin ~ '^(?:[^/]+/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+                        AND NOT starts_with(lower(m.repo_origin), 'local/')) AS all_valid,
+               min(ah.canonical_repo(m.repo_origin)) AS repo
+        FROM target t
+        JOIN ah.loop_run_metadata m
+          ON t.checkout_root IS NOT NULL
+         AND NULLIF(m.repo_origin, '') IS NOT NULL
+         AND starts_with(m.path, t.checkout_root || '/codex/')
+         AND m.path IS DISTINCT FROM t.report_path
+         AND m.path IS DISTINCT FROM t.goal_path
+    ),
+    pick AS (
+        SELECT 1 AS rank, ah.canonical_repo(ah.remote_slug(s.git_remote_url)) AS repo
+        FROM target t
+        JOIN ah.session s ON s.id = t.root_session_id
+        WHERE s.git_remote_url IS NOT NULL
+          AND ah.remote_slug(s.git_remote_url) ~ '^[^/]+/[a-z0-9_.-]+/[a-z0-9_.-]+$'
         UNION ALL
-        SELECT 2, lower(regexp_replace(r.slug, '^[^/]+/', ''))
-        FROM ah.loop_run lr JOIN ah.session s ON s.id = lr.root_session_id
+        SELECT 2, m.repo
+        FROM meta_origins m
+        WHERE m.n = 1 AND m.all_valid
+        UNION ALL
+        SELECT 3, min(g.canon)
+        FROM target t
+        JOIN (
+            SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon
+            FROM ah.git_commit
+        ) g
+          ON t.checkout_root IS NOT NULL
+         AND (SELECT n FROM meta_origins) = 0
+         AND (
+             (position('/' in g.repo_slug) > 0
+              AND lower(split_part(g.repo_slug, '/', -1)) = lower(ah.repo_name(t.checkout_root)))
+             OR (position('/' in g.canon) > 0
+                 AND lower(split_part(g.canon, '/', -1)) = lower(ah.repo_name(t.checkout_root)))
+         )
+        HAVING count(DISTINCT g.canon) = 1
+        UNION ALL
+        SELECT 4, ah.canonical_repo(r.slug)
+        FROM target t
+        JOIN ah.repo r ON t.checkout_root IS NOT NULL AND r.local_root = t.checkout_root
+        WHERE NOT starts_with(lower(r.slug), 'local/')
+          AND r.slug ~ '^(?:[^/]+/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+        UNION ALL
+        SELECT 5, ah.canonical_repo(r.slug)
+        FROM target t
+        JOIN ah.repo r ON r.local_root = ah.repo_root(t.doc_path)
+        WHERE NOT starts_with(lower(r.slug), 'local/')
+          AND r.slug ~ '^(?:[^/]+/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+        UNION ALL
+        SELECT 6, ah.canonical_repo(r.slug)
+        FROM target t
+        JOIN ah.session s ON s.id = t.root_session_id
         JOIN ah.repo r ON r.id = s.repo_id
-        WHERE lr.launch_uid = %s AND r.slug ~ '^[^/]+/[^/]+/[^/]+$'
-    ) pick
+        WHERE NOT starts_with(lower(r.slug), 'local/')
+          AND r.slug ~ '^(?:[^/]+/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+    )
+    SELECT pick.repo FROM pick
     WHERE pick.repo ~ '^[a-z0-9_.-]+/[a-z0-9_.-]+$'
+      AND NOT starts_with(pick.repo, 'local/')
     ORDER BY pick.rank LIMIT 1
 )"""
 
 
 def refresh_repo_fallback(conn: psycopg.Connection) -> None:
-    """Attribute every still-unattributed launch whose checkout or root session names a repository.
+    """Attribute still-unattributed launches and unversioned batches from checkout or remote evidence.
 
-    The identity passes only revisit selected launches, so this is also the backfill for finished
-    rows that were left NULL. It only fills NULL, so exact identity is never overwritten.
+    The identity passes only revisit selected launches, so this also backfills finished rows that
+    were left NULL, and refreshes unversioned batch rows (which have no authoritative identity
+    projection). For all other modes it only fills NULL, so exact identity is never overwritten.
     """
     conn.execute(
         "UPDATE ah.loops l SET repo = f.repo FROM ("
-        "SELECT launch_uid, " + REPO_FALLBACK_SQL.replace("%s", "u.launch_uid") + " AS repo "
-        "FROM ah.loops u WHERE u.repo IS NULL) f "
-        "WHERE l.launch_uid = f.launch_uid AND f.repo IS NOT NULL"
+        "SELECT u.launch_uid, r.mode, "
+        + REPO_FALLBACK_SQL.replace("%s", "u.launch_uid")
+        + " AS repo "
+        "FROM ah.loops u JOIN ah.loop_run r USING (launch_uid) "
+        "WHERE u.repo IS NULL OR r.mode = 'batch') f "
+        "WHERE l.launch_uid = f.launch_uid "
+        "AND ((f.mode = 'batch' AND l.repo IS DISTINCT FROM f.repo) "
+        "     OR (l.repo IS NULL AND f.repo IS NOT NULL))"
     )
 
 
@@ -803,16 +874,13 @@ def _refresh_identity(
             conn, uid, goal_path, f"loop{number}" if number is not None else None, fields, started
         )
         conn.execute(
-            "UPDATE ah.loops SET repo = COALESCE(%s, " + REPO_FALLBACK_SQL + "), loop = %s, goal_sha256 = %s "
-            "WHERE launch_uid = %s AND (repo, loop, goal_sha256) IS DISTINCT FROM "
-            "(COALESCE(%s, " + REPO_FALLBACK_SQL + "), %s, %s)",
+            "UPDATE ah.loops l SET repo = v.repo, loop = %s, goal_sha256 = %s "
+            "FROM (SELECT COALESCE(%s, " + REPO_FALLBACK_SQL + ") AS repo) v "
+            "WHERE l.launch_uid = %s AND (l.repo, l.loop, l.goal_sha256) IS DISTINCT FROM "
+            "(v.repo, %s, %s)",
             (
-                fields["repo"],
-                uid,
-                uid,
                 fields["loop"],
                 fields["goal_sha256"],
-                uid,
                 fields["repo"],
                 uid,
                 uid,
@@ -839,7 +907,6 @@ def _refresh_identity(
     from .loop_identity_v3 import refresh_identity
 
     refresh_identity(conn, v3_projected)
-    refresh_repo_fallback(conn)
 
 
 PROGRESS_SELECTION_SQL = """
@@ -1406,14 +1473,14 @@ def state_cohorts(
     """
     rows = conn.execute(
         """
-        SELECT launch_uid, lower(repo), loop, goal_sha256, launch_ts,
+        SELECT launch_uid, ah.canonical_repo(repo), loop, goal_sha256, launch_ts,
                lead(launch_ts) OVER (
-                   PARTITION BY lower(repo), loop, goal_sha256 ORDER BY launch_ts, launch_uid
+                   PARTITION BY ah.canonical_repo(repo), loop, goal_sha256 ORDER BY launch_ts, launch_uid
                ) AS following,
-               count(*) OVER (PARTITION BY lower(repo), loop, goal_sha256, launch_ts) > 1 AS tied
+               count(*) OVER (PARTITION BY ah.canonical_repo(repo), loop, goal_sha256, launch_ts) > 1 AS tied
         FROM ah.loops WHERE repo IS NOT NULL AND loop IS NOT NULL AND goal_sha256 IS NOT NULL
-          AND (%s::text IS NULL OR (lower(repo), loop, goal_sha256) = (
-              SELECT lower(repo), loop, goal_sha256 FROM ah.loops WHERE launch_uid = %s
+          AND (%s::text IS NULL OR (ah.canonical_repo(repo), loop, goal_sha256) = (
+              SELECT ah.canonical_repo(repo), loop, goal_sha256 FROM ah.loops WHERE launch_uid = %s
           ))
         """,
         (launch_uid, launch_uid),
@@ -1431,7 +1498,7 @@ def state_cohorts(
         if key not in snapshots:
             snapshots[key] = []
             for (content,) in conn.execute(
-                "SELECT content FROM ah.loop_state WHERE lower(repo_origin) = %s AND loop = %s",
+                "SELECT content FROM ah.loop_state WHERE ah.canonical_repo(repo_origin) = %s AND loop = %s",
                 key,
             ):
                 parsed = state_progress(content)

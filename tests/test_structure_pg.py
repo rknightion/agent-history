@@ -711,3 +711,156 @@ def test_error_queue_adoption_seeds_dirty_history_only(db):
     assert db.execute("SELECT count(*) FROM classifier_calls").fetchone()[0] <= 3
     assert db.execute("SELECT error_class FROM ah.tool_call WHERE call_uid='dirty'").fetchone()[0] == 'nonzero_exit'
     db.rollback()
+
+
+def test_repo_sql_prefers_remote_url_and_canonicalises_transferred_slugs(db):
+    import json
+
+    aliases = {
+        "old-org/transferred": "new-org/transferred",
+        "old-org/late-transfer": "new-org/late-transfer",
+        "old-org/stuck": "new-org/stuck",
+    }
+    try:
+        db.execute(
+            "INSERT INTO ah.meta (key, value) VALUES ('git_repo_aliases', %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (json.dumps(aliases),),
+        )
+        # 1. Explicit git_remote_url wins over git_commit basename guessing.
+        db.execute(
+            "INSERT INTO ah.git_commit(repo_slug, sha, context, committed_at) "
+            "VALUES ('github.com/org-b/shared', %s, 'personal', now())",
+            ("1" * 40,),
+        )
+        k_remote = SessionKey("codex", "remote-wins")
+        write(
+            db,
+            [
+                session_row(
+                    k_remote,
+                    cwd="/home/test/repos/shared",
+                    git_remote_url="https://github.com/org-a/shared.git",
+                )
+            ],
+            rel="sessions/remote-wins.jsonl",
+            agent="codex",
+        )
+        # 2. Transferred repo in git_commit (two raw slugs -> one canonical repo) resolves on discovery.
+        for sha, slug in (
+            ("2" * 40, "github.com/old-org/transferred"),
+            ("3" * 40, "github.com/new-org/transferred"),
+        ):
+            db.execute(
+                "INSERT INTO ah.git_commit(repo_slug, sha, context, committed_at) "
+                "VALUES (%s, %s, 'personal', now())",
+                (slug, sha),
+            )
+        k_transfer = SessionKey("claude", "transfer-discovery")
+        write(
+            db,
+            [session_row(k_transfer, cwd="/home/test/repos/transferred")],
+            rel="projects/p/transfer.jsonl",
+        )
+        # 3. Unaliased basename collision stays local/<name>.
+        for sha, slug in (
+            ("4" * 40, "github.com/org-a/ambig"),
+            ("5" * 40, "github.com/org-b/ambig"),
+        ):
+            db.execute(
+                "INSERT INTO ah.git_commit(repo_slug, sha, context, committed_at) "
+                "VALUES (%s, %s, 'personal', now())",
+                (slug, sha),
+            )
+        k_ambig = SessionKey("claude", "ambig-basename")
+        write(
+            db,
+            [session_row(k_ambig, cwd="/home/test/repos/ambig")],
+            rel="projects/p/ambig.jsonl",
+        )
+        # 4. Conflicting unaliased remotes under one repo_root (e.g. nested children) stay local/<name>.
+        k_nested_a = SessionKey("codex", "nested-a")
+        k_nested_b = SessionKey("codex", "nested-b")
+        write(
+            db,
+            [
+                session_row(
+                    k_nested_a,
+                    cwd="/home/test/repos/group-dir/svc-a",
+                    git_remote_url="https://github.com/org-a/svc-a.git",
+                ),
+                session_row(
+                    k_nested_b,
+                    cwd="/home/test/repos/group-dir/svc-b",
+                    git_remote_url="https://github.com/org-a/svc-b.git",
+                ),
+            ],
+            rel="sessions/nested.jsonl",
+            agent="codex",
+        )
+        # 5. Pre-existing local/<name> and pre-transfer ah.repo rows upgrade on late resolution.
+        db.execute(
+            "INSERT INTO ah.repo (local_root, slug) VALUES "
+            "('/home/test/repos/late-remote', 'local/late-remote'), "
+            "('/home/test/repos/late-transfer', 'local/late-transfer'), "
+            "('/home/test/repos/stuck', 'github.com/old-org/stuck')"
+        )
+        k_late_remote = SessionKey("codex", "late-remote")
+        write(
+            db,
+            [
+                session_row(
+                    k_late_remote,
+                    cwd="/home/test/repos/late-remote",
+                    git_remote_url="git@example.com:org-a/late-remote.git",
+                )
+            ],
+            rel="sessions/late-remote.jsonl",
+            agent="codex",
+        )
+        for sha, slug in (
+            ("6" * 40, "github.com/old-org/late-transfer"),
+            ("7" * 40, "github.com/new-org/late-transfer"),
+        ):
+            db.execute(
+                "INSERT INTO ah.git_commit(repo_slug, sha, context, committed_at) "
+                "VALUES (%s, %s, 'personal', now())",
+                (slug, sha),
+            )
+        db.commit()
+        load.post_passes(db, None)
+        db.commit()
+
+        slugs = dict(db.execute("SELECT local_root, slug FROM ah.repo").fetchall())
+        assert slugs["/home/test/repos/shared"] == "github.com/org-a/shared"
+        assert slugs["/home/test/repos/transferred"] == "github.com/new-org/transferred"
+        assert slugs["/home/test/repos/ambig"] == "local/ambig"
+        assert slugs["/home/test/repos/group-dir"] == "local/group-dir"
+        assert slugs["/home/test/repos/late-remote"] == "example.com/org-a/late-remote"
+        assert slugs["/home/test/repos/late-transfer"] == "github.com/new-org/late-transfer"
+        assert slugs["/home/test/repos/stuck"] == "github.com/new-org/stuck"
+
+        # A clean pass (0 dirty sessions) also upgrades a newly aliased pre-transfer ah.repo row.
+        db.execute(
+            "INSERT INTO ah.repo (local_root, slug) VALUES ('/home/test/repos/clean-pass', 'github.com/old-org/clean-pass')"
+        )
+        aliases["old-org/clean-pass"] = "new-org/clean-pass"
+        db.execute(
+            "UPDATE ah.meta SET value = %s WHERE key = 'git_repo_aliases'",
+            (json.dumps(aliases),),
+        )
+        db.commit()
+        post = load.post_passes(db, None)
+        db.commit()
+        assert post["dirty_sessions"] == 0
+        assert (
+            db.execute(
+                "SELECT slug FROM ah.repo WHERE local_root = '/home/test/repos/clean-pass'"
+            ).fetchone()[0]
+            == "github.com/new-org/clean-pass"
+        )
+    finally:
+        db.rollback()
+        db.execute("DELETE FROM ah.meta WHERE key = 'git_repo_aliases'")
+        db.execute("DELETE FROM ah.git_commit")
+        db.commit()

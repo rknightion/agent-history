@@ -1021,19 +1021,31 @@ SELECT grants and grants only SELECT, INSERT and UPDATE to an existing `ah_inges
 later need explicit equivalent grants. Existing relation grants remain unchanged.
 
 V3 identity requires exact origin, loop and charter evidence. Collected origin supplies repo,
-never the closeout display name, a basename or `ah.repo.slug`. The charter digest must agree across
-exact-path charter metadata, the captured exact-path launch manifest and qualified closeout
-headers when present. Without collected origin, explicit captured root/relaunch remote metadata
-or eligible git-event remotes can supply origin; conflicting or malformed collected evidence
-cannot be bypassed with a convenient remote. Missing pieces stay NULL; conflicting copies are not
-chosen by mtime or proximity. No new state log establishes identity by itself.
+never the closeout display name, a basename or `ah.repo.slug`. Candidate collected origins and
+captured remotes are canonicalised through `ah.meta.git_repo_aliases` before checking agreement,
+so copies or remotes split across a repository transfer agree on the canonical `owner/repo` while
+genuinely distinct repositories and malformed origins still fail closed. The charter digest must
+agree across exact-path charter metadata, the captured exact-path launch manifest and qualified
+closeout headers when present. Without collected origin, explicit captured root/relaunch remote
+metadata or eligible git-event remotes can supply origin; conflicting or malformed collected
+evidence cannot be bypassed with a convenient remote. Missing pieces stay NULL; conflicting copies
+are not chosen by mtime or proximity. No new state log establishes identity by itself.
 
-Checkout fallback: a launch whose identity above leaves `ah.loops.repo` NULL is attributed to the
-`owner/repo` of the checkout holding its report path, else of its root session's repository
-(`ah.repo.slug` minus its host, never a `local/<name>` slug). This is inference, not collected
-evidence: it never overrides an identity-derived repo and is re-applied on every refresh, which also
-backfills finished rows. Because `ah.loops.repo` then feeds `tasks_done`, `tasks_landed` and the
-repo-scoped live-task reader, those projections count against the inferred repository.
+Checkout fallback: a launch whose identity above leaves `ah.loops.repo` NULL is attributed, in
+order, to the root session's own explicit `git_remote_url`, then the exact checkout root before
+`/codex/` in `COALESCE(report_path, goal_path)` (unanimous canonicalised sibling
+`loop_run_metadata` origins under `<checkout_root>/codex/` excluding the run's own `report_path`
+and `goal_path` so fail-closed rejections of the run's documents are never bypassed, else a unique
+canonicalised `git_commit` basename match when no sibling metadata origins exist for that checkout,
+else `ah.repo` on that checkout root or `ah.repo_root`), else the root session's `ah.repo.slug`. Every candidate is canonicalised through
+`ah.canonical_repo`, and `local/<name>` slugs never count. Repository discovery in `ah.repo` runs
+before loop attribution on each refresh, prefers explicit session remotes over commit basename
+matches, deduplicates commit matches by canonical repository and refreshes pre-transfer
+`ah.repo.slug` rows. Checkout fallback is inference, not collected evidence: it never overrides an
+identity-derived repo, is re-applied on every refresh to backfill finished rows and refreshes
+unversioned `batch` rows (which have no collected identity). Because `ah.loops.repo` then feeds
+`tasks_done`, `tasks_landed` and the repo-scoped live-task reader, those projections count against
+the inferred repository.
 
 A qualified exact-path closeout can finish the run with `end_evidence = 'closeout'`. Its mtime
 must be in the half-open launch window bounded by the next launch on the same root or exact
@@ -1133,9 +1145,9 @@ the run's qualified line 1 and share one hash. The latest in-window captured mut
 exact path must be unique. Its complete bytes must qualify and match a collected copy when
 one exists. An edit needs a collected copy saved at or after it. The end is the earliest
 remaining evidence, which may be the transcript write alone. A later lane start does not move
-or block it. Malformed or conflicting collected origins,
-tied starts and any failed condition leave no closeout end; revoked, the end returns to the next
-run's start or the root's last event. For a run finished by its closeout, a qualified collected
+or block it. Malformed origins, origins that still conflict after canonicalising through
+`ah.meta.git_repo_aliases`, tied starts and any failed condition leave no closeout end; revoked,
+the end returns to the next run's start or the root's last event. For a run finished by its closeout, a qualified collected
 `run_closeout` with the same protocol supplies `tasks_landed`, `tasks_done` and `parks_total` exactly
 as v3 closeout counts do, on every refresh; counts come only from collected copies.
 
@@ -1339,6 +1351,16 @@ plus the delay until the next successful refresh. No refresh schedule or maximum
 guaranteed by this package. Consumers should check `observed_at` when freshness matters. Child-only
 activity is not root activity. Neither report-path parsing quality (`loop_run.status`) nor its
 fallback `root_last_event` end timestamp is terminal evidence. No heartbeat or phase feed is used for this lifecycle.
+
+`ah.v_live_loops` (in `sql/analytics.sql`, readable by `ah_reader`) projects open loops
+(`ah.loops.status IN ('running', 'waiting', 'paused')`) joined to `ah.loop_run` and the root
+`ah.session` without altering `ah.loops.status`'s 24-hour window. It exposes `launch_uid`, raw
+`repo`, `canonical_repo` (`ah.canonical_repo(repo)`), `loop`, `mode`, `protocol`, `status`,
+`launch_ts`, `last_activity_at` (root and linked lanes), `root_last_activity_at`, `observed_at`,
+`waiting_until`, `lanes_total`, `lanes_returned`, `root_agent` and `is_active`. `is_active` is
+true for `paused` loops, `waiting` loops whose `waiting_until` is NULL or in the future, and
+`running` loops whose `COALESCE(last_activity_at, launch_ts)` is within 2 hours of query time; it
+is false otherwise.
 
 For v3 only, the last nonempty line of the latest original-root or exactly linked relaunch
 assistant message may be `WAITING: <reason> until <UTC timestamp>` or `PAUSED: <reason>`, with a
@@ -1969,13 +1991,15 @@ window; adding a branch does not reset its existing scan receipt.
 The writer's `collect-git` publishes the map to the retained `ah.meta.git_repo_aliases` value (key
 `git_repo_aliases`); the hourly ingest role receives no new privilege and cannot publish it.
 Publication is additive: missing configuration preserves prior mappings and conflicting, chained
-or cyclic mappings refuse. Old collector rows, scan receipts and transcript identities are never
+or cyclic mappings refuse. Old collector rows, scan receipts and raw transcript evidence are never
 rewritten or deleted by alias publication. `ah.canonical_repo(text)` returns the final owner/repo
 from either a collector slug or owner/repo; as with existing loop joins, host is not part of that
-reader identity. Loop Done counts and v3 Task-trailer counts use this seam, deduplicating exact
-task IDs across old/new rows and branches. This does not change identity evidence rules, stored
-loop repo values or exact admission in the narrow SECURITY DEFINER live-reader functions. Other
-direct-table readers must explicitly use the canonical seam when grouping transfers.
+reader identity. Loop Done counts, v3 Task-trailer counts, v3 and run-folder origin agreement,
+`ah.repo` slug resolution, checkout fallback, state-cohort matching and `ah.v_live_loops` use this
+seam so pre-transfer and post-transfer origins agree on the canonical repository without failing
+closed. Narrow SECURITY DEFINER live-reader functions keep their exact repository admission checks
+unchanged; other direct-table readers must explicitly use the canonical seam when grouping
+transfers.
 
 A failed CI query is an attributable collection
 error, not a failed or successful CI run. Other repositories continue independently. New metadata

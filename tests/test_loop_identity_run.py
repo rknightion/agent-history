@@ -362,3 +362,31 @@ def test_migration_queues_roots_of_absolute_and_relative_authority_writes(path, 
     ).read_text()
     (pattern,) = re.findall(r"WHERE f\.path ~ '([^']+)'", sql)
     assert bool(re.search(pattern, path)) is queued
+
+
+def test_aliased_collected_and_captured_origins_agree_while_distinct_fail_closed():
+    aliases = {"old-org/project": "new-org/project"}
+    result = check(
+        [
+            authority_row(repo_origin="old-org/project"),
+            collected(repo_origin="new-org/project"),
+        ],
+        aliases=aliases,
+    )
+    assert (result.repo, result.end) == ("new-org/project", AT + timedelta(hours=2))
+    by_remote = check(origins=["old-org/project", "new-org/project"], aliases=aliases)
+    assert by_remote.repo == "new-org/project"
+    # Distinct repositories still fail closed even when aliases are present.
+    conflict = check(
+        [
+            authority_row(repo_origin="old-org/project"),
+            collected(repo_origin="other/project"),
+        ],
+        aliases=aliases,
+    )
+    assert (conflict.repo, conflict.end) == (None, None)
+    malformed = check(
+        [authority_row(repo_origin="old-org/project"), collected(repo_origin="not an origin")],
+        aliases=aliases,
+    )
+    assert (malformed.repo, malformed.end) == (None, None)

@@ -24,38 +24,157 @@ from . import run_refusals
 
 REPO_SQL: list[LiteralString] = [
     # Checkout roots seen in dirty sessions' cwd and touched paths (relative paths resolve against cwd).
+    # Explicit session remotes take precedence over git_commit basename guessing; commit slugs are
+    # deduplicated by canonical repository so transferred repos do not fall back to local/<name>.
     """
     WITH roots AS (
         SELECT DISTINCT ah.repo_root(s.cwd) AS root FROM ah.session s JOIN dirty_now d ON d.session_id = s.id
         UNION
-        SELECT DISTINCT ah.repo_root(CASE WHEN f.path LIKE '/%%' THEN f.path ELSE s.cwd || '/' || f.path END)
+        SELECT DISTINCT ah.repo_root(CASE WHEN starts_with(f.path, '/') THEN f.path ELSE s.cwd || '/' || f.path END)
         FROM ah.file_touch f JOIN dirty_now d ON d.session_id = f.session_id JOIN ah.session s ON s.id = f.session_id
     ),
     missing_roots AS MATERIALIZED (
         SELECT root FROM roots r WHERE root IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM ah.repo known WHERE known.local_root=r.root)
+          AND NOT EXISTS (SELECT 1 FROM ah.repo known WHERE known.local_root = r.root)
     ),
-    slugs AS (SELECT DISTINCT repo_slug FROM ah.git_commit),
+    remote_raw AS (
+        SELECT ah.repo_root(s.cwd) AS root, ah.remote_slug(s.git_remote_url) AS raw_slug
+        FROM ah.session s
+        WHERE s.git_remote_url IS NOT NULL
+          AND ah.repo_root(s.cwd) IN (SELECT root FROM missing_roots)
+    ),
+    remote_canon AS (
+        SELECT root, raw_slug, ah.canonical_repo(raw_slug) AS canon,
+               lower(split_part(raw_slug, '/', 1)) AS host
+        FROM remote_raw
+        WHERE raw_slug ~ '^[^/]+/[a-z0-9_.-]+/[a-z0-9_.-]+$'
+    ),
     remotes AS (
-        SELECT ah.repo_root(cwd) AS root, min(ah.remote_slug(git_remote_url)) AS slug
-        FROM ah.session WHERE git_remote_url IS NOT NULL GROUP BY 1)
+        SELECT root,
+               CASE WHEN count(DISTINCT canon) = 1 THEN
+                    CASE WHEN count(DISTINCT host) = 1
+                         THEN min(host) || '/' || min(canon)
+                         WHEN count(DISTINCT host) FILTER (WHERE regexp_replace(raw_slug, '^[^/]+/', '') = canon) = 1
+                         THEN min(host) FILTER (WHERE regexp_replace(raw_slug, '^[^/]+/', '') = canon) || '/' || min(canon)
+                         ELSE min(canon) END
+               END AS slug
+        FROM remote_canon
+        GROUP BY root
+    ),
+    slugs AS (
+        SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon,
+               CASE WHEN repo_slug ~ '^[^/]+/[^/]+/[^/]+$' THEN lower(split_part(repo_slug, '/', 1)) END AS host
+        FROM ah.git_commit
+        WHERE EXISTS (SELECT 1 FROM missing_roots)
+    )
     INSERT INTO ah.repo (local_root, slug, remote_url)
     SELECT r.root,
-           COALESCE((SELECT CASE WHEN count(*) = 1 THEN min(g.repo_slug) END FROM slugs g
-                     WHERE g.repo_slug LIKE '%%/' || ah.repo_name(r.root)),
-                    (SELECT x.slug FROM remotes x WHERE x.root = r.root),
-                    'local/' || ah.repo_name(r.root)),
+           COALESCE(
+               (SELECT x.slug FROM remotes x WHERE x.root = r.root),
+               (SELECT CASE WHEN count(DISTINCT g.canon) = 1 THEN
+                            CASE WHEN count(DISTINCT g.host) = 1 AND bool_and(g.host IS NOT NULL)
+                                 THEN min(g.host) || '/' || min(g.canon)
+                                 WHEN count(DISTINCT g.host) FILTER (
+                                      WHERE g.host IS NOT NULL
+                                        AND lower(regexp_replace(g.repo_slug, '^[^/]+/', '')) = g.canon) = 1
+                                 THEN min(g.host) FILTER (
+                                      WHERE g.host IS NOT NULL
+                                        AND lower(regexp_replace(g.repo_slug, '^[^/]+/', '')) = g.canon)
+                                      || '/' || min(g.canon)
+                                 ELSE min(g.canon) END
+                       END
+                FROM slugs g
+                WHERE (position('/' in g.repo_slug) > 0
+                       AND lower(split_part(g.repo_slug, '/', -1)) = lower(ah.repo_name(r.root)))
+                   OR (position('/' in g.canon) > 0
+                       AND lower(split_part(g.canon, '/', -1)) = lower(ah.repo_name(r.root)))),
+               'local/' || ah.repo_name(r.root)),
            NULL
     FROM missing_roots r
     ON CONFLICT (local_root) DO NOTHING
     """,
-    # Late slug resolution for roots first seen before their commits were collected.
+    # Late slug resolution for local/<name> roots from session remotes or canonicalised git_commit slugs.
     """
+    WITH local_repos AS MATERIALIZED (
+        SELECT id, local_root, ah.repo_name(local_root) AS name
+        FROM ah.repo
+        WHERE starts_with(slug, 'local/')
+    ),
+    remote_canon AS (
+        SELECT lr.id,
+               ah.remote_slug(s.git_remote_url) AS raw_slug,
+               ah.canonical_repo(ah.remote_slug(s.git_remote_url)) AS canon,
+               lower(split_part(ah.remote_slug(s.git_remote_url), '/', 1)) AS host
+        FROM local_repos lr
+        JOIN ah.session s ON ah.repo_root(s.cwd) = lr.local_root
+        WHERE s.git_remote_url IS NOT NULL
+          AND ah.remote_slug(s.git_remote_url) ~ '^[^/]+/[a-z0-9_.-]+/[a-z0-9_.-]+$'
+    ),
+    remotes AS (
+        SELECT id,
+               CASE WHEN count(DISTINCT canon) = 1 THEN
+                    CASE WHEN count(DISTINCT host) = 1
+                         THEN min(host) || '/' || min(canon)
+                         WHEN count(DISTINCT host) FILTER (WHERE regexp_replace(raw_slug, '^[^/]+/', '') = canon) = 1
+                         THEN min(host) FILTER (WHERE regexp_replace(raw_slug, '^[^/]+/', '') = canon) || '/' || min(canon)
+                         ELSE min(canon) END
+               END AS slug
+        FROM remote_canon
+        GROUP BY id
+    ),
+    slugs AS (
+        SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon,
+               CASE WHEN repo_slug ~ '^[^/]+/[^/]+/[^/]+$' THEN lower(split_part(repo_slug, '/', 1)) END AS host
+        FROM ah.git_commit
+        WHERE EXISTS (SELECT 1 FROM local_repos)
+    ),
+    by_commit AS (
+        SELECT lr.id,
+               CASE WHEN count(DISTINCT g.canon) = 1 THEN
+                    CASE WHEN count(DISTINCT g.host) = 1 AND bool_and(g.host IS NOT NULL)
+                         THEN min(g.host) || '/' || min(g.canon)
+                         WHEN count(DISTINCT g.host) FILTER (
+                              WHERE g.host IS NOT NULL
+                                AND lower(regexp_replace(g.repo_slug, '^[^/]+/', '')) = g.canon) = 1
+                         THEN min(g.host) FILTER (
+                              WHERE g.host IS NOT NULL
+                                AND lower(regexp_replace(g.repo_slug, '^[^/]+/', '')) = g.canon)
+                              || '/' || min(g.canon)
+                         ELSE min(g.canon) END
+               END AS slug
+        FROM local_repos lr
+        JOIN slugs g
+          ON (position('/' in g.repo_slug) > 0 AND lower(split_part(g.repo_slug, '/', -1)) = lower(lr.name))
+          OR (position('/' in g.canon) > 0 AND lower(split_part(g.canon, '/', -1)) = lower(lr.name))
+        GROUP BY lr.id
+    ),
+    resolved AS (
+        SELECT lr.id, COALESCE(rm.slug, bc.slug) AS slug
+        FROM local_repos lr
+        LEFT JOIN remotes rm ON rm.id = lr.id
+        LEFT JOIN by_commit bc ON bc.id = lr.id
+    )
     UPDATE ah.repo r SET slug = x.slug
-    FROM (SELECT r2.id, min(g.repo_slug) AS slug FROM ah.repo r2
-          JOIN (SELECT DISTINCT repo_slug FROM ah.git_commit) g ON g.repo_slug LIKE '%%/' || ah.repo_name(r2.local_root)
-          WHERE r2.slug LIKE 'local/%%' GROUP BY r2.id HAVING count(*) = 1) x
-    WHERE r.id = x.id
+    FROM resolved x
+    WHERE r.id = x.id AND x.slug IS NOT NULL AND r.slug IS DISTINCT FROM x.slug
+    """,
+    # Refresh pre-transfer slugs whose owner/repo maps to a newer target in ah.meta['git_repo_aliases'].
+    """
+    WITH aliased AS (
+        SELECT r.id,
+               CASE WHEN r.slug ~ '^[^/]+/[^/]+/[^/]+$'
+                    THEN split_part(r.slug, '/', 1) || '/' || ah.canonical_repo(r.slug)
+                    ELSE ah.canonical_repo(r.slug) END AS slug
+        FROM ah.repo r
+        WHERE NOT starts_with(r.slug, 'local/')
+          AND ah.canonical_repo(r.slug) IS DISTINCT FROM lower(
+              CASE WHEN r.slug ~ '^[^/]+/[^/]+/[^/]+$'
+                   THEN regexp_replace(r.slug, '^[^/]+/', '')
+                   ELSE r.slug END)
+    )
+    UPDATE ah.repo r SET slug = a.slug
+    FROM aliased a
+    WHERE r.id = a.id AND a.slug IS NOT NULL AND r.slug IS DISTINCT FROM a.slug
     """,
     """
     UPDATE ah.session s SET repo_id = r.id
@@ -65,7 +184,7 @@ REPO_SQL: list[LiteralString] = [
     """
     UPDATE ah.file_touch f SET repo_id = r.id,
            repo_path = substr(x.abs, length(r.local_root) + 2)
-    FROM (SELECT f2.id, CASE WHEN f2.path LIKE '/%%' THEN f2.path ELSE s.cwd || '/' || f2.path END AS abs
+    FROM (SELECT f2.id, CASE WHEN starts_with(f2.path, '/') THEN f2.path ELSE s.cwd || '/' || f2.path END AS abs
           FROM ah.file_touch f2 JOIN dirty_now d ON d.session_id = f2.session_id
           JOIN ah.session s ON s.id = f2.session_id) x, ah.repo r
     WHERE f.id = x.id AND r.local_root = ah.repo_root(x.abs) AND f.repo_id IS DISTINCT FROM r.id
@@ -907,8 +1026,16 @@ def classify_errors(conn: psycopg.Connection) -> None:
                  "WHERE q.row_type=n.row_type AND q.row_id=n.row_id AND q.generation=n.generation")
 
 
-def run(conn: psycopg.Connection, refresh_id: int) -> dict[str, int]:
-    for statement in REPO_SQL + CONTINUATION_SQL + SEQ_SQL:
+def sync_repos(conn: psycopg.Connection) -> None:
+    """Discover new checkout roots, enrich repository slugs and link dirty sessions and file touches."""
+    for statement in REPO_SQL:
+        conn.execute(statement)
+
+
+def run(conn: psycopg.Connection, refresh_id: int, *, include_repos: bool = True) -> dict[str, int]:
+    if include_repos:
+        sync_repos(conn)
+    for statement in CONTINUATION_SQL + SEQ_SQL:
         conn.execute(statement)
     conn.execute(FIRST_PROMPT_SQL)
     classify_errors(conn)
