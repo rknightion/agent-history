@@ -2006,6 +2006,8 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         result["dirty_sessions"] = dirty
         if not dirty:
             result.update(loops.refresh_live(conn))
+            # A collected closeout can extend the window to include an already indexed worker.
+            loops.refresh_orca_lanes(conn)
             result["task_refs"] = task_refs(conn)
             result.update(structure.session_embeddings(conn))
             if standalone:

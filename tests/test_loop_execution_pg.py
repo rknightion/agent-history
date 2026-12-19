@@ -21,6 +21,8 @@ from test_loop_run_dialect_pg import (
 )
 from test_loop_run_dialect_pg import clean as _clean
 
+from agent_history import load
+
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
@@ -155,6 +157,42 @@ def test_orca_lanes_need_the_worker_brief_and_dispatch_evidence(clean, tmp_path)
     assert clean.execute(
         "SELECT count(*) FROM ah.session WHERE id=ANY(%s) AND loop_run_id IS NOT NULL", (workers,)
     ).fetchone() == (0,)
+
+
+def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_sessions(clean, tmp_path):
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    loop, root, last = clean.execute(
+        "SELECT id,root_session_id,end_ts FROM ah.loop_run WHERE end_evidence='root_last_event'"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    started = last + timedelta(minutes=1)
+    worker = session(clean, "late-worker", at=started)
+    clean.execute("UPDATE ah.session SET last_event_at=%s WHERE id=%s", (started, worker))
+    message(clean, worker, "human_prompt", f"Your task ID is: task_cafefeed\nWork on {RUN}/late.")
+    clean.execute(
+        "INSERT INTO ah.orca_task_run VALUES ('task_cafefeed','run_deadbeef',%s)", (root,)
+    )
+    clean.execute(
+        "INSERT INTO ah.llm_call(agent,response_id,session_id,ts,model,output,source_id,byte_offset) "
+        "VALUES ('codex','worker-response',%s,%s,'synthetic-worker',15,0,0)",
+        (worker, started),
+    )
+    dirty(clean, worker)
+    assert clean.execute(
+        "SELECT orca_task_id,loop_run_id FROM ah.session WHERE id=%s", (worker,)
+    ).fetchone() == ("task_cafefeed", None)
+
+    collect(clean, when=started + timedelta(minutes=1))
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    assert clean.execute(
+        "SELECT end_evidence,lanes,codex_output FROM ah.v_loop_summary WHERE loop_run_id=%s",
+        (loop,),
+    ).fetchone() == ("closeout", 1, 15)
+    assert clean.execute("SELECT lanes_total FROM ah.loops").fetchone() == (1,)
+    assert clean.execute("SELECT session_id,link_method FROM ah.lane").fetchall() == [
+        (worker, "orca")
+    ]
 
 
 def test_unversioned_batch_needs_a_plan_link_and_a_spawned_report(clean):
