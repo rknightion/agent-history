@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/rknightion/agent-history/compare/v0.25.0...v0.26.0) (2026-12-19)
+
+
+### Features
+
+* **loops:** record v5.5 run folders by their declared protocol ([#383](https://github.com/rknightion/agent-history/issues/383)) ([f9c8f2a](https://github.com/rknightion/agent-history/commit/f9c8f2af9302ca0cd2b03dbd26aa59fd45523047))
+
+
+### Bug Fixes
+
+* **opencode:** recognise automation.timeout and the blob_ref_v2 table ([#386](https://github.com/rknightion/agent-history/issues/386)) ([8416702](https://github.com/rknightion/agent-history/commit/84167025d8afcd972a93e4e3100332245d7bbbc5))
+
 ## [0.25.0](https://github.com/rknightion/agent-history/compare/v0.24.1...v0.25.0) (2026-12-15)
 
 
