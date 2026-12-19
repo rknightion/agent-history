@@ -646,19 +646,19 @@ def _desc_scrub_spans(text: str) -> list[tuple[int, int]]:
         if tok.startswith("/") and tok.count("/") == 1 and _is_opaque_segment(tok[1:].rstrip("=")):
             spans.append(m.span(0))
             continue
-        matched_segment = False
+        if _is_whole_base64_with_slash(tok):
+            parts = [p for p in tok.split("/") if p]
+            if not (tok.startswith("/") and parts and len(parts[0]) <= 4 and parts[0][0].islower()):
+                spans.append(m.span(0))
+                continue
         seg_start = 0
         for idx, ch in enumerate(tok):
             if ch == "/":
                 if idx > seg_start and _is_opaque_segment(tok[seg_start:idx].rstrip("=")):
                     spans.append((base + seg_start, base + idx))
-                    matched_segment = True
                 seg_start = idx + 1
         if len(tok) > seg_start and _is_opaque_segment(tok[seg_start:].rstrip("=")):
             spans.append((base + seg_start, base + len(tok)))
-            matched_segment = True
-        if not matched_segment and _is_whole_base64_with_slash(tok):
-            spans.append(m.span(0))
     return spans
 
 

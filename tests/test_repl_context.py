@@ -426,6 +426,7 @@ def test_redact_description_pem_prefixes_and_opaque_segments():
             [gl_gldt[:10], gl_gloas[:10], gl_glc[:10], gl_glsa[:10]],
         ),
         (f"tok {lead_slash_b64}", [seg_tok[:12]]),
+        (f"Use {seg_tok}/aB3dE6gH9jK keep_tail", [seg_tok[:12], "aB3dE6gH9jK"]),
         (f"GET /v1/{seg_tok}", [seg_tok[:12]]),
         (
             f"POST https://hooks.example.test/services/T0A1B2C3D/B4E5F6G7H/{webhook_tok}",
