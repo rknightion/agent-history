@@ -69,21 +69,38 @@ class MemStore:
                         if v.get("byte_offset") == byte_offset and self.origin.get((name, k), "") == source]:
                 del table[key]
                 self.origin.pop((name, key), None)
-        self.issues = [i for i in self.issues if i.byte_offset != byte_offset]
+        self.issues = [
+            ParseIssueRow(
+                byte_offset=v["byte_offset"],
+                kind=v["kind"],
+                line_number=v["line_number"],
+                detail=v["detail"],
+            )
+            for v in self.tables.get("parse_issue", {}).values()
+        ]
 
     def upsert(self, row: Row, source: str = "") -> None:
         if isinstance(row, RetractRow):
             self.retract(row.byte_offset, source)
             return
-        if isinstance(row, ParseIssueRow):
-            self.issues.append(row)
         cols = row.columns()
+        if isinstance(row, ParseIssueRow) and cols.get("detail"):
+            cols["detail"] = str(cols["detail"])[:120]
         key = tuple(source if k == "source" else _hashable(cols.get(k)) for k in row.KEY)
         table = self.tables.setdefault(row.TABLE, {})
         existing = table.get(key)
         if existing is None:
             table[key] = dict(cols)
             self.origin[(row.TABLE, key)] = source
+            if isinstance(row, ParseIssueRow):
+                self.issues.append(
+                    ParseIssueRow(
+                        byte_offset=row.byte_offset,
+                        kind=row.kind,
+                        line_number=row.line_number,
+                        detail=cols["detail"],
+                    )
+                )
             return
         if row.TABLE == "record_type_seen":  # the loader adds counts across batches
             existing["count"] = (existing.get("count") or 0) + (cols.get("count") or 0)

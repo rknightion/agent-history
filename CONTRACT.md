@@ -505,8 +505,9 @@ only: they have no export record and the parser reads none of their rows. A colu
 `session_inbox`, `instruction_entry`, `blob_v2` or `automation` as the table). A `schema` record is checked the same
 way for every table it names, so a new column of a table that is not exported is reported too, and a
 table outside the known set is `unknown_type` `table/<name>`. Each detail is raised once per file, and
-the record still fills every row it can. Parse issues are keyed by file, byte offset and kind, so
-two new columns on one line share one stored issue.
+the record still fills every row it can. Parse issues are keyed by file, byte offset, kind and
+detail (treating NULL detail as equal), so multiple new columns or unknown types on one line each
+keep their own stored issue.
 
 **Supersession.** A legacy `<session>.jsonl`, and any file the older plugin wrote under
 `<session>/subagents/`, is superseded when `<session>.v2.jsonl` exists: in the same inventory, on
@@ -676,8 +677,8 @@ file and value: `unknown_type` (`step/<type>`, `source/<source>`, `status/<statu
 `record/`, `workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step
 still fills what rows it can (an unknown step type keeps its content as a `system_reminder`). A gap
 in the step indexes is `unknown_type` `capture/step_gap`, and a `raw_line` record is `unknown_type`
-`capture/unkeyed_line`. A line holds at most one issue of each kind (the table's key), so a second
-value of the same kind on that line is reported on the next line that carries it.
+`capture/unkeyed_line`. Every distinct `(kind, detail)` on a line is emitted and stored on that line
+without deferring to a later line.
 
 **Supersession.** A legacy Claude-shaped file is superseded when a `.agy.jsonl` for the same
 conversation exists anywhere in the namespace: in the same inventory, among the sources the catalogue

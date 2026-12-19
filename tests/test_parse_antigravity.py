@@ -711,3 +711,42 @@ def test_run_command_exit_code_from_step_and_anchored_framing(tmp_path):
             calls[uid]["is_error"],
             json.loads(io[uid]["result_json"]),
         ) == (exp_exit, exp_outcome, exp_err, exp_json)
+
+
+def test_multiple_issues_of_same_kind_on_one_step_line_are_all_emitted(tmp_path):
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
+        ag.step(
+            c,
+            2,
+            "PLANNER_RESPONSE",
+            "NEW_SOURCE",
+            "PAUSED",
+            tool_calls=[
+                {
+                    "name": "read_file",
+                    "args": {"Path": "/tmp/x"},
+                    "glitter": True,
+                    "shimmer": True,
+                }
+            ],
+            model=ag.MODEL,
+            sparkle=1,
+            twinkle=2,
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    expected = [
+        ("unknown_field", "step/sparkle"),
+        ("unknown_field", "step/twinkle"),
+        ("unknown_field", "tool_call/glitter"),
+        ("unknown_field", "tool_call/shimmer"),
+        ("unknown_type", "capture/step_gap"),
+        ("unknown_type", "source/NEW_SOURCE"),
+        ("unknown_type", "status/PAUSED"),
+    ]
+    assert issues(store) == expected
+    assert sorted((r["kind"], r["detail"]) for r in store.rows("parse_issue")) == expected
+    assert {i.line_number for i in store.issues} == {2}
+    assert len({i.byte_offset for i in store.issues}) == 1

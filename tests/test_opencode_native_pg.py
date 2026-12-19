@@ -626,3 +626,49 @@ def test_v1_hooks_upgrade_alongside_v2_purges_duplicate_rows(conn, tmp_path):
         "SELECT count(*) FROM ah.message WHERE text = %s AND message_class = 'system_prompt'",
         oc.SYSTEM_TEXT,
     ) == (1,)
+
+
+def test_multiple_drift_issues_on_one_line_survive_in_postgres(conn, tmp_path):
+    hot = tmp_path / "hot"
+    msg = oc.assistant(oc.ROOT, "msg_a1", oc.T0 + 1000, [oc.text(0, "hi", oc.T0 + 1000)])
+    msg["message"]["extra_msg_a"] = 1
+    msg["message"]["extra_msg_b"] = 2
+    msg["parts"][0]["extra_part_a"] = 3
+    msg["parts"][0]["extra_part_b"] = 4
+    oc.write(
+        hot,
+        oc.ROOT,
+        [
+            oc.session(oc.ROOT, oc.T0),
+            oc.envelope(
+                "schema",
+                oc.ROOT,
+                oc.T0 + 1,
+                "schema",
+                tables={
+                    "telemetry_sink": ["id"],
+                    "future_audit": ["id"],
+                    "session_v2": ["id", "time_levitated"],
+                    "credential": ["id", "vault"],
+                },
+                opencodeVersion="9.9",
+            ),
+            msg,
+        ],
+    )
+    index(conn, hot)
+    rows = conn.execute(
+        "SELECT kind, detail, line_number, byte_offset FROM ah.parse_issue ORDER BY kind, detail"
+    ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("unknown_field", "column/credential.vault", 2),
+        ("unknown_field", "column/session_message.extra_msg_a", 3),
+        ("unknown_field", "column/session_message.extra_msg_b", 3),
+        ("unknown_field", "column/session_part.extra_part_a", 3),
+        ("unknown_field", "column/session_part.extra_part_b", 3),
+        ("unknown_field", "column/session_v2.time_levitated", 2),
+        ("unknown_type", "table/future_audit", 2),
+        ("unknown_type", "table/telemetry_sink", 2),
+    ]
+    assert len({r[3] for r in rows if r[2] == 2}) == 1
+    assert len({r[3] for r in rows if r[2] == 3}) == 1
