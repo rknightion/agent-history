@@ -354,6 +354,13 @@ def _scan_value(
     i = pos
     while i < n and not text[i].isspace():
         ch = text[i]
+        if ch == "\\" and i + 1 < n and not text[i + 1].isspace():
+            if text[i + 1] == '"':
+                nxt = text[i + 2] if i + 2 < n else ""
+                if not nxt or nxt.isspace() or nxt in ",;)}]":
+                    break
+            i += 2
+            continue
         if stop_at_amp and ch == "&":
             break
         if ch in ('"', "'"):
@@ -384,10 +391,6 @@ def _scan_value(
                 j += 1
             i = j
             continue
-        if ch == "\\" and i + 1 < n and text[i + 1] == '"':
-            nxt = text[i + 2] if i + 2 < n else ""
-            if not nxt or nxt.isspace() or nxt in ",;)}]":
-                break
         if ch == ";" and not allow_semicolon:
             break
         if (
@@ -607,7 +610,10 @@ def _desc_scrub_spans(text: str) -> list[tuple[int, int]]:
                 if param_span is not None:
                     spans.append(param_span)
                     continue
-        vs, ve, _ = _scan_value(text, pos, allow_semicolon=is_auth_hdr, stop_at_amp=not is_auth_hdr)
+        is_query_param = (
+            not is_auth_hdr and "=" in m.group(0) and m.start() > 0 and text[m.start() - 1] in "?&"
+        )
+        vs, ve, _ = _scan_value(text, pos, allow_semicolon=is_auth_hdr, stop_at_amp=is_query_param)
         if ve > vs:
             spans.append((vs, ve))
     # 5. Standalone Bearer / Basic / Token scheme credentials (quoted or unquoted, including :, %, ;).
