@@ -318,34 +318,30 @@ def _scan_value(
     n = len(text)
     if pos >= n or text[pos] == "\n":
         return pos, pos, pos
-    # JSON-escaped quoted string: \"...\" (closed or unclosed to EOL/outer quote)
+    # JSON-escaped quoted string: \"...\" (closed across lines or unclosed to EOF/outer quote)
     if text.startswith('\\"', pos):
         i = pos + 2
-        while i < n and text[i] != "\n":
+        while i < n:
             if text[i] == "\\" and i + 1 < n:
                 if text[i + 1] == '"':
                     return pos + 2, i, i + 2
                 if text[i + 1] == "\\" and i + 3 < n and text[i + 2] == "\\" and text[i + 3] == '"':
                     i += 4
                     continue
-                if text[i + 1] != "\n":
-                    i += 2
-                    continue
+                i += 2
+                continue
             if text[i] == '"':
                 return pos + 2, i, i + 1
             i += 1
         return pos + 2, i, i
-    # Standard single- or double-quoted string (closed or unclosed to EOL/EOF)
+    # Standard single- or double-quoted string (closed across lines or unclosed to EOF)
     if text[pos] in ('"', "'"):
         quote = text[pos]
         i = pos + 1
-        while i < n and text[i] != "\n":
+        while i < n:
             if text[i] == "\\":
-                if i + 1 < n and text[i + 1] != "\n":
-                    i += 2
-                    continue
-                i += 1
-                break
+                i += 2 if i + 1 < n else 1
+                continue
             if text[i] == quote:
                 return pos + 1, i, i + 1
             i += 1

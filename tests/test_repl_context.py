@@ -283,6 +283,13 @@ def test_redact_description_kv_json_escaped_unclosed_quotes_stems_and_cookies():
         (r"{\"api_token\": \"alpha " + sec + r"\"}", ["alpha", sec]),
         (f'password="alpha {sec}', ["alpha", sec]),
         (f"token='my {sec}", ["my", sec]),
+        (f'password="line_one\nline_two_{sec}" tail', ["line_one", f"line_two_{sec}"]),
+        (f"password='line_one\nline_two_{sec}' tail", ["line_one", f"line_two_{sec}"]),
+        (
+            r"{\"password\": \"line_one" + "\n" + f"line_two_{sec}" + r"\"} tail",
+            ["line_one", f"line_two_{sec}"],
+        ),
+        (f'password="unclosed_one\nnext_line_{sec}', ["unclosed_one", f"next_line_{sec}"]),
         (f'PASSWORD=abc"{sec}', ["abc", sec]),
         ("DB_PWD=" + "p@ss" + "1", ["p@ss" + "1"]),
         (f"DB_PASS={sec} SSH_PASS=ssh_{sec}", [sec]),
