@@ -19,7 +19,10 @@ printed one in a command's output, the secret is in the catalogue.
   searches.
 - Binary payloads (images, documents) are metadata only: `tool_io.output_parts` and
   `ah.attachment` keep type and size, never the bytes.
-- `detail` and `meta` JSON columns hold structure and scalars, not content.
+- `detail` and `meta` JSON columns hold structure and scalars, not content. Non-virtual Claude
+  `REPL` `ah.tool_call.meta` and `ah.permission_log` rows may additionally store a bounded
+  (at most 200 characters), whitespace-collapsed, secret-redacted `description` alongside
+  statically extracted `inner_tools` and `cmd_verbs`, never raw `REPL` `code` or `target` text.
 - Embeddings are off by default. When enabled, the corpus embedder sends chunks of `human_prompt`,
   `queued_prompt`, `assistant_text`, `subagent_brief`, `subagent_report` and `compaction_summary`
   messages; session-summary title/objective/narrative text; and failed `tool_call`/`tool_op`
@@ -358,6 +361,13 @@ indexed-content timestamps do not advance for availability updates.
   dropped and every REPL call seen up to then is cut off from later records: overflow gives no link,
   never a wrong one. A call linked later than it was written is updated, never duplicated.
   Calls recorded before this rule are not linked until their session is reparsed by a rebuild.
+- Claude Code, Code Mode action context: non-virtual `REPL` calls extract static `inner_tools`,
+  `cmd_verbs` (and leading `cmd_verb`), and a whitespace-collapsed, secret-redacted `description`
+  (at most 200 characters) into `ah.tool_call.meta` without bumping `PARSER_VERSION_CLAUDE`.
+  Call-side keys merge with result-side `permission_*` metadata whichever half arrives first. A
+  one-off pass in `post_passes` gated by `ah.meta.repl_context_backfill_v1` backfills missing keys
+  on retained denied Claude `REPL` calls from `ah.tool_io.input_text` without a rebuild, leaving
+  `ah.tool_io` unredacted.
 - pi: children of a pi-subagents run are linked to their parent by path; archived
   `subagent-artifacts/*_transcript.jsonl` copies pair a run id with the child's response id and are
   indexed as evidence only (no messages or model calls). Both direct run-id directories and
@@ -1940,7 +1950,11 @@ text, protected like transcripts. They supply progress counts and exactly attrib
 evidence for completion, never identity or inferred lifecycle root activity.
 Author emails are compared to configured identities but only `author_is_owner` is stored.
 Permission logs contribute timestamps, line hashes, tool names, command verbs, classifier reasons
-and sub-agent flags, never command arguments or target text. New run metadata contributes only
+and sub-agent flags, plus bounded metadata added in migration `083_permission_log_and_repl_context.sql`:
+a whitespace-collapsed, secret-redacted `description` (at most 200 characters), validated
+`agent_type` and `session_uid` identifiers, and for `REPL` rows, re-validated or statically
+extracted `inner_tools` and `cmd_verbs` lists (with `cmd_verb` populated from the first verb).
+Raw command arguments, `REPL` code and `target` text are never stored. New run metadata contributes only
 hashes, qualified closeout, authority and run closeout line 1, mtime, origin, two closeout task counts, one
 declared protocol token and a charter's ordered first-wave task IDs (the IDs opening rows under its
 `## First wave` heading, and nothing else from the body) alongside its key, never document bodies, titles,

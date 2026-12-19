@@ -107,6 +107,8 @@ REPLAYED = (
     "081_review_carry_agy_exit_code.sql",
     # Keys ah.parse_issue on (source_id, byte_offset, kind, detail) with a partial sentinel index.
     "082_parse_issue_detail_key.sql",
+    # Adds bounded, redacted REPL/permission action columns to ah.permission_log.
+    "083_permission_log_and_repl_context.sql",
 )
 
 

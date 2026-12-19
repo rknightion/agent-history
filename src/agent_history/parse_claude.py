@@ -167,6 +167,7 @@ from .model import (
     ToolIoRow,
     TurnRow,
 )
+from .repl_context import extract_repl_context, redact_description
 
 AGENT = "claude"
 
@@ -1865,6 +1866,18 @@ class ClaudeParser:
                 meta["target_host"] = remote[0]
                 if remote[1]:
                     meta["remote_verb"] = remote[1]
+        elif name == "REPL" and not virtual:
+            inner_tools, cmd_verbs = extract_repl_context(
+                inp.get("code") if isinstance(inp.get("code"), str) else None)
+            if inner_tools:
+                meta["inner_tools"] = inner_tools
+            if cmd_verbs:
+                meta["cmd_verbs"] = cmd_verbs
+                meta["cmd_verb"] = cmd_verbs[0]
+            desc = redact_description(
+                inp.get("description") if isinstance(inp.get("description"), str) else None)
+            if desc:
+                meta["description"] = desc
         elif name == "Skill" and as_str(inp.get("skill")):
             meta["skill"] = inp["skill"][:120]
         elif name in SPAWN_TOOLS and as_str(inp.get("subagent_type")):
