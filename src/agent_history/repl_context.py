@@ -82,7 +82,7 @@ _EXTRA_DESC_PATTERNS = (
 _KEY_EQ_RE = re.compile(
     r"(?i)\b[A-Za-z0-9_.-]*(?:TOKEN|SECRET|KEY|PASSWORD|PASSWD|PASSPHRASE|AUTH|CREDENTIAL|COOKIE|PRIVATE)"
     r"[A-Za-z0-9_.-]*[\"']?\s*[:=]\s*(?!(?:bearer|basic)\s+)"
-    r"(?:\"([^\"]*)\"|'([^']*)'|([^\s,;\"'}{)]{1,}))"
+    r"(?:\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'|([^\s,;\"'}{)]{1,}))"
 )
 
 _REGEX_PREV_PUNC = frozenset(

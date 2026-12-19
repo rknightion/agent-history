@@ -179,6 +179,10 @@ def test_redact_description_redacts_secrets_collapses_whitespace_and_bounds():
             'password: "alpha beta gamma" and {"password": "abc", \'api_token\': \'def ghi\'}',
             ["alpha", "beta", "gamma", "abc", "def", "ghi"],
         ),
+        (
+            "password=\"alpha\\\" beta gamma\" and api_key='x\\' tail_secret'",
+            ["alpha", "beta", "gamma", "tail_secret"],
+        ),
         (f"load {priv} now", ["MIIEowIBAAKCAQEA"]),
         (f"broken {trunc_priv}", ["MIIBase64WithoutEnd"]),
         (f"opaque {opaque_b64} and {opaque_hex}", [opaque_b64[:12], opaque_hex[:12]]),
