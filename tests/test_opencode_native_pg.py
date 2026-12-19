@@ -101,9 +101,13 @@ def test_native_family_fills_the_catalogue(conn, tmp_path):
         )
     )
     assert outcomes[oc.SHELL_FAIL] == "error:2" and outcomes[oc.SHELL_OK] == "ok:0"
-    assert outcomes[oc.EXEC_CALL] == "error:-" and outcomes[oc.NESTED_SHELL] == "error:1"
+    assert outcomes[oc.EXEC_CALL] == "error:-"
+    assert outcomes[f"{oc.EXEC_CALL}/0"] == "ok:-" and outcomes[f"{oc.EXEC_CALL}/1"] == "error:-"
+    assert oc.NESTED_READ not in outcomes and oc.NESTED_SHELL not in outcomes
     assert one(
-        conn, "SELECT meta->>'nested_in' FROM ah.tool_call WHERE call_uid = %s", oc.NESTED_READ
+        conn,
+        "SELECT meta->>'nested_in' FROM ah.tool_call WHERE call_uid = %s",
+        f"{oc.EXEC_CALL}/0",
     ) == (oc.EXEC_CALL,)
     # file touches: none from nested calls
     assert one(
@@ -437,3 +441,188 @@ def test_mcp_calls_are_found_by_server_and_backfilled_by_the_parser_version(conn
     stats = index(conn, hot)
     assert stats.files_rewritten == 1
     assert sorted(conn.execute(firecrawl).fetchall()) == want
+
+
+def _mcp_hooks_records() -> list[dict]:
+    t = oc.T0 + 20_000
+    return [
+        oc.envelope(
+            "context",
+            oc.MCP_SESSION,
+            t + 50,
+            "mcp_h1",
+            agent="build",
+            model=oc.MODEL,
+            kind="primary",
+            system=[{"type": "text", "text": "Hooks MCP context"}],
+            tools={"execute": {"description": "Run Code Mode"}},
+        ),
+        oc.envelope(
+            "nested_call",
+            oc.MCP_SESSION,
+            t + 3600,
+            "call_hooks_mcp_nested",
+            callID="call_hooks_mcp_nested",
+            parentCallID=oc.EXEC_MCP,
+            messageID=f"msg_{oc.MCP_SESSION}_a1",
+            agent="build",
+            tool="firecrawl.firecrawl_scrape",
+            input={"url": "https://example.invalid/"},
+            status="completed",
+            content=[{"type": "text", "text": "scraped"}],
+            metadata={},
+            startedAt=t + 3100,
+            endedAt=t + 3200,
+        ),
+    ]
+
+
+def test_hooks_and_v2_together_single_count_inner_calls_and_preserve_contexts(conn, tmp_path):
+    hot = tmp_path / "hot"
+    oc.write(hot, oc.MCP_SESSION, oc.mcp_records())
+    oc.write(hot, oc.MCP_SESSION, _mcp_hooks_records(), ".hooks.jsonl")
+    index(conn, hot)
+    inner = conn.execute(
+        "SELECT call_uid, mcp_server, mcp_tool, turn_key FROM ah.tool_call "
+        "WHERE meta->>'nested_in' = %s ORDER BY call_uid",
+        (oc.EXEC_MCP,),
+    ).fetchall()
+    assert [r[0] for r in inner] == [f"{oc.EXEC_MCP}/{i}" for i in range(6)]
+    assert inner[0] == (
+        f"{oc.EXEC_MCP}/0",
+        "firecrawl",
+        "firecrawl_scrape",
+        f"msg_{oc.MCP_SESSION}_u1",
+    )
+    assert one(
+        conn, "SELECT count(*) FROM ah.tool_call WHERE call_uid = 'call_hooks_mcp_nested'"
+    ) == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.tool_io WHERE io_uid = 'call_hooks_mcp_nested'",
+    ) == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.message WHERE text = 'Hooks MCP context' AND message_class = 'system_prompt'",
+    ) == (1,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.message WHERE message_class = 'context_injection'"
+    ) == (1,)
+    assert one(
+        conn,
+        "SELECT seen_count FROM ah.record_type_seen WHERE agent = 'opencode' AND record_type = 'nested_call'",
+    ) == (1,)
+    # rebuild and reclassify-prompts keep the exact same single-counted inner calls and contexts
+    before = counts(conn)
+    stats = load.rebuild(
+        conn,
+        None,
+        None,
+        textfile=None,
+        log=lambda *_: None,
+        sources={oc.NAMESPACE: hot / oc.NAMESPACE},
+    )
+    assert stats.errors == 0
+    assert counts(conn) == before
+    previous = common.automation_prefixes()
+    common.set_automation_prefixes(["Look"])
+    try:
+        report = load.reclassify_prompts(conn, hot, None, log=lambda *_: None)
+    finally:
+        common.set_automation_prefixes(previous)
+    assert report["sessions"] == 1 and report["refused_sources"] == 0
+    after_reclassify = counts(conn)
+    before_no_issues = {k: v for k, v in before.items() if k != "parse_issue"}
+    after_no_issues = {k: v for k, v in after_reclassify.items() if k != "parse_issue"}
+    assert after_no_issues == before_no_issues
+
+
+def test_hooks_arrival_before_v2_reparses_hooks_to_drop_duplicates(conn, tmp_path):
+    hot = tmp_path / "hot"
+    oc.write(hot, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
+    stats1 = index(conn, hot)
+    assert stats1.files_parsed == 1
+    assert sorted(
+        r[0]
+        for r in conn.execute("SELECT call_uid FROM ah.tool_call WHERE meta->>'codemode' = 'true'")
+    ) == [oc.NESTED_READ, oc.NESTED_SHELL]
+    assert one(
+        conn,
+        "SELECT parser_state->>'skip_nested_calls' FROM ah.source_file WHERE file_role = 'opencode_hooks'",
+    ) == ("false",)
+
+    # Pass 2: .v2.jsonl arrives -> hooks file is reparsed from byte 0, removing duplicate inner calls
+    oc.write(hot, oc.ROOT, oc.root_records())
+    stats2 = index(conn, hot)
+    assert stats2.files_rewritten == 1
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+    assert sorted(
+        r[0]
+        for r in conn.execute("SELECT call_uid FROM ah.tool_call WHERE meta->>'codemode' = 'true'")
+    ) == [f"{oc.EXEC_CALL}/0", f"{oc.EXEC_CALL}/1"]
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.tool_io WHERE io_uid IN (%s, %s)",
+        oc.NESTED_READ,
+        oc.NESTED_SHELL,
+    ) == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.message WHERE text = %s AND message_class = 'system_prompt'",
+        oc.SYSTEM_TEXT,
+    ) == (1,)
+    assert one(
+        conn, "SELECT count(*) FROM ah.message WHERE message_class = 'context_injection'"
+    ) == (1,)
+    assert one(
+        conn,
+        "SELECT parser_state->>'skip_nested_calls' FROM ah.source_file WHERE file_role = 'opencode_hooks'",
+    ) == ("true",)
+
+    # Pass 3: no changes on disk -> hooks file is NOT reparsed again
+    stats3 = index(conn, hot)
+    assert stats3.files_parsed == 0 and stats3.files_rewritten == 0
+
+
+def test_v1_hooks_upgrade_alongside_v2_purges_duplicate_rows(conn, tmp_path):
+    hot = tmp_path / "hot"
+    oc.write(hot, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
+    index(conn, hot)
+    assert one(conn, "SELECT count(*) FROM ah.tool_call WHERE call_uid = %s", oc.NESTED_READ) == (
+        1,
+    )
+    assert one(conn, "SELECT count(*) FROM ah.tool_io WHERE io_uid = %s", oc.NESTED_READ) == (1,)
+    # Simulate a pre-deduplication v1 indexed hooks source before .v2.jsonl exists alongside it
+    conn.execute(
+        "UPDATE ah.source_file SET parser_version = '1', parser_state = '{}' WHERE file_role = 'opencode_hooks'"
+    )
+    conn.commit()
+    oc.write(hot, oc.ROOT, oc.root_records())
+    stats = index(conn, hot)
+    assert stats.files_rewritten == 1
+    assert one(
+        conn,
+        "SELECT parser_version, parser_state->>'skip_nested_calls' FROM ah.source_file WHERE file_role = 'opencode_hooks'",
+    ) == ("2", "true")
+    assert one(conn, "SELECT kind, detail FROM ah.parse_issue") == ("parser_reparsed", "1->2")
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.tool_call WHERE call_uid IN (%s, %s)",
+        oc.NESTED_READ,
+        oc.NESTED_SHELL,
+    ) == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.tool_io WHERE io_uid IN (%s, %s)",
+        oc.NESTED_READ,
+        oc.NESTED_SHELL,
+    ) == (0,)
+    assert sorted(
+        r[0]
+        for r in conn.execute("SELECT call_uid FROM ah.tool_call WHERE meta->>'codemode' = 'true'")
+    ) == [f"{oc.EXEC_CALL}/0", f"{oc.EXEC_CALL}/1"]
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.message WHERE text = %s AND message_class = 'system_prompt'",
+        oc.SYSTEM_TEXT,
+    ) == (1,)

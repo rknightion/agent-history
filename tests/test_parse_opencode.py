@@ -75,6 +75,22 @@ def test_supersession_crosses_tiers(tmp_path):
     assert load.mark_superseded(alone, [rel.removesuffix(".jsonl") + ".v2.jsonl"])[rel].superseded
 
 
+def test_hooks_skip_nested_calls_flag_across_inventory_and_tiers(tmp_path):
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    oc.write(hot, oc.ROOT, oc.hooks_records(), ".hooks.jsonl")
+    alone = load.inventory(hot, None)
+    assert not next(iter(alone.values())).skip_nested_calls
+    rel = next(iter(alone))
+    assert load.mark_superseded(alone, [rel.removesuffix(".hooks.jsonl") + ".v2.jsonl"])[
+        rel
+    ].skip_nested_calls
+    # cross-tier: hooks on hot, v2 on cold
+    oc.write(cold, oc.ROOT, oc.root_records())
+    both = load.inventory(hot, cold)
+    hooks_entry = next(e for e in both.values() if e.role == "opencode_hooks")
+    assert hooks_entry.skip_nested_calls and not hooks_entry.superseded
+
+
 def test_model_calls_count_reasoning_cost_and_provider(tmp_path):
     store = parse(oc.write(tmp_path, oc.ROOT, oc.root_records()))
     calls = by(store, "llm_call", "response_id")
@@ -220,6 +236,64 @@ def test_hooks_nested_calls_and_context(tmp_path):
     assert classes == ["context_injection", "system_prompt"]  # the second context repeats the first
     assert by(store, "message", "message_class")["system_prompt"]["text"] == oc.SYSTEM_TEXT
     assert not store.issues
+
+
+def test_hooks_skip_nested_calls_preserves_contexts_and_counts(tmp_path):
+    records = [
+        *oc.hooks_records(),
+        # Even a nested_call without callID must not emit a parse issue when skipped.
+        oc.envelope(
+            "nested_call",
+            oc.ROOT,
+            oc.T0 + 4500,
+            "missing_id",
+            tool="read",
+            input={"path": "x"},
+            status="completed",
+        ),
+    ]
+    path = oc.write(tmp_path, oc.ROOT, records, ".hooks.jsonl")
+    entry = next(e for e in load.inventory(tmp_path, None).values() if e.path == path)
+    ctx = load.FileContext(
+        str(path),
+        entry.rel_path,
+        entry.namespace,
+        entry.agent,
+        entry.profile,
+        entry.machine,
+        entry.role,
+    )
+    # skip_nested_calls=True across batch boundaries (simulating resume from persisted state)
+    store = MemStore()
+    state: dict = {"skip_nested_calls": True}
+    parser = OpenCodeHooksParser(ctx, {}, skip_nested_calls=True)
+    assert parser.state()["skip_nested_calls"] is True
+    _, resumed_state = run_file(OpenCodeHooksParser, ctx, store, state=state, batch_lines=1)
+    assert resumed_state["skip_nested_calls"] is True
+    assert not store.rows("tool_call")
+    assert not store.rows("tool_io")
+    assert not store.rows("attachment")
+    assert not store.rows("git_event")
+    classes = sorted(m["message_class"] for m in store.rows("message"))
+    assert classes == ["context_injection", "system_prompt"]
+    assert by(store, "message", "message_class")["system_prompt"]["text"] == oc.SYSTEM_TEXT
+    seen = {(r["record_type"], r["subtype"]): r["count"] for r in store.rows("record_type_seen")}
+    assert seen[("context", "primary")] == 2
+    assert seen[("nested_call", "read")] == 2
+    assert seen[("nested_call", "shell")] == 1
+    assert not store.issues
+
+    # skip_nested_calls=False keeps nested_call rows
+    unskipped = MemStore()
+    _, unskipped_state = run_file(
+        OpenCodeHooksParser, ctx, unskipped, state={"skip_nested_calls": False}, batch_lines=1
+    )
+    assert unskipped_state["skip_nested_calls"] is False
+    calls = by(unskipped, "tool_call", "call_uid")
+    assert oc.NESTED_READ in calls and oc.NESTED_SHELL in calls
+    assert [(i.kind, i.detail) for i in unskipped.issues] == [
+        ("missing_field", "nested_call.callID")
+    ]
 
 
 def test_unknown_records_and_types_are_issues_not_crashes(tmp_path):

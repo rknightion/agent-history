@@ -71,7 +71,8 @@ FORMAT = "opencode.v2"
 # 2: MCP server and tool on direct MCP calls, and Code Mode inner calls as their own rows.
 # 3: adopt OpenCode 2.4.6+/2.5.0 schema tables (artifact, codemode_repl_*) and automation records.
 PARSER_VERSION = "3"
-HOOKS_PARSER_VERSION = "1"
+# 2: skip nested_call rows when an opencode_v2 export covers the session.
+HOOKS_PARSER_VERSION = "2"
 
 EXPORT_RECORDS = {
     "session",
@@ -2619,6 +2620,18 @@ class OpenCodeHooksParser(_Base):
 
     known = HOOK_RECORDS
 
+    def __init__(
+        self,
+        ctx: FileContext,
+        state: dict[str, Any],
+        *,
+        skip_nested_calls: bool | None = None,
+    ) -> None:
+        super().__init__(ctx, state)
+        if skip_nested_calls is not None:
+            self.s["skip_nested_calls"] = bool(skip_nested_calls)
+        self._skip_nested_calls = bool(self.s.get("skip_nested_calls"))
+
     def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]:
         kind, ts, rows = self._envelope(record, pos)
         if kind is None:
@@ -2635,7 +2648,7 @@ class OpenCodeHooksParser(_Base):
         )
         if kind == "context":
             rows.extend(self._context(record, ts, pos))
-        else:
+        elif not self._skip_nested_calls:
             rows.extend(self._nested(record, ts, pos))
         return rows
 
