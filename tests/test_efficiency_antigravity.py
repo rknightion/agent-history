@@ -110,6 +110,13 @@ def test_raw_steps_are_counted_once_by_their_folded_meaning(tmp_path):
             "conversationId": ROOT,
             "capture": {},
         },
+        {
+            "format": "agy.raw.v1",
+            "record": "raw_line",
+            "key": "unkeyed-1",
+            "conversationId": ROOT,
+            "line": "unparsed raw line",
+        },
         # Still RUNNING: not a model call yet.
         step(ROOT, 1, "PLANNER_RESPONSE", status="RUNNING", model="m-one"),
         # Its rewrite settles it: counted once, with its tokens.

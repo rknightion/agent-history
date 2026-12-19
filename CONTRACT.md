@@ -450,8 +450,9 @@ NULL means no attributable recognised guard denial.
 ### Review carry attestations
 
 `ah.v_review_carry` (migration `066_review_carry_view.sql`, replaced by
-`071_review_carry_agy_run_command.sql` to read Antigravity's `run_command` and its `CommandLine`
-beside the legacy `Bash` shape) reads retained `run-drive carry-review`
+`071_review_carry_agy_run_command.sql` and `081_review_carry_agy_exit_code.sql` to read
+Antigravity's `run_command` and its `CommandLine` beside the legacy `Bash` shape and require
+explicit exit 0 proof) reads retained `run-drive carry-review`
 results in place. It returns `repo`, `pr`, `old_sha`, `new_sha`, `reason`, the natural session key
 (`agent`, `session_uid`, `agent_id`) and `ts` (recorded call completion). The reason is a decoded
 producer-attested string, not independently verified or redacted. The view exposes no raw tool I/O,
@@ -460,7 +461,8 @@ changes no grants, and needs no transcript reparse or rebuild.
 Only attributable, completed, successful literal shell calls qualify. The view checks whole
 lines in stdout, stderr and combined output, collapsing copies of the same line within one call
 and excluding ambiguous or malformed evidence. It accepts bounded complete pi watch tails and
-requires recorded process success for Codex. Shell wrappers, async continuations, operation-only
+requires recorded exit 0 proof for Codex (`exec_command`) and Antigravity (`run_command`, where
+`DONE` alone does not establish exit 0). Shell wrappers, async continuations, operation-only
 rows and absent or truncated evidence are not inferred. Reason validation uses the database's
 Unicode tables, so a character not yet assigned there is conservatively excluded.
 
@@ -651,8 +653,10 @@ parser fix reparses history.
 Every line is an envelope `{"format": "agy.raw.v1", "record", "key", "uuid", "capturedAt",
 "conversationId", <body>}`. `uuid` is the sha256 of the canonical JSON of `[record, key, body]`.
 Records: `step` (key the step index, body `step`: agy's line unchanged), `workspace` (key `hook`,
-`history` or `cli_log`, body `paths`) and `capture` (body `capture`: `captureVersion` and
-`agyVersion`). A later line with a key already written supersedes the earlier one.
+`history` or `cli_log`, body `paths`), `capture` (body `capture`: `captureVersion` and
+`agyVersion`) and `raw_line` (body `line`: unkeyed line counted as `raw_line` and emitted once per
+file as `unknown_type` `capture/unkeyed_line` without touching the step fold or triggering reparse).
+A later line with a key already written supersedes the earlier one.
 
 **Fold, then interpret.** agy results carry no call id: a result answers the oldest unanswered call.
 So a pass never interprets line by line: it folds its lines into a last-wins table keyed by step index
@@ -665,15 +669,15 @@ A parser version change also purges and reparses the file.
 
 **Drift.** The parser holds the step types (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
 `SYSTEM_MESSAGE`, `CHECKPOINT`, `ERROR_MESSAGE`), sources (`USER_EXPLICIT`, `MODEL`, `SYSTEM`,
-`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields and tool-call fields
-(`name`, `args`) of agy 1.5.25, and the status `INVALID` agy has written since: like `RUNNING`, it
-gives a tool result no outcome. Anything else is a parse issue, once per file and value:
-`unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`, `record/`,
-`workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step still fills
-what rows it can (an unknown step type keeps its content as a `system_reminder`). A gap in the step
-indexes is `unknown_type` `capture/step_gap`. A line holds at most one issue of each kind (the
-table's key), so a second value of the same kind on that line is reported on the next line that
-carries it.
+`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields (plus `exit_code`)
+and tool-call fields (`name`, `args`) of agy 1.5.25, and the status `INVALID` agy has written
+since: like `RUNNING`, it gives a tool result no outcome. Anything else is a parse issue, once per
+file and value: `unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`,
+`record/`, `workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step
+still fills what rows it can (an unknown step type keeps its content as a `system_reminder`). A gap
+in the step indexes is `unknown_type` `capture/step_gap`, and a `raw_line` record is `unknown_type`
+`capture/unkeyed_line`. A line holds at most one issue of each kind (the table's key), so a second
+value of the same kind on that line is reported on the next line that carries it.
 
 **Supersession.** A legacy Claude-shaped file is superseded when a `.agy.jsonl` for the same
 conversation exists anywhere in the namespace: in the same inventory, among the sources the catalogue
@@ -717,10 +721,17 @@ session row until a rebuild, as OpenCode's legacy lanes do.
   every raw file once so earlier rows gain it. `CANCELED` aborts the turn (abort reason `canceled`) with an
   `interrupt` session event.
 - `GENERIC` from `MODEL` is the result of the oldest unanswered call of the latest planner
-  response: output text, `result_json` `{status, error}`, outcome `ok` (`DONE`), `error`
-  (`ERROR`), `interrupted` (`CANCELED`), none while `RUNNING` (`background`). `run_command`
-  feeds the same commit and push extraction as a Claude `Bash` call (`CommandLine`). Any other
-  `GENERIC` is a `system_reminder`.
+  response: output text, `result_json` `{status, exit_code, error}` (omitting unset keys), outcome
+  `ok` (`DONE`), `error` (`ERROR`), `interrupted` (`CANCELED`), none while `RUNNING` (`background`).
+  `exit_code` comes from structured `step.exit_code` (signed 32-bit integer, never boolean) or,
+  when absent on a `DONE` `run_command` step, from the anchored leading framing header (`Created At:`
+  and `Completed At:` with optional `Duration:`, doubled timestamp header, or truncated preview
+  wrapper, before `Command exited with code <N>.`). Because agy marks non-zero `run_command` exits
+  `DONE`, a non-zero `exit_code` sets `outcome = 'error'` and `is_error = true` (skipping git event
+  extraction) while keeping `status = 'DONE'` in `result_json` so `guard_codes` does not confuse
+  echoed hook text from an executed command with a pre-tool hook denial. `run_command` with
+  `outcome = 'ok'` feeds the same commit and push extraction as a Claude `Bash` call (`CommandLine`).
+  Any other `GENERIC` is a `system_reminder`.
 - `read_file`, `write_file` and `edit_file` with a `Path` are file touches (`read`; `create`
   with the lines of `Content`; `edit` with a line diff of `Target` and `Replacement`) and
   `tool_input` artifacts.
@@ -729,9 +740,12 @@ session row until a rebuild, as OpenCode's legacy lanes do.
   `share` for `share`, background) plus a `<call_uid>:brief` `subagent_brief` in the parent; its
   result names the child (`child_session_uid`, launch status `async_launched`, or `error`).
 - `SYSTEM_MESSAGE`: from a spawned child (`send_message`) or the idle notice of one, a
-  `subagent_report` that opens a `task_notification` turn and completes the spawn; in a lane, the
-  parent's first message is the `subagent_brief` (turn origin `subagent_brief`) and later ones are
-  `agent_message` (origin `peer`); anything else is a `system_reminder` in the open turn.
+  `subagent_report` (always emitted, with `""` when the report body is empty, so SQL efficiency
+  and notify lag see empty notices too) that opens a `task_notification` turn and completes the
+  spawn; in a lane, the parent's first message is the `subagent_brief` (turn origin `subagent_brief`)
+  and later ones are `agent_message` (origin `peer`); anything else is a `system_reminder` in the
+  open turn. Parser version 5 added `run_command` `exit_code` parsing and empty `subagent_report`
+  rows and reparses every raw file once.
 - `CHECKPOINT` is a `compaction` row, a `compaction` session event and a `compaction_summary`
   (its `content`). When integer token counts (`input_tokens`, `cache_read_tokens`, `output_tokens`)
   are present, `compaction.pre_tokens` is the sum of recorded input and cache-read tokens (NULL when
@@ -1528,7 +1542,8 @@ counts root `human_prompt` and `queued_prompt` messages inside the launch window
 (`PARENT_WAKE_TEXTS`, sent after a subagent notice) are `task_notification_summary`, not prompts.
 
 `ah.v_notify_lag` has one row per completion notification a session received (message class
-`task_notification_summary`, or source `subagent-notify` / `subagent-incremental-child-notify`):
+`task_notification_summary`, source `subagent-notify` / `subagent-incremental-child-notify`, or raw
+Antigravity `subagent_report` with `detail.source` `send_message` / `idle`):
 `lag_s` is the wait to the session's next successful assistant model call, and `steered` marks
 notifications that joined a turn already running. Notifications steered into a running turn open no
 `task_notification` turn, so a turn-origin count under-reports them.

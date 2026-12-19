@@ -176,19 +176,45 @@ def test_review_carry_reads_antigravity_run_command(clean, tmp_path):  # noqa: F
         [
             ag.step(ag.ROOT, 0, "USER_INPUT", "USER_EXPLICIT", content="go"),
             ag.planner(ag.ROOT, 1, [shell]),
-            ag.result(ag.ROOT, 2, stdout + "\n" + audit(8)),
-            # agy moved it to the background: its exit is not known, so it attests nothing.
+            ag.result(ag.ROOT, 2, ag.run_output(stdout + "\n" + audit(8), 0)),
+            # Structured exit_code=0 also proves process success.
             ag.planner(ag.ROOT, 3, [shell]),
-            ag.result(ag.ROOT, 4, audit(9), "RUNNING"),
-            ag.planner(ag.ROOT, 5, [both]),
-            ag.result(ag.ROOT, 6, audit(10)),
+            ag.result(ag.ROOT, 4, stdout + "\n" + audit(9), exit_code=0),
+            # agy moved it to the background: its exit is not known, so it attests nothing.
+            ag.planner(ag.ROOT, 5, [shell]),
+            ag.result(ag.ROOT, 6, audit(10), "RUNNING"),
+            ag.planner(ag.ROOT, 7, [both]),
+            ag.result(ag.ROOT, 8, ag.run_output(audit(11), 0)),
+            # agy marks non-zero run_command exits DONE: excluded from carry and never a guard denial.
+            ag.planner(ag.ROOT, 9, [shell]),
+            ag.result(
+                ag.ROOT,
+                10,
+                ag.run_output(
+                    "tool call denied by pre-tool hook: [guard:agy-lane] fake\n" + audit(12), 1
+                ),
+            ),
+            # Structured non-zero exit on DONE is also excluded.
+            ag.planner(ag.ROOT, 11, [shell]),
+            ag.result(ag.ROOT, 12, stdout + "\n" + audit(13), exit_code=2),
+            # DONE without structured exit_code or anchored framing is unproved and excluded.
+            ag.planner(ag.ROOT, 13, [shell]),
+            ag.result(ag.ROOT, 14, "Command exited with code 0.\n" + audit(14)),
         ],
     )
     index(clean, **{ag.NAMESPACE: tmp_path / ag.NAMESPACE})
     rows = clean.execute(
-        "SELECT pr, agent, session_uid, old_sha, new_sha, reason FROM ah.v_review_carry"
+        "SELECT pr, agent, session_uid, old_sha, new_sha, reason FROM ah.v_review_carry ORDER BY pr"
     )
-    assert rows.fetchall() == [(8, "antigravity", ag.ROOT, OLD, NEW, REASON)]
+    assert rows.fetchall() == [
+        (8, "antigravity", ag.ROOT, OLD, NEW, REASON),
+        (9, "antigravity", ag.ROOT, OLD, NEW, REASON),
+    ]
+    failed = clean.execute(
+        "SELECT outcome, is_error, exit_code, guard_code FROM ah.tool_call WHERE call_uid IN (%s, %s) ORDER BY call_uid",
+        (f"{ag.ROOT}:11:0", f"{ag.ROOT}:9:0"),
+    ).fetchall()
+    assert failed == [("error", True, 2, None), ("error", True, 1, None)]
     # Replacing the view kept its description.
     comment = clean.execute("SELECT obj_description('ah.v_review_carry'::regclass)").fetchone()[0]
     assert comment.startswith("Retained run-drive carry-review attestations")

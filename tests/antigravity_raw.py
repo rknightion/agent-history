@@ -65,6 +65,18 @@ def capture(cid: str, version: str = "1.5.25") -> dict[str, Any]:
     )
 
 
+def raw_line(cid: str, key: str, line: str) -> dict[str, Any]:
+    return envelope(cid, "raw_line", key, "line", line)
+
+
+def run_output(body: str = "", code: int = 0, *, duration: str | None = None) -> str:
+    header = f"Created At: {iso(0)}\nCompleted At: {iso(1)}\n"
+    if duration is not None:
+        header += f"Duration: {duration}\n"
+    header += f"Command exited with code {code}."
+    return f"{header}\n\nCommand output:\n{body}" if body else header
+
+
 def message(sender: str, body: str, wrapped: bool = True) -> str:
     text = f"[Message] sender={sender} content={body}"
     return f"<SYSTEM_MESSAGE>{text}</SYSTEM_MESSAGE>" if wrapped else text
@@ -138,7 +150,7 @@ def root_records() -> list[dict[str, Any]]:
         result(c, 2, "def widget(): pass"),
         result(c, 3, "Wrote file"),
         result(c, 4, "edit failed", "ERROR", error="Target not found"),
-        result(c, 5, "[main 1a2b3c4] synthetic\n 1 file changed"),
+        result(c, 5, run_output("[main 1a2b3c4] synthetic\n 1 file changed")),
         result(c, 6, "", "CANCELED"),
         result(c, 7, "Tool is running as a background task", "RUNNING"),
         planner(

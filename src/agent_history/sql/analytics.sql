@@ -737,8 +737,9 @@ FROM ah.git_event g JOIN ah.session s ON s.id = g.session_id
 WHERE g.op IN ('commit', 'cherry_pick', 'push', 'pr');
 
 -- Notify lag: for every completion notification a session received (class task_notification_summary,
--- or detail.source subagent-notify or subagent-incremental-child-notify), the wait until the session's
--- next successful assistant model call. Counts notifications steered into a running turn, which open
+-- detail.source subagent-notify or subagent-incremental-child-notify, or raw antigravity
+-- subagent_report rows with detail.source send_message or idle), the wait until the session's next
+-- successful assistant model call. Counts notifications steered into a running turn, which open
 -- no task_notification turn of their own, so it is not a function of turn.origin. steered: the
 -- notification joined a turn that started before it. lag_s is NULL when no later call exists.
 CREATE OR REPLACE VIEW ah.v_notify_lag AS
@@ -758,7 +759,9 @@ LEFT JOIN LATERAL (
                                      AND c.stop_reason NOT IN ('compaction', 'branch_summary')))
     ORDER BY c.ts, c.id LIMIT 1) nc ON true
 WHERE m.message_class = 'task_notification_summary'
-   OR m.detail ->> 'source' IN ('subagent-notify', 'subagent-incremental-child-notify');
+   OR m.detail ->> 'source' IN ('subagent-notify', 'subagent-incremental-child-notify')
+   OR (m.agent = 'antigravity' AND m.message_class = 'subagent_report'
+       AND m.detail ->> 'source' IN ('send_message', 'idle'));
 
 -- Which session touched a file path.
 CREATE OR REPLACE FUNCTION ah.who_touched(path_like text, lim integer DEFAULT 50)
