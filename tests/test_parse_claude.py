@@ -1738,3 +1738,120 @@ def test_api_request_route_repl_mode_tag_system_notice_and_thinking_drop(tmp_pat
     }
     # thinking_drop stays out of ah.message (telemetry event only).
     assert not [m for m in store.rows("message") if (m.get("detail") or {}).get("source") == "thinking_drop"]
+
+
+def test_repl_tool_call_populates_redacted_action_meta_and_merges_permission_outcome(tmp_path):
+    from agent_history import model
+
+    assert model.PARSER_VERSION_CLAUDE == "10"
+    gh_tok = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz012345"
+    base = {"sessionId": SID, "isSidechain": False, "userType": "external", "entrypoint": "cli"}
+    lines = [
+        {
+            **base,
+            "type": "assistant",
+            "uuid": "rc-1",
+            "timestamp": "2026-12-02T10:00:00Z",
+            "message": {
+                "id": "msg_rc_1",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_repl_normal",
+                        "name": "REPL",
+                        "input": {
+                            "code": 'await tools.Read({file_path: "x"}); await tools.Bash({command: "git status"});',
+                            "description": f"Inspect repo with {gh_tok}",
+                        },
+                    }
+                ],
+            },
+        },
+        {
+            **base,
+            "type": "user",
+            "uuid": "rc-2",
+            "timestamp": "2026-12-02T10:00:01Z",
+            "toolDenialKind": "auto-mode",
+            "permissionDecision": {
+                "decision": "deny",
+                "source": "classifier",
+                "reasonType": "unsafe",
+            },
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_repl_normal", "content": "Denied", "is_error": True}
+                ],
+            },
+        },
+        # Early result arriving before tool_use still merges cleanly without dropping REPL context.
+        {
+            **base,
+            "type": "user",
+            "uuid": "rc-3",
+            "timestamp": "2026-12-02T10:00:02Z",
+            "toolDenialKind": "user-rejected",
+            "permissionDecision": {"decision": "deny", "source": "user"},
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_repl_early", "content": "User rejected", "is_error": True}
+                ],
+            },
+        },
+        {
+            **base,
+            "type": "assistant",
+            "uuid": "rc-4",
+            "timestamp": "2026-12-02T10:00:03Z",
+            "message": {
+                "id": "msg_rc_2",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_repl_early",
+                        "name": "REPL",
+                        "input": {
+                            "code": 'tools["Bash"]({command: "pytest -q"});',
+                            "description": "Run pytest",
+                        },
+                    }
+                ],
+            },
+        },
+    ]
+    path = tmp_path / "repl_meta.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in lines))
+    store = MemStore()
+    run_file(ClaudeParser, FileContext(str(path), "claude-test/repl_meta.jsonl", "claude-test",
+                                      "claude", "test", None, "main"), store)
+
+    normal = one(store, "tool_call", call_uid="toolu_repl_normal")
+    assert normal["outcome"] == "denied"
+    assert normal["denial_kind"] == "auto-mode"
+    assert normal["meta"]["inner_tools"] == ["Read", "Bash"]
+    assert normal["meta"]["cmd_verbs"] == ["git"]
+    assert normal["meta"]["cmd_verb"] == "git"
+    assert normal["meta"]["description"] == "Inspect repo with [REDACTED]"
+    assert gh_tok[:10] not in normal["meta"]["description"]
+    assert normal["meta"]["permission_decision"] == "deny"
+    assert normal["meta"]["permission_source"] == "classifier"
+    assert normal["meta"]["permission_reason"] == "unsafe"
+
+    early = one(store, "tool_call", call_uid="toolu_repl_early")
+    assert early["outcome"] == "denied"
+    assert early["meta"]["inner_tools"] == ["Bash"]
+    assert early["meta"]["cmd_verbs"] == ["pytest"]
+    assert early["meta"]["cmd_verb"] == "pytest"
+    assert early["meta"]["description"] == "Run pytest"
+    assert early["meta"]["permission_decision"] == "deny"
+    assert early["meta"]["permission_source"] == "user"
+
+    # tool_io stays unredacted per CONTRACT.md.
+    io_normal = one(store, "tool_io", io_uid="toolu_repl_normal")
+    assert gh_tok in io_normal["input_text"]

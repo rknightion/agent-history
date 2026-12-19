@@ -556,6 +556,73 @@ def test_permission_line_rejects_z_as_date_time_separator():
     assert C.permission_row(json.dumps({"ts": "2026-09-20Z10:00:00", "tool": "WebFetch"})) is None
 
 
+def test_permission_line_captures_redacted_repl_context_and_validates_preextracted():
+    gh_tok = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz012345"
+    # Fallback extraction from REPL target when inner_tools/cmd_verbs are absent
+    row = C.permission_row(
+        json.dumps(
+            {
+                "ts": "2026-10-01T12:00:00Z",
+                "tool": "REPL",
+                "session": "sess-123/main",
+                "mode": "auto",
+                "subagent": True,
+                "agent_type": "  Explore  ",
+                "description": f"Run tests\nwith token {gh_tok} " + ("x " * 120),
+                "target": 'await tools.Read({ file_path: "a.py" }); await tools.Bash({ command: "FOO=1 pytest -q" });',
+            }
+        )
+    )
+    assert row is not None
+    assert row["tool_name"] == "REPL"
+    assert row["inner_tools"] == ["Read", "Bash"]
+    assert row["cmd_verbs"] == ["pytest"]
+    assert row["cmd_verb"] == "pytest"
+    assert row["agent_type"] == "Explore"
+    assert row["session_uid"] == "sess-123/main"
+    assert row["description"] is not None
+    assert len(row["description"]) <= 200
+    assert "[REDACTED]" in row["description"]
+    assert gh_tok[:10] not in row["description"]
+    assert "a.py" not in json.dumps(row, default=str)
+
+    # Pre-extracted lists are re-validated (unsafe/secret/bad items dropped)
+    pre = C.permission_row(
+        json.dumps(
+            {
+                "ts": "2026-10-01T12:05:00Z",
+                "tool": "REPL",
+                "session": "bad\nid",
+                "agent_type": "bad\x00type",
+                "inner_tools": ["Bash", "bad tool", "1bad", gh_tok, "Bash", "Grep"],
+                "cmd_verbs": ["FOO=bar", "$CMD", gh_tok, "git", "git", "rg"],
+                "target": "tools.Write({ file_path: 'ignored.py' })",
+            }
+        )
+    )
+    assert pre is not None
+    assert pre["session_uid"] is None and pre["agent_type"] is None
+    assert pre["inner_tools"] == ["Bash", "Grep"]
+    assert pre["cmd_verbs"] == ["git", "rg"]
+    assert pre["cmd_verb"] == "git"
+
+    # Non-REPL rows keep inner_tools/cmd_verbs None
+    bash = C.permission_row(
+        json.dumps(
+            {
+                "ts": "2026-10-01T12:06:00Z",
+                "tool": "Bash",
+                "description": "list files",
+                "target": "ls -la",
+            }
+        )
+    )
+    assert bash is not None
+    assert bash["cmd_verb"] == "ls"
+    assert bash["inner_tools"] is None and bash["cmd_verbs"] is None
+    assert bash["description"] == "list files"
+
+
 def _task(repo: Path, name: str, status: str, where: str = "backlog/tasks") -> None:
     (repo / where).mkdir(parents=True, exist_ok=True)
     (repo / where / name).write_text(

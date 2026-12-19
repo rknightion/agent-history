@@ -28,6 +28,14 @@ from zoneinfo import ZoneInfo
 
 from . import telemetry
 from .common import cmd_verb
+from .repl_context import (
+    MAX_ENTRIES,
+    extract_repl_context,
+    redact_description,
+    sanitize_identifier,
+    validate_cmd_verb,
+    validate_tool_name,
+)
 
 HOME = Path.home()
 ENV_FILE = (
@@ -428,8 +436,21 @@ def home_namespace(home: str, hostname: str) -> str:
     return HOME_NAMESPACES.get(home, f"{agent}-{CONTEXT}")
 
 
+def _validated_list(raw: object, validator: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        val = validator(item)
+        if val is not None and val not in out:
+            out.append(val)
+            if len(out) >= MAX_ENTRIES:
+                break
+    return out
+
+
 def permission_row(line: str) -> dict[str, Any] | None:
-    """One permission-denied.jsonl line -> structure only (tool, command verb, reason); never the target text."""
+    """One permission-denied.jsonl line -> bounded, redacted structure only; never raw target text."""
     raw = line.rstrip("\n")
     if not raw.strip():
         return None
@@ -449,13 +470,45 @@ def permission_row(line: str) -> dict[str, Any] | None:
         when = when.replace(tzinfo=UTC)
     tool = d.get("tool") if isinstance(d.get("tool"), str) else None
     mode = d.get("mode") if isinstance(d.get("mode"), str) else None
+    description = redact_description(
+        d.get("description") if isinstance(d.get("description"), str) else None
+    )
+    agent_type = sanitize_identifier(d.get("agent_type"), 64)
+    session_uid = sanitize_identifier(d.get("session"), 128)
+    inner_tools_list: list[str] = []
+    cmd_verbs_list: list[str] = []
+    verb: str | None
+    if tool == "REPL":
+        raw_tools = d.get("inner_tools")
+        raw_verbs = d.get("cmd_verbs")
+        has_tools = isinstance(raw_tools, list)
+        has_verbs = isinstance(raw_verbs, list)
+        if has_tools:
+            inner_tools_list = _validated_list(raw_tools, validate_tool_name)
+        if has_verbs:
+            cmd_verbs_list = _validated_list(raw_verbs, validate_cmd_verb)
+        target = d.get("target")
+        if (not has_tools or not has_verbs) and isinstance(target, str) and target.strip():
+            ext_tools, ext_verbs = extract_repl_context(target)
+            if not has_tools:
+                inner_tools_list = ext_tools
+            if not has_verbs:
+                cmd_verbs_list = ext_verbs
+        verb = cmd_verbs_list[0] if cmd_verbs_list else None
+    else:
+        verb = cmd_verb(d.get("target")) if tool == "Bash" else None
     return {
         "ts": when,
         "line_hash": hashlib.sha256(raw.encode()).hexdigest(),
         "tool_name": tool,
-        "cmd_verb": cmd_verb(d.get("target")) if tool == "Bash" else None,
+        "cmd_verb": verb,
         "reason": f"classifier:{mode}" if mode else "classifier",
         "is_subagent": bool(d.get("subagent")),
+        "description": description,
+        "agent_type": agent_type,
+        "session_uid": session_uid,
+        "inner_tools": inner_tools_list or None,
+        "cmd_verbs": cmd_verbs_list or None,
     }
 
 
@@ -1642,6 +1695,11 @@ PERM_COLS = [
     ("cmd_verb", "text"),
     ("reason", "text"),
     ("is_subagent", "boolean"),
+    ("description", "text"),
+    ("agent_type", "text"),
+    ("session_uid", "text"),
+    ("inner_tools", "text[]"),
+    ("cmd_verbs", "text[]"),
 ]
 # Rows only move forward in updated_at; a row marked removed comes back when it reappears at the tip.
 TASK_GUARD = (
