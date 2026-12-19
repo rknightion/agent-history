@@ -339,6 +339,26 @@ def test_redact_description_url_bare_and_cli_credentials():
             "github.com/org/repo.git",
         ),
         ("https://" + "user:p/" + sec + "@example.test/repo", [sec], "example.test/repo"),
+        (
+            "connect https://" + "alice:abc;" + sec + "@example.test/repo",
+            ["abc", sec],
+            "example.test/repo",
+        ),
+        (
+            "connect https://" + "alice:abc," + sec + "@example.test/repo",
+            ["abc", sec],
+            "example.test/repo",
+        ),
+        (
+            "connect https://" + "alice:abc)" + sec + "@example.test/repo",
+            ["abc", sec],
+            "example.test/repo",
+        ),
+        (
+            "https://" + "alice:" + sec + "@a.test/r;https://" + "bob:pw2_" + sec + "@b.test/r",
+            [sec, "pw2_"],
+            "b.test/r",
+        ),
         ("psql " + "user:" + sec + "@db.example.test:5432", [sec], "db.example.test:5432"),
         ("curl -u" + "admin:" + sec + " https://example.test", [sec], "https://example.test"),
         ("curl -u " + "admin:" + sec + " https://example.test", [sec], "https://example.test"),

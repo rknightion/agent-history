@@ -490,14 +490,19 @@ def _scan_url_and_bare_creds(text: str, spans: list[tuple[int, int]]) -> None:
             continue
         base = m.start()
         if "://" in tok:
-            for sm in _URL_SCHEME_RE.finditer(tok):
+            scheme_matches = list(_URL_SCHEME_RE.finditer(tok))
+            for idx_sm, sm in enumerate(scheme_matches):
                 u_start = sm.end()
-                u_end = len(tok)
-                for stop in ('"', "'", ">", ")", "}", "]", ",", ";"):
-                    idx = tok.find(stop, u_start)
-                    if idx != -1 and idx < u_end:
+                u_end = (
+                    scheme_matches[idx_sm + 1].start()
+                    if idx_sm + 1 < len(scheme_matches)
+                    else len(tok)
+                )
+                for stop in ('"', "'", "`", "<", ">"):
+                    idx = tok.find(stop, u_start, u_end)
+                    if idx != -1:
                         u_end = idx
-                body = tok[u_start:u_end]
+                body = tok[u_start:u_end].rstrip(",;)}]")
                 if "@" not in body:
                     continue
                 auth_end = len(body)
