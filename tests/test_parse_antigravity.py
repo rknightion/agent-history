@@ -156,6 +156,7 @@ def test_results_pair_with_calls_by_order_and_keep_agy_names(tmp_path):
     }
     commits = [(r["op"], r["sha_short"], r["call_uid"]) for r in store.rows("git_event")]
     assert ("commit", "1a2b3c4", call(ag.ROOT, 1, 3)) in commits
+    assert calls[call(ag.ROOT, 1, 3)]["exit_code"] == 0
 
 
 def test_subagent_spawn_brief_report_and_completion(tmp_path):
@@ -452,7 +453,7 @@ def test_invalid_status_is_known_and_leaves_the_result_unsettled(tmp_path):
 def test_checkpoint_tokens_populate_pre_tokens_and_compaction_llm_call(tmp_path):
     from agent_history import parse_antigravity
 
-    assert parse_antigravity.PARSER_VERSION == "4"
+    assert parse_antigravity.PARSER_VERSION == "5"
     c = ag.ROOT
     records = [
         ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>start</USER_REQUEST>"),
@@ -547,3 +548,166 @@ def test_model_provider_follows_the_latest_planner_model(tmp_path):
     providers = {r["session"].session_uid: r["model_provider"] for r in store.rows("session")}
     assert providers == {cid: expected for cid, (_, expected) in cases.items()}
     assert issues(store) == []
+
+
+def test_raw_line_record_emits_issue_once_without_reparsing(tmp_path):
+    from agent_history import parse_antigravity
+
+    assert parse_antigravity.RECORDS["raw_line"] == "line"
+    c = ag.ROOT
+    first = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.raw_line(c, "unkeyed-1", "raw line one"),
+        ag.raw_line(c, "unkeyed-2", "raw line two"),
+        ag.planner(c, 1, [{"name": "read_file", "args": {"Path": "/tmp/a"}}]),
+        ag.result(c, 2, "file a"),
+    ]
+    path = ag.write(tmp_path, c, first)
+    ctx = ctx_for(path)
+    parser_cls = load.parser_for(ctx.agent, ctx.file_role)[0]
+    parser = parser_cls(ctx, {})
+    rows = feed(parser, path, 0)
+    assert parser.reparse is False
+    assert [(r.kind, r.detail) for r in rows if r.TABLE == "parse_issue"] == [
+        ("unknown_type", "capture/unkeyed_line")
+    ]
+    record_types = {
+        (r.record_type, r.subtype): r.count for r in rows if r.TABLE == "record_type_seen"
+    }
+    assert record_types[("raw_line", "")] == 2
+    assert by(parse(path), "tool_io", "io_uid")[call(c, 1, 0)]["output_text"] == "file a"
+
+    # A later raw_line in an incremental pass also does not trigger a reparse or duplicate the issue.
+    end = path.stat().st_size
+    ag.append(path, [ag.raw_line(c, "unkeyed-3", "raw line three")])
+    parser = parser_cls(ctx, json.loads(json.dumps(parser.state())))
+    later_rows = feed(parser, path, end)
+    assert parser.reparse is False
+    assert [r for r in later_rows if r.TABLE == "parse_issue"] == []
+
+
+def test_empty_subagent_reports_still_emit_message_rows(tmp_path):
+    c = ag.ROOT
+    child1 = "agychild0010synth"
+    child2 = "agychild0011synth"
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(
+            c,
+            1,
+            [
+                {"name": "invoke_subagent", "args": {"Prompt": "one", "TypeName": "worker"}},
+                {"name": "invoke_subagent", "args": {"Prompt": "two", "TypeName": "worker"}},
+            ],
+        ),
+        ag.result(c, 2, json.dumps({"conversationId": child1})),
+        ag.result(c, 3, json.dumps({"conversationId": child2})),
+        ag.step(c, 4, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(child1, "")),
+        ag.step(
+            c,
+            5,
+            "SYSTEM_MESSAGE",
+            "SYSTEM_SDK",
+            content=ag.message("system", f"Subagent {child2} has gone idle."),
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    messages = by(store, "message", "event_uid")
+    m_send = messages[f"{c}:4"]
+    m_idle = messages[f"{c}:5"]
+    assert (m_send["message_class"], m_send["text"], m_send["detail"]) == (
+        "subagent_report",
+        "",
+        {"source": "send_message", "child": child1},
+    )
+    assert (m_idle["message_class"], m_idle["text"], m_idle["detail"]) == (
+        "subagent_report",
+        "",
+        {"source": "idle", "child": child2},
+    )
+
+
+def test_run_command_exit_code_from_step_and_anchored_framing(tmp_path):
+    c = ag.ROOT
+    ts_hdr = f"Created At: {ag.iso(0)}\nCompleted At: {ag.iso(1)}\n"
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+        ag.planner(
+            c,
+            1,
+            [
+                {"name": "run_command", "args": {"CommandLine": "git push"}},
+                {"name": "run_command", "args": {"CommandLine": "git commit -m fake"}},
+                {"name": "run_command", "args": {"CommandLine": "make check"}},
+                {"name": "run_command", "args": {"CommandLine": "make big"}},
+                {"name": "run_command", "args": {"CommandLine": "make big2"}},
+                {"name": "run_command", "args": {"CommandLine": "echo spoof"}},
+                {"name": "run_command", "args": {"CommandLine": "echo bool"}},
+                {"name": "read_file", "args": {"Path": "/tmp/a"}},
+            ],
+        ),
+        # 0: structured integer step.exit_code (non-zero on DONE) -> error, no unknown_field, no git event
+        ag.result(
+            c,
+            2,
+            f"{ts_hdr}Duration: 1.5s\nCommand exited with code 0.",
+            exit_code=2,
+        ),
+        # 1: standard framing with Duration and non-zero exit -> error, suppresses git commit extraction
+        ag.result(
+            c,
+            3,
+            f"{ts_hdr}Duration: 0.4s\nCommand exited with code 1.\n\nCommand output:\n[main 1a2b3c4] fake\n",
+        ),
+        # 2: older doubled timestamp header
+        ag.result(c, 4, f"{ts_hdr}{ts_hdr}Command exited with code 7.\n\nCommand output:\nfailed"),
+        # 3: truncated preview wrapper with inner Created At / Completed At / Duration
+        ag.result(
+            c,
+            5,
+            f"{ts_hdr}"
+            "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/o.txt.\n\n"
+            "Here is a preview with the middle of the output truncated:\n"
+            f"{ts_hdr}Duration: 2.0s\n"
+            "Command exited with code 127.\n\nCommand output:\nmissing",
+        ),
+        # 4: truncated preview wrapper without inner timestamps, exit 0
+        ag.result(
+            c,
+            6,
+            f"{ts_hdr}"
+            "The tool's output was truncated due to being too long.\n\n"
+            "Here is a preview of the output:\n"
+            "Command exited with code 0.\n\nCommand output:\nok",
+        ),
+        # 5: outer exit 0 must not be overridden by stdout containing "Command exited with code 1."
+        ag.result(c, 7, ag.run_output("Command exited with code 1.\n", 0)),
+        # 6: bool exit_code is ignored; unframed stdout is NOT parsed as exit code
+        ag.result(c, 8, "Command exited with code 9.\n", exit_code=True),
+        # 7: non-run_command never parses run_command framing
+        ag.result(c, 9, f"{ts_hdr}Command exited with code 3."),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == []
+    assert store.rows("git_event") == []
+    calls = by(store, "tool_call", "call_uid")
+    io = by(store, "tool_io", "io_uid")
+
+    expected = [
+        (0, 2, "error", True, {"status": "DONE", "exit_code": 2}),
+        (1, 1, "error", True, {"status": "DONE", "exit_code": 1}),
+        (2, 7, "error", True, {"status": "DONE", "exit_code": 7}),
+        (3, 127, "error", True, {"status": "DONE", "exit_code": 127}),
+        (4, 0, "ok", False, {"status": "DONE", "exit_code": 0}),
+        (5, 0, "ok", False, {"status": "DONE", "exit_code": 0}),
+        (6, None, "ok", False, {"status": "DONE"}),
+        (7, None, "ok", False, {"status": "DONE"}),
+    ]
+    for idx, exp_exit, exp_outcome, exp_err, exp_json in expected:
+        uid = call(c, 1, idx)
+        assert (
+            calls[uid]["exit_code"],
+            calls[uid]["outcome"],
+            calls[uid]["is_error"],
+            json.loads(io[uid]["result_json"]),
+        ) == (exp_exit, exp_outcome, exp_err, exp_json)

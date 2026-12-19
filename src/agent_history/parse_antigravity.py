@@ -73,7 +73,8 @@ SUFFIX = ".agy.jsonl"
 # 2: call_mcp_tool records its MCP server and tool.
 # 3: CHECKPOINT records compaction pre_tokens and compaction LlmCallRow usage.
 # 4: the session's model_provider, named from its latest planner model.
-PARSER_VERSION = "4"
+# 5: run_command exit_code parsing and empty subagent_report rows.
+PARSER_VERSION = "5"
 
 # agy records no provider, only each planner response's model id. The id's family names the vendor
 # that serves it; a family not listed leaves the provider unset rather than guessing.
@@ -86,7 +87,7 @@ def model_provider(model: str | None) -> str | None:
 
 
 # Record kind -> the envelope field that carries its body.
-RECORDS = {"step": "step", "workspace": "paths", "capture": "capture"}
+RECORDS = {"step": "step", "workspace": "paths", "capture": "capture", "raw_line": "line"}
 # Workspace sources, most trusted first: the Stop hook's workspacePaths, history.jsonl, the CLI log.
 WORKSPACE_KEYS = ("hook", "history", "cli_log")
 
@@ -128,6 +129,7 @@ STEP_FIELDS = {
     "output_tokens",
     "error",
     "media",
+    "exit_code",
 }
 TOOL_CALL_FIELDS = {"name", "args"}
 
@@ -161,6 +163,22 @@ SUBAGENT_IDLE = re.compile(
     r"(?:This was the subagent's most recent response:\s*)?(.*)$",
     re.DOTALL,
 )
+_AGY_TS_PAIR = r"Created At: [^\r\n]*\r?\nCompleted At: [^\r\n]*\r?\n(?:Duration: [^\r\n]*\r?\n)?"
+_AGY_FRAMED_EXIT = re.compile(
+    rf"\A(?:{_AGY_TS_PAIR}){{1,2}}"
+    r"(?:The tool's output was truncated[^\r\n]*\r?\n(?:\r?\n)?Here is a preview[^\r\n]*\r?\n"
+    r"(?:(?:Created At|Completed At|Duration): [^\r\n]*\r?\n){0,6})?"
+    r"Command exited with code (-?[0-9]+)\.(?:\r?\n|\Z)"
+)
+
+
+def _int32(value: Any) -> int | None:
+    return value if type(value) is int and -(2**31) <= value < 2**31 else None
+
+
+def _framed_exit_code(output: str) -> int | None:
+    match = _AGY_FRAMED_EXIT.match(output)
+    return _int32(int(match.group(1))) if match else None
 
 
 def text_of(value: Any) -> str:
@@ -296,6 +314,9 @@ class AntigravityParser:
                 path = next((p for p in body if isinstance(p, str) and p), None)
                 if path:
                     self.s["ws"][source] = path
+        elif kind == "raw_line":
+            self._count("raw_line", "", record, captured)
+            self._issue(rows, pos, "unknown_type", "capture/unkeyed_line")
         else:
             self._count("capture", "", record, captured)
             version = as_str(body.get("agyVersion")) if isinstance(body, dict) else None
@@ -804,13 +825,25 @@ class AntigravityParser:
         outcome, is_error, interrupted = RESULT_OUTCOME.get(status or "", (None, None, None))
         content = step.get("content")
         output = text_of(content)
+        exit_code = _int32(step.get("exit_code"))
+        if exit_code is None and name in SHELL_TOOLS and status == "DONE":
+            exit_code = _framed_exit_code(output)
+        if exit_code is not None and exit_code != 0 and not interrupted:
+            outcome = "error"
+            is_error = True
         started = parse_ts(call_iso)
         settled = outcome is not None
         duration = (
             max(0, int((ts - started).total_seconds() * 1000)) if settled and started else None
         )
         result = {
-            k: v for k, v in (("status", status), ("error", step.get("error"))) if v is not None
+            k: v
+            for k, v in (
+                ("status", status),
+                ("exit_code", exit_code),
+                ("error", step.get("error")),
+            )
+            if v is not None
         }
         rows = [
             ToolCallRow(
@@ -825,6 +858,7 @@ class AntigravityParser:
                 output_bytes=json_size(content) if settled else None,
                 outcome=outcome,
                 is_error=is_error,
+                exit_code=exit_code,
                 interrupted=interrupted,
                 background=True if status == "RUNNING" else None,
             ),
@@ -1001,20 +1035,19 @@ class AntigravityParser:
                 completed_at=ts,
             )
         )
-        if text.strip():
-            rows.append(
-                self._msg(
-                    uid,
-                    ts,
-                    "user",
-                    "subagent_report",
-                    text.strip(),
-                    pos,
-                    "SYSTEM_MESSAGE",
-                    turn=turn,
-                    detail={"source": how, "child": child},
-                )
+        rows.append(
+            self._msg(
+                uid,
+                ts,
+                "user",
+                "subagent_report",
+                text.strip(),
+                pos,
+                "SYSTEM_MESSAGE",
+                turn=turn,
+                detail={"source": how, "child": child},
             )
+        )
         return rows
 
     def _checkpoint(self, uid: str, step: dict[str, Any], ts: datetime, pos: LinePos) -> list[Row]:

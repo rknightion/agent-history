@@ -374,3 +374,88 @@ def test_call_mcp_tool_is_found_by_server_and_backfilled_by_the_parser_version(c
     stats = index(conn, hot)
     assert stats.files_rewritten == 1
     assert conn.execute(query).fetchall() == want
+
+
+def test_notify_lag_includes_raw_antigravity_reports_only(conn, tmp_path):
+    hot = tmp_path / "hot"
+    c = ag.ROOT
+    child1, child2 = ag.CHILD, ag.GRANDCHILD
+    ag.write(
+        hot,
+        c,
+        [
+            ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>go</USER_REQUEST>"),
+            ag.planner(
+                c,
+                1,
+                [
+                    {"name": "invoke_subagent", "args": {"Prompt": "one", "TypeName": "worker"}},
+                    {"name": "invoke_subagent", "args": {"Prompt": "two", "TypeName": "worker"}},
+                ],
+            ),
+            ag.result(c, 2, json.dumps({"conversationId": child1})),
+            ag.result(c, 3, json.dumps({"conversationId": child2})),
+            # Empty send_message report followed 2s later by planner call.
+            ag.step(c, 4, "SYSTEM_MESSAGE", "SYSTEM", content=ag.message(child1, "")),
+            ag.planner(c, 5, [], created_at=ag.iso(6)),
+            # Empty idle report followed 3s later by planner call.
+            ag.step(
+                c,
+                6,
+                "SYSTEM_MESSAGE",
+                "SYSTEM_SDK",
+                content=ag.message("system", f"Subagent {child2} has gone idle."),
+                created_at=ag.iso(7),
+            ),
+            ag.planner(c, 7, [], created_at=ag.iso(10)),
+            # Non-empty send_message report followed 1s later by planner call.
+            ag.step(
+                c,
+                8,
+                "SYSTEM_MESSAGE",
+                "SYSTEM",
+                content=ag.message(child1, "done"),
+                created_at=ag.iso(11),
+            ),
+            ag.planner(c, 9, [], created_at=ag.iso(12)),
+        ],
+    )
+    index(conn, hot)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+
+    # Other agents' subagent_report rows must not appear in ah.v_notify_lag, even with matching detail.source.
+    for other_agent in ("claude", "pi", "codex", "opencode"):
+        sid = conn.execute(
+            "INSERT INTO ah.session (agent, session_uid, agent_id, namespace, profile, is_stub, is_subagent) "
+            "VALUES (%s, %s, '', %s, 'p', false, true) RETURNING id",
+            (other_agent, f"{other_agent}-uid", f"{other_agent}-test"),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO ah.message (agent, event_uid, session_id, namespace, profile, ts, role, "
+            "message_class, text, content_sha256, byte_length, source_id, byte_offset, detail) "
+            "VALUES (%s, %s, %s, %s, 'p', now(), 'assistant', 'subagent_report', 'report', 'x', 6, 0, 0, %s::jsonb)",
+            (
+                other_agent,
+                f"{other_agent}-rep",
+                sid,
+                f"{other_agent}-test",
+                '{"source":"send_message"}',
+            ),
+        )
+    conn.commit()
+
+    lag_rows = conn.execute(
+        "SELECT agent, source, steered, lag_s::int FROM ah.v_notify_lag ORDER BY notified_at"
+    ).fetchall()
+    assert lag_rows == [
+        ("antigravity", "send_message", False, 2),
+        ("antigravity", "idle", False, 3),
+        ("antigravity", "send_message", False, 1),
+    ]
+    triggers = [
+        row[0]
+        for row in conn.execute(
+            "SELECT trigger FROM ah.efficiency_calls(NULL, %s) ORDER BY byte_offset", (c,)
+        )
+    ]
+    assert triggers == ["user", "agent_msg", "event", "agent_msg"]
