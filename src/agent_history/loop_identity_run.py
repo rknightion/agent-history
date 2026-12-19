@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from .loop_identity_v3 import (
+    EMPTY_ALIASES_SHA,
     ORIGIN,
     PATCH_FILE,
     SHA256,
@@ -33,6 +34,7 @@ from .loop_identity_v3 import (
     _path,
     _remote,
     _unique,
+    aliases_digest,
     load_repo_aliases,
     structured_content,
 )
@@ -330,6 +332,7 @@ SELECTION_SQL = """
               WHERE r.kind='authority' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
         UNION SELECT l.launch_uid FROM ah.loop_run_metadata r JOIN ah.loop_run l ON l.report_path=r.path
               WHERE r.kind='run_closeout' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
+        UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run' AND %s
     )
     SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,l.protocol,s.git_remote_url,
            least((SELECT min(n.launch_ts) FROM ah.loop_run n
@@ -352,10 +355,14 @@ def projections(conn) -> dict[str, RunProjection]:
     saved, observed_at = conn.execute(
         "SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)
     ).fetchone()
-    seen = json.loads(saved).get("metadata_seen") if saved else None
-    seen = seen or "-infinity"
-    selected_rows = conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at)).fetchall()
-    aliases = load_repo_aliases(conn) if selected_rows else {}
+    state = json.loads(saved) if saved else {}
+    aliases = load_repo_aliases(conn)
+    aliases_sha = aliases_digest(aliases)
+    aliases_changed = bool(saved) and state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
+    seen = state.get("metadata_seen") or "-infinity"
+    selected_rows = conn.execute(
+        SELECTION_SQL, (seen, observed_at, seen, observed_at, aliases_changed)
+    ).fetchall()
     result = {}
     for (
         uid,
@@ -423,7 +430,10 @@ def projections(conn) -> dict[str, RunProjection]:
         )
     conn.execute(
         "INSERT INTO ah.meta(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
-        (MARKER, json.dumps({"metadata_seen": observed_at.isoformat()})),
+        (
+            MARKER,
+            json.dumps({"metadata_seen": observed_at.isoformat(), "aliases_sha": aliases_sha}),
+        ),
     )
     return result
 

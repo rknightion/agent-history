@@ -211,6 +211,18 @@ def load_repo_aliases(conn) -> dict[str, str]:
     }
 
 
+EMPTY_ALIASES_SHA = hashlib.sha256(b"{}").hexdigest()
+
+
+def aliases_digest(aliases: Mapping[str, str]) -> str:
+    """Stable digest of a normalised alias map for projection invalidation."""
+    if not aliases:
+        return EMPTY_ALIASES_SHA
+    return hashlib.sha256(
+        json.dumps(dict(aliases), sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def _canonical_origin(origin: str, aliases: Mapping[str, str]) -> str:
     low = origin.lower()
     return aliases.get(low, low)
@@ -445,7 +457,11 @@ def projections(conn) -> dict[str, Projection]:
         "SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)
     ).fetchone()
     state = json.loads(saved) if saved else {}
-    cursor, seen = state.get("cursor", ""), state.get("metadata_seen")
+    aliases = load_repo_aliases(conn)
+    aliases_sha = aliases_digest(aliases)
+    aliases_changed = bool(saved) and state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
+    cursor = "" if aliases_changed else state.get("cursor", "")
+    seen = state.get("metadata_seen")
     historical = []
     if cursor != "complete":
         historical = [
@@ -462,7 +478,6 @@ def projections(conn) -> dict[str, Projection]:
         for r in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at, historical))
     ]
     records = conn.execute(WINDOWS_SQL, (selected,)).fetchall() if selected else []
-    aliases = load_repo_aliases(conn) if records else {}
     result = {}
     for row in records:
         run = Run(*row[:7])
@@ -547,7 +562,13 @@ def projections(conn) -> dict[str, Projection]:
         "INSERT INTO ah.meta(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
         (
             MARKER,
-            json.dumps({"cursor": following_cursor, "metadata_seen": observed_at.isoformat()}),
+            json.dumps(
+                {
+                    "cursor": following_cursor,
+                    "metadata_seen": observed_at.isoformat(),
+                    "aliases_sha": aliases_sha,
+                }
+            ),
         ),
     )
     return result

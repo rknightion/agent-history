@@ -616,3 +616,116 @@ def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
     assert reader_rows == [
         (uid, by_uid[uid]["canonical_repo"], by_uid[uid]["is_active"]) for uid in sorted(by_uid)
     ]
+
+
+def test_alias_change_reprojects_stale_run_and_v3_closeouts(clean):
+    """Publishing git_repo_aliases later re-evaluates stale runs whose origins previously disagreed."""
+    old_t0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    old_t1 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    old_seen = datetime(2026, 12, 1, 11, 0, tzinfo=UTC)
+    run_cwd = "/home/dev/repos/proj-transfer-run"
+    run_auth = f"{run_cwd}/codex/run-20261201-1/AUTHORITY.md"
+    run_close = f"{run_cwd}/codex/run-20261201-1/CLOSEOUT.md"
+    v3_cwd = "/home/dev/repos/proj-transfer-v3"
+    v3_charter = f"{v3_cwd}/codex/charter-2026-12-01-loop7.md"
+    v3_close = f"{v3_cwd}/codex/closeout-2026-12-01-loop7.md"
+    charter_sha = "c" * 64
+    close_sha = "d" * 64
+
+    s_run = clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, agent_id, namespace, profile, cwd, first_event_at, last_event_at, is_stub) "
+        "VALUES ('claude', 'run-stale-alias', '', 'claude-local', 'local', %s, %s, %s, false) RETURNING id",
+        (run_cwd, old_t0, old_t1),
+    ).fetchone()[0]
+    s_v3 = clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, agent_id, namespace, profile, cwd, first_event_at, last_event_at, is_stub) "
+        "VALUES ('claude', 'v3-stale-alias', '', 'claude-local', 'local', %s, %s, %s, false) RETURNING id",
+        (v3_cwd, old_t0, old_t1),
+    ).fetchone()[0]
+    clean.execute(
+        "INSERT INTO ah.loop_run (launch_uid, root_session_id, naming, mode, protocol, goal_path, report_path, launch_ts, end_ts, end_evidence) "
+        "VALUES (%s, %s, 'run', 'run', 'v5', %s, %s, %s, %s, 'root_last_event')",
+        ("run-stale-uid", s_run, run_auth, run_close, old_t0, old_t1),
+    )
+    clean.execute(
+        "INSERT INTO ah.loop_run (launch_uid, root_session_id, naming, mode, loop_number, goal_path, report_path, launch_ts, end_ts, end_evidence) "
+        "VALUES (%s, %s, 'loop', 'v3', 7, %s, %s, %s, %s, 'root_last_event')",
+        ("v3-stale-uid", s_v3, v3_charter, v3_close, old_t0, old_t1),
+    )
+    # Conflicting pre-/post-transfer origins across two machines, with old seen_at.
+    clean.execute(
+        "INSERT INTO ah.loop_run_metadata (machine, kind, path, sha256, file_mtime, repo_origin, seen_at, line1, protocol, landed_count, parked_count) "
+        "VALUES "
+        "('host-a', 'authority', %s, %s, %s, 'old-org/proj-run', %s, '# Authority: old-org/proj-run run-20261201-1', 'v5', NULL, NULL), "
+        "('host-b', 'run_closeout', %s, %s, %s, 'new-org/proj-run', %s, '# Closeout: new-org/proj-run run-20261201-1', 'v5', 2, 0), "
+        "('host-a', 'charter', %s, %s, %s, 'old-org/proj-v3', %s, NULL, NULL, NULL, NULL), "
+        "('host-b', 'closeout', %s, %s, %s, 'new-org/proj-v3', %s, %s, NULL, 3, 1)",
+        (
+            run_auth,
+            "a" * 64,
+            old_t0,
+            old_seen,
+            run_close,
+            close_sha,
+            old_t1,
+            old_seen,
+            v3_charter,
+            charter_sha,
+            old_t0,
+            old_seen,
+            v3_close,
+            close_sha,
+            old_t1,
+            old_seen,
+            f"# Closeout: new-org/proj-v3 loop7 · Charter: {charter_sha}",
+        ),
+    )
+    clean.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DROP"
+    )
+    clean.execute("TRUNCATE dirty_now")
+    clean.execute("INSERT INTO dirty_now VALUES (%s), (%s)", (s_run, s_v3))
+    loops.refresh_live(clean)
+    clean.commit()
+
+    # Before alias publication, both runs fail closed on conflicting origins and stay stale.
+    before = {
+        r[0]: r[1:]
+        for r in clean.execute(
+            "SELECT l.launch_uid, l.status, l.repo, lr.end_evidence, l.tasks_landed "
+            "FROM ah.loops l JOIN ah.loop_run lr USING (launch_uid) "
+            "WHERE l.launch_uid IN ('run-stale-uid', 'v3-stale-uid')"
+        )
+    }
+    assert before["run-stale-uid"][0] == "stale"
+    assert before["run-stale-uid"][2] == "root_last_event"
+    assert before["v3-stale-uid"][0] == "stale"
+    assert before["v3-stale-uid"][2] == "root_last_event"
+
+    # Now publish the transfer aliases and run a clean refresh (dirty_now empty, seen_at unchanged).
+    clean.execute(
+        "INSERT INTO ah.meta (key, value) VALUES ('git_repo_aliases', %s) "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        (
+            json.dumps(
+                {"old-org/proj-run": "new-org/proj-run", "old-org/proj-v3": "new-org/proj-v3"}
+            ),
+        ),
+    )
+    clean.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DROP"
+    )
+    clean.execute("TRUNCATE dirty_now")
+    loops.refresh_live(clean)
+    clean.commit()
+
+    after = {
+        r[0]: r[1:]
+        for r in clean.execute(
+            "SELECT l.launch_uid, l.status, l.repo, lr.end_evidence, l.tasks_landed "
+            "FROM ah.loops l JOIN ah.loop_run lr USING (launch_uid) "
+            "WHERE l.launch_uid IN ('run-stale-uid', 'v3-stale-uid')"
+        )
+    }
+    assert after["run-stale-uid"] == ("finished", "new-org/proj-run", "closeout", 2)
+    assert after["v3-stale-uid"] == ("finished", "new-org/proj-v3", "closeout", 3)
