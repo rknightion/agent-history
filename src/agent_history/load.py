@@ -184,6 +184,7 @@ class SourceEntry:
     cold: Path | None = None
     superseded: bool = False   # a legacy file whose native (OpenCode .v2.jsonl, Antigravity .agy.jsonl) sibling exists
     host_sidecar: Path | None = None   # a shared namespace's <stem>.host.json, in either tier
+    skip_nested_calls: bool = False   # an opencode_hooks file whose session has a covering .v2.jsonl export
 
     @property
     def machine(self) -> str | None:
@@ -367,13 +368,33 @@ def _antigravity_raw_on_disk(base: Path, cache: dict[Path, set[str]]) -> set[str
     return found
 
 
+def _has_opencode_v2(
+    rel: str,
+    entry: SourceEntry,
+    kept: int,
+    session: str,
+    entries: dict[str, SourceEntry],
+    known: set[str],
+) -> bool:
+    parts = rel.split("/")
+    levels = len(parts) - kept   # directories between the file and its project directory, plus one
+    sibling = "/".join([*parts[:kept], session + OPENCODE_V2_SUFFIX])
+    if sibling in entries or sibling in known:
+        return True
+    return any(
+        copy is not None and (copy.parents[levels - 1] / (session + OPENCODE_V2_SUFFIX)).is_file()
+        for copy in (entry.hot, entry.cold)
+    )
+
+
 def mark_superseded(entries: dict[str, SourceEntry], known: Iterable[str] = ()) -> dict[str, SourceEntry]:
     """Flag each legacy file a native capture replaces: an OpenCode file whose session has a
     `<session>.v2.jsonl`, and an Antigravity file whose conversation has a `<conversationId>.agy.jsonl`
-    anywhere in its namespace (the raw file's directory need not match the legacy one). The native file
-    counts when it is in this inventory, among the sources the catalogue already holds, or on disk
-    beside either tier's copy. The flag only ever turns on, so a native file seen on one tier supersedes
-    both tiers' copies."""
+    anywhere in its namespace (the raw file's directory need not match the legacy one). Also flag
+    each `opencode_hooks` file whose session has a `<session>.v2.jsonl` so it skips `nested_call`
+    rows. The native file counts when it is in this inventory, among the sources the catalogue
+    already holds, or on disk beside either tier's copy. The flags only ever turn on, so a native
+    file seen on one tier covers both tiers' copies."""
     known = set(known)
     raw = {(e.namespace, e.logical_uid) for e in entries.values() if e.role == "antigravity_raw" and e.logical_uid}
     for rel in known:
@@ -382,9 +403,9 @@ def mark_superseded(entries: dict[str, SourceEntry], known: Iterable[str] = ()) 
             raw.add((parts[0], parts[3].removesuffix(ANTIGRAVITY_RAW_SUFFIX)))
     disk: dict[Path, set[str]] = {}
     for rel, entry in entries.items():
-        if entry.superseded:
-            continue
         if entry.agent == "antigravity" and entry.role in ANTIGRAVITY_LEGACY_ROLES:
+            if entry.superseded:
+                continue
             conversation = _antigravity_conversation(rel, entry.role)
             if (entry.namespace, conversation) in raw:
                 entry.superseded = True
@@ -395,19 +416,20 @@ def mark_superseded(entries: dict[str, SourceEntry], known: Iterable[str] = ()) 
                     entry.superseded = True
                     break
             continue
-        if entry.agent != "opencode" or entry.role not in OPENCODE_LEGACY_ROLES:
+        if entry.agent != "opencode":
+            continue
+        if entry.role == "opencode_hooks":
+            if not entry.skip_nested_calls:
+                parts = rel.split("/")
+                session = entry.logical_uid or parts[-1].removesuffix(OPENCODE_HOOKS_SUFFIX)
+                if _has_opencode_v2(rel, entry, len(parts) - 1, session, entries, known):
+                    entry.skip_nested_calls = True
+            continue
+        if entry.superseded or entry.role not in OPENCODE_LEGACY_ROLES:
             continue
         kept, session = _opencode_session_split(rel)
-        parts = rel.split("/")
-        levels = len(parts) - kept   # directories between the file and its project directory, plus one
-        sibling = "/".join([*parts[:kept], session + OPENCODE_V2_SUFFIX])
-        if sibling in entries or sibling in known:
+        if _has_opencode_v2(rel, entry, kept, session, entries, known):
             entry.superseded = True
-            continue
-        for copy in (entry.hot, entry.cold):
-            if copy is not None and (copy.parents[levels - 1] / (session + OPENCODE_V2_SUFFIX)).is_file():
-                entry.superseded = True
-                break
     return entries
 
 
@@ -1013,6 +1035,30 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
             conn.commit()
             stats.errors += 1
             return
+        if (
+            entry.agent == "opencode"
+            and entry.role == "opencode_hooks"
+            and entry.skip_nested_calls
+            and offset
+        ):
+            hooks_skip = (
+                existing["hooks_skip_nested"]
+                if "hooks_skip_nested" in existing
+                else bool(_parser_state(conn, existing).get("skip_nested_calls"))
+            )
+            if not hooks_skip and _readable_through(path, stat.st_size):
+                # A covering .v2.jsonl export arrived after this hooks file was indexed: purge
+                # duplicate hooks inner calls and reparse from byte 0 while preserving contexts.
+                stats.files_rewritten += 1
+                with conn.transaction():
+                    purge_source(conn, source_id)
+                    _parse_batches(
+                        conn, writer, path, ctx, source_id, stat, tier_cols,
+                        parser_cls, parser_version, 0, 0, {}, stats,
+                        commit=False, skip_nested_calls=True,
+                    )
+                conn.commit()
+                return
         unchanged = (existing["parser_version"] == parser_version and stat.st_size == offset and existing["status"] == "indexed"
                      and existing["mtime_ns"] == stat.st_mtime_ns and existing["tier"] == entry.tier
                      and existing.get("available_hot") == (entry.hot is not None)
@@ -1042,7 +1088,7 @@ def _process_source(conn: psycopg.Connection, writer: Writer, entry: SourceEntry
             offset, line_base, state = 0, 0, {}
 
     _parse_batches(conn, writer, path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
-                   offset, line_base, state, stats)
+                   offset, line_base, state, stats, skip_nested_calls=entry.skip_nested_calls)
 
 
 def _fill_machine(source_id: int, machine: str | None, stats: RunStats) -> None:
@@ -1166,9 +1212,12 @@ def _process_superseded_source(conn: psycopg.Connection, entry: SourceEntry, exi
 def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: FileContext, source_id: int,
                    stat: os.stat_result, tier_cols: tuple[Any, ...], parser_cls, parser_version: str,
                    offset: int, line_base: int, state: dict[str, Any], stats: RunStats, *,
-                   commit: bool = True) -> None:
+                   commit: bool = True, skip_nested_calls: bool = False) -> None:
     """Parse `path` from `offset` and write each batch; `commit=False` keeps the caller's transaction."""
-    parser = parser_cls(ctx, dict(state))
+    if ctx.agent == "opencode" and ctx.file_role == "opencode_hooks":
+        parser = parser_cls(ctx, dict(state), skip_nested_calls=skip_nested_calls)
+    else:
+        parser = parser_cls(ctx, dict(state))
     consumed = offset
     stats.files_parsed += 1
     for batch in read_batches(path, offset, line_base, whole=ctx.file_role in FOLD_ROLES):
@@ -1198,7 +1247,7 @@ def _parse_batches(conn: psycopg.Connection, writer: Writer, path: Path, ctx: Fi
             with conn.transaction():
                 purge_source(conn, source_id)
                 _parse_batches(conn, writer, path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
-                               0, 0, {}, stats, commit=False)
+                               0, 0, {}, stats, commit=False, skip_nested_calls=skip_nested_calls)
             if commit:
                 conn.commit()
             return
@@ -2297,6 +2346,14 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                         "FROM ah.source_file")}
         conn.commit()
         mark_superseded(entries, existing)
+        if any(e.agent == "opencode" and e.role == "opencode_hooks" and e.skip_nested_calls for e in entries.values()):
+            for rel_path, skip_nested in conn.execute(
+                "SELECT rel_path, COALESCE((parser_state->>'skip_nested_calls')::boolean, false) "
+                "FROM ah.source_file WHERE file_role = 'opencode_hooks'"
+            ):
+                if rel_path in existing:
+                    existing[rel_path]["hooks_skip_nested"] = bool(skip_nested)
+            conn.commit()
         if sources is not None and cold_sources is not None:
             from .source_availability import reconcile
             reconcile(conn, entries, existing, sources, cold_sources, log)
@@ -2866,6 +2923,13 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
             entries = check_rebuild_sources(conn, sources, cold_sources)[0] if cold_sources else inventory_map(sources)
         else:
             entries = inventory(hot, cold)
+        known_v2 = [
+            r[0]
+            for r in conn.execute(
+                "SELECT rel_path FROM ah.source_file WHERE agent = 'opencode' AND file_role = 'opencode_v2'"
+            )
+        ]
+        mark_superseded(entries, known_v2)
         conn.commit()
         plan: list[tuple[dict[str, Any], SourceEntry, os.stat_result]] = []
         for row in existing:
@@ -2913,7 +2977,7 @@ def reclassify_prompts(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, co
                 ctx = FileContext(str(entry.path), entry.rel_path, entry.namespace, entry.agent, entry.profile,
                                   entry.machine, entry.role)
                 _parse_batches(conn, writer, entry.path, ctx, source_id, stat, tier_cols, parser_cls, parser_version,
-                               0, 0, {}, stats, commit=False)
+                               0, 0, {}, stats, commit=False, skip_nested_calls=entry.skip_nested_calls)
                 conn.execute(
                     "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, detail) VALUES (%s,-1,'prompt_reclassified',%s) "
                     "ON CONFLICT (source_id, byte_offset, kind) DO UPDATE SET detail = EXCLUDED.detail, created_at = now()",

@@ -616,15 +616,22 @@ message type.
   `automation` records are `automation` session events (value `status` or `name`, `detail` carrying
   bounded scalar metadata `id`, `name`, `trigger`, `status`, `run_count`, `failures`, `last_run_at`,
   `last_message_id` and `last_outcome`, omitting unbounded `action`, `state` and `last_output` text).
-- `nested_call` is its own `tool_call` and `tool_io` row (call uid `callID`, `meta.codemode`,
-  `meta.nested_in` the `execute` call when recorded, no `response_id` or turn), outcome as above.
-  The hooks file names no MCP servers, so these rows carry no MCP columns. An inner call the hooks
-  file records is also an export row (`<execute call id>/<index>`, above): the two cannot be paired,
-  as the hooks file writes calls in completion order and the export in start order, so count Code
-  Mode calls from the export rows (`meta.nested_index`), and MCP calls by `mcp_server`.
+- `nested_call`: when `<session>.v2.jsonl` covers the session (in the same inventory, on either
+  tier on disk, or already indexed in `ah.source_file`), `OpenCodeHooksParser` skips emitting
+  `tool_call`, `tool_io`, `attachment` and `git_event` rows for `nested_call` records (while still
+  counting them in `record_type_seen`) so Code Mode inner calls are not counted twice alongside the
+  export's `<execute call id>/<index>` rows. Hooks `context` records (`system_prompt` and
+  `context_injection`) stay indexed. If `<session>.v2.jsonl` arrives after `<session>.hooks.jsonl`
+  was already indexed without it, the next refresh purges and reparses the hooks file from byte 0
+  with `skip_nested_calls` enabled so duplicate hooks `tool_call` rows are removed while `context`
+  messages remain (incremental index, rebuild and `reclassify-prompts` all apply the same flag).
+  For a hooks-only session with no `.v2.jsonl` export, `nested_call` keeps its row mapping (call
+  uid `callID`, `meta.codemode`, `meta.nested_in` the `execute` call when recorded, no
+  `response_id` or turn, outcome as above, and no MCP columns).
 - Parser version 2 (MCP columns and Code Mode inner rows) and version 3 (OpenCode 2.5.0 schema
-  tables and `automation` records) reparse every `opencode_v2` file once; the hooks parser version
-  is unchanged.
+  tables and `automation` records) reparse every `opencode_v2` file once; hooks parser version 2
+  reparses every `opencode_hooks` file once so previously indexed sessions covered by `.v2.jsonl`
+  drop duplicate `nested_call` rows.
 
 ### Antigravity raw transcripts
 
