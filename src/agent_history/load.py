@@ -2005,6 +2005,7 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:
+            structure.sync_repos(conn)
             result.update(loops.refresh_live(conn))
             # A collected closeout can extend the window to include an already indexed worker.
             loops.refresh_orca_lanes(conn)
@@ -2024,10 +2025,11 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
             SELECT DISTINCT l.launch_uid FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
             JOIN ah.loop_run l ON l.id = s.loop_run_id WHERE s.agent = 'pi'
         """)]
+        structure.sync_repos(conn)
         result.update(loops.run(conn))
         result.update(loops.refresh_live(conn, previous_loops))
         guard_codes.project_pending(conn)
-        result.update(structure.run(conn, refresh_id))
+        result.update(structure.run(conn, refresh_id, include_repos=False))
         loops.refresh_orca_lanes(conn)
         conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
         if standalone:

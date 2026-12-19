@@ -193,6 +193,29 @@ def structured_content(
     return touched, content
 
 
+def load_repo_aliases(conn) -> dict[str, str]:
+    """Read the published flat owner/repo transfer map from ah.meta, else an empty map."""
+    row = conn.execute("SELECT value FROM ah.meta WHERE key = 'git_repo_aliases'").fetchone()
+    if not row or not row[0]:
+        return {}
+    try:
+        raw = json.loads(row[0])
+    except ValueError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        k.lower(): v.lower()
+        for k, v in raw.items()
+        if isinstance(k, str) and isinstance(v, str) and ORIGIN.fullmatch(k) and ORIGIN.fullmatch(v)
+    }
+
+
+def _canonical_origin(origin: str, aliases: Mapping[str, str]) -> str:
+    low = origin.lower()
+    return aliases.get(low, low)
+
+
 def project(
     run: Run,
     launches: Sequence[Run],
@@ -203,9 +226,11 @@ def project(
     launch_digest: str | None = None,
     lane_starts: Iterable[datetime] = (),
     window: Window | None = None,
+    aliases: Mapping[str, str] | None = None,
 ) -> Projection:
     """Fail-closed attribution for one run, independent of storage and refresh ordering."""
     empty = Projection(dict(UNKNOWN))
+    alias_map = {k.lower(): v.lower() for k, v in (aliases or {}).items()}
     fields = {
         "repo": None,
         "loop": f"loop{run.number}" if run.number is not None else None,
@@ -244,10 +269,13 @@ def project(
             or not SHA256.fullmatch(row.get("sha256") or "")
         ):
             return empty
-        metadata_origins.append(origin.lower())
+        metadata_origins.append(_canonical_origin(origin, alias_map))
     # Explicit collected origins win over captured checkout metadata. Without collected
     # provenance, root/relaunch captured remote URLs are allowed, but never header text.
-    repos = set(metadata_origins or (o.lower() for o in origins if ORIGIN.fullmatch(o)))
+    repos = set(
+        metadata_origins
+        or (_canonical_origin(o, alias_map) for o in origins if ORIGIN.fullmatch(o))
+    )
     if len(repos) > 1:
         return empty
     digests = {r["sha256"] for r in charters}
@@ -434,6 +462,7 @@ def projections(conn) -> dict[str, Projection]:
         for r in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at, historical))
     ]
     records = conn.execute(WINDOWS_SQL, (selected,)).fetchall() if selected else []
+    aliases = load_repo_aliases(conn) if records else {}
     result = {}
     for row in records:
         run = Run(*row[:7])
@@ -505,6 +534,7 @@ def projections(conn) -> dict[str, Projection]:
             launch_digest=_manifest(launch_text or "", run.charter, cwd),
             lane_starts=lane_starts,
             window=window,
+            aliases=aliases,
         )
     following_cursor = (
         cursor
@@ -555,18 +585,13 @@ def refresh_identity(conn, projected: Mapping[str, Projection] | None = None) ->
     for uid, value in projected.items():
         fields = value.fields
         conn.execute(
-            "UPDATE ah.loops SET repo=COALESCE(%s,"
-            + REPO_FALLBACK_SQL
-            + "),loop=%s,goal_sha256=%s "
-            "WHERE launch_uid=%s AND (repo,loop,goal_sha256) IS DISTINCT FROM "
-            "(COALESCE(%s," + REPO_FALLBACK_SQL + "),%s,%s)",
+            "UPDATE ah.loops l SET repo=v.repo,loop=%s,goal_sha256=%s "
+            "FROM (SELECT COALESCE(%s," + REPO_FALLBACK_SQL + ") AS repo) v "
+            "WHERE l.launch_uid=%s AND (l.repo,l.loop,l.goal_sha256) IS DISTINCT FROM "
+            "(v.repo,%s,%s)",
             (
-                fields["repo"],
-                uid,
-                uid,
                 fields["loop"],
                 fields["goal_sha256"],
-                uid,
                 fields["repo"],
                 uid,
                 uid,

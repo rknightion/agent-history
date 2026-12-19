@@ -28,9 +28,9 @@ DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer
     ah.wrapped(timestamptz, timestamptz, text[]),
     ah.wrapped(timestamptz, timestamptz, text[], text)
     CASCADE;
-DROP VIEW IF EXISTS ah.v_session_summary, ah.v_session_tree, ah.v_loop_summary, ah.v_tool_reliability,
-    ah.v_daily_usage, ah.v_correction_signals, ah.v_cli_model_timeline, ah.v_feature_usage,
-    ah.v_git_commits, ah.v_session_cost, ah.v_task_effort, ah.v_agent_commit_quality,
+DROP VIEW IF EXISTS ah.v_session_summary, ah.v_session_tree, ah.v_loop_summary, ah.v_live_loops,
+    ah.v_tool_reliability, ah.v_daily_usage, ah.v_correction_signals, ah.v_cli_model_timeline,
+    ah.v_feature_usage, ah.v_git_commits, ah.v_session_cost, ah.v_task_effort, ah.v_agent_commit_quality,
     ah.v_agent_commit_quality_weekly, ah.v_rate_limit_forecast,
     ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary, ah.v_manual_tag_cost_daily CASCADE;
 
@@ -414,6 +414,37 @@ LEFT JOIN LATERAL (
           FROM o)
     SELECT sum(EXTRACT(EPOCH FROM (sp.e - sp.s)))::bigint AS active_s
     FROM (SELECT min(g.s) AS s, max(g.e) AS e FROM g GROUP BY g.grp) sp) act ON true;
+
+-- Open loops (running, waiting or paused) with canonical repository identity and a tighter 2-hour
+-- activity signal over root + lane activity. ah.loops.status keeps its 24-hour window for
+-- compatibility; automation consumers can filter on is_active and canonical_repo.
+CREATE OR REPLACE VIEW ah.v_live_loops AS
+SELECT l.launch_uid,
+       l.repo,
+       ah.canonical_repo(l.repo) AS canonical_repo,
+       l.loop,
+       lr.mode,
+       lr.protocol,
+       l.status,
+       l.launch_ts,
+       l.last_activity_at,
+       root_s.last_event_at AS root_last_activity_at,
+       l.observed_at,
+       l.waiting_until,
+       l.lanes_total,
+       l.lanes_returned,
+       l.root_agent,
+       (
+           l.status = 'paused'
+           OR (l.status = 'waiting' AND (l.waiting_until IS NULL OR l.waiting_until > now()))
+           OR (l.status = 'running' AND COALESCE(l.last_activity_at, l.launch_ts) >= now() - interval '2 hours')
+       ) AS is_active
+FROM ah.loops l
+JOIN ah.loop_run lr ON lr.launch_uid = l.launch_uid
+LEFT JOIN ah.session root_s ON root_s.id = lr.root_session_id
+WHERE l.status IN ('running', 'waiting', 'paused');
+COMMENT ON VIEW ah.v_live_loops IS
+    'Open loops (running, waiting, paused) with canonical_repo and a 2-hour root+lane is_active signal; ah.loops.status retains its 24-hour window.';
 
 -- One row per parent Orca run: groups multi-umbrella loop runs and dispatched sessions sharing an
 -- orca_run_id, summing session rollups across the run without double-counting descendants.

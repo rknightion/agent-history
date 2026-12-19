@@ -29,9 +29,11 @@ from .loop_identity_v3 import (
     PATCH_FILE,
     SHA256,
     TOOLS_SQL,
+    _canonical_origin,
     _path,
     _remote,
     _unique,
+    load_repo_aliases,
     structured_content,
 )
 
@@ -225,21 +227,23 @@ def project(
     origins: Iterable[str] = (),
     following: datetime | None = None,
     tied: bool = False,
+    aliases: Mapping[str, str] | None = None,
 ) -> RunProjection:
     """Fail-closed repository and closeout end for one run of this dialect.
 
     The window is half-open, from the AUTHORITY.md write to the next run on the same root or exact
     folder. Collected origins win over captured remotes; any malformed collected row or two origins
-    leave the repository unknown and the run without a closeout end. Every in-window collected
-    closeout must carry this run's header and protocol and share one hash. The latest in-window
-    captured write must be unique; complete bytes must qualify and match a collected copy when one
-    exists, and an edit needs a collected copy saved at or after it. The end is the earliest of
-    the evidence that remains.
+    that do not canonicalise to the same repository via git_repo_aliases leave the repository
+    unknown and the run without a closeout end. Every in-window collected closeout must carry this
+    run's header and protocol and share one hash. The latest in-window captured write must be unique;
+    complete bytes must qualify and match a collected copy when one exists, and an edit needs a
+    collected copy saved at or after it. The end is the earliest of the evidence that remains.
     """
     place = document(authority)
     empty = RunProjection(None, None, following)
     if not place or place[2] != "authority" or protocol not in RUN_PROTOCOLS:
         return empty
+    alias_map = {k.lower(): v.lower() for k, v in (aliases or {}).items()}
     run = place[1]
     closeout = closeout_path(authority)
 
@@ -269,8 +273,10 @@ def project(
             or not SHA256.fullmatch(row.get("sha256") or "")
         ):
             return empty
-        collected.append(origin.lower())
-    repos = set(collected or (o.lower() for o in origins if ORIGIN.fullmatch(o)))
+        collected.append(_canonical_origin(origin, alias_map))
+    repos = set(
+        collected or (_canonical_origin(o, alias_map) for o in origins if ORIGIN.fullmatch(o))
+    )
     if len(repos) > 1:
         return empty
     repo = next(iter(repos), None)
@@ -348,6 +354,8 @@ def projections(conn) -> dict[str, RunProjection]:
     ).fetchone()
     seen = json.loads(saved).get("metadata_seen") if saved else None
     seen = seen or "-infinity"
+    selected_rows = conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at)).fetchall()
+    aliases = load_repo_aliases(conn) if selected_rows else {}
     result = {}
     for (
         uid,
@@ -360,7 +368,7 @@ def projections(conn) -> dict[str, RunProjection]:
         remote,
         following,
         tied,
-    ) in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at)).fetchall():
+    ) in selected_rows:
         metadata = [
             dict(
                 zip(
@@ -411,6 +419,7 @@ def projections(conn) -> dict[str, RunProjection]:
             origins=[found for url in urls if (found := _remote(url))],
             following=following,
             tied=tied,
+            aliases=aliases,
         )
     conn.execute(
         "INSERT INTO ah.meta(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
@@ -465,12 +474,11 @@ def refresh_identity(conn, projected: Mapping[str, RunProjection]) -> None:
         place = document(name[0]) if name else None
         label = place[1] if place else None
         conn.execute(
-            "UPDATE ah.loops SET repo=COALESCE(%s,"
-            + REPO_FALLBACK_SQL
-            + "),loop=%s,goal_sha256=NULL "
-            "WHERE launch_uid=%s AND (repo,loop,goal_sha256) IS DISTINCT FROM "
-            "(COALESCE(%s," + REPO_FALLBACK_SQL + "),%s,NULL)",
-            (value.repo, uid, uid, label, uid, value.repo, uid, uid, label),
+            "UPDATE ah.loops l SET repo=v.repo,loop=%s,goal_sha256=NULL "
+            "FROM (SELECT COALESCE(%s," + REPO_FALLBACK_SQL + ") AS repo) v "
+            "WHERE l.launch_uid=%s AND (l.repo,l.loop,l.goal_sha256) IS DISTINCT FROM "
+            "(v.repo,%s,NULL)",
+            (label, value.repo, uid, uid, label),
         )
 
 

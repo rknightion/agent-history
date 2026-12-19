@@ -219,3 +219,37 @@ def test_partial_edit_without_a_later_valid_copy_does_not_finish(case):
         ],
     }[case]
     assert check(rows, writes=[first, edited], origins=["example/project"]).end is None
+
+
+def test_aliased_collected_and_captured_origins_agree_while_distinct_fail_closed():
+    aliases = {"old-org/project": "new-org/project"}
+    result = check(
+        [
+            metadata("charter", repo_origin="old-org/project"),
+            metadata(repo_origin="new-org/project"),
+        ],
+        aliases=aliases,
+    )
+    assert result.fields == {"repo": "new-org/project", "loop": "loop14", "goal_sha256": DIGEST}
+    assert result.end == AT + timedelta(minutes=1)
+    write = Write(AT, AT + timedelta(seconds=10), HEADER, "b" * 64)
+    by_remote = check(
+        writes=[write],
+        origins=["old-org/project", "new-org/project"],
+        aliases=aliases,
+    )
+    assert by_remote.fields["repo"] == "new-org/project"
+    assert by_remote.end == write.ended
+    # Two repositories that remain distinct after canonicalisation still fail closed.
+    conflict = check(
+        [metadata("charter", repo_origin="old-org/project"), metadata(repo_origin="other/project")],
+        aliases=aliases,
+    )
+    assert conflict.end is None
+    assert conflict.fields == {"repo": None, "loop": None, "goal_sha256": None}
+    malformed = check(
+        [metadata("charter", repo_origin="old-org/project"), metadata(repo_origin="bad origin")],
+        aliases=aliases,
+    )
+    assert malformed.end is None
+    assert malformed.fields == {"repo": None, "loop": None, "goal_sha256": None}
