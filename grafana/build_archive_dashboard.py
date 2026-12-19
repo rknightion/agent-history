@@ -1571,9 +1571,9 @@ def build() -> dict[str, Any]:
             stat(
                 "eff_protocol_poll_share_other_stat",
                 163,
-                "Poll share (pre-v2.1 / other)",
+                "Poll share (all except v2.1)",
                 f'100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{{{EFF},protocol!="v2.1",poll="true",{ns},{agent_v}}}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{{{EFF},protocol!="v2.1",{ns},{agent_v}}}[$__range]))',
-                "Poll share of root LLM calls from every other declared protocol (v2.0, other, or none), over the selected range; compare against the v2.1 stat to see whether the newer contract actually cut polling.",
+                "Poll share of root LLM calls across v2.0, v3, v4, v5, v5.5, other and none over the selected range. Compare with the v2.1 panel.",
                 "percent",
                 20,
                 35,

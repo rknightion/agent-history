@@ -420,7 +420,7 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
 
     v3_projected = projections(conn)
     finished = _refresh_completion_receipts(conn, v3_projected)
-    # Run-folder runs (protocol v5) are finished by their own closeout before lifecycle status.
+    # Run-folder runs are finished by their own closeout before lifecycle status.
     run_projected = loop_identity_run.projections(conn)
     loop_identity_run.refresh_completion(conn, run_projected)
     result = conn.execute("""
@@ -1704,16 +1704,16 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
     if not top or not top[0]:
         # A child indexed before its parent has no root yet; it is never a run's root.
         return 0
-    starts: dict[str, tuple[str, Any]] = {}
+    starts: dict[str, tuple[str, Any, str]] = {}
     for io_uid, tool, raw, cwd, ts, output in conn.execute(RUN_WRITES_SQL, (root_id,)):
         if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
             r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
         ):
             continue
-        for authority in loop_identity_run.authority_targets(tool, raw, cwd):
-            starts.setdefault(authority, (io_uid, ts))
+        for authority, protocol in loop_identity_run.authority_targets(tool, raw, cwd):
+            starts.setdefault(authority, (io_uid, ts, protocol))
     runs = sorted(starts.items(), key=lambda item: (item[1][1], item[0]))
-    for index, (authority, (io_uid, ts)) in enumerate(runs):
+    for index, (authority, (io_uid, ts, protocol)) in enumerate(runs):
         next_ts = runs[index + 1][1][1] if index + 1 < len(runs) else None
         end_ts, evidence = (next_ts, "next_launch") if next_ts is not None else (root_last, "root_last_event")
         row = conn.execute(
@@ -1736,7 +1736,7 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
                 ts,
                 end_ts,
                 evidence,
-                loop_identity_run.PROTOCOL,
+                protocol,
             ),
         ).fetchone()
         if row:

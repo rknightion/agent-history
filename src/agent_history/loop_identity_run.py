@@ -1,17 +1,16 @@
-"""Run-folder dialect (protocol v5): recognition, metadata-only completion and collected counts.
+"""Run-folder dialect (protocols v5 and v5.5): recognition, metadata-only completion and collected counts.
 
 A run of this dialect has no charter and no pasted launch. Its folder is
 `codex/run-<YYYYMMDD>-<n>/` inside a repository. Its root is the top-level session whose complete,
 successful structured write creates that folder's `AUTHORITY.md` with the qualified first line
-`# Authority: <repo> run-<YYYYMMDD>-<n>` (the run name equal to the folder name) and `protocol: v5`
-as the next non-empty line. The run starts at that write. It ends when the sibling `CLOSEOUT.md`
-is written with `# Closeout: <repo> run-<YYYYMMDD>-<n>` and `protocol: v5`; its landed and parked
+`# Authority: <repo> run-<YYYYMMDD>-<n>` (the run name equal to the folder name) and a supported
+protocol on the next non-empty line. The run starts at that write. It ends when the sibling `CLOSEOUT.md`
+is written with `# Closeout: <repo> run-<YYYYMMDD>-<n>` and the same protocol. Its landed and parked
 counts are the collected integers of that closeout's `## Landed` and `## Parked` headings.
 
-Rows of this dialect have `mode = 'run'` and `protocol = 'v5'`. No v3 or historical rule reads them
-and nothing here reads them for another dialect, so each dialect stays fail-closed on its own
-evidence. Only collected metadata and complete successful structured transcript writes are read;
-no file is opened and the repository never comes from a header or a checkout basename.
+Rows of this dialect have `mode = 'run'` and the protocol from the authority write. Each dialect
+uses only its own evidence. This one reads collected metadata and complete successful structured
+transcript writes. It never opens a file or infers the repository from a header or checkout name.
 """
 
 from __future__ import annotations
@@ -37,7 +36,7 @@ from .loop_identity_v3 import (
 )
 
 MODE = "run"
-PROTOCOL = "v5"
+RUN_PROTOCOLS = frozenset({"v5", "v5.5"})
 AUTHORITY = "AUTHORITY.md"
 CLOSEOUT = "CLOSEOUT.md"
 KINDS = {"AUTHORITY": "authority", "CLOSEOUT": "run_closeout"}
@@ -91,11 +90,14 @@ def qualified(kind: str, run: str, first_line: str | None) -> bool:
     return bool(header) and header[2] == run
 
 
-def _content_qualifies(kind: str, run: str, content: Any) -> bool:
+def _document_protocol(kind: str, run: str, content: Any) -> str | None:
     if not isinstance(content, str) or "\x00" in content:
-        return False
+        return None
     first = content.partition("\n")[0].removesuffix("\r")
-    return qualified(kind, run, first) and declared_protocol(content) == PROTOCOL
+    if not qualified(kind, run, first):
+        return None
+    protocol = declared_protocol(content)
+    return protocol if protocol in RUN_PROTOCOLS else None
 
 
 def _named_paths(tool: str, raw: str | None) -> list[Any]:
@@ -133,8 +135,8 @@ def _named_paths(tool: str, raw: str | None) -> list[Any]:
     return []
 
 
-def authority_targets(tool: str, raw: str | None, cwd: str | None) -> list[str]:
-    """Exact AUTHORITY.md paths one structured input creates whole with a qualified v5 body.
+def authority_targets(tool: str, raw: str | None, cwd: str | None) -> list[tuple[str, str]]:
+    """Exact AUTHORITY.md path and protocol from one complete, qualified structured write.
 
     Only a complete `Write`/`write`, `apply_patch` Add File or executed FileChange add counts:
     an edit cannot show byte zero, and shell text is never interpreted. One input that creates
@@ -149,8 +151,8 @@ def authority_targets(tool: str, raw: str | None, cwd: str | None) -> list[str]:
         if not place or place[2] != "authority":
             continue
         _, content = structured_content(tool, raw, target, cwd)
-        if _content_qualifies("authority", place[1], content):
-            found.append(target)
+        if protocol := _document_protocol("authority", place[1], content):
+            found.append((target, protocol))
     return found if len(found) == 1 else []
 
 
@@ -163,7 +165,7 @@ class CloseoutWrite:
     started: datetime
     ended: datetime
     sha256: str | None  # None: the mutation hides the final bytes (an edit)
-    valid: bool  # complete bytes with this run's qualified header and protocol line
+    protocol: str | None  # Only a complete document with a qualified header can declare a version.
 
 
 def closeout_write(
@@ -177,13 +179,13 @@ def closeout_write(
     if not touched:
         return None
     if not isinstance(content, str) or "\x00" in content:
-        return CloseoutWrite(started, ended, None, False)
+        return CloseoutWrite(started, ended, None, None)
     try:
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     except UnicodeEncodeError:
         return None
     return CloseoutWrite(
-        started, ended, digest, _content_qualifies("run_closeout", place[1], content)
+        started, ended, digest, _document_protocol("run_closeout", place[1], content)
     )
 
 
@@ -200,6 +202,7 @@ def project(
     metadata: Iterable[Mapping[str, Any]],
     writes: Iterable[CloseoutWrite],
     *,
+    protocol: str,
     origins: Iterable[str] = (),
     following: datetime | None = None,
     tied: bool = False,
@@ -209,14 +212,14 @@ def project(
     The window is half-open, from the AUTHORITY.md write to the next run on the same root or exact
     folder. Collected origins win over captured remotes; any malformed collected row or two origins
     leave the repository unknown and the run without a closeout end. Every in-window collected
-    closeout must carry this run's header and `protocol: v5` and share one hash. The latest in-window
+    closeout must carry this run's header and protocol and share one hash. The latest in-window
     captured write must be unique; complete bytes must qualify and match a collected copy when one
     exists, and an edit needs a collected copy saved at or after it. The end is the earliest of
     the evidence that remains.
     """
     place = document(authority)
     empty = RunProjection(None, None, following)
-    if not place or place[2] != "authority":
+    if not place or place[2] != "authority" or protocol not in RUN_PROTOCOLS:
         return empty
     run = place[1]
     closeout = closeout_path(authority)
@@ -252,12 +255,12 @@ def project(
     if len(repos) > 1:
         return empty
     repo = next(iter(repos), None)
-    if tied:
+    if tied or any(inside(r["file_mtime"]) and r.get("protocol") != protocol for r in authorities):
         return RunProjection(repo, None, following)
     snapshots = set()
     ends = []
     for row in closeouts:
-        if not qualified("run_closeout", run, row.get("line1")) or row.get("protocol") != PROTOCOL:
+        if not qualified("run_closeout", run, row.get("line1")) or row.get("protocol") != protocol:
             return RunProjection(repo, None, following)
         snapshots.add(row["sha256"])
         ends.append(row["file_mtime"])
@@ -276,7 +279,7 @@ def project(
                 r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts
             ):
                 return RunProjection(repo, None, following)
-        elif not written.valid or (snapshots and written.sha256 not in snapshots):
+        elif written.protocol != protocol or (snapshots and written.sha256 not in snapshots):
             return RunProjection(repo, None, following)
         ends.append(written.ended)
     return RunProjection(repo, min(ends) if ends else None, following)
@@ -301,7 +304,7 @@ SELECTION_SQL = """
         UNION SELECT l.launch_uid FROM ah.loop_run_metadata r JOIN ah.loop_run l ON l.report_path=r.path
               WHERE r.kind='run_closeout' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
     )
-    SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,s.git_remote_url,
+    SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,l.protocol,s.git_remote_url,
            least((SELECT min(n.launch_ts) FROM ah.loop_run n
                   WHERE n.report_path=l.report_path AND n.launch_ts>l.launch_ts AND n.mode='run'),
                  (SELECT min(n.launch_ts) FROM ah.loop_run n
@@ -325,9 +328,18 @@ def projections(conn) -> dict[str, RunProjection]:
     seen = json.loads(saved).get("metadata_seen") if saved else None
     seen = seen or "-infinity"
     result = {}
-    for uid, root, loop_id, started, authority, closeout, remote, following, tied in conn.execute(
-        SELECTION_SQL, (seen, observed_at, seen, observed_at)
-    ).fetchall():
+    for (
+        uid,
+        root,
+        loop_id,
+        started,
+        authority,
+        closeout,
+        protocol,
+        remote,
+        following,
+        tied,
+    ) in conn.execute(SELECTION_SQL, (seen, observed_at, seen, observed_at)).fetchall():
         metadata = [
             dict(
                 zip(
@@ -374,6 +386,7 @@ def projections(conn) -> dict[str, RunProjection]:
             started,
             metadata,
             writes,
+            protocol=protocol,
             origins=[found for url in urls if (found := _remote(url))],
             following=following,
             tied=tied,
@@ -439,13 +452,13 @@ def refresh_counts(conn) -> None:
     """A run of this dialect finished by its closeout takes its counts from the collected closeout.
 
     Same rule as the v3 closeout counts, on every pass: the in-window exact-path snapshots with this
-    run's header and `protocol: v5` must share one hash; a NULL count leaves that column as the other
+    run's header and protocol must share one hash; a NULL count leaves that column as the other
     projections computed it.
     """
     conn.execute(
         """
         WITH target AS (
-            SELECT l.launch_uid, r.report_path, r.launch_ts,
+            SELECT l.launch_uid, r.report_path, r.launch_ts, r.protocol,
                    (SELECT min(n.launch_ts) FROM ah.loop_run n
                     WHERE n.launch_ts > r.launch_ts AND n.mode = 'run'
                       AND (n.report_path = r.report_path OR n.root_session_id = r.root_session_id)) AS following
@@ -456,7 +469,7 @@ def refresh_counts(conn) -> None:
             SELECT t.launch_uid, max(m.landed_count) AS landed, max(m.parked_count) AS parked
             FROM target t JOIN ah.loop_run_metadata m
               ON m.kind = 'run_closeout' AND m.path = t.report_path AND m.line1 IS NOT NULL
-             AND m.protocol = %s
+             AND m.protocol = t.protocol
              AND m.file_mtime >= t.launch_ts AND m.file_mtime < COALESCE(t.following, 'infinity')
             GROUP BY t.launch_uid
             HAVING count(DISTINCT m.sha256) = 1
@@ -470,7 +483,7 @@ def refresh_counts(conn) -> None:
           AND (l.tasks_landed, l.tasks_done, l.parks_total) IS DISTINCT FROM
               (COALESCE(c.landed, l.tasks_landed), COALESCE(c.landed, l.tasks_done), COALESCE(c.parked, l.parks_total))
         """,
-        (MODE, PROTOCOL),
+        (MODE,),
     )
 
 
@@ -478,7 +491,7 @@ def refresh_protocol(conn) -> None:
     """The declared protocol of every run of the earlier dialects, from its collected documents.
 
     The value is the one token declared by the exact-path charter and closeout snapshots; none,
-    or two different tokens, is NULL. Runs of this dialect keep `v5` from their recognition.
+    or two different tokens, is NULL. Run folders keep the version from the authority write.
     """
     conn.execute(
         """

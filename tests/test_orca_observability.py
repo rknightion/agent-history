@@ -179,7 +179,7 @@ def test_edit_based_closeout_finishes_with_collected_workspace_metadata(tmp_path
         closeout_row["file_mtime"],
     )
     assert edit is not None and edit.sha256 is None
-    projected = project(str(authority.resolve()), started, rows, [edit])
+    projected = project(str(authority.resolve()), started, rows, [edit], protocol="v5")
     assert projected.repo == "example-org/widget"
     assert projected.end == closeout_row["file_mtime"]
     assert "edit_file" in TOOLS_SQL.split("output_truncated", 1)[1]

@@ -4369,7 +4369,7 @@
                         "editorMode": "code",
                         "expr": "100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol!=\"v2.1\",poll=\"true\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol!=\"v2.1\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range]))",
                         "instant": true,
-                        "legendFormat": "Poll share (pre-v2.1 / other)",
+                        "legendFormat": "Poll share (all except v2.1)",
                         "range": false
                       },
                       "version": "v0"
@@ -4382,10 +4382,10 @@
               "transformations": []
             }
           },
-          "description": "Poll share of root LLM calls from every other declared protocol (v2.0, other, or none), over the selected range; compare against the v2.1 stat to see whether the newer contract actually cut polling.",
+          "description": "Poll share of root LLM calls across v2.0, v3, v4, v5, v5.5, other and none over the selected range. Compare with the v2.1 panel.",
           "id": 163,
           "links": [],
-          "title": "Poll share (pre-v2.1 / other)",
+          "title": "Poll share (all except v2.1)",
           "vizConfig": {
             "group": "stat",
             "kind": "VizConfig",
