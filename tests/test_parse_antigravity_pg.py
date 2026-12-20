@@ -588,3 +588,40 @@ def test_forked_agy_jsonl_coexists_with_canonical_and_resolves_continuation(conn
         "SELECT output_text FROM ah.tool_io WHERE io_uid = %s",
         f"{fork_stem}:1:0",
     ) == ("forked updated",)
+
+    # A fork previously scanned under parser version 5 (rejected as session_mismatch) is purged
+    # and replayed from byte zero when the parser version bumps to 6.
+    fork_source_id = one(
+        conn,
+        "SELECT id FROM ah.source_file WHERE logical_uid = %s",
+        fork_stem,
+    )[0]
+    with conn.transaction():
+        load.purge_source(conn, fork_source_id)
+        conn.execute(
+            "UPDATE ah.source_file SET indexed_offset = size_bytes, parser_version = '5', "
+            "status = 'indexed' WHERE id = %s",
+            (fork_source_id,),
+        )
+        conn.execute(
+            "INSERT INTO ah.parse_issue (source_id, byte_offset, kind, line_number) "
+            "VALUES (%s, 0, 'session_mismatch', 1)",
+            (fork_source_id,),
+        )
+    conn.commit()
+    index(conn, hot)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.parse_issue WHERE source_id = %s AND kind = 'session_mismatch'",
+        fork_source_id,
+    ) == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.session_continuation WHERE agent = 'antigravity' AND child_uid = %s",
+        fork_stem,
+    ) == (1,)
+    assert one(
+        conn,
+        "SELECT parser_version FROM ah.source_file WHERE id = %s",
+        fork_source_id,
+    ) == ("6",)

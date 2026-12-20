@@ -75,7 +75,8 @@ SUFFIX = ".agy.jsonl"
 # 3: CHECKPOINT records compaction pre_tokens and compaction LlmCallRow usage.
 # 4: the session's model_provider, named from its latest planner model.
 # 5: run_command exit_code parsing and empty subagent_report rows.
-PARSER_VERSION = "5"
+# 6: forked .agy.jsonl files ingest as distinct sessions with fork continuations.
+PARSER_VERSION = "6"
 
 # agy records no provider, only each planner response's model id. The id's family names the vendor
 # that serves it; a family not listed leaves the provider unset rather than guessing.

@@ -453,7 +453,7 @@ def test_invalid_status_is_known_and_leaves_the_result_unsettled(tmp_path):
 def test_checkpoint_tokens_populate_pre_tokens_and_compaction_llm_call(tmp_path):
     from agent_history import parse_antigravity
 
-    assert parse_antigravity.PARSER_VERSION == "5"
+    assert parse_antigravity.PARSER_VERSION == "6"
     c = ag.ROOT
     records = [
         ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>start</USER_REQUEST>"),
