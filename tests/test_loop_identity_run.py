@@ -274,6 +274,110 @@ def test_merge_count_requires_a_unique_explicit_landed_total(report, expected):
     assert check(writes=[observed]).merged_prs == expected
 
 
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        (
+            (
+                "## Landed\n- #1 First\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | 85 (3.826/h) | 36 (12/h) |\n"
+            ),
+            85,
+        ),
+        (
+            (
+                "## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | ---: | ---: |\n"
+                "| Merges | - | 0 (0/h) | 0 (0/h) |\n"
+            ),
+            0,
+        ),
+        (
+            (
+                "## Measures\n\n"
+                "| Metric | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- |\n"
+                "| Merges | 14 | 6 |\n"
+            ),
+            14,
+        ),
+        (
+            (
+                "## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| **Merges** | - | **19** (3.1/h) | 8 (2.7/h) |\n"
+            ),
+            19,
+        ),
+        # Agreement between Landed bullet and Measures table succeeds; conflict fails closed.
+        (
+            (
+                "## Landed\n- 85 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | 85 (3.826/h) | 36 (12/h) |\n"
+            ),
+            85,
+        ),
+        (
+            (
+                "## Landed\n- 84 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | 85 (3.826/h) | 36 (12/h) |\n"
+            ),
+            None,
+        ),
+        # Missing Whole run column, rate-only cell, dash, duplicate row, other metric or wrong section fail closed.
+        (
+            "## Measures\n\n| Metric | Busiest three hours |\n| --- | --- |\n| Merges | 36 (12/h) |\n",
+            None,
+        ),
+        (
+            "## Measures\n\n| Metric | Target | Whole run |\n| --- | --- | --- |\n| Merges | - | 3.826/h |\n",
+            None,
+        ),
+        (
+            "## Measures\n\n| Metric | Target | Whole run |\n| --- | --- | --- |\n| Merges | - | - |\n",
+            None,
+        ),
+        (
+            (
+                "## Measures\n\n| Metric | Target | Whole run |\n| --- | --- | --- |\n"
+                "| Merges | - | 12 (2/h) |\n| Merges | - | 12 (2/h) |\n"
+            ),
+            None,
+        ),
+        (
+            (
+                "## Measures\n\n| Metric | Target | Whole run |\n| --- | --- | --- |\n"
+                "| Lanes per merge | <2 | 1.5 |\n"
+            ),
+            None,
+        ),
+        (
+            "## Other\n\n| Metric | Target | Whole run |\n| --- | --- | --- |\n| Merges | - | 5 |\n",
+            None,
+        ),
+        (
+            "## Notes\n\n```markdown\n## Measures\n| Metric | Whole run |\n| --- | --- |\n| Merges | 5 |\n```\n",
+            None,
+        ),
+    ],
+)
+def test_measures_table_supplies_v55_merge_count_fail_closed(report, expected):
+    body = f"{CLOSEOUT_HEADER}\nprotocol: v5.5\n\n{report}"
+    observed = closeout_write(
+        "Write", write(CLOSEOUT, body), CLOSEOUT, CWD, AT, AT + timedelta(seconds=1)
+    )
+    assert observed is not None
+    assert check(writes=[observed], protocol="v5.5").merged_prs == expected
+
+
 def test_transcript_write_alone_ends_the_run():
     observed = closeout_write(
         "Write",

@@ -121,3 +121,128 @@ def test_unsupported_raw_status_never_links_a_commit():
             "sessions"
         ][0]
         assert lane["status"] is None and not lane.get("merged")
+
+
+def test_watch_framed_and_receipt_drain_outcomes_link_fail_closed():
+    sha = "1" * 40
+    head = "a" * 40
+    origin = {
+        "repo": "example/app",
+        "pr": 11,
+        "sha": sha,
+        "head": head,
+        "review_head": head,
+        "verdict": "clear",
+        "checks": "pass",
+        "merged": True,
+        "repairs": 0,
+    }
+    raw = {"v": 3, "lane": "build", "task": "T-11", "status": "candidate", "sha": sha}
+    drain_cmd = "~/tools/run-drive drain --run codex/run-20261219-1 --timeout 4h --json"
+    drain_json = json.dumps({"verb": "drain", "result": {"wake": "empty"}, "outcomes": [origin]})
+
+    def run_rows(*extra_rows):
+        member = {
+            "run": 7,
+            "sid": 4,
+            "namespace": "pi-test",
+            "agent": "pi",
+            "profile": "test",
+            "role": "worker",
+            "settings": None,
+            "requests": None,
+            "raw": raw,
+        }
+        rows = [{"run": "7", "kind": "session", "payload": json.dumps(member)}, *extra_rows]
+
+        def query(_, variables):
+            if variables:
+                return [dict(**target, runs="1") for target in json.loads(variables["targets"])]
+            return rows
+
+        return report("ARRAY[7]", "NULL", query)["sessions"][0]
+
+    # Direct watch_process / watch_start framed stdout (exit 0 and drain deadline 124).
+    for exit_code in (0, 124):
+        framed = f"exit_code={exit_code} deadline_hit=false signal=none\n--- tail ---\n{drain_json}"
+        lane = run_rows(
+            {
+                "run": "7",
+                "kind": "pi",
+                "at": "2026-11-01T08:00:01+00:00",
+                "args": json.dumps({"command": drain_cmd, "deadline_s": 14700, "tail_lines": 200}),
+                "payload": framed,
+            }
+        )
+        assert lane["head"] == head and lane["merged"] is True and lane["verdict"] == "clear"
+
+    # Non-zero error exit, deadline_hit, signal, or exit 124 on a non-drain verb must fail closed.
+    sweep_json = json.dumps({"verb": "sweep", "outcomes": [origin]})
+    for bad_payload in (
+        f"exit_code=2 deadline_hit=false signal=none\n--- tail ---\n{drain_json}",
+        f"exit_code=0 deadline_hit=true signal=none\n--- tail ---\n{drain_json}",
+        f"exit_code=0 deadline_hit=false signal=SIGTERM\n--- tail ---\n{drain_json}",
+        f"exit_code=124 deadline_hit=false signal=none\n--- tail ---\n{sweep_json}",
+    ):
+        lane = run_rows(
+            {
+                "run": "7",
+                "kind": "pi",
+                "at": "2026-11-01T08:00:01+00:00",
+                "args": json.dumps({"command": drain_cmd, "deadline_s": 14700, "tail_lines": 200}),
+                "payload": bad_payload,
+            }
+        )
+        assert lane.get("head") is None
+
+    # pi loop-watch / matched watch_start receipt JSON.
+    receipt = {
+        "phase": "done",
+        "command": drain_cmd,
+        "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+        "tail": [drain_json],
+    }
+    lane = run_rows(
+        {
+            "run": "7",
+            "kind": "pi_watch",
+            "at": "2026-11-01T08:00:02+00:00",
+            "args": json.dumps(
+                {
+                    "watch": json.dumps({"command": drain_cmd, "deadline_s": 14700}),
+                    "read": json.dumps({"path": "/tmp/loop-wait/r/receipts/w1.json"}),
+                    "id": "w1",
+                }
+            ),
+            "payload": json.dumps(receipt),
+        }
+    )
+    assert lane["head"] == head and lane["merged"] is True and lane["checks"] == "pass"
+
+    # Mismatched watch_start command, non-run-drive command, or failed receipt must fail closed.
+    for bad_args, bad_receipt in (
+        (
+            json.dumps(
+                {
+                    "watch": json.dumps({"command": "echo hi"}),
+                    "read": json.dumps({"path": "/tmp/loop-wait/r/receipts/w1.json"}),
+                    "id": "w1",
+                }
+            ),
+            receipt,
+        ),
+        (None, {**receipt, "command": "cat report.json"}),
+        (None, {**receipt, "result": {"exit_code": 2, "deadline_hit": False, "signal": None}}),
+        (None, {**receipt, "result": {"exit_code": 0, "deadline_hit": True, "signal": None}}),
+        (None, {**receipt, "result": {"exit_code": 0, "deadline_hit": False, "signal": "SIGTERM"}}),
+    ):
+        lane = run_rows(
+            {
+                "run": "7",
+                "kind": "pi_watch",
+                "at": "2026-11-01T08:00:02+00:00",
+                "args": bad_args,
+                "payload": json.dumps(bad_receipt),
+            }
+        )
+        assert lane.get("head") is None
