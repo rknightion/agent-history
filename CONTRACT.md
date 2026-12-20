@@ -1211,12 +1211,15 @@ models and timestamps never establish identity. `ah.v_pi_lane_usage_detail` expo
 matches and `ah.v_accounted_llm_call` applies them across the catalogue. Selected loop totals and
 exports suppress only if they include the exact child as a whole member. Detail keeps its own day,
 model, namespace and service tier. The first indexed call can replace an entire summary; totals
-can read low temporarily or permanently if the rest is never indexed. An unproven association,
-such as a revival recorded under a different run id from its reused file, keeps the summary even if
-some detail might overlap. Artifact copies, generic spawn links and summary-only child files are not
-positive matches.
+can read low temporarily or permanently if the rest is never indexed.
 
-After the migration, `agent-history backfill-pi-lane-usage --namespace <namespace> --session <uid>`
+For step zero, a successful single subagent resume in the same owner file links its result run id
+to the prior id in its request. Chained resumes follow those links to the original native path.
+Ambiguous, cyclic or incomplete links keep the summary. Artifact copies, generic spawn links and
+summary-only child files are not positive matches. Migration 086 queues existing resume owners
+for a rollup refresh without replaying transcripts.
+
+After migration 068, `agent-history backfill-pi-lane-usage --namespace <namespace> --session <uid>`
 can recover missing summary identity for one existing owner from its configured hot source. Start
 with `--dry-run`. The command takes the writer lock and refuses a marked rebuild. It checks the
 source's indexed size, mtime, checkpoints, header and exact summary response key at the indexed

@@ -113,6 +113,7 @@ REPLAYED = (
     "084_owned_table_source_id_indexes.sql",
     # Revisit retained run roots to reconcile duplicate authority rewrites and Measures merges.
     "085_requeue_run_attribution.sql",
+    "086_pi_resume_accounting.sql",
 )
 
 

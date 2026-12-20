@@ -505,3 +505,46 @@ def test_migration_085_backfills_v55_measures_merges_without_transcript_change(c
     assert clean.execute(
         "SELECT merged_prs FROM ah.loop_run WHERE launch_uid=%s", (launch,)
     ).fetchone() == (85,)
+
+
+def test_pi_children_stay_linked_across_days_and_coordinator_rewrite(clean, tmp_path):
+    authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=authority)
+    refresh(clean, tmp_path)
+    loop, planner = clean.execute("SELECT id,root_session_id FROM ah.loop_run").fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+    executor = session(clean, "multi-day", agent="pi")
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (AT + timedelta(days=3), executor)
+    )
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY})
+    for n in range(3):
+        at = AT + timedelta(days=n, minutes=10)
+        clean.execute(
+            "INSERT INTO ah.session (agent, session_uid, is_stub, is_subagent, root_session_id, "
+            "parent_session_uid, parent_session_id, first_event_at, last_event_at, agent_type) "
+            "VALUES ('pi', %s, false, true, %s, 'multi-day', %s, %s, %s, 'worker')",
+            (f"child-{n}", executor, executor, at, at),
+        )
+    end = AT + timedelta(days=3)
+    body = CLOSEOUT_HEADER + "\nprotocol: v5.5\n\n## Landed\n- #1 Synthetic\n"
+    call(clean, executor, "close", "write", {"path": CLOSEOUT, "content": body}, at=end)
+    collect(clean, body=body, protocol="v5.5", when=end, counts=(1, 0))
+    coordinator = session(clean, "coordinator", agent="claude")
+    call(
+        clean,
+        coordinator,
+        "coord-write",
+        "Write",
+        {"file_path": AUTHORITY, "content": authority},
+        at=AT + timedelta(hours=1),
+    )
+    dirty(clean, planner)
+    dirty(clean, coordinator)
+    assert clean.execute("SELECT id, root_session_id FROM ah.loop_run").fetchall() == [
+        (loop, executor)
+    ]
+    assert clean.execute(
+        "SELECT loop_run_id, count(*) FROM ah.session WHERE root_session_id=%s AND is_subagent GROUP BY 1",
+        (executor,),
+    ).fetchall() == [(loop, 3)]

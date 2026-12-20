@@ -1,10 +1,11 @@
 """pi lane accounting through normal indexing and the real read-only exporter."""
 
 import json
+import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark  # noqa: F401
+from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark, session  # noqa: F401
 
 from agent_history import cli, load, reader
 
@@ -331,3 +332,122 @@ def test_scoped_pi_lane_backfill_repairs_legacy_rows_without_replay(
     assert projected() == [(3, 4_000_000, Decimal(6))] * 2
     assert custody() == before
     db.rollback()
+
+
+def test_chained_single_resumes_account_only_native_detail(clean, tmp_path):  # noqa: F811
+    root = tmp_path / "sessions" / "-synthetic-" / f"session_{OWNER}.jsonl"
+    child = root.with_suffix("") / RUN / "run-0" / "session.jsonl"
+    again = "20000000-0000-4000-8000-000000000003"
+    append(root, entry("session", OWNER, 0), summary("original", RUN, 0))
+    for n, (prior, current) in enumerate(((RUN, REVIVAL), (REVIVAL, again)), 1):
+        uid = f"resume-{n}"
+        append(
+            root,
+            entry(
+                "message",
+                uid,
+                10 * n,
+                message={
+                    "role": "assistant",
+                    "stopReason": "toolUse",
+                    "content": [
+                        {
+                            "type": "toolCall",
+                            "id": uid,
+                            "name": "subagent",
+                            "arguments": {"action": "resume", "id": prior},
+                        }
+                    ],
+                },
+            ),
+            entry(
+                "message",
+                uid + "-result",
+                10 * n + 1,
+                message={
+                    "role": "toolResult",
+                    "toolName": "subagent",
+                    "toolCallId": uid,
+                    "content": [],
+                    "isError": False,
+                    "details": {"mode": "single", "runId": current},
+                },
+            ),
+            summary(uid + "-usage", current, 0, 10 * n + 2),
+        )
+    append(root, summary("wrong-step", again, 1, 24))
+
+    def accounted():
+        stats = load.refresh(
+            clean,
+            sources={NAMESPACE: tmp_path},
+            cold_sources={},
+            textfile=None,
+            log=lambda *_: None,
+        )
+        assert stats.errors == 0
+        result = clean.execute(
+            "SELECT count(*) FILTER (WHERE stop_reason='usage:subagent'), count(*), "
+            "(SELECT sum(llm_calls) FROM ah.session_rollup) FROM ah.v_accounted_llm_call"
+        ).fetchone()
+        clean.rollback()
+        return result
+
+    assert accounted() == (4, 4, 4)
+    header = entry("session", CHILD, 1)
+    append(child, header, detail("initial", 2), detail("resume", 11), detail("again", 21))
+    assert accounted() == (1, 4, 4)
+
+    # Simulate the previous stored total with no new transcript bytes to trigger a refresh.
+    clean.execute(
+        "UPDATE ah.session_rollup SET llm_calls=3 WHERE session_id IN "
+        "(SELECT id FROM ah.session WHERE NOT is_subagent)"
+    )
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DROP INDEX ah.tool_call_pi_resume_idx")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:086_pi_resume_accounting.sql'")
+    load.apply_schema(clean, force=True)
+    assert accounted() == (1, 4, 4)
+
+    # A malformed or cyclic request cannot identify the reused child.
+    for bad in ("{", json.dumps({"action": "resume", "id": again})):
+        clean.execute(
+            "UPDATE ah.tool_io SET input_text=%s WHERE call_uid='resume-1' AND kind='call'", (bad,)
+        )
+        assert clean.execute(
+            "SELECT count(*) FROM ah.v_accounted_llm_call WHERE stop_reason='usage:subagent'"
+        ).fetchone() == (3,)
+        clean.rollback()
+
+    child.write_text(json.dumps(header) + "\n")
+    assert accounted() == (4, 4, 4)
+
+
+def test_long_resume_ids_survive_migration_and_new_writes(clean):  # noqa: F811
+    owner = session(clean, OWNER, agent="pi")
+    # An incompressible id exceeds a B-tree entry. Two alike prefixes must stay distinct.
+    prefix = random.Random(7).randbytes(2500).hex()
+
+    def insert(uid, prior):
+        meta = {"action": "resume", "mode": "single", "run_id": prefix + uid}
+        clean.execute(
+            "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,outcome,source_id,byte_offset,meta) "
+            "VALUES ('pi',%s,%s,'subagent','ok',0,0,%s)",
+            (uid, owner, json.dumps(meta)),
+        )
+        clean.execute(
+            "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+            "ts,input_text,source_id,byte_offset) VALUES ('pi',%s,%s,'synthetic','test','call',"
+            "'subagent',%s,%s,%s,0,0)",
+            (uid, owner, uid, AT, json.dumps({"action": "resume", "id": prior})),
+        )
+
+    clean.execute("DROP INDEX ah.tool_call_pi_resume_idx")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:086_pi_resume_accounting.sql'")
+    insert("before", RUN)
+    load.apply_schema(clean, force=True)
+    insert("after", REVIVAL)
+    for uid, prior in (("before", RUN), ("after", REVIVAL)):
+        assert clean.execute(
+            "SELECT ah.pi_lane_origin(%s,0,%s)", (owner, prefix + uid)
+        ).fetchone() == (prior,)

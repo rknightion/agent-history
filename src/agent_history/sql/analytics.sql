@@ -154,9 +154,37 @@ RETURNS text LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
         left(owner_path, -6) || '/' || run_id || '/run-' || step || '/session.jsonl' END
 $$;
 
--- Positive identity only: the native direct child file for this owning transcript, attempt and
--- step. A revival reusing a different run's file, an artifact copy or a merely linked lane is
--- not proof. Check actual row custody as well as lineage: an indexed header alone is not detail.
+-- A successful single resume records its new run id in the result and its predecessor
+-- in the request. Follow only unambiguous links in this owner file. The resulting id
+-- still needs a native child file, exact lineage and a real model request below.
+CREATE OR REPLACE FUNCTION ah.pi_lane_origin(owner_id bigint, file_id bigint, run_id text)
+RETURNS text LANGUAGE plpgsql STABLE STRICT PARALLEL SAFE AS $$
+DECLARE
+    seen text[] := '{}';
+    prior text;
+    matches bigint;
+BEGIN
+    LOOP
+        SELECT count(*), min(CASE WHEN t.outcome = 'ok' AND t.meta->>'mode' = 'single'
+                               AND NOT COALESCE(i.input_truncated, false)
+                               AND pg_input_is_valid(i.input_text, 'jsonb')
+                          THEN i.input_text::jsonb->>'id' END)
+        INTO matches, prior
+        FROM ah.tool_call t LEFT JOIN ah.tool_io i
+          ON i.agent = 'pi' AND i.call_uid = t.call_uid AND i.session_id = owner_id
+          AND i.source_id = file_id AND i.kind = 'call' AND i.tool_name = 'subagent'
+        WHERE t.agent = 'pi' AND t.tool_name = 'subagent' AND t.meta->>'action' = 'resume'
+          AND t.session_id = owner_id AND t.source_id = file_id
+          AND left(t.meta->>'run_id', 64) = left(run_id, 64) AND t.meta->>'run_id' = run_id;
+        IF matches = 0 THEN RETURN run_id; END IF;
+        IF matches <> 1 OR prior IS NULL OR prior !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+           OR prior = ANY(seen) THEN RETURN NULL; END IF;
+        seen := array_append(seen, run_id);
+        run_id := prior;
+    END LOOP;
+END
+$$;
+
 CREATE OR REPLACE VIEW ah.v_pi_lane_usage_detail AS
 SELECT summary.id AS summary_id, child.id AS detail_session_id
 FROM ah.llm_call summary
@@ -165,7 +193,10 @@ JOIN ah.source_file own_source ON own_source.id = summary.source_id AND own_sour
 JOIN ah.session owner ON owner.id = summary.session_id AND owner.agent = 'pi' AND NOT owner.is_stub
   AND owner.namespace = own_source.namespace AND owner.session_uid = own_source.parser_state->>'sid'
 JOIN ah.source_file child_source ON child_source.rel_path =
-     ah.pi_lane_child_path(own_source.rel_path, summary.pi_lane_run_id, summary.pi_lane_step)
+     ah.pi_lane_child_path(own_source.rel_path,
+         CASE WHEN summary.pi_lane_step = 0 THEN
+             ah.pi_lane_origin(summary.session_id, summary.source_id, summary.pi_lane_run_id)
+         ELSE summary.pi_lane_run_id END, summary.pi_lane_step)
   AND child_source.agent = 'pi' AND child_source.file_role = 'subagent'
   AND child_source.namespace = own_source.namespace
 JOIN ah.session child ON child.agent = 'pi' AND child.agent_id = '' AND child.is_subagent AND NOT child.is_stub
