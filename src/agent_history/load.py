@@ -1978,7 +1978,7 @@ def task_refs(conn: psycopg.Connection) -> str:
 def _queue_pi_lane_usage_owners(conn: psycopg.Connection) -> None:
     # The indexed path still identifies the owner to invalidate after a child is rewritten
     # to zero calls, or its header or resolved parent changes. Do not require a positive match
-    # here: the change can be either the gain or the loss of that match.
+    # here: a resume can use a different run id from the original child file.
     conn.execute("""
         INSERT INTO dirty_now (session_id)
         SELECT summary.session_id
@@ -1988,11 +1988,12 @@ def _queue_pi_lane_usage_owners(conn: psycopg.Connection) -> None:
           AND child_source.file_role = 'subagent'
         JOIN ah.source_file own_source ON own_source.rel_path =
              regexp_replace(child_source.rel_path, '/[^/]+/run-[0-9]+/session[.]jsonl$', '.jsonl')
-          AND own_source.id <> child_source.id
-        JOIN ah.llm_call summary ON summary.source_id = own_source.id
-          AND summary.agent = 'pi' AND summary.stop_reason = 'usage:subagent'
-          AND child_source.rel_path = ah.pi_lane_child_path(
-              own_source.rel_path, summary.pi_lane_run_id, summary.pi_lane_step)
+          AND own_source.id <> child_source.id AND own_source.namespace = child_source.namespace
+        JOIN LATERAL (
+            SELECT session_id FROM ah.llm_call
+            WHERE source_id = own_source.id AND agent = 'pi' AND stop_reason = 'usage:subagent'
+            LIMIT 1
+        ) summary ON true
         WHERE child.agent = 'pi' AND child.is_subagent
         ON CONFLICT DO NOTHING
     """)
