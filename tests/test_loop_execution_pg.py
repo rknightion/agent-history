@@ -218,3 +218,290 @@ def test_unversioned_batch_needs_a_plan_link_and_a_spawned_report(clean):
         "SELECT mode,protocol,root_agent,lanes,subagents FROM ah.v_loop_summary"
     ).fetchall() == [("batch", None, "codex", 3, 3)]
     assert clean.execute("SELECT loop,lanes_total FROM ah.loops").fetchone() == (BATCH, 3)
+
+
+def test_coordinator_authority_rewrite_does_not_split_run_or_detach_lanes(clean, tmp_path):
+    """A coordinator rewriting AUTHORITY.md mid-run never creates a second run or detaches lanes."""
+    v55_authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=v55_authority)
+    refresh(clean, tmp_path)
+    loop, planner, launch = clean.execute(
+        "SELECT id,root_session_id,launch_uid FROM ah.loop_run"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+
+    executor = session(clean, "pi-exec", agent="pi", at=T0 + timedelta(minutes=1))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=2))
+    pre_lanes = [
+        claude_lane(clean, executor, f"pre-{n}", T0 + timedelta(minutes=5 + n)) for n in range(2)
+    ]
+    post_lanes = [
+        claude_lane(clean, executor, f"post-{n}", T0 + timedelta(minutes=45 + n)) for n in range(2)
+    ]
+    closeout_body = (
+        f"{CLOSEOUT_HEADER}\nprotocol: v5.5\n\n## Landed\n- #1 First\n\n"
+        "## Measures\n\n"
+        "| Metric | Target | Whole run | Busiest three hours |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Merges | - | 14 (4.667/h) | 8 (2.667/h) |\n"
+    )
+    call(
+        clean,
+        executor,
+        "write-closeout",
+        "write",
+        {"path": CLOSEOUT, "content": closeout_body},
+        at=END,
+    )
+    collect(clean, body=closeout_body, protocol="v5.5", when=END, counts=(14, 1))
+
+    # Attached coordinator reads AUTHORITY.md and rewrites it mid-run with an owner ruling.
+    coordinator = session(clean, "coord-claude", agent="claude", at=T0 + timedelta(minutes=25))
+    call(
+        clean,
+        coordinator,
+        "coord-read",
+        "Read",
+        {"file_path": AUTHORITY},
+        at=T0 + timedelta(minutes=29),
+    )
+    call(
+        clean,
+        coordinator,
+        "coord-write",
+        "Write",
+        {"file_path": AUTHORITY, "content": v55_authority + "\n### Coordinator decisions\n- D1\n"},
+        at=T0 + timedelta(minutes=30),
+    )
+    dirty(clean, planner)
+    dirty(clean, coordinator)
+
+    assert clean.execute(
+        "SELECT id,root_session_id,launch_uid,end_evidence,merged_prs FROM ah.loop_run"
+    ).fetchall() == [(loop, executor, launch, "closeout", 14)]
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (coordinator,)
+    ).fetchone() == (None,)
+    assert sorted(
+        r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop,))
+    ) == sorted(pre_lanes + post_lanes)
+    assert clean.execute(
+        "SELECT lanes_total,tasks_landed,parks_total,status FROM ah.loops"
+    ).fetchone() == (4, 14, 1, "finished")
+
+
+@pytest.mark.parametrize("coord_agent", ["claude", "pi"])
+def test_coordinator_rewrite_without_prior_read_still_preserves_active_run(
+    clean, tmp_path, coord_agent
+):
+    """Even without a structured Read, a secondary rewrite during an active run never splits it."""
+    v55_authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=v55_authority)
+    refresh(clean, tmp_path)
+    loop, planner, launch = clean.execute(
+        "SELECT id,root_session_id,launch_uid FROM ah.loop_run"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+
+    executor = session(clean, f"pi-exec-{coord_agent}", agent="pi", at=T0 + timedelta(minutes=1))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=2))
+    lanes = [
+        claude_lane(clean, executor, f"w-pre-{coord_agent}", T0 + timedelta(minutes=5)),
+        claude_lane(clean, executor, f"w-post-{coord_agent}", T0 + timedelta(minutes=45)),
+    ]
+    dirty(clean, planner)
+
+    coordinator = session(
+        clean, f"coord-noread-{coord_agent}", agent=coord_agent, at=T0 + timedelta(minutes=25)
+    )
+    write_tool = "Write" if coord_agent == "claude" else "write"
+    write_key = "file_path" if coord_agent == "claude" else "path"
+    call(
+        clean,
+        coordinator,
+        f"coord-write-{coord_agent}",
+        write_tool,
+        {write_key: AUTHORITY, "content": v55_authority + "\n### Coordinator decisions\n- D2\n"},
+        at=T0 + timedelta(minutes=30),
+    )
+    dirty(clean, coordinator)
+
+    assert clean.execute(
+        "SELECT id,root_session_id,launch_uid,end_evidence FROM ah.loop_run"
+    ).fetchall() == [(loop, executor, launch, "root_last_event")]
+    assert sorted(
+        r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop,))
+    ) == sorted(lanes)
+
+
+@pytest.mark.parametrize("closed", [True, False])
+def test_stale_duplicate_coordinator_run_is_reconciled_without_dirty_sessions(
+    clean, tmp_path, closed
+):
+    """A pre-existing bogus coordinator loop_run row is retracted and post-split lanes restored."""
+    v55_authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=v55_authority)
+    refresh(clean, tmp_path)
+    loop, planner, launch = clean.execute(
+        "SELECT id,root_session_id,launch_uid FROM ah.loop_run"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+
+    executor = session(clean, "pi-exec-stale", agent="pi", at=T0 + timedelta(minutes=1))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=2))
+    pre_lane = claude_lane(clean, executor, "pre", T0 + timedelta(minutes=5))
+    post_lane = claude_lane(clean, executor, "post", T0 + timedelta(minutes=45))
+    split_at = T0 + timedelta(minutes=30)
+    closeout_body = (
+        f"{CLOSEOUT_HEADER}\nprotocol: v5.5\n\n## Landed\n- #1 First\n\n"
+        "## Measures\n\n"
+        "| Metric | Target | Whole run | Busiest three hours |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Merges | - | 12 (6/h) | 9 (3/h) |\n"
+    )
+    if closed:
+        call(
+            clean,
+            executor,
+            "write-closeout",
+            "write",
+            {"path": CLOSEOUT, "content": closeout_body},
+            at=END,
+        )
+    dirty(clean, planner)
+
+    # Seed the pre-fix corrupted catalogue state directly: coordinator row splits the run at split_at
+    # and detaches post_lane.
+    coordinator = session(clean, "coord-stale", agent="claude", at=T0 + timedelta(minutes=25))
+    call(
+        clean,
+        coordinator,
+        "coord-read-stale",
+        "Read",
+        {"file_path": AUTHORITY},
+        at=T0 + timedelta(minutes=29),
+    )
+    call(
+        clean,
+        coordinator,
+        "coord-write-stale",
+        "Write",
+        {"file_path": AUTHORITY, "content": v55_authority + "\n### Coordinator decisions\n- D1\n"},
+        at=split_at,
+    )
+    bogus_uid = "claude/coord-stale/:coord-write-stale"
+    bogus_id = clean.execute(
+        "INSERT INTO ah.loop_run(launch_uid,root_session_id,status,repo_slug,naming,mode,"
+        "report_path,goal_path,launch_ts,end_ts,end_evidence,protocol) "
+        "VALUES (%s,%s,'resolved','synthetic-project','run','run',%s,%s,%s,%s,%s,'v5.5') "
+        "RETURNING id",
+        (
+            bogus_uid,
+            coordinator,
+            CLOSEOUT,
+            AUTHORITY,
+            split_at,
+            END if closed else END + timedelta(hours=1),
+            "closeout" if closed else "root_last_event",
+        ),
+    ).fetchone()[0]
+    clean.execute(
+        "INSERT INTO ah.loops(launch_uid,status,launch_ts,end_ts,observed_at) "
+        "VALUES (%s,%s,%s,%s,now())",
+        (bogus_uid, "finished" if closed else "stale", split_at, END),
+    )
+    clean.execute(
+        "UPDATE ah.session SET loop_run_id=%s, loop_link_method='launch' WHERE id=%s",
+        (bogus_id, coordinator),
+    )
+    clean.execute(
+        "UPDATE ah.loop_run SET end_ts=%s, end_evidence='next_launch', merged_prs=NULL WHERE id=%s",
+        (split_at, loop),
+    )
+    clean.execute(
+        "UPDATE ah.loops SET status='finished', end_ts=%s, lanes_total=1, "
+        "tasks_landed=NULL, tasks_done=NULL, parks_total=NULL WHERE launch_uid=%s",
+        (split_at, launch),
+    )
+    clean.execute(
+        "UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL WHERE id=%s", (post_lane,)
+    )
+    clean.execute("DELETE FROM ah.lane WHERE loop_run_id=%s AND session_id=%s", (loop, post_lane))
+    if closed:
+        collect(clean, body=closeout_body, protocol="v5.5", when=END, counts=(12, 2))
+        clean.execute("UPDATE ah.loop_run_metadata SET seen_at = now() - interval '1 day'")
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DELETE FROM ah.error_classification_pending")
+    clean.commit()
+
+    # Reconcile on an idle post-pass (zero dirty sessions).
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    clean.commit()
+
+    assert clean.execute(
+        "SELECT id,root_session_id,launch_uid,end_evidence,merged_prs FROM ah.loop_run"
+    ).fetchall() == [
+        (
+            loop,
+            executor,
+            launch,
+            "closeout" if closed else "root_last_event",
+            12 if closed else None,
+        )
+    ]
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (coordinator,)
+    ).fetchone() == (None,)
+    assert sorted(
+        r[0] for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop,))
+    ) == sorted([pre_lane, post_lane])
+    expected_loops = (2, 12, 2, "finished") if closed else (2, None, None, "stale")
+    assert (
+        clean.execute("SELECT lanes_total,tasks_landed,parks_total,status FROM ah.loops").fetchone()
+        == expected_loops
+    )
+
+
+def test_migration_085_backfills_v55_measures_merges_without_transcript_change(clean, tmp_path):
+    """Applying migration 085 queues retained run roots so Measures merge totals backfill."""
+    v55_authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=v55_authority)
+    refresh(clean, tmp_path)
+    loop, planner, launch = clean.execute(
+        "SELECT id,root_session_id,launch_uid FROM ah.loop_run"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+    executor = session(clean, "pi-exec-085", agent="pi", at=T0 + timedelta(minutes=1))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=2))
+    claude_lane(clean, executor, "w1", T0 + timedelta(minutes=5))
+    closeout_body = (
+        f"{CLOSEOUT_HEADER}\nprotocol: v5.5\n\n## Landed\n- #1 First\n\n"
+        "## Measures\n\n"
+        "| Metric | Target | Whole run | Busiest three hours |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Merges | - | 85 (3.826/h) | 36 (12/h) |\n"
+    )
+    call(
+        clean,
+        executor,
+        "write-closeout",
+        "write",
+        {"path": CLOSEOUT, "content": closeout_body},
+        at=END,
+    )
+    collect(clean, body=closeout_body, protocol="v5.5", when=END, counts=(85, 0))
+    dirty(clean, planner)
+    assert clean.execute("SELECT merged_prs FROM ah.loop_run WHERE id=%s", (loop,)).fetchone() == (
+        85,
+    )
+
+    # Simulate a pre-085 catalogue: finished run, old metadata, merged_prs NULL, no dirty rows.
+    clean.execute("UPDATE ah.loop_run SET merged_prs=NULL WHERE id=%s", (loop,))
+    clean.execute("UPDATE ah.loop_run_metadata SET seen_at = now() - interval '1 day'")
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:085_requeue_run_attribution.sql'")
+    load.apply_schema(clean, force=True)
+    refresh(clean)
+    assert clean.execute(
+        "SELECT merged_prs FROM ah.loop_run WHERE launch_uid=%s", (launch,)
+    ).fetchone() == (85,)

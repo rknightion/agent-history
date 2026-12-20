@@ -481,3 +481,195 @@ def test_outcomes_use_original_return_and_exact_head_only(clean, monkeypatch, ca
     assert resumed_row["model"] == "continued-model"
     assert worker["requested_effort"] == "medium" and worker["head"] == head
     assert continuation["capacity"][0]["dispatch_delay_s"] == 40
+
+
+def test_outcomes_capture_pi_run_drive_drain_across_watch_and_shell(clean, monkeypatch, capsys):
+    import json
+
+    db = clean
+    root_id = session(db, "pi-drain-root", agent="pi")
+    loop = launch(db, "run:pi-drain", root_id, AT, AT + timedelta(hours=1))
+    lane_a = session(db, "pi-lane-a", loop_id=loop, method="lineage", agent="pi")
+    lane_b = session(db, "pi-lane-b", loop_id=loop, method="lineage", agent="pi")
+    lane_c = session(db, "pi-lane-c", loop_id=loop, method="lineage", agent="pi")
+    db.execute("UPDATE ah.session SET namespace='pi-test', profile='test'")
+    sha_a, head_a = "1" * 40, "a" * 40
+    sha_b, head_b = "2" * 40, "b" * 40
+    sha_c, head_c = "3" * 40, "c" * 40
+    for sid, name, sha in (
+        (lane_a, "lane-a", sha_a),
+        (lane_b, "lane-b", sha_b),
+        (lane_c, "lane-c", sha_c),
+    ):
+        raw = {"v": 3, "lane": name, "task": name, "status": "candidate", "sha": sha}
+        db.execute(
+            "INSERT INTO ah.lane (loop_run_id,session_id,role,link_method,lane_return,return_status) "
+            "VALUES (%s,%s,'worker','lineage',%s,'candidate')",
+            (loop, sid, json.dumps(raw)),
+        )
+
+    drain_cmd = (
+        "~/tools/run-drive drain --run /synthetic/project/codex/run-20261219-1 --timeout 4h --json"
+    )
+    item_a = {
+        "repo": "example/test",
+        "pr": 21,
+        "sha": sha_a,
+        "head": head_a,
+        "review_head": head_a,
+        "verdict": "clear",
+        "checks": "pass",
+        "merged": True,
+        "repairs": 0,
+    }
+    item_b = {
+        "repo": "example/test",
+        "pr": 22,
+        "sha": sha_b,
+        "head": head_b,
+        "review_head": head_b,
+        "verdict": "clear",
+        "checks": "pass",
+        "merged": True,
+        "repairs": 1,
+    }
+    item_c = {
+        "repo": "example/test",
+        "pr": 23,
+        "sha": sha_c,
+        "head": head_c,
+        "review_head": head_c,
+        "verdict": "clear",
+        "checks": "pending",
+        "merged": False,
+        "repairs": 0,
+    }
+
+    # 1. pi watch_start + loop-watch hook_output receipt carrying drain outcomes (lane_a).
+    payload_a = json.dumps({"verb": "drain", "result": {"wake": "empty"}, "outcomes": [item_a]})
+    db.execute(
+        "INSERT INTO ah.message (agent,event_uid,session_id,namespace,profile,ts,role,"
+        "message_class,text,detail,content_sha256,byte_length,source_id,byte_offset) "
+        "VALUES ('pi','lw-1',%s,'pi-test','test',%s,'user','hook_output',"
+        "'WATCH w-a (drain): phase=done exit_code=0 deadline_hit=false',%s,'x',1,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=5),
+            json.dumps(
+                {
+                    "source": "loop-watch",
+                    "details": {
+                        "id": "w-a",
+                        "receipt": {
+                            "phase": "done",
+                            "command": drain_cmd,
+                            "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+                            "tail": [payload_a],
+                        },
+                    },
+                }
+            ),
+        ),
+    )
+
+    # 2. pi watch_start + matched read of receipts/<watch-id>.json (large receipt case, lane_b).
+    payload_b = json.dumps({"verb": "drain", "result": {"wake": "deadline"}, "outcomes": [item_b]})
+    db.execute(
+        "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,ts,"
+        "input_text,output_text,source_id,byte_offset) "
+        "VALUES ('pi','ws-b',%s,'pi-test','test','call','watch_start',%s,%s,'watch-id=w-drain-b',0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=10),
+            json.dumps(
+                {"command": drain_cmd, "deadline_s": 14700, "interval_s": 60, "label": "drain"}
+            ),
+        ),
+    )
+    receipt_b = {
+        "phase": "failed",
+        "command": drain_cmd,
+        "result": {"exit_code": 124, "deadline_hit": False, "signal": None},
+        "tail": [payload_b],
+    }
+    db.execute(
+        "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,ts,"
+        "input_text,output_text,source_id,byte_offset) "
+        "VALUES ('pi','rd-b',%s,'pi-test','test','call','read',%s,%s,%s,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=15),
+            json.dumps({"path": "/tmp/loop-wait/pi-drain-root/receipts/w-drain-b.json"}),
+            json.dumps(receipt_b),
+        ),
+    )
+
+    # 3. Direct watch_start / watch_process tool_io with watch-framed drain output (lane_c).
+    payload_c = json.dumps({"verb": "drain", "result": {"wake": "empty"}, "outcomes": [item_c]})
+    db.execute(
+        "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,ts,"
+        "input_text,output_text,source_id,byte_offset) "
+        "VALUES ('pi','ws-c',%s,'pi-test','test','call','watch_start',%s,%s,%s,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=20),
+            json.dumps({"command": drain_cmd, "deadline_s": 14700}),
+            f"exit_code=0 deadline_hit=false signal=none\n--- tail ---\n{payload_c}",
+        ),
+    )
+
+    # 4. Unrelated read of an arbitrary JSON file must never poison lane_a's head.
+    poison = json.dumps({"verb": "drain", "outcomes": [dict(item_a, head="f" * 40)]})
+    db.execute(
+        "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,ts,"
+        "input_text,output_text,source_id,byte_offset) "
+        "VALUES ('pi','rd-other',%s,'pi-test','test','call','read',%s,%s,%s,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=25),
+            json.dumps({"path": "/tmp/other.json"}),
+            json.dumps(
+                {
+                    "phase": "done",
+                    "command": drain_cmd,
+                    "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+                    "tail": [poison],
+                }
+            ),
+        ),
+    )
+
+    # 5. A malformed loop-watch receipt with a non-array tail must never fail the SQL query.
+    db.execute(
+        "INSERT INTO ah.message (agent,event_uid,session_id,namespace,profile,ts,role,"
+        "message_class,text,detail,content_sha256,byte_length,source_id,byte_offset) "
+        "VALUES ('pi','lw-scalar',%s,'pi-test','test',%s,'user','hook_output',"
+        "'WATCH w-bad (drain): phase=done',%s,'x',1,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=26),
+            json.dumps(
+                {
+                    "source": "loop-watch",
+                    "details": {
+                        "id": "w-bad",
+                        "receipt": {
+                            "phase": "done",
+                            "command": drain_cmd,
+                            "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+                            "tail": "not-an-array",
+                        },
+                    },
+                }
+            ),
+        ),
+    )
+    db.commit()
+
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)
+    assert reader.main(["--format", "json", "outcomes", str(loop), "--ns", "pi-test"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    by_sid = {row["sid"]: row for row in result["sessions"]}
+    assert by_sid[lane_a]["head"] == head_a and by_sid[lane_a]["merged"] is True
+    assert by_sid[lane_b]["head"] == head_b and by_sid[lane_b]["repairs"] == 1
+    assert by_sid[lane_c]["head"] == head_c and by_sid[lane_c]["checks"] == "pending"

@@ -173,17 +173,128 @@ class CloseoutWrite:
     merged_prs: int | None = None
 
 
-def _landed_merges(content: str) -> int | None:
-    """One explicit PR total in Landed. Neither task entries nor repository traffic supply it."""
-    sections = re.split(r"(?m)^##[ \t]+", content)
-    landed = [s for s in sections[1:] if s.partition("\n")[0].strip().casefold() == "landed"]
-    if len(landed) != 1:
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_HEADING2 = re.compile(r"^ {0,3}##(?!#)[ \t]+(.+?)[ \t]*$")
+_TABLE_SEP = re.compile(r":?-{1,}:?")
+_WHOLE_RUN_COL = re.compile(r"whole[ \t]+run(?:\s*\([^)]*\))?", re.IGNORECASE)
+_MERGES_VALUE = re.compile(
+    r"(?:(?P<mark>\*\*|__|`)([0-9]{1,7})(?P=mark)|([0-9]{1,7}))"
+    r"(?:[ \t]+(?:merges?|PRs?|pull requests?))?(?:[ \t]*\([^)\r\n]*\))?",
+    re.IGNORECASE,
+)
+
+
+def _strip_emphasis(text: str) -> str:
+    value = text.strip()
+    for marker in ("**", "__", "`"):
+        if len(value) >= 2 * len(marker) and value.startswith(marker) and value.endswith(marker):
+            return value[len(marker) : -len(marker)].strip()
+    return value
+
+
+def _markdown_sections(content: str) -> list[tuple[str, list[str]]]:
+    """Level-2 markdown sections as (heading, non-fenced body lines), ignoring fenced code blocks."""
+    sections: list[tuple[str, list[str]]] = []
+    current: list[str] | None = None
+    fence: tuple[str, int] | None = None
+    for line in re.split(r"\r?\n", content):
+        if fence is not None:
+            char, length = fence
+            stripped = line.lstrip(" ")
+            if len(line) - len(stripped) <= 3:
+                run = len(stripped) - len(stripped.lstrip(char))
+                if run >= length and not stripped[run:].strip(" \t"):
+                    fence = None
+            continue
+        if opened := _FENCE_OPEN.match(line):
+            marker, info = opened[1], opened[2]
+            if marker[0] != "`" or "`" not in info:
+                fence = (marker[0], len(marker))
+                continue
+        if heading := _HEADING2.fullmatch(line):
+            current = []
+            sections.append((heading[1].strip().casefold(), current))
+        elif current is not None:
+            current.append(line)
+    return sections
+
+
+def _table_cells(line: str) -> list[str] | None:
+    stripped = line.strip()
+    if "|" not in stripped:
         return None
-    counts = re.findall(
-        r"(?im)^[ \t]*[-*][ \t]+([0-9]{1,7}) (?:[a-z0-9_.-]+ )?(?:pull requests|PRs) merged\b",
-        landed[0],
-    )
-    return int(counts[0]) if len(counts) == 1 else None
+    stripped = stripped.removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _measures_merges(lines: list[str]) -> tuple[bool, int | None]:
+    """(ok, count) from a unique `| Merges |` row's Whole run column inside `## Measures`.
+
+    Returns (False, None) on ambiguity or malformed Merges rows so callers fail closed.
+    """
+    found: list[int] = []
+    index = 0
+    while index < len(lines):
+        header = _table_cells(lines[index])
+        separator = _table_cells(lines[index + 1]) if index + 1 < len(lines) else None
+        if (
+            header is None
+            or separator is None
+            or len(header) < 2
+            or len(separator) != len(header)
+            or not all(_TABLE_SEP.fullmatch(cell) for cell in separator)
+        ):
+            index += 1
+            continue
+        whole_cols = [
+            col
+            for col, cell in enumerate(header)
+            if _WHOLE_RUN_COL.fullmatch(_strip_emphasis(cell))
+        ]
+        whole_col = whole_cols[0] if len(whole_cols) == 1 else None
+        index += 2
+        while index < len(lines):
+            row = _table_cells(lines[index])
+            if row is None:
+                break
+            index += 1
+            if row and _strip_emphasis(row[0]).casefold() == "merges":
+                if whole_col is None or len(row) != len(header):
+                    return False, None
+                match = _MERGES_VALUE.fullmatch(_strip_emphasis(row[whole_col]))
+                if match is None:
+                    return False, None
+                found.append(int(match[2] or match[3]))
+    if len(found) > 1:
+        return False, None
+    return True, (found[0] if found else None)
+
+
+def _landed_merges(content: str) -> int | None:
+    """One explicit PR total in `## Landed` or v5.5 `## Measures`. Neither tasks nor traffic supply it."""
+    sections = _markdown_sections(content)
+    landed = [lines for title, lines in sections if title == "landed"]
+    measures = [lines for title, lines in sections if title == "measures"]
+    if len(landed) > 1 or len(measures) > 1:
+        return None
+    landed_total = None
+    if landed:
+        counts = re.findall(
+            r"(?im)^[ \t]*[-*][ \t]+([0-9]{1,7}) (?:[a-z0-9_.-]+ )?(?:pull requests|PRs) merged\b",
+            "\n".join(landed[0]),
+        )
+        if len(counts) > 1:
+            return None
+        if len(counts) == 1:
+            landed_total = int(counts[0])
+    measures_total = None
+    if measures:
+        ok, measures_total = _measures_merges(measures[0])
+        if not ok:
+            return None
+    if landed_total is not None and measures_total is not None:
+        return landed_total if landed_total == measures_total else None
+    return landed_total if landed_total is not None else measures_total
 
 
 def closeout_write(
@@ -333,6 +444,7 @@ SELECTION_SQL = """
         UNION SELECT l.launch_uid FROM ah.loop_run_metadata r JOIN ah.loop_run l ON l.report_path=r.path
               WHERE r.kind='run_closeout' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
         UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run' AND %s
+        UNION SELECT unnest(%s::text[])
     )
     SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,l.protocol,s.git_remote_url,
            least((SELECT min(n.launch_ts) FROM ah.loop_run n
@@ -346,7 +458,7 @@ SELECTION_SQL = """
 """
 
 
-def projections(conn) -> dict[str, RunProjection]:
+def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
     """Project selected runs of this dialect: active, dirty, or with metadata seen since the last pass.
 
     The first pass has no watermark and selects every collected row, which is bounded by the few
@@ -361,7 +473,7 @@ def projections(conn) -> dict[str, RunProjection]:
     aliases_changed = bool(saved) and state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
     seen = state.get("metadata_seen") or "-infinity"
     selected_rows = conn.execute(
-        SELECTION_SQL, (seen, observed_at, seen, observed_at, aliases_changed)
+        SELECTION_SQL, (seen, observed_at, seen, observed_at, aliases_changed, list(also))
     ).fetchall()
     result = {}
     for (
@@ -460,15 +572,16 @@ def refresh_completion(conn, projected: Mapping[str, RunProjection]) -> None:
         elif value.following is not None:
             conn.execute(
                 "UPDATE ah.loop_run SET end_ts=%s,end_evidence='next_launch' "
-                "WHERE launch_uid=%s AND mode=%s AND end_evidence='closeout'",
-                (value.following, uid, MODE),
+                "WHERE launch_uid=%s AND mode=%s AND end_evidence IN ('closeout','next_launch') "
+                "AND (end_ts,end_evidence) IS DISTINCT FROM (%s::timestamptz,'next_launch')",
+                (value.following, uid, MODE, value.following),
             )
         else:
             conn.execute(
                 "UPDATE ah.loop_run l SET end_evidence='root_last_event',end_ts=("
                 "SELECT greatest(max(s.last_event_at),l.launch_ts) FROM ah.session s "
                 "WHERE s.id=l.root_session_id OR (s.loop_run_id=l.id AND s.loop_link_method='relaunch')) "
-                "WHERE l.launch_uid=%s AND l.mode=%s AND l.end_evidence='closeout'",
+                "WHERE l.launch_uid=%s AND l.mode=%s AND l.end_evidence IN ('closeout','next_launch')",
                 (uid, MODE),
             )
 
