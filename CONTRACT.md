@@ -20,9 +20,12 @@ printed one in a command's output, the secret is in the catalogue.
 - Binary payloads (images, documents) are metadata only: `tool_io.output_parts` and
   `ah.attachment` keep type and size, never the bytes.
 - `detail` and `meta` JSON columns hold structure and scalars, not content. Non-virtual Claude
-  `REPL` `ah.tool_call.meta` and `ah.permission_log` rows may additionally store a bounded
-  (at most 200 characters), whitespace-collapsed, secret-redacted `description` alongside
-  statically extracted `inner_tools` and `cmd_verbs`, never raw `REPL` `code` or `target` text.
+  `REPL` `ah.tool_call.meta` rows may additionally store a bounded (at most 200 characters),
+  whitespace-collapsed, secret-redacted `description` alongside statically extracted
+  `inner_tools` and `cmd_verbs` (and leading `cmd_verb`), never raw `REPL` `code`. On
+  `ah.permission_log`, all denied tools may store that bounded, secret-redacted `description`
+  plus validated `agent_type` and `session_uid` identifiers, while `inner_tools` and `cmd_verbs`
+  apply to `REPL` calls; raw command arguments, `REPL` code and `target` text are never stored.
 - Embeddings are off by default. When enabled, the corpus embedder sends chunks of `human_prompt`,
   `queued_prompt`, `assistant_text`, `subagent_brief`, `subagent_report` and `compaction_summary`
   messages; session-summary title/objective/narrative text; and failed `tool_call`/`tool_op`

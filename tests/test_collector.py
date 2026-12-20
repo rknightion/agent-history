@@ -623,6 +623,52 @@ def test_permission_line_captures_redacted_repl_context_and_validates_preextract
     assert bash["description"] == "list files"
 
 
+def test_permission_line_sanitizes_nul_surrogates_and_rejects_secret_verbs():
+    repl_row = C.permission_row(
+        json.dumps(
+            {
+                "ts": "2026-10-01T12:10:00Z",
+                "tool": "REPL",
+                "mode": "auto\x00\ud800",
+                "description": "Run \x00 checks \ud800 cleanly",
+                "inner_tools": ["Bash", "token:abc", "API_KEY:1234"],
+                "cmd_verbs": ["password:pw12", "secret:xyz", "https://example.test", "pytest"],
+            }
+        )
+    )
+    assert repl_row is not None
+    assert repl_row["inner_tools"] == ["Bash"]
+    assert repl_row["cmd_verbs"] == ["pytest"]
+    assert repl_row["cmd_verb"] == "pytest"
+    assert repl_row["description"] == "Run checks cleanly"
+    for val in (repl_row["tool_name"], repl_row["reason"], repl_row["description"]):
+        assert isinstance(val, str)
+        assert "\x00" not in val
+        assert not any(0xD800 <= ord(ch) <= 0xDFFF for ch in val)
+
+    bash_row = C.permission_row(
+        json.dumps(
+            {
+                "ts": "2026-10-01T12:11:00Z",
+                "tool": "Bash",
+                "mode": "ask\x00",
+                "description": "Check\x00\ud800 status",
+                "target": "git\x00 status",
+            }
+        )
+    )
+    assert bash_row is not None
+    for val in (
+        bash_row["tool_name"],
+        bash_row["cmd_verb"],
+        bash_row["reason"],
+        bash_row["description"],
+    ):
+        assert isinstance(val, str)
+        assert "\x00" not in val
+        assert not any(0xD800 <= ord(ch) <= 0xDFFF for ch in val)
+
+
 def _task(repo: Path, name: str, status: str, where: str = "backlog/tasks") -> None:
     (repo / where).mkdir(parents=True, exist_ok=True)
     (repo / where / name).write_text(

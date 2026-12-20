@@ -351,3 +351,146 @@ def test_post_passes_one_off_backfills_retained_denied_repl_calls(clean):
     assert clean.execute("SELECT meta FROM ah.tool_call WHERE call_uid = 'c_denied'").fetchone()[
         0
     ] == {"permission_reason": "sentinel"}
+
+
+def test_nul_and_surrogates_in_permission_log_and_backfill_pg(clean, ingest_role, tmp_path):
+    # 1. collect_git permission_log ingestion with JSON-encoded NUL and lone surrogate.
+    home = tmp_path / ".claude"
+    (home / "logs").mkdir(parents=True)
+    raw_line = (
+        '{"ts":"2026-12-01T10:05:00Z","tool":"REPL","session":"sess-nul-1","mode":"auto\\u0000\\ud800",'
+        '"subagent":false,"agent_type":"worker",'
+        '"description":"Check \\u0000 status \\ud800 safely",'
+        '"target":"await tools.Bash({command: \\"git status\\"});"}'
+    )
+    (home / "logs" / "permission-denied.jsonl").write_text(raw_line + "\n")
+    rows = collect_git.permission_rows(home)
+    assert len(rows) == 1
+    line_hash = rows[0]["line_hash"]
+
+    writer = collect_git.connect(ingest_role)
+    try:
+        collector = collect_git.Collector(writer, False, time.monotonic() + 30)
+        perms = [
+            dict(r, machine="mac-test", home="~/.claude", namespace="claude-local") for r in rows
+        ]
+        collector.write(
+            "permission_log", collect_git.PERM_COLS, ["machine", "home", "line_hash"], perms
+        )
+        assert collector.counts["permission_log"]["inserted"] == 1
+    finally:
+        writer.close()
+
+    got = clean.execute(
+        "SELECT description, inner_tools, cmd_verbs FROM ah.permission_log WHERE line_hash = %s",
+        (line_hash,),
+    ).fetchone()
+    assert got == ("Check status safely", ["Bash"], ["git"])
+
+    # 2. _backfill_repl_context when input_text JSON decodes to NUL and lone surrogates.
+    sess_id = clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, agent_id, namespace, machine, first_event_at, last_event_at) "
+        "VALUES ('claude', 'sess-nul-bf', '', 'claude-local', 'mac-test', now(), now()) RETURNING id"
+    ).fetchone()[0]
+    raw_input = (
+        '{"code":"await tools.Bash({command: \\"pytest -q\\"});",'
+        '"description":"Run \\u0000 tests \\ud800 cleanly"}'
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, outcome, denial_kind, source_id, byte_offset, meta) "
+        "VALUES ('claude', 'c_nul_bf', %s, 'REPL', 'denied', 'auto-mode', 0, 10, NULL)",
+        (sess_id,),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io (agent, io_uid, session_id, namespace, profile, ts, source_id, byte_offset, kind, tool_name, call_uid, input_text) "
+        "VALUES ('claude', 'c_nul_bf', %s, 'claude-local', 'local', now(), 0, 10, 'call', 'REPL', 'c_nul_bf', %s)",
+        (sess_id, raw_input),
+    )
+    clean.execute("DELETE FROM ah.meta WHERE key = 'repl_context_backfill_v1'")
+    clean.commit()
+
+    res = load.post_passes(clean)
+    assert res["repl_context_backfill"] == 1
+    assert (
+        clean.execute("SELECT value FROM ah.meta WHERE key = 'repl_context_backfill_v1'").fetchone()
+        is not None
+    )
+    meta = clean.execute("SELECT meta FROM ah.tool_call WHERE call_uid = 'c_nul_bf'").fetchone()[0]
+    assert meta == {
+        "inner_tools": ["Bash"],
+        "cmd_verbs": ["pytest"],
+        "cmd_verb": "pytest",
+        "description": "Run tests cleanly",
+    }
+
+
+def test_backfill_repl_context_batches_and_skips_complete_meta(clean):
+    sess_id = clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, agent_id, namespace, machine, first_event_at, last_event_at) "
+        "VALUES ('claude', 'sess-batch-bf', '', 'claude-local', 'mac-test', now(), now()) RETURNING id"
+    ).fetchone()[0]
+    raw_inp = json.dumps(
+        {
+            "code": 'await tools.Bash({command: "pytest -q"});',
+            "description": "Batch check",
+        }
+    )
+    # 1 already-complete row + 210 rows needing backfill (> 200 batch boundary).
+    complete_meta = json.dumps(
+        {
+            "inner_tools": ["Bash"],
+            "cmd_verbs": ["pytest"],
+            "cmd_verb": "pytest",
+            "description": "Batch check",
+        }
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, outcome, denial_kind, source_id, byte_offset, meta) "
+        "VALUES ('claude', 'c_complete', %s, 'REPL', 'denied', 'auto-mode', 0, 1, %s::jsonb)",
+        (sess_id, complete_meta),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io (agent, io_uid, session_id, namespace, profile, ts, source_id, byte_offset, kind, tool_name, call_uid, input_text) "
+        "VALUES ('claude', 'c_complete', %s, 'claude-local', 'local', now(), 0, 1, 'call', 'REPL', 'c_complete', %s)",
+        (sess_id, raw_inp),
+    )
+    with clean.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, outcome, denial_kind, source_id, byte_offset, meta) "
+            "VALUES ('claude', %s, %s, 'REPL', 'denied', 'auto-mode', 0, %s, NULL)",
+            [(f"c_batch_{i:03d}", sess_id, i + 10) for i in range(210)],
+        )
+        cur.executemany(
+            "INSERT INTO ah.tool_io (agent, io_uid, session_id, namespace, profile, ts, source_id, byte_offset, kind, tool_name, call_uid, input_text) "
+            "VALUES ('claude', %s, %s, 'claude-local', 'local', now(), 0, %s, 'call', 'REPL', %s, %s)",
+            [
+                (f"c_batch_{i:03d}", sess_id, i + 10, f"c_batch_{i:03d}", raw_inp)
+                for i in range(210)
+            ],
+        )
+    clean.execute(
+        "INSERT INTO ah.meta (key, value) VALUES ('repl_context_backfill_v1', 'seed') "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+    )
+    clean.commit()
+    load.post_passes(clean)  # Drain queues so only _backfill_repl_context runs next.
+    clean.execute("DELETE FROM ah.meta WHERE key = 'repl_context_backfill_v1'")
+    clean.commit()
+
+    ctid_before = clean.execute(
+        "SELECT ctid::text FROM ah.tool_call WHERE call_uid = 'c_complete'"
+    ).fetchone()[0]
+
+    res = load.post_passes(clean)
+    assert res["repl_context_backfill"] == 210
+
+    ctid_after = clean.execute(
+        "SELECT ctid::text FROM ah.tool_call WHERE call_uid = 'c_complete'"
+    ).fetchone()[0]
+    assert ctid_after == ctid_before
+
+    filled = clean.execute(
+        "SELECT count(*) FROM ah.tool_call "
+        "WHERE call_uid LIKE 'c_batch_%' AND meta->>'cmd_verb' = 'pytest' AND meta->>'description' = 'Batch check'"
+    ).fetchone()[0]
+    assert filled == 210

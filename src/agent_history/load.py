@@ -1998,56 +1998,79 @@ def _queue_pi_lane_usage_owners(conn: psycopg.Connection) -> None:
     """)
 
 
+_REPL_BACKFILL_BATCH = 200
+
+
 def _backfill_repl_context(conn: psycopg.Connection) -> int:
     """One-off historical backfill of denied Claude REPL tool_call.meta from retained ah.tool_io."""
     if conn.execute("SELECT 1 FROM ah.meta WHERE key = 'repl_context_backfill_v1'").fetchone():
         return 0
     from .repl_context import extract_repl_context, redact_description
 
-    rows = conn.execute("""
-        SELECT c.agent, c.call_uid, i.input_text
-        FROM ah.tool_call c
-        JOIN ah.tool_io i ON i.agent = c.agent AND i.io_uid = c.call_uid AND i.kind = 'call'
-        WHERE c.agent = 'claude'
-          AND c.tool_name = 'REPL'
-          AND (c.denial_kind IS NOT NULL OR c.outcome = 'denied')
-          AND i.input_text IS NOT NULL
-    """).fetchall()
-    updates: list[tuple[Jsonb, str, str]] = []
-    for agent, call_uid, input_text in rows:
-        try:
-            inp = json.loads(input_text)
-        except ValueError:
-            continue
-        if not isinstance(inp, dict):
-            continue
-        patch: dict[str, Any] = {}
-        inner_tools, cmd_verbs = extract_repl_context(
-            inp.get("code") if isinstance(inp.get("code"), str) else None)
-        if inner_tools:
-            patch["inner_tools"] = inner_tools
-        if cmd_verbs:
-            patch["cmd_verbs"] = cmd_verbs
-            patch["cmd_verb"] = cmd_verbs[0]
-        desc = redact_description(
-            inp.get("description") if isinstance(inp.get("description"), str) else None)
-        if desc:
-            patch["description"] = desc
-        if patch:
-            updates.append((Jsonb(patch), agent, call_uid))
-    if updates:
-        with conn.cursor() as cur:
-            cur.executemany(
-                "UPDATE ah.tool_call "
-                "SET meta = %s::jsonb || COALESCE(meta, '{}'::jsonb) "
-                "WHERE agent = %s AND call_uid = %s",
-                updates,
-            )
+    updated = 0
+    last_id = 0
+    while True:
+        rows = conn.execute(
+            """
+            SELECT c.id, c.meta, i.input_text
+            FROM ah.tool_call c
+            JOIN ah.tool_io i ON i.agent = c.agent AND i.io_uid = c.call_uid AND i.kind = 'call'
+            WHERE c.agent = 'claude'
+              AND c.tool_name = 'REPL'
+              AND (c.denial_kind IS NOT NULL OR c.outcome = 'denied')
+              AND i.input_text IS NOT NULL
+              AND c.id > %s
+            ORDER BY c.id
+            LIMIT %s
+            """,
+            (last_id, _REPL_BACKFILL_BATCH),
+        ).fetchall()
+        if not rows:
+            break
+        last_id = rows[-1][0]
+        updates: list[tuple[Jsonb, int]] = []
+        for call_id, meta, input_text in rows:
+            try:
+                inp = json.loads(input_text)
+            except ValueError:
+                continue
+            if not isinstance(inp, dict):
+                continue
+            patch: dict[str, Any] = {}
+            code = inp.get("code")
+            inner_tools, cmd_verbs = extract_repl_context(
+                clean_text(code) if isinstance(code, str) else None)
+            if inner_tools:
+                patch["inner_tools"] = inner_tools
+            if cmd_verbs:
+                patch["cmd_verbs"] = cmd_verbs
+                patch["cmd_verb"] = cmd_verbs[0]
+            raw_desc = inp.get("description")
+            desc = redact_description(raw_desc if isinstance(raw_desc, str) else None)
+            if desc:
+                patch["description"] = desc
+            if not patch:
+                continue
+            existing = meta if isinstance(meta, dict) else {}
+            missing = {k: v for k, v in patch.items() if k not in existing}
+            if missing:
+                updates.append((adapt(missing), call_id))
+        if updates:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "UPDATE ah.tool_call "
+                    "SET meta = %s::jsonb || COALESCE(meta, '{}'::jsonb) "
+                    "WHERE id = %s",
+                    updates,
+                )
+            updated += len(updates)
+        if len(rows) < _REPL_BACKFILL_BATCH:
+            break
     conn.execute(
         "INSERT INTO ah.meta (key, value) VALUES ('repl_context_backfill_v1', now()::text) "
         "ON CONFLICT DO NOTHING"
     )
-    return len(updates)
+    return updated
 
 
 @telemetry.instrument_pass("postpass.pass")
