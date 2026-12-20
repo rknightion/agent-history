@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.27.0](https://github.com/rknightion/agent-history/compare/v0.26.1...v0.27.0) (2026-12-20)
+
+
+### Features
+
+* **antigravity:** parse run_command exit codes, raw_line records, empty reports and notify lag ([#394](https://github.com/rknightion/agent-history/issues/394)) ([ecc8e74](https://github.com/rknightion/agent-history/commit/ecc8e74ea905fd6f15cbb0140f07b8cfb20e3716))
+* **claude:** capture safe action context for blocked REPL tool calls ([#396](https://github.com/rknightion/agent-history/issues/396)) ([ac98b32](https://github.com/rknightion/agent-history/commit/ac98b3297d51e06d0e7a5ced8e09d09c0917521b))
+* **loops:** improve repo attribution and add ah.v_live_loops view ([#398](https://github.com/rknightion/agent-history/issues/398)) ([d695c8d](https://github.com/rknightion/agent-history/commit/d695c8d99348a2f661ccf3756a655312cd426213))
+
+
+### Bug Fixes
+
+* **claude:** harden REPL redaction, ReDoS bounds, PG sanitization, and parser ([#399](https://github.com/rknightion/agent-history/issues/399)) ([794560c](https://github.com/rknightion/agent-history/commit/794560ca4ff6d93c5c8583e9b73ab0c4d9dd402a))
+* **opencode:** skip hooks nested_call rows when native export covers the session ([#393](https://github.com/rknightion/agent-history/issues/393)) ([ab97c08](https://github.com/rknightion/agent-history/commit/ab97c082397cb8a4f1ffe95f2c879b6560c1d111))
+* **schema:** include detail in parse_issue unique key ([#395](https://github.com/rknightion/agent-history/issues/395)) ([6d3122f](https://github.com/rknightion/agent-history/commit/6d3122fab548b3537b87df5fe8299a2e400ea0bb))
+
 ## [0.26.1](https://github.com/rknightion/agent-history/compare/v0.26.0...v0.26.1) (2026-12-19)
 
 
