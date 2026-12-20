@@ -239,6 +239,35 @@ def test_watch_framed_and_receipt_drain_outcomes_link_fail_closed():
             ),
             receipt,
         ),
+        (
+            "pi_watch_read",
+            json.dumps(
+                {
+                    "watch": json.dumps({"command": drain_cmd}),
+                    "read": json.dumps(
+                        {"path": "/tmp/loop-wait/r/receipts/w1.json", "offset": True}
+                    ),
+                    "id": "w1",
+                }
+            ),
+            receipt,
+        ),
+        (
+            "pi_watch_read",
+            json.dumps(
+                {
+                    "watch": json.dumps({"command": drain_cmd}),
+                    "read": json.dumps(
+                        {
+                            "path": "/tmp/loop-wait/r/receipts/w1.json",
+                            "file_path": "/tmp/other.json",
+                        }
+                    ),
+                    "id": "w1",
+                }
+            ),
+            receipt,
+        ),
         ("pi_watch_read", "", receipt),
         ("pi_watch", "", {**receipt, "command": "cat report.json"}),
         (

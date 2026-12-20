@@ -83,12 +83,14 @@ FROM roots r JOIN ah.message m ON m.session_id=r.root AND m.namespace=r.namespac
 WHERE m.ts>=r.launch_ts AND m.ts<r.end_ts AND m.agent='pi'
   AND m.message_class='hook_output' AND m.detail->>'source'='loop-watch'
   AND jsonb_typeof(m.detail->'details'->'receipt')='object'
-  AND jsonb_typeof(m.detail->'details'->'receipt'->'tail')='array'
   AND octet_length((m.detail->'details'->'receipt')::text)<=120000
-  AND EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(m.detail->'details'->'receipt'->'tail') t(line)
-      WHERE strpos(t.line, '"outcomes"') > 0 OR strpos(t.line, '"capacity"') > 0
-  )
+  AND CASE
+      WHEN jsonb_typeof(m.detail->'details'->'receipt'->'tail')='array' THEN EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(m.detail->'details'->'receipt'->'tail') t(line)
+          WHERE strpos(t.line, '"outcomes"') > 0 OR strpos(t.line, '"capacity"') > 0
+      )
+      ELSE FALSE
+  END
 UNION ALL
 SELECT r.run, 'pi_watch_read', rd.ts,
        json_build_object('watch', ws.input_text, 'read', rd.input_text,
@@ -223,14 +225,21 @@ def _decode_watch(raw_args, payload, *, require_match):
         watch_id = meta.get("id")
         watch_args = run_refusals._object(meta.get("watch"))
         read_args = run_refusals._object(meta.get("read"))
-        read_path = read_args.get("path", read_args.get("file_path")) if read_args else None
+        paths = (
+            [read_args[k] for k in ("path", "file_path") if k in read_args]
+            if read_args is not None
+            else []
+        )
+        read_path = paths[0] if len(paths) == 1 else None
+        offset = read_args.get("offset") if read_args is not None else None
         if not (
             isinstance(watch_id, str)
             and watch_id
             and isinstance(read_path, str)
             and read_path.endswith(f"/receipts/{watch_id}.json")
             and read_args is not None
-            and read_args.get("offset") in (None, 1)
+            and not isinstance(offset, bool)
+            and offset in (None, 1)
             and read_args.get("limit") is None
             and run_refusals._command("pi", watch_args) == cmd_str
         ):

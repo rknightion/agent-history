@@ -638,6 +638,32 @@ def test_outcomes_capture_pi_run_drive_drain_across_watch_and_shell(clean, monke
             ),
         ),
     )
+
+    # 5. A malformed loop-watch receipt with a non-array tail must never fail the SQL query.
+    db.execute(
+        "INSERT INTO ah.message (agent,event_uid,session_id,namespace,profile,ts,role,"
+        "message_class,text,detail,content_sha256,byte_length,source_id,byte_offset) "
+        "VALUES ('pi','lw-scalar',%s,'pi-test','test',%s,'user','hook_output',"
+        "'WATCH w-bad (drain): phase=done',%s,'x',1,0,0)",
+        (
+            root_id,
+            AT + timedelta(minutes=26),
+            json.dumps(
+                {
+                    "source": "loop-watch",
+                    "details": {
+                        "id": "w-bad",
+                        "receipt": {
+                            "phase": "done",
+                            "command": drain_cmd,
+                            "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+                            "tail": "not-an-array",
+                        },
+                    },
+                }
+            ),
+        ),
+    )
     db.commit()
 
     monkeypatch.setenv("AGENT_HISTORY_READER_DSN", READER)

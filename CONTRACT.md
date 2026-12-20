@@ -1120,9 +1120,10 @@ while its parent is not yet indexed), one write that creates several `AUTHORITY.
 other path start nothing. A write that amends an existing `AUTHORITY.md` does not start a competing
 run: a prior completed structured read or edit of that exact path by the writing session proves the
 file already existed, and an earlier unclosed run on the same folder in the same profile also vetoes
-a secondary rewrite when the writer does not match a single declared `Root:` harness, is already
-that run's bound executor, or that earlier run has dispatched lanes without this writer closing out
-the folder. Refresh retracts retained duplicate rewrite rows on the same folder, re-projects the
+a secondary rewrite when the authority body names a single non-empty `Root:` harness different from
+the writer, the writer is already that run's bound executor, or that earlier run has dispatched
+lanes and either was handed over, had root activity or lane starts after the write, or this writer
+did not close out the folder. Refresh retracts retained duplicate rewrite rows on the same folder, re-projects the
 surviving run's window and closeout, and re-tags its post-split lanes. One `ah.loop_run` row per folder and root, keyed by the root and the
 first such write's tool I/O uid, has `mode = 'run'`, `protocol` from that write, `naming = 'run'`,
 `goal_path` the `AUTHORITY.md` path, `report_path` the sibling `CLOSEOUT.md` path, `launch_ts` the

@@ -173,12 +173,12 @@ class CloseoutWrite:
     merged_prs: int | None = None
 
 
-_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING2 = re.compile(r"^ {0,3}##(?!#)[ \t]+(.+?)[ \t]*$")
 _TABLE_SEP = re.compile(r":?-{1,}:?")
 _WHOLE_RUN_COL = re.compile(r"whole[ \t]+run(?:\s*\([^)]*\))?", re.IGNORECASE)
 _MERGES_VALUE = re.compile(
-    r"(?:\*\*|__|`)?([0-9]{1,7})(?:\*\*|__|`)?"
+    r"(?:(?P<mark>\*\*|__|`)([0-9]{1,7})(?P=mark)|([0-9]{1,7}))"
     r"(?:[ \t]+(?:merges?|PRs?|pull requests?))?(?:[ \t]*\([^)\r\n]*\))?",
     re.IGNORECASE,
 )
@@ -196,14 +196,21 @@ def _markdown_sections(content: str) -> list[tuple[str, list[str]]]:
     """Level-2 markdown sections as (heading, non-fenced body lines), ignoring fenced code blocks."""
     sections: list[tuple[str, list[str]]] = []
     current: list[str] | None = None
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
     for line in re.split(r"\r?\n", content):
-        marker = _FENCE.match(line)
-        if marker and (fence is None or marker[1] == fence):
-            fence = None if fence else marker[1]
-            continue
         if fence is not None:
+            char, length = fence
+            stripped = line.lstrip(" ")
+            if len(line) - len(stripped) <= 3:
+                run = len(stripped) - len(stripped.lstrip(char))
+                if run >= length and not stripped[run:].strip(" \t"):
+                    fence = None
             continue
+        if opened := _FENCE_OPEN.match(line):
+            marker, info = opened[1], opened[2]
+            if marker[0] != "`" or "`" not in info:
+                fence = (marker[0], len(marker))
+                continue
         if heading := _HEADING2.fullmatch(line):
             current = []
             sections.append((heading[1].strip().casefold(), current))
@@ -225,7 +232,7 @@ def _measures_merges(lines: list[str]) -> tuple[bool, int | None]:
 
     Returns (False, None) on ambiguity or malformed Merges rows so callers fail closed.
     """
-    found: list[int | None] = []
+    found: list[int] = []
     index = 0
     while index < len(lines):
         header = _table_cells(lines[index])
@@ -254,8 +261,10 @@ def _measures_merges(lines: list[str]) -> tuple[bool, int | None]:
             if row and _strip_emphasis(row[0]).casefold() == "merges":
                 if whole_col is None or len(row) != len(header):
                     return False, None
-                match = _MERGES_VALUE.fullmatch(row[whole_col])
-                found.append(int(match[1]) if match else None)
+                match = _MERGES_VALUE.fullmatch(_strip_emphasis(row[whole_col]))
+                if match is None:
+                    return False, None
+                found.append(int(match[2] or match[3]))
     if len(found) > 1:
         return False, None
     return True, (found[0] if found else None)

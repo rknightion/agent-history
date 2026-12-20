@@ -332,6 +332,53 @@ def test_merge_count_requires_a_unique_explicit_landed_total(report, expected):
             ),
             None,
         ),
+        # Malformed Measures Merges cell must fail closed rather than falling back to Landed.
+        (
+            (
+                "## Landed\n- 85 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | 84? | 36 (12/h) |\n"
+            ),
+            None,
+        ),
+        (
+            (
+                "## Landed\n- 85 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | 3.826/h | 36 (12/h) |\n"
+            ),
+            None,
+        ),
+        (
+            (
+                "## Landed\n- 85 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | unknown | 36 (12/h) |\n"
+            ),
+            None,
+        ),
+        (
+            (
+                "## Landed\n- 85 PRs merged.\n\n## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | - | 36 (12/h) |\n"
+            ),
+            None,
+        ),
+        # Mismatched emphasis/code delimiters must be rejected.
+        (
+            (
+                "## Measures\n\n"
+                "| Metric | Target | Whole run | Busiest three hours |\n"
+                "| --- | --- | --- | --- |\n"
+                "| Merges | - | **19__ | 8 (2.7/h) |\n"
+            ),
+            None,
+        ),
         # Missing Whole run column, rate-only cell, dash, duplicate row, other metric or wrong section fail closed.
         (
             "## Measures\n\n| Metric | Busiest three hours |\n| --- | --- |\n| Merges | 36 (12/h) |\n",
@@ -365,6 +412,22 @@ def test_merge_count_requires_a_unique_explicit_landed_total(report, expected):
         ),
         (
             "## Notes\n\n```markdown\n## Measures\n| Metric | Whole run |\n| --- | --- |\n| Merges | 5 |\n```\n",
+            None,
+        ),
+        # A 4-backtick block is not closed by a 3-backtick inner fence.
+        (
+            (
+                "## Notes\n\n````markdown\n```\n## Measures\n"
+                "| Metric | Whole run |\n| --- | --- |\n| Merges | 5 |\n````\n"
+            ),
+            None,
+        ),
+        # A fence line with an info string does not close an open fenced block.
+        (
+            (
+                "## Notes\n\n```markdown\n```notclose\n## Measures\n"
+                "| Metric | Whole run |\n| --- | --- |\n| Merges | 5 |\n```\n"
+            ),
             None,
         ),
     ],
