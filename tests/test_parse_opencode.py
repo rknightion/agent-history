@@ -591,6 +591,45 @@ def test_newer_opencode_timeout_column_and_blob_ref_v2_table_raise_no_drift(tmp_
     assert _drift(store) == []
 
 
+def test_opencode_session_asset_table_raises_no_drift(tmp_path):
+    columns = [
+        "id",
+        "session_id",
+        "message_id",
+        "seq",
+        "position",
+        "call_id",
+        "source",
+        "type",
+        "mime",
+        "name",
+        "key",
+        "blob_id",
+        "path",
+        "environment_id",
+        "bytes",
+        "width",
+        "height",
+        "duration_ms",
+        "text",
+        "time_created",
+        "time_updated",
+    ]
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "schema",
+            oc.ROOT,
+            oc.T0 + 1,
+            "schema",
+            tables={**SCHEMA_250, "session_asset": columns},
+            opencodeVersion="2.6.6",
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == []
+
+
 def test_unknown_session_column_is_one_issue_per_file_and_column(tmp_path):
     first = oc.session(oc.ROOT, oc.T0)
     first["session"]["time_teleported"] = 5
