@@ -662,6 +662,7 @@ parser fix reparses history.
 | File | Writer | Role | Parser |
 |---|---|---|---|
 | `<conversationId>.agy.jsonl` | the capture, from agy's `transcript_full.jsonl` | `antigravity_raw` | `parse_antigravity.AntigravityParser` |
+| `<conversationId>.fork-<machine>-<12 hex>.agy.jsonl` | diverged fork settled beside the canonical raw file (machine segment optional) | `antigravity_raw` | `parse_antigravity.AntigravityParser` (session keyed by full file stem, `fork` continuation to `<conversationId>`) |
 | `<conversationId>.jsonl`, `<root>/subagents/agent-<conversationId>.jsonl` | the retired Claude-shaped converter | `main`, `subagent` | the Claude parser, until superseded |
 
 Every line is an envelope `{"format": "agy.raw.v1", "record", "key", "uuid", "capturedAt",

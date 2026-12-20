@@ -46,6 +46,7 @@ from .model import (
     ArtifactRow,
     AttachmentRow,
     CompactionRow,
+    ContinuationRow,
     FileContext,
     FileTouchRow,
     GitEventRow,
@@ -74,7 +75,8 @@ SUFFIX = ".agy.jsonl"
 # 3: CHECKPOINT records compaction pre_tokens and compaction LlmCallRow usage.
 # 4: the session's model_provider, named from its latest planner model.
 # 5: run_command exit_code parsing and empty subagent_report rows.
-PARSER_VERSION = "5"
+# 6: forked .agy.jsonl files ingest as distinct sessions with fork continuations.
+PARSER_VERSION = "6"
 
 # agy records no provider, only each planner response's model id. The id's family names the vendor
 # that serves it; a family not listed leaves the provider unset rather than guessing.
@@ -149,6 +151,10 @@ RESULT_OUTCOME = {
 SPAWNS_MAX = 1024
 
 CONVERSATION_ID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{7,95}$")
+# Diverged copy settled under `<conversationId>.fork-<machine>-<12 hex>.agy.jsonl` (or without a
+# machine segment): records keep the original `conversationId`, while the catalogue keys the fork
+# under its full file stem and records a `fork` continuation back to the origin conversation.
+FORK_STEM = re.compile(r"^([0-9A-Za-z][0-9A-Za-z_-]*)\.fork-(?:[A-Za-z0-9_-]+-)?[0-9a-f]{12}$")
 USER_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 SYSTEM_MSG_WRAPPER = re.compile(
     r"<SYSTEM_MESSAGE>\s*(\[Message\]\s.*)\s*</SYSTEM_MESSAGE>", re.DOTALL
@@ -240,6 +246,9 @@ class AntigravityParser:
     def __init__(self, ctx: FileContext, state: dict[str, Any]) -> None:
         self.ctx = ctx
         self.sid = ctx.rel_path.rsplit("/", 1)[-1].removesuffix(SUFFIX)
+        fork = FORK_STEM.fullmatch(self.sid)
+        self.fork_origin = fork[1] if fork else None
+        self.expected_conv_id = self.fork_origin or self.sid
         self.key = SessionKey(AGENT, self.sid, "")
         self.s: dict[str, Any] = {
             "max": -1,  # highest step index interpreted
@@ -252,12 +261,14 @@ class AntigravityParser:
             "version": None,
             "issues": [],  # "<kind>:<detail>" already reported in this file
             "last_iso": None,
+            "fork_linked": False,
         }
         self.s.update(state or {})
         self.reparse = False
         self._fold: dict[int, tuple[dict[str, Any], LinePos, datetime | None]] = {}
         self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
         self._touched = False
+        self._fork_seen: tuple[int, datetime | None] | None = None
         self._first: datetime | None = None
         self._last: datetime | None = None
         self._first_human: datetime | None = None
@@ -279,11 +290,13 @@ class AntigravityParser:
             self._issue(rows, pos, "unknown_type", f"record/{kind}")
             self._count(kind or "?", "", record, captured)
             return rows
-        if record.get("conversationId") != self.sid:
+        if record.get("conversationId") != self.expected_conv_id:
             rows.append(ParseIssueRow(pos.byte_offset, "session_mismatch", pos.line_number))
             return rows
         body = record.get(RECORDS[kind])
         self._touched = True
+        if self.fork_origin is not None and self._fork_seen is None and not self.s["fork_linked"]:
+            self._fork_seen = (pos.byte_offset, captured)
         if kind == "step":
             step = body if isinstance(body, dict) else None
             index = step.get("step_index") if step is not None else None
@@ -353,7 +366,25 @@ class AntigravityParser:
                     last_human_at=self._last_human,
                 )
             )
+            if not self.reparse and self.fork_origin is not None and not self.s["fork_linked"]:
+                when = self._first or (self._fork_seen[1] if self._fork_seen else None) or fallback
+                if when is not None:
+                    fork_offset = self._fork_seen[0] if self._fork_seen else 0
+                    rows.append(
+                        ContinuationRow(
+                            AGENT,
+                            self.sid,
+                            self.fork_origin,
+                            "fork",
+                            self.key,
+                            when,
+                            fork_offset,
+                            "fork_filename",
+                        )
+                    )
+                    self.s["fork_linked"] = True
         self._touched = False
+        self._fork_seen = None
         self._first = self._last = self._first_human = self._last_human = None
         return rows
 
@@ -470,7 +501,11 @@ class AntigravityParser:
         if index == 0 and kind == "SYSTEM_MESSAGE":
             parsed = parse_message(step.get("content"))
             sender = parsed[0] if parsed else None
-            if sender and sender not in ("system", self.sid) and CONVERSATION_ID.match(sender):
+            if (
+                sender
+                and sender not in ("system", self.sid, self.fork_origin)
+                and CONVERSATION_ID.match(sender)
+            ):
                 self.s["parent"] = sender
         handler = {
             "USER_INPUT": self._user,
