@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.0](https://github.com/rknightion/agent-history/compare/v0.27.0...v0.28.0) (2026-12-20)
+
+
+### Features
+
+* **antigravity:** ingest forked .agy.jsonl files as fork continuations ([#402](https://github.com/rknightion/agent-history/issues/402)) ([a1365f2](https://github.com/rknightion/agent-history/commit/a1365f2321e7fa6d44949068afca7c92f3f8fda6))
+
+
+### Performance Improvements
+
+* **schema:** index source_id across all loader-owned tables ([#400](https://github.com/rknightion/agent-history/issues/400)) ([17cfcc8](https://github.com/rknightion/agent-history/commit/17cfcc8d6e46af07e810a7a44658755bf855d120))
+
 ## [0.27.0](https://github.com/rknightion/agent-history/compare/v0.26.1...v0.27.0) (2026-12-20)
 
 
