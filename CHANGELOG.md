@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.1](https://github.com/rknightion/agent-history/compare/v0.28.0...v0.28.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **loops:** keep authority rewrites from splitting runs, parse Measures merges and capture drain outcomes ([#407](https://github.com/rknightion/agent-history/issues/407)) ([c2c5f38](https://github.com/rknightion/agent-history/commit/c2c5f389745adb8223b7fcd38d8d935592b344d7))
+
+
+### Documentation
+
+* optimise README and architecture diagram for GitHub discoverability ([#403](https://github.com/rknightion/agent-history/issues/403)) ([eed1235](https://github.com/rknightion/agent-history/commit/eed1235beaaa7b51a049c77df6f3fd8f4301f5d3))
+
 ## [0.28.0](https://github.com/rknightion/agent-history/compare/v0.27.0...v0.28.0) (2026-12-20)
 
 
