@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/rknightion/agent-history/compare/v0.28.1...v0.28.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **accounting:** resolve chained pi resumes to the original lane ([#408](https://github.com/rknightion/agent-history/issues/408)) ([b401994](https://github.com/rknightion/agent-history/commit/b401994a578c1db31246b6b27dab799eda4b017b))
+
 ## [0.28.1](https://github.com/rknightion/agent-history/compare/v0.28.0...v0.28.1) (2026-12-20)
 
 
