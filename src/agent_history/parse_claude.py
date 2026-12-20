@@ -103,7 +103,9 @@ File touches (FileTouchRow, touch_uid "<call_uid>:0", written once at the call):
   in tool_io.result_json. Glob/Grep are searches, not touches.
 Continuations (ContinuationRow): `continued-in` -> (child continuedInSessionId, parent this
   session, kind resume); a main-file record whose sessionId differs from the path -> (child path
-  session, parent that id, kind other, evidence sessionId_mismatch); fork-context-ref with a
+  session, parent that id, kind other, evidence sessionId_mismatch); a main file named
+  `<id>.fork-<machine>-<12 hex>` whose records carry `<id>` gets that same link and no
+  session_mismatch issue; fork-context-ref with a
   parentSessionId other than the path session -> kind fork. Resumes that copy history into a new
   file without a marker, /clear and cross-file compaction are not visible to a per-file parser.
 """
@@ -191,6 +193,9 @@ KNOWN_TYPES = {
     "call-started",
 }
 DERIVED_VIA = {"clear": "clear", "compact": "compaction_continuation"}
+# The file stem of a diverged copy of a transcript: `<stem>.fork-<machine>-<12 hex>`. Its records
+# keep the original sessionId.
+FORK_STEM = re.compile(r"(.+)\.fork-[A-Za-z0-9-]+-[0-9a-f]{12}")
 PENDING_EVENTS_MAX = 64
 SPAWN_TOOLS = {"Agent", "Task"}
 COLLAB_TOOLS = {"Agent", "Task", "SendMessage", "SubagentHandback", "StructuredOutput", "Workflow",
@@ -295,10 +300,13 @@ class ClaudeParser:
         s.setdefault("spawn_kind", None)
         s.setdefault("first_user_seen", False)
         s.setdefault("mismatch", False)
+        s.setdefault("fork_linked", False)
         s.setdefault("after_cmd", None)       # v4: 'skill' | 'slash_command' until its expansion line
         s.setdefault("brief_seen", False)     # v4: a subagent file's first non-meta user line was seen
         self.role = ctx.file_role
         self.sid, self.aid, self.wf_id = self._path_ids(ctx)
+        fork = FORK_STEM.fullmatch(self.sid) if self.role == "main" else None
+        self.fork_origin = fork[1] if fork else None
         self.key = SessionKey(self.agent, self.sid, self.aid or "")
         self.kprefix = f"{self.sid}/{self.aid or ''}"
         self._reset_batch()
@@ -590,16 +598,23 @@ class ClaudeParser:
         b = self.b
         b["seen"] = True
         sid = rec.get("sessionId")
-        if (isinstance(sid, str) and sid and sid != self.sid and not self.s["mismatch"]
-                and rec.get("type") != "derived-from"):
-            self.s["mismatch"] = True
-            out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
-                                     line_number=pos.line_number, detail="sessionId differs from path"))
-            when = ts or parse_ts(self.s.get("last_ts"))
-            if self.role == "main" and when is not None:
-                out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=sid, kind="other",
-                                           session=self.key, ts=when, byte_offset=pos.byte_offset,
-                                           evidence="sessionId_mismatch"))
+        if isinstance(sid, str) and sid and sid != self.sid and rec.get("type") != "derived-from":
+            # A fork file links to its original without an issue, and latches apart from a real
+            # mismatch so that a later foreign sessionId is still reported.
+            forked = sid == self.fork_origin
+            latch = "fork_linked" if forked else "mismatch"
+            if not self.s[latch]:
+                self.s[latch] = True
+                if not forked:
+                    out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
+                                             line_number=pos.line_number,
+                                             detail="sessionId differs from path"))
+                when = ts or parse_ts(self.s.get("last_ts"))
+                if self.role == "main" and when is not None:
+                    out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=sid,
+                                               kind="other", session=self.key, ts=when,
+                                               byte_offset=pos.byte_offset,
+                                               evidence="sessionId_mismatch"))
         if rec.get("type") in ("user", "assistant", "attachment", "system") and not sid:
             out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="missing_field",
                                      line_number=pos.line_number, detail="sessionId"))

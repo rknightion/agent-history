@@ -1885,3 +1885,60 @@ def test_repl_tool_call_populates_redacted_action_meta_and_merges_permission_out
     # tool_io stays unredacted per CONTRACT.md.
     io_normal = one(store, "tool_io", io_uid="toolu_repl_normal")
     assert gh_tok in io_normal["input_text"]
+
+
+FORK_ORIGIN = "22222222-2222-4222-8222-222222222222"
+FORK_STEM = f"{FORK_ORIGIN}.fork-host-a-0123456789ab"
+FOREIGN = "33333333-3333-4333-8333-333333333333"
+
+
+def parse_named(tmp_path, stem: str, sids: list[str], batch_lines: int) -> MemStore:
+    path = tmp_path / f"{stem}.jsonl"
+    path.write_text("".join(
+        json.dumps({"type": "user", "sessionId": sid, "uuid": f"u-name-{n}",
+                    "timestamp": f"2026-12-01T10:00:0{n}Z",
+                    "message": {"role": "user", "content": "synthetic"}}) + "\n"
+        for n, sid in enumerate(sids)))
+    store = MemStore()
+    ctx_file = FileContext(str(path), f"claude-test/projects/-p/{stem}.jsonl", "claude-test",
+                           "claude", "test", None, "main")
+    run_file(ClaudeParser, ctx_file, store, batch_lines=batch_lines)
+    return store
+
+
+def mismatches(store: MemStore) -> list[int | None]:
+    return [i.line_number for i in store.issues if i.kind == "session_mismatch"]
+
+
+def links(store: MemStore) -> set[tuple[str, str, str, str]]:
+    return {(r["child_uid"], r["parent_uid"], r["kind"], r["evidence"])
+            for r in store.rows("session_continuation")}
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_fork_file_name_is_not_a_session_mismatch(tmp_path, batch_lines):
+    store = parse_named(tmp_path, FORK_STEM, [FORK_ORIGIN, FORK_ORIGIN], batch_lines)
+    assert mismatches(store) == []
+    assert links(store) == {(FORK_STEM, FORK_ORIGIN, "other", "sessionId_mismatch")}
+    assert {r["session"].session_uid for r in store.rows("session")} == {FORK_STEM}
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_fork_file_still_reports_a_real_session_mismatch(tmp_path, batch_lines):
+    store = parse_named(tmp_path, FORK_STEM, [FORK_ORIGIN, FOREIGN, FOREIGN], batch_lines)
+    assert mismatches(store) == [2]
+    assert (FORK_STEM, FORK_ORIGIN, "other", "sessionId_mismatch") in links(store)
+
+
+@pytest.mark.parametrize("stem", [
+    FORK_ORIGIN[:-1] + "9",                        # an ordinary file under another name
+    f"{FORK_ORIGIN}.fork-0123456789ab",            # no machine
+    f"{FORK_ORIGIN}.fork-host-a-0123456789a",      # 11 hex
+    f"{FORK_ORIGIN}.fork-host-a-0123456789abc",    # 13 hex
+    f"{FORK_ORIGIN}.fork-host-a-0123456789AB",     # upper case
+    f"{FORK_STEM}.copy",                           # suffix not last
+])
+def test_other_file_names_still_report_a_session_mismatch(tmp_path, stem):
+    store = parse_named(tmp_path, stem, [FORK_ORIGIN], 5000)
+    assert mismatches(store) == [1]
+    assert links(store) == {(stem, FORK_ORIGIN, "other", "sessionId_mismatch")}
