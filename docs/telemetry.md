@@ -1,0 +1,197 @@
+---
+description: Turn on OpenTelemetry export for agent-history, see the traces, logs and metric families it emits, and load the Grafana dashboards and alert rules.
+---
+
+# Telemetry and dashboards
+
+agent-history can export OpenTelemetry metrics, traces and logs over OTLP, and the repository ships Grafana dashboards and alert rules built on them. Export is off until you configure an endpoint. This page covers how to turn it on, what is emitted, and how to load the dashboards and rules.
+
+Telemetry is content-free. It carries counts, durations, fixed enums and identifiers, and never transcript text, SQL, paths or exception messages. Metrics are published only over OTLP: nothing serves a `/metrics` endpoint.
+
+## Turn on export
+
+Export needs the optional `otel` extra. The Compose image has it. For a host install, use `uv tool install '.[otel]'` from a checkout.
+
+A signal is exported only when its endpoint is set.
+
+| Variable | Effect |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL. Enables traces, metrics and logs. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Enable only that signal. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Request headers such as authentication, read by the OpenTelemetry SDK. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` and the per-signal forms | Must be `http/protobuf`, the default. Any other value turns export off. |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` and the per-signal forms | Export timeout in seconds. The value is held between 0.01 and 10. |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | Leave unset or set to `CUMULATIVE`. Any other value switches metric publication off. |
+
+`OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` are ignored. The resource holds only `service.name`, `service.version` and the SDK's name, language and version, so operator environment never reaches an exported resource.
+
+The Compose file passes only `AGENT_HISTORY_*` variables to the workers. Add the `OTEL_*` variables to the `indexer` service yourself, for example in a `compose.override.yml`:
+
+```yaml
+services:
+  indexer:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: https://otlp.example.com/otlp
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS}
+```
+
+Set the endpoint to your own OTLP receiver, and keep the credentials in `.env`.
+
+### Metric collection
+
+Metrics come from collectors that run inside the periodic indexer (`index --every`), on their own thread, every `[exporter] refresh_interval` seconds (15 by default). A slow or failing index pass never stops metrics, and a failing collector never fails an index pass.
+
+Collection starts only when the `otel` extra is installed and a metrics endpoint is set. A one-shot `index` never collects. Set `[exporter] state_dir` to a writable directory: it holds the counter offsets and efficiency state that keep counters correct across restarts. If collection cannot start, the indexer keeps indexing, prints `metric collection disabled (config)` and emits a `telemetry.configuration.invalid` log. The `agent-history-metrics-stale` alert rule catches a collection that is absent or no longer completes runs.
+
+By default the collectors are `archive`, `catalogue`, `runs`, `efficiency` and `self`. Of these, `efficiency` reads transcript contents from the configured sources to classify model calls. Archive collection reads file metadata and receipts, and catalogue collection reads database aggregates. Neither reads transcript content. To run without the `efficiency` collector, set `[exporter] collectors` explicitly, for example `["archive", "catalogue", "self"]`.
+
+The catalogue collector runs its cheap sections on every refresh. The table-scanning sections (sources, lag, parse issues, links, embedding counts and loop health) recompute only when a table they read has changed, at most once every 60 seconds, and in any case after 15 minutes. A value can lag a committed change by about a minute, and by 15 minutes at worst.
+
+Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness.
+
+## Services
+
+Every worker has a fixed `service.name`.
+
+| Command | `service.name` |
+| --- | --- |
+| `index`, including `--every` | `agent-history-index` |
+| `postpass` run on its own | `agent-history-postpass` |
+| `embed` | `agent-history-embed` |
+| `enrich` | `agent-history-enrich` |
+| `collect-git` | `agent-history-collect-git` |
+| `collect` and `agent-history-collect` | `agent-history-collect` |
+
+A post-pass run inside an index pass reports as `agent-history-index`. The metric families are published under `agent-history-index`.
+
+## Traces
+
+Each pass is one internal span. A pass ends before the worker sleeps, so no span covers an idle interval.
+
+| Span | Pass |
+| --- | --- |
+| `index.pass` | One index pass. |
+| `postpass.pass` | A post-pass. |
+| `embed.pass` | One embedding pass. |
+| `enrich.pass` | One enrichment pass. |
+| `collect_git.pass` | One `collect-git` run. |
+| `collect.pass` | One `collect` run. |
+
+Span attributes are limited to an allowlist: `agent_history.outcome` (`success`, `skipped` or `error`), `agent_history.skip_reason`, `error.type`, `agent_history.config_key` (the fixed key of a failed configuration), integer counts such as files, lines, rows and errors, and a duration. A failed span has status `ERROR` with no description.
+
+Embedding and enrichment requests also emit client spans and the GenAI histograms `gen_ai.client.operation.duration` and `gen_ai.client.token.usage`, using the released OpenTelemetry GenAI conventions. They record the model identifier, the provider as `openai-compatible`, token usage when the response states it, and the outcome. They never record input text, vectors, response bodies, headers or URLs. The enricher also counts `agent_history.enrich.steps` and `agent_history.enrich.cost`.
+
+## Logs
+
+Logs are a small set of fixed events, not a copy of the worker output. Each has a constant body equal to its name.
+
+| Event | Severity | Meaning |
+| --- | --- | --- |
+| `worker.pass.completed` | INFO | A pass finished. |
+| `worker.pass.skipped` | INFO | A pass was skipped, for example because another run held the lock. |
+| `worker.pass.failed` | ERROR | A pass failed. |
+| `outbound.call.failed` | ERROR | An outbound call failed, with a bounded category and any HTTP status. |
+| `telemetry.configuration.invalid` | WARN | The telemetry or collection configuration is invalid. |
+| `telemetry.export.failed` | ERROR | A metric family could not be exported. |
+
+Worker console output still goes to standard output and error. It is not duplicated into OTLP.
+
+## Metrics
+
+Families fall into five groups. The list is not exhaustive; query your backend for the full set under the `agent_history_`, `agent_sessions_` and `agent_efficiency_` prefixes.
+
+### Index and embedding runs
+
+These describe the latest run, not lifetime totals.
+
+- `agent_history_run_success`, `agent_history_run_duration_seconds`, `agent_history_lock_held`, `agent_history_run_files` (label `result`), `agent_history_run_lines`, `agent_history_run_rows` and `agent_history_last_success_timestamp_seconds`.
+- `agent_history_embed_run_success`, `agent_history_embed_run_duration_seconds`, `agent_history_embed_run_items`, `agent_history_embed_run_chunks`, `agent_history_embed_run_api_inputs`, `agent_history_embed_run_cached_inputs`, `agent_history_embed_run_tokens`, `agent_history_embed_run_skipped` (label `reason`), `agent_history_embed_last_success_timestamp_seconds` and `agent_history_embed_last_failure_reason` (label `reason`).
+- `agent_history_embed_gc_*` for the embedding vector garbage collection.
+
+### Catalogue state
+
+- `agent_history_sources` (label `status`): source files by status.
+- `agent_history_lag_bytes`, `agent_history_nul_tail_bytes` and `agent_history_actionable_lag_bytes`: unindexed source bytes, the part that is an invalid NUL-only tail, and the remainder.
+- `agent_history_parse_issues_total` (label `kind`): current parse issues by kind. It is a gauge despite its name.
+- `agent_history_unresolved_links` (label `kind`): `spawn_child` and `session_root`.
+- `agent_history_dirty_sessions`, `agent_history_rows` (label `table`, an estimate), `agent_history_recent_sessions` (label `machine_state`).
+- `agent_history_embed_pending_messages` (chunks awaiting embeddings), `agent_history_embed_failed_inputs` and `agent_history_embed_vectors`.
+
+### Loop health
+
+`agent_history_loop_health_*` gauges describe the latest completed loop per canonical repository and root harness (`pi`, `claude` or `codex`). They carry only the labels `repo` and `harness`, never a loop, session or task. Missing evidence removes a sample rather than publishing zero. See [Completed-loop health observations](https://github.com/rknightion/agent-history/blob/main/docs/loop-health.md) for the definitions.
+
+### Storage and archive
+
+- `agent_sessions_storage_*`, `agent_sessions_filesystem_bytes`, `agent_sessions_filesystem_inodes` and `agent_sessions_hot_retention_eligible_*`: files, bytes and age of the transcript tiers, with labels such as `tier`, `namespace`, `agent` and `machine`.
+- `agent_sessions_archive_*` and `agent_sessions_cold_nfs_mounted`: cold archive receipts, versions and mounts. Configured archive namespaces emit zero file and byte series for empty hot and cold tiers.
+
+### Collector self-health
+
+`agent_sessions_metrics_collection_success`, `agent_sessions_metrics_collection_runs_total`, `agent_sessions_metrics_collection_failures_total`, `agent_sessions_metrics_collection_duration_seconds`, `agent_sessions_metrics_last_success_timestamp_seconds`, and per-section `agent_sessions_metrics_section_*` gauges (label `section`). `agent_history_exporter_collection_duration_seconds` and `agent_history_exporter_collection_errors_total` carry a `collector` label.
+
+### Efficiency
+
+`agent_efficiency_*` counters are derived from the transcripts and carry `agent` and `namespace` labels. Among them:
+
+- `agent_efficiency_llm_calls_total` (labels `role`, `trigger`), `agent_efficiency_input_tokens_total`, `agent_efficiency_output_tokens_total`, `agent_efficiency_model_calls_total` and `agent_efficiency_model_seconds_total`.
+- `agent_efficiency_time_seconds_total` (label `state`), `agent_efficiency_poll_calls_total`, `agent_efficiency_poll_seconds_total`, `agent_efficiency_wait_requests_total` and `agent_efficiency_wait_timeout_ms_total`.
+- `agent_efficiency_tool_calls_total`, `agent_efficiency_tool_failures_total`, `agent_efficiency_spawns_total`, `agent_efficiency_spawn_errors_total`, `agent_efficiency_compactions_total`, `agent_efficiency_turn_errors_total`, `agent_efficiency_git_pushes_total`, `agent_efficiency_interventions_total`.
+- `agent_efficiency_lane_seconds` and `agent_efficiency_first_spawn_seconds` are histograms published as their `_bucket`, `_count` and `_sum` components, each a cumulative counter.
+- `agent_efficiency_malformed_records_total` counts complete transcript records the parser could not read. It is zero until one is seen and carries no record content.
+- Gauges such as `agent_efficiency_rate_limit_used_percent`, `agent_efficiency_context_fill_ratio`, `agent_efficiency_active_threads` and `agent_efficiency_roots_without_lanes`.
+
+Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
+
+### Label values
+
+A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an explicit list of public model identifiers: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
+
+### Names in your backend
+
+A backend can translate metric names. Grafana Cloud maps `service.name` to the `job` label and appends a unit suffix to some names. A gauge with unit `1` gains `_ratio`, so `agent_history_run_success` is `agent_history_run_success_ratio`. `agent_efficiency_wait_timeout_ms_total` becomes `agent_efficiency_wait_timeout_ms_milliseconds_total`, and the histogram components gain `_total`, as in `agent_efficiency_lane_seconds_bucket_total`. The alert rules select those stored names.
+
+## Dashboards
+
+The repository holds two generated Grafana dashboards in [`dashboards/`](https://github.com/rknightion/agent-history/tree/main/dashboards).
+
+| File | UID | Data sources |
+| --- | --- | --- |
+| `agent-history.json` | `agent-history` | A PostgreSQL data source named `agent-history`, plus `grafanacloud-prom` and `grafanacloud-logs`. SQL over the catalogue with metric panels, including a Loop health tab. |
+| `agent-session-archive.json` | `agent-session-archive` | A Prometheus data source chosen by the `datasource` variable (default `grafanacloud-prom`), `grafanacloud-logs` and `grafanacloud-traces`. Health, capacity, worker pipeline, embedding provider and efficiency. |
+
+Create data sources with these names, or change the constants at the top of the generator scripts and regenerate the files. Point the PostgreSQL data source at the `ah_reader` role, not the writer.
+
+Both files are Grafana App Platform `dashboard.grafana.app/v2` resources. Their folder annotation is the placeholder `REPLACE_WITH_FOLDER_UID`. Create a folder, replace the placeholder with its UID, then push the files with `gcx`, the Grafana command-line client:
+
+```sh
+gcx resources validate -p <directory> --context <context>
+gcx resources push -p <directory> --context <context> --on-error abort
+```
+
+The catalogue dashboard has a presentation mode that hides private project and host names. Its redaction pattern holds the token `__AH_PRIVATE_TERMS__` in the committed file. The project's own publishing workflow substitutes a `|`-separated lowercase list of terms to hide. Do the same with your own list before you share screenshots, or the pattern hides nothing. Other panels, such as the Loop health tab, show real repository names even in presentation mode.
+
+The dashboards are generated by `grafana/build_catalogue_dashboard.py` and `grafana/build_archive_dashboard.py`. Do not edit the JSON by hand.
+
+## Alert rules
+
+[`alerts/grafana-managed/`](https://github.com/rknightion/agent-history/tree/main/alerts/grafana-managed) holds 16 generated alert rules as `rules.alerting.grafana.app/v0alpha1` resources. They read the stored metric names with `job="agent-history-index"` from a data source with the UID `grafanacloud-prom`. Replace `REPLACE_WITH_FOLDER_UID` in the folder annotation and label, then push them with `gcx` as above.
+
+| Rule | Fires when |
+| --- | --- |
+| `agent-history-index-stale` | No successful index pass for 1800 seconds. Critical. |
+| `agent-history-index-run-failed` | The latest index run did not succeed. |
+| `agent-history-index-lag-stuck` | Unindexed source bytes have not cleared for an hour. |
+| `agent-history-metrics-stale` | The metric collection stopped or is absent. Critical. |
+| `agent-history-collection-runtime-high` | A metric collection takes more than 60 seconds. |
+| `agent-history-collector-section-failing` | A collector section keeps failing. |
+| `agent-history-embed-run-failed` | The latest embedding run failed. |
+| `agent-history-embed-stale-pending` | No embedding success for an hour while chunks are pending. Critical. |
+| `agent-history-sessions-machine-missing` | More than half of recent sessions in shared namespaces have no machine. |
+| `agent-history-hot-filesystem-pressure`, `agent-history-cold-filesystem-pressure` | Hot tier above 85 percent used, cold tier above 90 percent. |
+| `agent-history-hot-retention-backlog` | The oldest hot file is older than 7905600 seconds. |
+| `agent-history-cold-nfs-unavailable` | The cold archive is not on NFS. Critical. |
+| `agent-history-archive-stale` | The latest archive receipt is more than 129600 seconds old. |
+| `agent-history-archive-job-failed`, `agent-history-archive-timer-inactive` | The `agent-session-archive` systemd service failed, or its timer is inactive. |
+
+The last two rules read systemd unit state from a node exporter job named `agent-sessions`, and the archive rules assume a cold archive tier. This repository provides neither, so remove the rules you do not use.

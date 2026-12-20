@@ -11,6 +11,8 @@ schema (`ah`), so you can run BM25 and optional hybrid vector search, trace tool
 audit model-call efficiency across long-running roots, export OpenTelemetry metrics, and let agents
 query past sessions through a hardened read-only MCP server.
 
+Full documentation is at <https://m7kni.io/agent-history/>.
+
 It parses session files written by Claude Code (`~/.claude/projects`), the Codex CLI
 (`~/.codex/sessions`), the pi coding agent (`~/.pi/agent/sessions`, including pi-subagents
 children), OpenCode (`opencode-` spool files) and Antigravity (`antigravity-` raw captures), and
@@ -356,6 +358,7 @@ and captured only in a private environment.
 
 | Document | Covers |
 | --- | --- |
+| [m7kni.io/agent-history](https://m7kni.io/agent-history/) | The published documentation: getting started, configuration, sources, MCP server, search and SQL, telemetry, operations, privacy |
 | [CONTRACT.md](CONTRACT.md) | Unredacted storage policy, parser mappings, schema contracts, rebuild safety and loop lifecycle rules |
 | [config.example.toml](config.example.toml) | Annotated configuration reference for sources, cold archives, contexts, git, enrichment and telemetry |
 | [docs/catalogue-queries.md](docs/catalogue-queries.md) | Read-only SQL comparison queries for `ah_reader` connections |

@@ -7,3 +7,11 @@ dist/
 *.egg-info/
 .env
 .pi/
+
+# Hub-injected documentation build files (m7kni-net-site)
+zensical.toml
+docs/overrides/
+docs/stylesheets/
+docs/javascripts/
+docs/fonts/
+docs/assets/
