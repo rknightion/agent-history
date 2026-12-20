@@ -174,7 +174,8 @@ BEGIN
           ON i.agent = 'pi' AND i.call_uid = t.call_uid AND i.session_id = owner_id
           AND i.source_id = file_id AND i.kind = 'call' AND i.tool_name = 'subagent'
         WHERE t.agent = 'pi' AND t.tool_name = 'subagent' AND t.meta->>'action' = 'resume'
-          AND t.session_id = owner_id AND t.source_id = file_id AND t.meta->>'run_id' = run_id;
+          AND t.session_id = owner_id AND t.source_id = file_id
+          AND left(t.meta->>'run_id', 64) = left(run_id, 64) AND t.meta->>'run_id' = run_id;
         IF matches = 0 THEN RETURN run_id; END IF;
         IF matches <> 1 OR prior IS NULL OR prior !~ '^[A-Za-z0-9][A-Za-z0-9_.-]*$'
            OR prior = ANY(seen) THEN RETURN NULL; END IF;

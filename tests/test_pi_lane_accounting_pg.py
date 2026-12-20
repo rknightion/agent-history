@@ -1,10 +1,11 @@
 """pi lane accounting through normal indexing and the real read-only exporter."""
 
 import json
+import random
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark  # noqa: F401
+from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark, session  # noqa: F401
 
 from agent_history import cli, load, reader
 
@@ -420,3 +421,33 @@ def test_chained_single_resumes_account_only_native_detail(clean, tmp_path):  # 
 
     child.write_text(json.dumps(header) + "\n")
     assert accounted() == (4, 4, 4)
+
+
+def test_long_resume_ids_survive_migration_and_new_writes(clean):  # noqa: F811
+    owner = session(clean, OWNER, agent="pi")
+    # An incompressible id exceeds a B-tree entry. Two alike prefixes must stay distinct.
+    prefix = random.Random(7).randbytes(2500).hex()
+
+    def insert(uid, prior):
+        meta = {"action": "resume", "mode": "single", "run_id": prefix + uid}
+        clean.execute(
+            "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,outcome,source_id,byte_offset,meta) "
+            "VALUES ('pi',%s,%s,'subagent','ok',0,0,%s)",
+            (uid, owner, json.dumps(meta)),
+        )
+        clean.execute(
+            "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+            "ts,input_text,source_id,byte_offset) VALUES ('pi',%s,%s,'synthetic','test','call',"
+            "'subagent',%s,%s,%s,0,0)",
+            (uid, owner, uid, AT, json.dumps({"action": "resume", "id": prior})),
+        )
+
+    clean.execute("DROP INDEX ah.tool_call_pi_resume_idx")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:086_pi_resume_accounting.sql'")
+    insert("before", RUN)
+    load.apply_schema(clean, force=True)
+    insert("after", REVIVAL)
+    for uid, prior in (("before", RUN), ("after", REVIVAL)):
+        assert clean.execute(
+            "SELECT ah.pi_lane_origin(%s,0,%s)", (owner, prefix + uid)
+        ).fetchone() == (prior,)
