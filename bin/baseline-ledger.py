@@ -109,6 +109,8 @@ REPLAYED = (
     "082_parse_issue_detail_key.sql",
     # Adds bounded, redacted REPL/permission action columns to ah.permission_log.
     "083_permission_log_and_repl_context.sql",
+    # Indexes source_id on every loader-owned table that lacks a leading source_id index.
+    "084_owned_table_source_id_indexes.sql",
 )
 
 
