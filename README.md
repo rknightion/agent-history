@@ -1,11 +1,20 @@
-# agent-history
+# agent-history - coding-agent transcript catalogue for PostgreSQL and ParadeDB
 
-Index your coding-agent transcripts into a Postgres (ParadeDB) catalogue, then search them, trace
-what an agent did and see how a long-running root spent its model calls.
+[![CI](https://github.com/rknightion/agent-history/actions/workflows/ci.yml/badge.svg)](https://github.com/rknightion/agent-history/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/rknightion/agent-history)](https://github.com/rknightion/agent-history/releases)
+[![Container](https://img.shields.io/badge/ghcr.io-agent--history-003f40)](https://github.com/rknightion/agent-history/pkgs/container/agent-history)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rknightion/agent-history/badge)](https://scorecard.dev/viewer/?uri=github.com/rknightion/agent-history)
+[![Licence: MIT](https://img.shields.io/github/license/rknightion/agent-history)](LICENSE)
 
-It reads the session files that Claude Code (`~/.claude/projects`), the Codex CLI
-(`~/.codex/sessions`) and the pi coding agent (`~/.pi/agent/sessions`, including pi-subagents
-children) already write, and loads them into one schema:
+Self-hosted PostgreSQL (ParadeDB) catalogue that indexes coding-agent transcripts into one SQL
+schema (`ah`), so you can run BM25 and optional hybrid vector search, trace tool and git activity,
+audit model-call efficiency across long-running roots, export OpenTelemetry metrics, and let agents
+query past sessions through a hardened read-only MCP server.
+
+It parses session files written by Claude Code (`~/.claude/projects`), the Codex CLI
+(`~/.codex/sessions`), the pi coding agent (`~/.pi/agent/sessions`, including pi-subagents
+children), OpenCode (`opencode-` spool files) and Antigravity (`antigravity-` raw captures), and
+loads them into one schema:
 
 - sessions, turns, prompts, replies, reasoning, sub-agent briefs and reports, compaction summaries;
 - every tool call with its full input and output, every model call with its token counts;
@@ -15,11 +24,47 @@ children) already write, and loads them into one schema:
   optional vector search if you configure an embeddings endpoint;
 - an efficiency classifier: every model call attributed to what triggered it (a prompt, a tool
   result, a status look, a wait that timed out, an injected event), so a root that polls shows up;
-- a read-only MCP server so an agent can query its own history.
+- a read-only MCP server so an agent can query its own history;
+- OpenTelemetry OTLP metrics, logs and traces, with Grafana dashboards and Grafana-managed alert
+  rules in this repository.
 
 **Read [CONTRACT.md](CONTRACT.md) before you point this at real transcripts.** The catalogue stores
 full tool input and output, system prompts and everything else in the transcripts, unredacted.
 Anything an agent read or printed, including secrets, ends up in the database.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["Read-only sources"]
+        T["Agent transcripts (Claude Code, Codex, pi, OpenCode, Antigravity)"]
+        G["Local git checkouts and loop metadata"]
+    end
+
+    subgraph Workers["Periodic workers"]
+        I["indexer (incremental parse and load)"]
+        E["embedder and enricher (optional)"]
+        C["collect (git and loop metadata)"]
+    end
+
+    DB[("ParadeDB / PostgreSQL (ah schema, BM25, pg_ivm)")]
+
+    subgraph Consumers["Read-only consumers and telemetry"]
+        CLI["agent-history CLI"]
+        MCP["Read-only MCP server (ah_reader)"]
+        OTEL["OTLP metrics, logs and traces (Grafana dashboards and alerts)"]
+    end
+
+    T --> I
+    T -. "optional chunks and summaries" .-> E
+    G --> C
+    I --> DB
+    E --> DB
+    C --> DB
+    DB --> CLI
+    DB --> MCP
+    I -. "OTLP export" .-> OTEL
+```
 
 ## Quick start
 
@@ -306,6 +351,19 @@ exception messages. `SystemExit` still exits rather than retrying, but its paylo
 with a numeric status; interrupts and other `BaseException` types still escape. Interactive
 one-shot commands retain detailed diagnostics and should be run
 and captured only in a private environment.
+
+## Documentation
+
+| Document | Covers |
+| --- | --- |
+| [CONTRACT.md](CONTRACT.md) | Unredacted storage policy, parser mappings, schema contracts, rebuild safety and loop lifecycle rules |
+| [config.example.toml](config.example.toml) | Annotated configuration reference for sources, cold archives, contexts, git, enrichment and telemetry |
+| [docs/catalogue-queries.md](docs/catalogue-queries.md) | Read-only SQL comparison queries for `ah_reader` connections |
+| [docs/loop-counts.md](docs/loop-counts.md) | Task-count precedence across closeout, state and git surfaces |
+| [docs/loop-health.md](docs/loop-health.md) | Completed-loop health gauge semantics and attribution |
+| [docs/otel-design.md](docs/otel-design.md) | OpenTelemetry metric, log and trace design and OTLP mapping |
+| [dashboards/](dashboards/) | Generated Grafana dashboards for the catalogue and session archive |
+| [alerts/grafana-managed/](alerts/grafana-managed/) | Generated Grafana-managed alert rules and promtool fixtures |
 
 ## Development
 
