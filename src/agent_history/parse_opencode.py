@@ -89,7 +89,8 @@ EXPORT_RECORDS = {
 }
 # Every table and column OpenCode 2.5.0 holds (read live on 9 December 2026), plus the `env_secret`
 # table OpenCode 2.5.1 adds, the `automation.timeout` column and `blob_ref_v2` table a newer
-# OpenCode adds (seen in 2.6.4) and the `session_asset` table (seen in 2.6.6), exported or not.
+# OpenCode adds (seen in 2.6.4), the `session_asset` table (seen in 2.6.6) and the
+# `session_v2.doorbell` column (upstream migration 20261218030000), exported or not.
 # These are names only: nothing here reads a table's rows. A name outside the set is drift: an
 # `unknown_field` (column) or `unknown_type` (table) parse issue. Update it in the change that
 # adopts a new OpenCode version.
@@ -334,6 +335,7 @@ KNOWN_COLUMNS: dict[str, frozenset[str]] = {
             "agent",
             "cost",
             "directory",
+            "doorbell",
             "fork_boundary",
             "fork_session_id",
             "id",

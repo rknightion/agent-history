@@ -630,6 +630,25 @@ def test_opencode_session_asset_table_raises_no_drift(tmp_path):
     assert _drift(store) == []
 
 
+def test_opencode_session_doorbell_column_raises_no_drift(tmp_path):
+    first = oc.session(oc.ROOT, oc.T0)
+    first["session"]["doorbell"] = 1
+    first["session"]["time_teleported"] = 5
+    records = [
+        first,
+        oc.envelope(
+            "schema",
+            oc.ROOT,
+            oc.T0 + 1,
+            "schema",
+            tables={**SCHEMA_250, "session_v2": [*SCHEMA_250["session_v2"], "doorbell"]},
+            opencodeVersion="9.9",
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == [("unknown_field", "column/session_v2.time_teleported")]
+
+
 def test_unknown_session_column_is_one_issue_per_file_and_column(tmp_path):
     first = oc.session(oc.ROOT, oc.T0)
     first["session"]["time_teleported"] = 5
