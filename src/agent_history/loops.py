@@ -420,10 +420,17 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
 
     v3_projected = projections(conn)
     finished = _refresh_completion_receipts(conn, v3_projected)
+    retracted_survivors = _retract_authority_rewrites(conn)
+    retracted_uids = [row[0] for row in retracted_survivors]
     # Run-folder runs are finished by their own closeout before lifecycle status.
-    run_projected = loop_identity_run.projections(conn)
+    run_projected = loop_identity_run.projections(conn, also=retracted_uids)
     loop_identity_run.refresh_completion(conn, run_projected)
     executors = _refresh_executor_runs(conn, run_projected)
+    executor_set = set(executors)
+    for uid, loop_id, root_id, launch_ts in retracted_survivors:
+        if uid not in executor_set:
+            value = run_projected.get(uid)
+            _tag_tree(conn, loop_id, root_id, launch_ts, (value.end or value.following) if value else None)
     detached = _retract_late_orca_lanes(conn, list(run_projected))
     result = conn.execute("""
         INSERT INTO ah.loops (launch_uid, status, launch_ts, end_ts, observed_at)
@@ -462,7 +469,9 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
         AND live.loop IS DISTINCT FROM split_part(l.goal_path, '/', -2)
     """)
     refresh_repo_fallback(conn)
-    _refresh_progress(conn, list(previous_loops) + executors + detached + _refresh_lane_returns(conn))
+    _refresh_progress(
+        conn, list(previous_loops) + executors + detached + retracted_uids + _refresh_lane_returns(conn)
+    )
     _refresh_state_counts(conn)
     conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
     return {"live_loops": count}
@@ -1748,8 +1757,22 @@ def _tag_root(conn: psycopg.Connection, root_id: int) -> int:
     return len(launches) + _tag_runs(conn, root_id, root_key, root_last)
 
 
+_ROOT_ALIASES = {"claude code": "claude", "agy": "antigravity"}
+
+
+def _declared_root(body: str) -> tuple[bool, str | None]:
+    """(has_declaration, normalised harness or None when blank or ambiguous)."""
+    declarations = re.findall(r"(?im)^Root:[ \t]*([^\r\n]*)", body)
+    if not declarations:
+        return False, None
+    if len(declarations) != 1:
+        return True, None
+    name = declarations[0].strip().casefold()
+    return True, (_ROOT_ALIASES.get(name, name) if name else None)
+
+
 RUN_WRITES_SQL = """
-    SELECT i.io_uid, i.tool_name, i.input_text, s.cwd, i.ts, i.output_text
+    SELECT i.id, i.io_uid, i.tool_name, i.input_text, s.cwd, i.ts, i.output_text
     FROM ah.tool_io i JOIN ah.session s ON s.id = i.session_id
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
     LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
@@ -1762,6 +1785,243 @@ RUN_WRITES_SQL = """
     ORDER BY i.ts, i.id
 """
 
+PRIOR_AUTHORITY_TOUCH_SQL = """
+    SELECT i.tool_name, i.input_text, i.output_text
+    FROM ah.tool_io i
+    LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
+    LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
+    WHERE i.session_id = %s AND position('AUTHORITY.md' in i.input_text) > 0
+      AND (i.ts < %s OR (i.ts = %s AND i.id < %s))
+      AND lower(i.tool_name) ~ '(^|[.])(read|read_file|edit|edit_file|multiedit|apply_patch|filechange)$'
+      AND NOT COALESCE(i.input_truncated, false)
+      AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
+           (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
+            AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
+    ORDER BY i.ts, i.id
+"""
+
+EARLIER_RUN_SQL = """
+    SELECT l.id, l.root_session_id, r.last_event_at,
+           NOT starts_with(l.launch_uid, r.agent || '/' || r.session_uid || '/' || r.agent_id || ':') AS handed_over,
+           (EXISTS (
+               SELECT 1 FROM ah.session k
+               WHERE k.root_session_id = r.id AND k.id <> r.id AND k.is_subagent
+                 AND k.first_event_at >= l.launch_ts
+           ) OR EXISTS (
+               SELECT 1 FROM ah.lane ln WHERE ln.loop_run_id = l.id
+           )) AS has_lanes,
+           EXISTS (
+               SELECT 1 FROM ah.session k
+               WHERE k.root_session_id = r.id AND k.id <> r.id AND k.is_subagent
+                 AND k.first_event_at >= %s
+           ) AS has_later_lanes
+    FROM ah.loop_run l
+    JOIN ah.session r ON r.id = l.root_session_id
+    WHERE l.mode = 'run' AND l.goal_path = %s AND l.launch_ts < %s
+      AND r.profile IS NOT DISTINCT FROM %s
+      AND (%s::bigint IS NULL OR l.id <> %s)
+      AND NOT (l.id = ANY(%s::bigint[]))
+      AND (l.end_evidence IS DISTINCT FROM 'closeout' OR l.end_ts > %s)
+"""
+
+
+def _apply_patch_failed(tool: str, output: str | None) -> bool:
+    return tool.rsplit(".", 1)[-1].lower() == "apply_patch" and bool(
+        re.match(r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE)
+    )
+
+
+def _has_prior_authority_touch(
+    conn: psycopg.Connection,
+    session_id: int,
+    authority: str,
+    cwd: str | None,
+    before_ts: Any,
+    before_io_id: int,
+) -> bool:
+    """Whether this session read or edited the exact AUTHORITY.md before its first full write."""
+    from .loop_identity_v3 import structured_content
+
+    for tool, raw, output in conn.execute(
+        PRIOR_AUTHORITY_TOUCH_SQL, (session_id, before_ts, before_ts, before_io_id)
+    ):
+        if _apply_patch_failed(tool, output):
+            continue
+        short = tool.rsplit(".", 1)[-1].lower()
+        if short in ("read", "read_file"):
+            if _read_path(raw, cwd) == authority:
+                return True
+        else:
+            touched, content = structured_content(tool, raw, authority, cwd)
+            if touched and content is None:
+                return True
+    return False
+
+
+def _session_wrote_closeout(
+    conn: psycopg.Connection, session_id: int, authority: str, cwd: str | None, since_ts: Any
+) -> bool:
+    """Whether this session completed a structured mutation of the folder's sibling CLOSEOUT.md."""
+    from .loop_identity_v3 import structured_content
+
+    closeout = loop_identity_run.closeout_path(authority)
+    for tool, raw, output in conn.execute(
+        """
+        SELECT i.tool_name, i.input_text, i.output_text
+        FROM ah.tool_io i
+        LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
+        LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
+        WHERE i.session_id = %s AND i.ts >= %s AND position('CLOSEOUT.md' in i.input_text) > 0
+          AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
+          AND NOT COALESCE(i.input_truncated, false) AND NOT COALESCE(i.output_truncated, false)
+          AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
+               (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
+                AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
+        """,
+        (session_id, since_ts),
+    ):
+        if _apply_patch_failed(tool, output):
+            continue
+        touched, _ = structured_content(tool, raw, closeout, cwd)
+        if touched:
+            return True
+    return False
+
+
+def _is_secondary_authority_rewrite(
+    conn: psycopg.Connection,
+    *,
+    session_id: int,
+    session_agent: str | None,
+    session_profile: str | None,
+    session_cwd: str | None,
+    authority: str,
+    write_ts: Any,
+    write_io_id: int,
+    write_tool: str,
+    write_raw: str | None,
+    exclude_loop_id: int | None = None,
+    ignored_loop_ids: set[int] | frozenset[int] = frozenset(),
+) -> bool:
+    """Whether an AUTHORITY.md write amends an existing run rather than starting a new one.
+
+    A prior structured read or edit by the same session proves the file already existed. Without
+    one, an earlier unclosed run on the exact folder in the same profile still vetoes a competing
+    run when the writer is not the declared Root harness, is already that run's bound executor, or
+    that earlier run has already dispatched lanes while this writer never closed out the folder.
+    """
+    if _has_prior_authority_touch(conn, session_id, authority, session_cwd, write_ts, write_io_id):
+        return True
+    earlier_rows = conn.execute(
+        EARLIER_RUN_SQL,
+        (
+            write_ts,
+            authority,
+            write_ts,
+            session_profile,
+            exclude_loop_id,
+            exclude_loop_id,
+            list(ignored_loop_ids),
+            write_ts,
+        ),
+    ).fetchall()
+    if not earlier_rows:
+        return False
+    from .loop_identity_v3 import structured_content
+
+    _, body = structured_content(write_tool, write_raw, authority, session_cwd)
+    has_decl, declared = _declared_root(body or "")
+    if has_decl and declared is not None and declared != session_agent:
+        return True
+    wrote_closeout: bool | None = None
+    for _, earlier_root, earlier_last, handed_over, has_lanes, has_later_lanes in earlier_rows:
+        if earlier_root == session_id:
+            return True
+        if has_lanes:
+            if handed_over or has_later_lanes or (earlier_last is not None and earlier_last > write_ts):
+                return True
+            if wrote_closeout is None:
+                wrote_closeout = _session_wrote_closeout(conn, session_id, authority, session_cwd, write_ts)
+            if not wrote_closeout:
+                return True
+    return False
+
+
+def _retract_authority_rewrites(conn: psycopg.Connection) -> list[tuple[str, int, int, Any]]:
+    """Retract bogus run rows caused by coordinator/secondary rewrites of an existing AUTHORITY.md.
+
+    Inspects every run sharing a duplicate folder path plus dirty run roots. Returns the surviving
+    run rows on affected folders so refresh_live re-projects their windows, closeouts and lanes.
+    """
+    candidates = conn.execute(
+        """
+        WITH dup_paths AS (
+            SELECT goal_path FROM ah.loop_run
+            WHERE mode = 'run' AND goal_path IS NOT NULL
+            GROUP BY goal_path HAVING count(*) > 1
+        )
+        SELECT l.id, l.goal_path, l.launch_ts,
+               w_sess.id, w_sess.agent, w_sess.profile, w_sess.cwd,
+               w.id, w.ts, w.tool_name, w.input_text
+        FROM ah.loop_run l
+        JOIN ah.session w_sess
+          ON w_sess.agent = split_part(l.launch_uid, '/', 1)
+         AND w_sess.session_uid = split_part(l.launch_uid, '/', 2)
+         AND w_sess.agent_id = split_part(split_part(l.launch_uid, '/', 3), ':', 1)
+        JOIN ah.tool_io w
+          ON w.session_id = w_sess.id
+         AND l.launch_uid = w_sess.agent || '/' || w_sess.session_uid || '/' || w_sess.agent_id || ':' || w.io_uid
+        WHERE l.mode = 'run' AND l.goal_path IS NOT NULL
+          AND (l.goal_path IN (SELECT goal_path FROM dup_paths)
+               OR l.root_session_id IN (SELECT session_id FROM dirty_now)
+               OR w_sess.id IN (SELECT session_id FROM dirty_now))
+        ORDER BY l.goal_path, l.launch_ts, l.id
+        """
+    ).fetchall()
+    if not candidates:
+        return []
+    retracted_ids: set[int] = set()
+    affected_paths: set[str] = set()
+    for (
+        loop_id,
+        goal_path,
+        _launch_ts,
+        writer_id,
+        writer_agent,
+        writer_profile,
+        writer_cwd,
+        write_io_id,
+        write_ts,
+        write_tool,
+        write_raw,
+    ) in candidates:
+        if _is_secondary_authority_rewrite(
+            conn,
+            session_id=writer_id,
+            session_agent=writer_agent,
+            session_profile=writer_profile,
+            session_cwd=writer_cwd,
+            authority=goal_path,
+            write_ts=write_ts,
+            write_io_id=write_io_id,
+            write_tool=write_tool,
+            write_raw=write_raw,
+            exclude_loop_id=loop_id,
+            ignored_loop_ids=retracted_ids,
+        ):
+            retracted_ids.add(loop_id)
+            affected_paths.add(goal_path)
+    if not retracted_ids:
+        return []
+    ids = sorted(retracted_ids)
+    conn.execute("UPDATE ah.session SET loop_run_id = NULL, loop_link_method = NULL WHERE loop_run_id = ANY(%s)", (ids,))
+    conn.execute("DELETE FROM ah.loop_run WHERE id = ANY(%s)", (ids,))
+    return conn.execute(
+        "SELECT launch_uid, id, root_session_id, launch_ts FROM ah.loop_run "
+        "WHERE mode = 'run' AND goal_path = ANY(%s) ORDER BY launch_ts, id",
+        (sorted(affected_paths),),
+    ).fetchall()
+
 
 def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: Any) -> int:
     """Runs of the run-folder dialect this root started by writing a run folder's AUTHORITY.md.
@@ -1771,24 +2031,39 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
     the root's next such run. Only this top-level session counts as the root; launch text is not read.
     """
     top = conn.execute(
-        "SELECT NOT COALESCE(is_subagent, false) AND (root_session_id IS NULL OR root_session_id = id) "
-        "FROM ah.session WHERE id = %s",
+        "SELECT NOT COALESCE(is_subagent, false) AND (root_session_id IS NULL OR root_session_id = id), "
+        "agent, profile, cwd FROM ah.session WHERE id = %s",
         (root_id,),
     ).fetchone()
     if not top or not top[0]:
         # A child indexed before its parent has no root yet; it is never a run's root.
         return 0
-    starts: dict[str, tuple[str, Any, str]] = {}
-    for io_uid, tool, raw, cwd, ts, output in conn.execute(RUN_WRITES_SQL, (root_id,)):
-        if tool.rsplit(".", 1)[-1].lower() == "apply_patch" and re.match(
-            r"\s*(?:apply_patch verification failed|error|failed|invalid patch)", output or "", re.IGNORECASE
-        ):
+    _, session_agent, session_profile, session_cwd = top
+    starts: dict[str, tuple[str, int, Any, str, str, str | None]] = {}
+    for io_id, io_uid, tool, raw, cwd, ts, output in conn.execute(RUN_WRITES_SQL, (root_id,)):
+        if _apply_patch_failed(tool, output):
             continue
         for authority, protocol in loop_identity_run.authority_targets(tool, raw, cwd):
-            starts.setdefault(authority, (io_uid, ts, protocol))
-    runs = sorted(starts.items(), key=lambda item: (item[1][1], item[0]))
-    for index, (authority, (io_uid, ts, protocol)) in enumerate(runs):
-        next_ts = runs[index + 1][1][1] if index + 1 < len(runs) else None
+            starts.setdefault(authority, (io_uid, io_id, ts, protocol, tool, raw))
+    filtered = {
+        authority: entry
+        for authority, entry in starts.items()
+        if not _is_secondary_authority_rewrite(
+            conn,
+            session_id=root_id,
+            session_agent=session_agent,
+            session_profile=session_profile,
+            session_cwd=session_cwd,
+            authority=authority,
+            write_ts=entry[2],
+            write_io_id=entry[1],
+            write_tool=entry[4],
+            write_raw=entry[5],
+        )
+    }
+    runs = sorted(filtered.items(), key=lambda item: (item[1][2], item[0]))
+    for index, (authority, (io_uid, _io_id, ts, protocol, _tool, _raw)) in enumerate(runs):
+        next_ts = runs[index + 1][1][2] if index + 1 < len(runs) else None
         end_ts, evidence = (next_ts, "next_launch") if next_ts is not None else (root_last, "root_last_event")
         row = conn.execute(
             "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, naming, mode, report_path, "
@@ -1986,7 +2261,6 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
     """Prefer the named executing harness over the writer. Keep the original pi fallback."""
     from .loop_identity_v3 import structured_content
 
-    aliases = {"claude code": "claude", "agy": "antigravity"}
     chosen: dict[int, int] = {}
     for loop_id, authority, sid, agent, cwd, raw, writer, base, tool, write, busy in conn.execute(
         EXECUTOR_CANDIDATES_SQL, ("AUTHORITY.md", loop_identity_run.MODE, roots, roots)
@@ -1996,10 +2270,9 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
         _, body = structured_content(tool, write, authority, base)
         if not body:
             continue
-        declarations = re.findall(r"(?im)^Root:[ \t]*([^\r\n]*)", body)
-        if declarations:
-            name = declarations[0].strip().casefold()
-            if len(declarations) != 1 or aliases.get(name, name) != agent or (writer == agent and busy):
+        has_decl, declared = _declared_root(body)
+        if has_decl:
+            if declared != agent or (writer == agent and busy):
                 continue
         elif agent != "pi" or busy:
             continue
@@ -2043,7 +2316,7 @@ def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_i
                           AND l.end_evidence IN ('closeout','next_launch') AND s.first_event_at>=l.end_ts)
                OR EXISTS (SELECT 1 FROM ah.session s WHERE s.root_session_id=x.id AND s.id<>x.id
                           AND s.loop_run_id IS NULL AND s.first_event_at>=l.launch_ts
-                          AND s.first_event_at<l.end_ts))
+                          AND (l.end_evidence='root_last_event' OR s.first_event_at<l.end_ts)))
         ORDER BY l.launch_ts, l.id
         """,
         (list(projected),),

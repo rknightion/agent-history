@@ -1117,7 +1117,13 @@ Its root is the top-level session whose complete successful structured write (`W
 `apply_patch` Add File or executed FileChange add) creates an exact `AUTHORITY.md` path of a run
 folder with the qualified first line and a supported protocol. Edits, shell text, a subagent's write (also
 while its parent is not yet indexed), one write that creates several `AUTHORITY.md` files and any
-other path start nothing. One `ah.loop_run` row per folder and root, keyed by the root and the
+other path start nothing. A write that amends an existing `AUTHORITY.md` does not start a competing
+run: a prior completed structured read or edit of that exact path by the writing session proves the
+file already existed, and an earlier unclosed run on the same folder in the same profile also vetoes
+a secondary rewrite when the writer does not match a single declared `Root:` harness, is already
+that run's bound executor, or that earlier run has dispatched lanes without this writer closing out
+the folder. Refresh retracts retained duplicate rewrite rows on the same folder, re-projects the
+surviving run's window and closeout, and re-tags its post-split lanes. One `ah.loop_run` row per folder and root, keyed by the root and the
 first such write's tool I/O uid, has `mode = 'run'`, `protocol` from that write, `naming = 'run'`,
 `goal_path` the `AUTHORITY.md` path, `report_path` the sibling `CLOSEOUT.md` path, `launch_ts` the
 write's time and no loop number or launch hash. Its lanes are the root's sessions that start in
@@ -1166,11 +1172,15 @@ the end returns to the next run's start or the root's last event. For a run fini
 as v3 closeout counts do, on every refresh; counts come only from collected copies.
 
 Migration `080_loop_execution.sql` adds `ah.loop_run.merged_prs` and queues retained run roots and
-linked batch plans for refresh. A verified full closeout write supplies this count only when
-`## Landed` contains one explicit bullet such as `- 4 pull requests merged.` or
-`- 4 project PRs merged.` Task counts and repository activity are independent. Both
+linked batch plans for refresh. A verified full closeout write supplies this count from a unique
+explicit `## Landed` bullet such as `- 4 pull requests merged.` or `- 4 project PRs merged.`, or
+from a unique `| Merges |` row's `Whole run` column in a markdown table under `## Measures` (such
+as `| Merges | - | 85 (3.826/h) | 36 (12/h) |`). When both appear they must agree; conflicting or
+malformed values leave `merged_prs` NULL. Task counts and repository activity are independent. Both
 `ah.v_loop_summary` and `ah.loop_compare` report this value and `lanes_per_merge`, the lane count
 divided by positive merged PRs to three decimal places. An unknown or zero denominator yields NULL.
+Migration `085_requeue_run_attribution.sql` queues retained run roots once so existing catalogues
+reconcile duplicate authority rewrites and backfill `## Measures` merge totals without a rebuild.
 
 Migration `053_loop_protocol.sql` marks for one recomputation every session that holds a `<synthetic>` model call and
 every root that wrote a run folder's `AUTHORITY.md`, so existing roots are recognised without a

@@ -12,7 +12,7 @@ from .loops import lane_status
 
 # One snapshot for sessions, root dispatches and root tool output. Never send transcripts or
 # command lines to the report. Read the recorded return, not the historical status projection.
-SQL = """
+SQL = r"""
 WITH runs AS (
     -- An unfinished launch's fallback end is only the root's last observed event.
     SELECT r.id AS run, r.root_session_id AS root, r.launch_ts,
@@ -71,10 +71,44 @@ SELECT r.run, io.agent, io.ts, io.input_text, o.body, io.id
 FROM roots r JOIN ah.tool_io io ON io.session_id=r.root AND io.namespace=r.namespace
 CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(io.stdout_text,''),io.output_text) AS body) o
 WHERE io.ts>=r.launch_ts AND io.ts<r.end_ts AND io.kind='call'
-  AND io.tool_name IN ('bash','Bash','run_command','exec_command')
+  AND io.tool_name IN (
+      'bash','Bash','functions.bash','run_command','exec_command','shell','watch_process','watch_start'
+  )
   AND io.input_truncated IS NOT TRUE AND io.output_truncated IS NOT TRUE
   AND octet_length(io.input_text)<=16384 AND octet_length(o.body)<=120000
   AND (o.body LIKE '%"outcomes"%' OR o.body LIKE '%"capacity"%')
+UNION ALL
+SELECT r.run, 'pi_watch', m.ts, NULL, (m.detail->'details'->'receipt')::text, m.id
+FROM roots r JOIN ah.message m ON m.session_id=r.root AND m.namespace=r.namespace
+WHERE m.ts>=r.launch_ts AND m.ts<r.end_ts AND m.agent='pi'
+  AND m.message_class='hook_output' AND m.detail->>'source'='loop-watch'
+  AND jsonb_typeof(m.detail->'details'->'receipt')='object'
+  AND jsonb_typeof(m.detail->'details'->'receipt'->'tail')='array'
+  AND octet_length((m.detail->'details'->'receipt')::text)<=120000
+  AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(m.detail->'details'->'receipt'->'tail') t(line)
+      WHERE strpos(t.line, '"outcomes"') > 0 OR strpos(t.line, '"capacity"') > 0
+  )
+UNION ALL
+SELECT r.run, 'pi_watch_read', rd.ts,
+       json_build_object('watch', ws.input_text, 'read', rd.input_text,
+                         'id', substring(ws.output_text FROM 10))::text,
+       rd.output_text, rd.id
+FROM roots r
+JOIN ah.tool_io ws ON ws.session_id=r.root AND ws.namespace=r.namespace
+  AND ws.agent='pi' AND ws.kind='call' AND ws.tool_name='watch_start'
+  AND ws.ts>=r.launch_ts AND ws.ts<r.end_ts
+  AND ws.input_truncated IS NOT TRUE AND ws.output_truncated IS NOT TRUE
+  AND octet_length(ws.input_text)<=16384
+  AND ws.output_text ~ '^watch-id=[A-Za-z0-9_-]{{1,128}}$'
+JOIN ah.tool_io rd ON rd.session_id=r.root AND rd.namespace=r.namespace
+  AND rd.agent='pi' AND rd.kind='call' AND rd.tool_name='read'
+  AND rd.ts>=ws.ts AND rd.ts<r.end_ts
+  AND rd.input_truncated IS NOT TRUE AND rd.output_truncated IS NOT TRUE
+  AND octet_length(rd.input_text)<=16384 AND octet_length(rd.output_text)<=120000
+  AND position('/receipts/' || substring(ws.output_text FROM 10) || '.json' in rd.input_text) > 0
+  AND (strpos(rd.output_text, '\"outcomes\"') > 0 OR strpos(rd.output_text, '\"capacity\"') > 0
+       OR strpos(rd.output_text, '"outcomes"') > 0 OR strpos(rd.output_text, '"capacity"') > 0)
 ORDER BY run, at NULLS FIRST, sequence
 """
 
@@ -152,6 +186,89 @@ def _capacity(run, data, event_at):
     }
 
 
+def _exit_ok(exit_code, program, data):
+    return exit_code == 0 or (
+        exit_code == 124 and program == "run-drive" and data.get("verb") == "drain"
+    )
+
+
+def _decode_watch(raw_args, payload, *, require_match):
+    try:
+        receipt = json.loads(payload, object_pairs_hook=run_refusals._unique)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(receipt, dict) or receipt.get("phase") not in ("done", "failed"):
+        return None
+    res = receipt.get("result")
+    if not (
+        isinstance(res, dict)
+        and res.get("deadline_hit") is False
+        and "signal" in res
+        and res["signal"] is None
+        and type(res.get("exit_code")) is int
+    ):
+        return None
+    cmd_str = receipt.get("command")
+    if not isinstance(cmd_str, str) or len(cmd_str) > run_refusals.MAX_INPUT:
+        return None
+    if require_match:
+        if not isinstance(raw_args, str) or len(raw_args) > 2 * run_refusals.MAX_INPUT + 1024:
+            return None
+        try:
+            meta = json.loads(raw_args, object_pairs_hook=run_refusals._unique)
+        except ValueError, RecursionError:
+            return None
+        if not isinstance(meta, dict):
+            return None
+        watch_id = meta.get("id")
+        watch_args = run_refusals._object(meta.get("watch"))
+        read_args = run_refusals._object(meta.get("read"))
+        read_path = read_args.get("path", read_args.get("file_path")) if read_args else None
+        if not (
+            isinstance(watch_id, str)
+            and watch_id
+            and isinstance(read_path, str)
+            and read_path.endswith(f"/receipts/{watch_id}.json")
+            and read_args is not None
+            and read_args.get("offset") in (None, 1)
+            and read_args.get("limit") is None
+            and run_refusals._command("pi", watch_args) == cmd_str
+        ):
+            return None
+    command = run_refusals._invocation("pi", {"command": cmd_str})
+    if not command or not command[1]:
+        return None
+    tail = receipt.get("tail")
+    if not isinstance(tail, list) or not tail or not all(isinstance(line, str) for line in tail):
+        return None
+    try:
+        data = json.loads("\n".join(tail), object_pairs_hook=run_refusals._unique)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(data, dict) or not _exit_ok(res["exit_code"], command[0], data):
+        return None
+    return command[0], data
+
+
+def _decode_shell(kind, raw_args, payload):
+    command = run_refusals._invocation(kind, run_refusals._object(raw_args))
+    if not command or not command[1]:
+        return None
+    body = payload
+    exit_code = 0
+    frame_re = {"codex": run_refusals.CODEX_FRAME, "pi": run_refusals.WATCH_FRAME}.get(kind)
+    if frame_re and (frame := frame_re.match(body)):
+        exit_code = int(frame[1])
+        body = body[frame.end() :]
+    try:
+        data = json.loads(body, object_pairs_hook=run_refusals._unique)
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(data, dict) or not _exit_ok(exit_code, command[0], data):
+        return None
+    return command[0], data
+
+
 def _evidence(events):
     latest = {}
     capacity = {}
@@ -174,27 +291,22 @@ def _evidence(events):
                     cap["dispatched_at"] = row["at"]
                     cap["dispatch_delay_s"] = delay
             continue
-        command = run_refusals._invocation(row["kind"], run_refusals._object(row["args"]))
-        if not command or not command[1]:
+        if row["kind"] in ("pi_watch", "pi_watch_read"):
+            decoded = _decode_watch(
+                row.get("args"), row["payload"], require_match=row["kind"] == "pi_watch_read"
+            )
+        else:
+            decoded = _decode_shell(row["kind"], row["args"], row["payload"])
+        if decoded is None:
             continue
-        body = row["payload"]
-        if row["kind"] == "codex" and (frame := run_refusals.CODEX_FRAME.match(body)):
-            if int(frame[1]):
-                continue
-            body = body[frame.end() :]
-        try:
-            data = json.loads(body, object_pairs_hook=run_refusals._unique)
-        except ValueError, RecursionError:
-            continue
-        if not isinstance(data, dict):
-            continue
+        program, data = decoded
         if (
-            command[0] == "run-coordinator"
+            program == "run-coordinator"
             and (cap := _capacity(run, data, event_at))
             and (run, cap["at"]) not in capacity
         ):
             previous[run] = capacity[run, cap["at"]] = cap
-        if command[0] != "run-drive" or not isinstance(data.get("outcomes"), list):
+        if program != "run-drive" or not isinstance(data.get("outcomes"), list):
             continue
         # One observation can carry several origins for the same final head. Replace all
         # earlier origins for that PR together, so stale heads cannot survive a repair.

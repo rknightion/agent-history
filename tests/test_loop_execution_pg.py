@@ -431,6 +431,7 @@ def test_stale_duplicate_coordinator_run_is_reconciled_without_dirty_sessions(
         collect(clean, body=closeout_body, protocol="v5.5", when=END, counts=(12, 2))
         clean.execute("UPDATE ah.loop_run_metadata SET seen_at = now() - interval '1 day'")
     clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DELETE FROM ah.error_classification_pending")
     clean.commit()
 
     # Reconcile on an idle post-pass (zero dirty sessions).
@@ -459,3 +460,48 @@ def test_stale_duplicate_coordinator_run_is_reconciled_without_dirty_sessions(
         clean.execute("SELECT lanes_total,tasks_landed,parks_total,status FROM ah.loops").fetchone()
         == expected_loops
     )
+
+
+def test_migration_085_backfills_v55_measures_merges_without_transcript_change(clean, tmp_path):
+    """Applying migration 085 queues retained run roots so Measures merge totals backfill."""
+    v55_authority = AUTHORITY_BODY.replace("protocol: v5", "protocol: v5.5") + "Root: pi\n"
+    run_root(tmp_path, authority=v55_authority)
+    refresh(clean, tmp_path)
+    loop, planner, launch = clean.execute(
+        "SELECT id,root_session_id,launch_uid FROM ah.loop_run"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (planner,))
+    executor = session(clean, "pi-exec-085", agent="pi", at=T0 + timedelta(minutes=1))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=2))
+    claude_lane(clean, executor, "w1", T0 + timedelta(minutes=5))
+    closeout_body = (
+        f"{CLOSEOUT_HEADER}\nprotocol: v5.5\n\n## Landed\n- #1 First\n\n"
+        "## Measures\n\n"
+        "| Metric | Target | Whole run | Busiest three hours |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Merges | - | 85 (3.826/h) | 36 (12/h) |\n"
+    )
+    call(
+        clean,
+        executor,
+        "write-closeout",
+        "write",
+        {"path": CLOSEOUT, "content": closeout_body},
+        at=END,
+    )
+    collect(clean, body=closeout_body, protocol="v5.5", when=END, counts=(85, 0))
+    dirty(clean, planner)
+    assert clean.execute("SELECT merged_prs FROM ah.loop_run WHERE id=%s", (loop,)).fetchone() == (
+        85,
+    )
+
+    # Simulate a pre-085 catalogue: finished run, old metadata, merged_prs NULL, no dirty rows.
+    clean.execute("UPDATE ah.loop_run SET merged_prs=NULL WHERE id=%s", (loop,))
+    clean.execute("UPDATE ah.loop_run_metadata SET seen_at = now() - interval '1 day'")
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:085_requeue_run_attribution.sql'")
+    load.apply_schema(clean, force=True)
+    refresh(clean)
+    assert clean.execute(
+        "SELECT merged_prs FROM ah.loop_run WHERE launch_uid=%s", (launch,)
+    ).fetchone() == (85,)

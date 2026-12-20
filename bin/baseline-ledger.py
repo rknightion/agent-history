@@ -111,6 +111,8 @@ REPLAYED = (
     "083_permission_log_and_repl_context.sql",
     # Indexes source_id on every loader-owned table that lacks a leading source_id index.
     "084_owned_table_source_id_indexes.sql",
+    # Revisit retained run roots to reconcile duplicate authority rewrites and Measures merges.
+    "085_requeue_run_attribution.sql",
 )
 
 

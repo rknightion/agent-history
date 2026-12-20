@@ -195,33 +195,41 @@ def test_watch_framed_and_receipt_drain_outcomes_link_fail_closed():
         )
         assert lane.get("head") is None
 
-    # pi loop-watch / matched watch_start receipt JSON.
+    # pi loop-watch receipt (psql CSV emits "" for SQL NULL args) and matched watch_start receipt read.
     receipt = {
         "phase": "done",
         "command": drain_cmd,
         "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
         "tail": [drain_json],
     }
-    lane = run_rows(
-        {
-            "run": "7",
-            "kind": "pi_watch",
-            "at": "2026-11-01T08:00:02+00:00",
-            "args": json.dumps(
+    for kind, watch_args in (
+        ("pi_watch", ""),
+        (
+            "pi_watch_read",
+            json.dumps(
                 {
                     "watch": json.dumps({"command": drain_cmd, "deadline_s": 14700}),
                     "read": json.dumps({"path": "/tmp/loop-wait/r/receipts/w1.json"}),
                     "id": "w1",
                 }
             ),
-            "payload": json.dumps(receipt),
-        }
-    )
-    assert lane["head"] == head and lane["merged"] is True and lane["checks"] == "pass"
+        ),
+    ):
+        lane = run_rows(
+            {
+                "run": "7",
+                "kind": kind,
+                "at": "2026-11-01T08:00:02+00:00",
+                "args": watch_args,
+                "payload": json.dumps(receipt),
+            }
+        )
+        assert lane["head"] == head and lane["merged"] is True and lane["checks"] == "pass"
 
-    # Mismatched watch_start command, non-run-drive command, or failed receipt must fail closed.
-    for bad_args, bad_receipt in (
+    # Mismatched watch_start command, missing watch metadata, non-run-drive command, or failed receipt fail closed.
+    for kind, bad_args, bad_receipt in (
         (
+            "pi_watch_read",
             json.dumps(
                 {
                     "watch": json.dumps({"command": "echo hi"}),
@@ -231,15 +239,28 @@ def test_watch_framed_and_receipt_drain_outcomes_link_fail_closed():
             ),
             receipt,
         ),
-        (None, {**receipt, "command": "cat report.json"}),
-        (None, {**receipt, "result": {"exit_code": 2, "deadline_hit": False, "signal": None}}),
-        (None, {**receipt, "result": {"exit_code": 0, "deadline_hit": True, "signal": None}}),
-        (None, {**receipt, "result": {"exit_code": 0, "deadline_hit": False, "signal": "SIGTERM"}}),
+        ("pi_watch_read", "", receipt),
+        ("pi_watch", "", {**receipt, "command": "cat report.json"}),
+        (
+            "pi_watch",
+            "",
+            {**receipt, "result": {"exit_code": 2, "deadline_hit": False, "signal": None}},
+        ),
+        (
+            "pi_watch",
+            "",
+            {**receipt, "result": {"exit_code": 0, "deadline_hit": True, "signal": None}},
+        ),
+        (
+            "pi_watch",
+            "",
+            {**receipt, "result": {"exit_code": 0, "deadline_hit": False, "signal": "SIGTERM"}},
+        ),
     ):
         lane = run_rows(
             {
                 "run": "7",
-                "kind": "pi_watch",
+                "kind": kind,
                 "at": "2026-11-01T08:00:02+00:00",
                 "args": bad_args,
                 "payload": json.dumps(bad_receipt),
