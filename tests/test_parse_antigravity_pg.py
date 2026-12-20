@@ -508,3 +508,83 @@ def test_multiple_drift_issues_on_one_step_line_survive_in_postgres(conn, tmp_pa
         ("unknown_type", "status/PAUSED", 2),
     ]
     assert len({r[3] for r in rows}) == 1
+
+
+def test_forked_agy_jsonl_coexists_with_canonical_and_resolves_continuation(conn, tmp_path):
+    hot = tmp_path / "hot"
+    base = ag.ROOT
+    fork_stem = f"{base}.fork-hosta-0123456789ab"
+    shared = [
+        ag.capture(base),
+        ag.workspace(base, "hook", ag.CWD),
+        ag.step(
+            base,
+            0,
+            "USER_INPUT",
+            "USER_EXPLICIT",
+            content="<USER_REQUEST>shared start</USER_REQUEST>",
+        ),
+    ]
+    ag.write(
+        hot,
+        base,
+        shared
+        + [
+            ag.planner(base, 1, [{"name": "read_file", "args": {"Path": "/tmp/a"}}]),
+            ag.result(base, 2, "canonical"),
+        ],
+    )
+    ag.write(
+        hot,
+        fork_stem,
+        shared
+        + [
+            ag.planner(base, 1, [{"name": "read_file", "args": {"Path": "/tmp/b"}}]),
+            ag.result(base, 2, "forked"),
+        ],
+    )
+
+    index(conn, hot)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+
+    sessions = {
+        row[0]: (row[1], row[2], row[3])
+        for row in conn.execute(
+            "SELECT session_uid, id, continued_from_session_id, continuation_kind "
+            "FROM ah.session WHERE agent = 'antigravity'"
+        )
+    }
+    assert set(sessions) == {base, fork_stem}
+    canonical_id, canonical_prev, canonical_kind = sessions[base]
+    fork_id, fork_prev, fork_kind = sessions[fork_stem]
+    assert (canonical_prev, canonical_kind) == (None, None)
+    assert (fork_prev, fork_kind) == (canonical_id, "fork")
+
+    cont = one(
+        conn,
+        "SELECT child_uid, parent_uid, kind, evidence, child_session_id, parent_session_id "
+        "FROM ah.session_continuation WHERE agent = 'antigravity'",
+    )
+    assert cont == (fork_stem, base, "fork", "fork_filename", fork_id, canonical_id)
+
+    calls = {
+        row[0]
+        for row in conn.execute("SELECT call_uid FROM ah.tool_call WHERE agent = 'antigravity'")
+    }
+    assert calls == {f"{base}:1:0", f"{fork_stem}:1:0"}
+
+    # Rewriting a step in the forked file purges and re-folds cleanly while keeping the continuation.
+    fork_path = ag.project_dir(hot, ag.PROJECT) / f"{fork_stem}.agy.jsonl"
+    ag.append(fork_path, [ag.result(base, 2, "forked updated")])
+    index(conn, hot)
+    assert one(conn, "SELECT count(*) FROM ah.parse_issue") == (0,)
+    assert one(
+        conn,
+        "SELECT count(*) FROM ah.session_continuation WHERE agent = 'antigravity' AND child_uid = %s",
+        fork_stem,
+    ) == (1,)
+    assert one(
+        conn,
+        "SELECT output_text FROM ah.tool_io WHERE io_uid = %s",
+        f"{fork_stem}:1:0",
+    ) == ("forked updated",)

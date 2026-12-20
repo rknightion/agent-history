@@ -750,3 +750,146 @@ def test_multiple_issues_of_same_kind_on_one_step_line_are_all_emitted(tmp_path)
     assert sorted((r["kind"], r["detail"]) for r in store.rows("parse_issue")) == expected
     assert {i.line_number for i in store.issues} == {2}
     assert len({i.byte_offset for i in store.issues}) == 1
+
+
+def test_forked_agy_jsonl_ingests_as_distinct_session_with_fork_continuation(tmp_path):
+    base = ag.ROOT
+    for fork_stem in (f"{base}.fork-hosta-0123456789ab", f"{base}.fork-fedcba987654"):
+        records = [
+            ag.capture(base),
+            ag.workspace(base, "hook", ag.CWD),
+            ag.step(
+                base,
+                0,
+                "USER_INPUT",
+                "USER_EXPLICIT",
+                content="<USER_REQUEST>forked prompt</USER_REQUEST>",
+            ),
+            ag.planner(
+                base,
+                1,
+                [{"name": "read_file", "args": {"Path": "/tmp/f"}}],
+                content="checking file",
+            ),
+            ag.result(base, 2, "file body"),
+        ]
+        store = parse(ag.write(tmp_path, fork_stem, records))
+        assert issues(store) == []
+
+        sessions = store.rows("session")
+        assert len(sessions) == 1
+        assert sessions[0]["session"].session_uid == fork_stem
+        assert sessions[0]["is_subagent"] is False
+
+        messages = by(store, "message", "event_uid")
+        assert f"{fork_stem}:0" in messages
+        assert messages[f"{fork_stem}:0"]["text"] == "forked prompt"
+        calls = by(store, "tool_call", "call_uid")
+        assert call(fork_stem, 1, 0) in calls
+
+        conts = store.rows("session_continuation")
+        assert len(conts) == 1
+        assert (
+            conts[0]["agent"],
+            conts[0]["child_uid"],
+            conts[0]["parent_uid"],
+            conts[0]["kind"],
+            conts[0]["evidence"],
+        ) == ("antigravity", fork_stem, base, "fork", "fork_filename")
+
+
+def test_forked_agy_jsonl_rejects_wrong_conversation_and_avoids_self_parent(tmp_path):
+    base = ag.ROOT
+    fork_stem = f"{base}.fork-hosta-0123456789ab"
+    records = [
+        ag.step(
+            base,
+            0,
+            "SYSTEM_MESSAGE",
+            "SYSTEM",
+            content=ag.message(base, "self echo should not self-parent"),
+        ),
+        ag.step(
+            ag.CHILD,
+            1,
+            "USER_INPUT",
+            "USER_EXPLICIT",
+            content="<USER_REQUEST>stranger</USER_REQUEST>",
+        ),
+    ]
+    store = parse(ag.write(tmp_path, fork_stem, records))
+    assert issues(store) == [("session_mismatch", None)]
+    sessions = store.rows("session")
+    assert len(sessions) == 1
+    assert sessions[0]["is_subagent"] is False
+    assert sessions[0]["parent_session_uid"] is None
+
+    # A forked subagent still records its real parent conversation from step 0.
+    child_fork = f"{ag.CHILD}.fork-hosta-abcdef012345"
+    child_records = [
+        ag.step(
+            ag.CHILD,
+            0,
+            "SYSTEM_MESSAGE",
+            "SYSTEM",
+            content=ag.message(base, "run lane"),
+        ),
+    ]
+    child_store = parse(ag.write(tmp_path, child_fork, child_records))
+    assert issues(child_store) == []
+    child_sessions = child_store.rows("session")
+    assert child_sessions[0]["is_subagent"] is True
+    assert child_sessions[0]["parent_session_uid"] == base
+
+    # Nested .fork- names or non-hex suffixes do not match and keep failing closed.
+    bad_stem = f"{fork_stem}.fork-hostb-fedcba987654"
+    bad_store = parse(ag.write(tmp_path, bad_stem, [ag.capture(base)]))
+    assert issues(bad_store) == [("session_mismatch", None)]
+    assert bad_store.rows("session") == []
+
+
+def test_forked_agy_jsonl_incremental_append_and_reparse(tmp_path):
+    base = ag.ROOT
+    fork_stem = f"{base}.fork-hosta-112233445566"
+    path = ag.write(
+        tmp_path,
+        fork_stem,
+        [
+            ag.capture(base),
+            ag.step(
+                base,
+                0,
+                "USER_INPUT",
+                "USER_EXPLICIT",
+                content="<USER_REQUEST>turn one</USER_REQUEST>",
+            ),
+        ],
+    )
+    ctx = ctx_for(path)
+    parser_cls = load.parser_for(ctx.agent, ctx.file_role)[0]
+    parser = parser_cls(ctx, {})
+    rows1 = feed(parser, path, 0)
+    assert not getattr(parser, "reparse", False)
+    conts1 = [r for r in rows1 if getattr(r, "TABLE", None) == "session_continuation"]
+    assert len(conts1) == 1
+    assert parser.state()["fork_linked"] is True
+
+    # Incremental append (no step rewrite): keeps existing continuation without emitting a duplicate.
+    end = path.stat().st_size
+    ag.append(path, [ag.planner(base, 1, [], content="reply one")])
+    parser2 = parser_cls(ctx, json.loads(json.dumps(parser.state())))
+    rows2 = feed(parser2, path, end)
+    assert not getattr(parser2, "reparse", False)
+    assert [r for r in rows2 if getattr(r, "TABLE", None) == "session_continuation"] == []
+    assert any(getattr(r, "event_uid", None) == f"{fork_stem}:1" for r in rows2)
+
+    # Rewriting an earlier step requests reparse; a clean fold from byte 0 preserves the continuation.
+    end = path.stat().st_size
+    ag.append(path, [ag.planner(base, 1, [], content="reply one updated")])
+    parser3 = parser_cls(ctx, json.loads(json.dumps(parser2.state())))
+    feed(parser3, path, end)
+    assert parser3.reparse is True
+    store = parse(path)
+    assert issues(store) == []
+    assert len(store.rows("session_continuation")) == 1
+    assert by(store, "message", "event_uid")[f"{fork_stem}:1"]["text"] == "reply one updated"
