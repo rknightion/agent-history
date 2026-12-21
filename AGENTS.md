@@ -57,8 +57,9 @@ own files, so state left by a test in another file is not there.
 The `changes` job skips the shards only for a pull request from `release-please--branches--main` in this
 repository whose complete file list is the release version bump: `.release-please-manifest.json`,
 `CHANGELOG.md`, `pyproject.toml`, `src/agent_history/__init__.py` and `uv.lock`, with every changed line outside the
-changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs the shards. `ci-success` accepts a
-skipped `pg-test` only on a pull request when `changes` succeeded and decided `pg=false`.
+changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs the shards. On a push to main the
+`tested` job skips them when the merged pull request already passed `ci-success` and the shards on the same tree.
+`ci-success` accepts a skipped `pg-test` only in those two cases.
 
 ## Task tracking
 

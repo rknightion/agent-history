@@ -65,6 +65,22 @@ jobs:
           fi
           decide false "only the release version bump changed"
 
+  # On a push to main, says whether the merged pull request already tested this exact tree: it was up to
+  # date with main, the merged tree is its head's tree, and its ci-success and pg-test (1/4) checks passed.
+  # The database tests then skip. The other jobs always run.
+  # Any doubt or failure here runs them. Skipped on other events, so a pull request never waits for it.
+  tested:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read # the pull request merged by this push
+      checks: read # that pull request's check runs
+    uses: rknightion/.github/.github/workflows/changes.yml@32bf4f299b26c1840e487e2f443c0736224b450a # main, after v1.52.3: adds tested-check
+    with:
+      tested-check: |
+        ci-success
+        pg-test (1/4)
+
   # `just ci` is `check pg-test alerts-test`; each leg is its own job so they run in parallel.
   # Keep this in step with the `ci` recipe in the justfile.
   check:
@@ -108,8 +124,8 @@ jobs:
   # (tests/sharding.py), and ci-success requires every shard.
   pg-test:
     name: pg-test (${{ matrix.shard }})
-    needs: changes
-    if: ${{ needs.changes.outputs.pg != 'false' }}
+    needs: [changes, tested]
+    if: ${{ !cancelled() && needs.changes.outputs.pg != 'false' && needs.tested.outputs.tested_tree != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -201,9 +217,10 @@ jobs:
     # Aggregate gate: the one name a ruleset needs to require. It runs even when a
     # leaf fails or is skipped, and fails unless every leaf succeeded. The pg-test shards count as one
     # result (success only when every shard succeeded). They may be skipped only on a pull request
-    # when the changes job succeeded and decided that only the release version bump changed.
+    # when the changes job succeeded and decided that only the release version bump changed, or on a push
+    # when the tested job succeeded and said the merged pull request already tested this tree.
     if: ${{ always() }}
-    needs: [changes, check, pg-test, alerts-test, history-scans, secret-scan, actionlint, zizmor]
+    needs: [changes, tested, check, pg-test, alerts-test, history-scans, secret-scan, actionlint, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -213,6 +230,8 @@ jobs:
           NEEDS_RESULTS: ${{ needs.changes.result }} ${{ needs.check.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.secret-scan.result }} ${{ needs.zizmor.result }}
           PG_RESULT: ${{ needs.pg-test.result }}
           PG_DECISION: ${{ needs.changes.outputs.pg }}
+          TESTED: ${{ needs.tested.result }}
+          TESTED_TREE: ${{ needs.tested.outputs.tested_tree }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -223,10 +242,14 @@ jobs:
               exit 1
             fi
           done
-          # Every pg-test shard must have succeeded. The one exception is a pull request whose changes
-          # job succeeded (checked above) and decided pg=false, which skips the whole matrix.
+          # Every pg-test shard must have succeeded. The whole matrix may be skipped in two cases: a pull
+          # request whose changes job succeeded (checked above) and decided pg=false, or a push whose
+          # tested job succeeded and said the merged pull request already tested this tree.
+          may_skip=false
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ "${PG_DECISION}" = "false" ]; then may_skip=true; fi
+          if [ "${EVENT_NAME}" = "push" ] && [ "${TESTED}" = "success" ] && [ "${TESTED_TREE}" = "true" ]; then may_skip=true; fi
           if [ "${PG_RESULT}" != "success" ]; then
-            if [ "${PG_RESULT}" != "skipped" ] || [ "${EVENT_NAME}" != "pull_request" ] || [ "${PG_DECISION}" != "false" ]; then
+            if [ "${PG_RESULT}" != "skipped" ] || [ "${may_skip}" != "true" ]; then
               echo "pg-test finished as ${PG_RESULT} (changes decided pg=${PG_DECISION}, event ${EVENT_NAME})" >&2
               exit 1
             fi
