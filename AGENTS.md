@@ -54,6 +54,12 @@ Changing the shard count means editing the matrix in `.github/workflows/ci.yml`;
 whole matrix. A database test must set up what it needs and clean up what it seeds: a shard runs only its
 own files, so state left by a test in another file is not there.
 
+The `changes` job skips the shards only for a pull request from `release-please--branches--main` in this
+repository whose complete file list is the release version bump: `.release-please-manifest.json`,
+`CHANGELOG.md`, `pyproject.toml`, `src/agent_history/__init__.py` and `uv.lock`, with every changed line outside the
+changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs the shards. `ci-success` accepts a
+skipped `pg-test` only on a pull request when `changes` succeeded and decided `pg=false`.
+
 ## Task tracking
 
 This repository has no task board and does not use GitHub Issues for planned work: the maintainer
