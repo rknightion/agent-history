@@ -371,6 +371,12 @@ COMMENT ON VIEW ah.v_manual_tag_cost_daily IS
 -- 15 minutes apart join one active span; it is never more than wall_s. The task counters are
 -- ah.loops' own, NULL when unknown. llm_calls never counts '<synthetic>' rows; synthetic_calls does.
 CREATE OR REPLACE VIEW ah.v_loop_summary AS
+-- Resolve pi summary/detail pairs once per statement. Joining the underlying view
+-- directly to members can repeat every sibling lookup for each child of a busy root.
+-- Membership stays local to each launch so unrelated detail cannot suppress usage.
+WITH lane_detail AS MATERIALIZED (
+    SELECT summary_id, detail_session_id FROM ah.v_pi_lane_usage_detail
+)
 SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_slug, l.campaign_slug, l.loop_number, l.mode,
        l.protocol, l.report_path, l.launch_ts, l.end_ts, l.end_evidence, l.budget_s,
        EXTRACT(EPOCH FROM (l.end_ts - l.launch_ts))::bigint AS wall_s,
@@ -442,7 +448,7 @@ LEFT JOIN LATERAL (
         FROM members s JOIN ah.llm_call c ON c.session_id = s.id
         WHERE (NOT s.windowed OR (c.ts >= l.launch_ts AND c.ts < COALESCE(l.end_ts, 'infinity')))
           AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
-              SELECT 1 FROM ah.v_pi_lane_usage_detail d JOIN members detail ON detail.id = d.detail_session_id
+              SELECT 1 FROM lane_detail d JOIN members detail ON detail.id = d.detail_session_id
               WHERE d.summary_id = c.id AND NOT detail.windowed))
         GROUP BY s.id, s.agent, s.windowed, s.namespace, c.model, c.ts::date, c.service_tier
     )
