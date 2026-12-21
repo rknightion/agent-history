@@ -840,7 +840,8 @@ LEFT JOIN LATERAL unnest((SELECT r.models FROM ah.session_rollup r WHERE r.sessi
 WHERE NOT s.is_stub
 GROUP BY 1, 2, 3, 4;
 
--- Skill, slash command and MCP server usage.
+-- Skill, slash command and MCP server usage. Codex runs most MCP calls as tool_op rows with no link to
+-- a tool_call; a server that appears in both for one session is the same calls, so tool_op wins.
 CREATE OR REPLACE VIEW ah.v_feature_usage AS
 SELECT date_trunc('day', e.ts) AS day, s.namespace, e.agent, e.kind, e.value, count(*) AS uses
 FROM ah.session_event e JOIN ah.session s ON s.id = e.session_id
@@ -850,6 +851,14 @@ UNION ALL
 SELECT date_trunc('day', c.started_at), s.namespace, c.agent, 'mcp_tool', c.mcp_server, count(*)
 FROM ah.tool_call c JOIN ah.session s ON s.id = c.session_id
 WHERE c.mcp_server IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM ah.tool_op o WHERE o.session_id = c.session_id
+                  AND replace(o.mcp_server, '-', '_') = replace(c.mcp_server, '-', '_'))
+GROUP BY 1, 2, 3, 4, 5
+UNION ALL
+SELECT date_trunc('day', COALESCE(o.started_at, o.completed_at)), s.namespace, o.agent, 'mcp_tool', o.mcp_server,
+       count(*)
+FROM ah.tool_op o JOIN ah.session s ON s.id = o.session_id
+WHERE o.mcp_server IS NOT NULL
 GROUP BY 1, 2, 3, 4, 5;
 
 -- Commits made by agents, with the session that made them.
@@ -963,8 +972,8 @@ $$;
 
 -- Installed skills/plugins/MCP servers and whether each was used in the last `days` days, in the
 -- namespace its home writes. Use = skill_invoke/slash_command events, tool_call.attribution_skill /
--- attribution_plugin, and MCP tool calls (server from tool_name and mcp_server). Names compared
--- via ah.feature_key; a qualified skill 'p:s' also matches a bare 's' use and vice versa.
+-- attribution_plugin, and MCP tool calls (server from tool_name and mcp_server, or tool_op for
+-- Codex). Names compared via ah.feature_key; a qualified skill 'p:s' also matches a bare 's' use and vice versa.
 -- status: used | unused | new (first seen within 14 days, no use yet) | unknown (Codex skills and
 -- plugins record no use; claude.ai connectors are account-level, so no use is not evidence).
 CREATE OR REPLACE FUNCTION ah.unused_features(days integer DEFAULT 30)
@@ -992,6 +1001,10 @@ LANGUAGE sql STABLE AS $$
                                    ('mcp_server', CASE WHEN t.tool_server IS NOT NULL THEN t.mcp_server END),
                                    ('mcp_server', t.tool_server)) v(kind, name)
         WHERE v.name IS NOT NULL
+        UNION ALL
+        SELECT ss.namespace, 'mcp_server', o.mcp_server, COALESCE(o.started_at, o.completed_at)
+        FROM ah.tool_op o JOIN ss ON ss.id = o.session_id, win
+        WHERE o.mcp_server IS NOT NULL AND COALESCE(o.started_at, o.completed_at) >= win.since
     ),
     used AS MATERIALIZED (SELECT namespace, kind, ah.feature_key(name) AS key, count(*) AS uses, max(ts) AS last_ts
              FROM raw GROUP BY 1, 2, 3),

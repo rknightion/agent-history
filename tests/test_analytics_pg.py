@@ -98,7 +98,19 @@ def seed(conn) -> None:
       "('laptop', '~/.claude', 'claude-local', 'skill', 'just-installed', now() - interval '2 days'),"
       "('laptop', '~/.claude', 'claude-local', 'mcp_server', 'srv_a', now() - interval '90 days'),"
       "('laptop', '~/.claude', 'claude-local', 'mcp_server', 'claude.ai Slack', now() - interval '90 days'),"
-      "('laptop', '~/.codex', 'codex-local', 'skill', 'codex-skill', now() - interval '90 days')")
+      "('laptop', '~/.codex', 'codex-local', 'skill', 'codex-skill', now() - interval '90 days'),"
+      "('laptop', '~/.codex', 'codex-local', 'mcp_server', 'srv-b', now() - interval '90 days')")
+    # Codex MCP use: srv-b ran twice as operations (one with no start time) and the same two calls are
+    # also in tool_call under the folded name; srv_c is in tool_call only
+    x("INSERT INTO ah.tool_op (agent, item_uid, session_id, item_type, mcp_server, mcp_tool, started_at, completed_at, "
+      "source_id, byte_offset) VALUES "
+      "('codex', 'mcp-op-1', %(c)s, 'McpToolCall', 'srv-b', 'read', now(), now(), 0, 0),"
+      "('codex', 'mcp-op-2', %(c)s, 'McpToolCall', 'srv-b', 'read', NULL, now(), 0, 0)", {"c": codex})
+    x("INSERT INTO ah.tool_call (agent, call_uid, session_id, tool_name, mcp_server, started_at, outcome, "
+      "source_id, byte_offset) VALUES "
+      "('codex', 'mcp-call-1', %(c)s, 'read', 'srv_b', now(), 'ok', 0, 0),"
+      "('codex', 'mcp-call-2', %(c)s, 'read', 'srv_b', now(), 'ok', 0, 0),"
+      "('codex', 'mcp-call-3', %(c)s, 'read', 'srv_c', now(), 'ok', 0, 0)", {"c": codex})
     # a user rejection on the failing Bash call, and a permission-log prompt
     x("UPDATE ah.tool_call SET meta = '{\"cmd_verb\": \"git\"}' WHERE call_uid = 'toolu_b2'")
     x("INSERT INTO ah.session_event (agent, event_uid, session_id, ts, kind, value, detail, source_id, byte_offset) "
@@ -331,7 +343,16 @@ def test_unused_features_status(db):
     assert got == {("claude-local", "writing"): "used", ("claude-local", "wplugin:writing"): "used",
                    ("claude-local", "never-used"): "unused",
                    ("claude-local", "just-installed"): "new", ("claude-local", "srv_a"): "used",
-                   ("claude-local", "claude.ai Slack"): "unknown", ("codex-local", "codex-skill"): "unknown"}
+                   ("claude-local", "claude.ai Slack"): "unknown", ("codex-local", "codex-skill"): "unknown",
+                   ("codex-local", "srv-b"): "used"}
+
+
+@needs_db
+def test_feature_usage_counts_each_codex_mcp_call_once(db):
+    got = {r["value"]: (r["uses"], r["undated"]) for r in rows(
+        db, "SELECT value, sum(uses)::int AS uses, count(*) FILTER (WHERE day IS NULL)::int AS undated "
+            "FROM ah.v_feature_usage WHERE agent = 'codex' AND kind = 'mcp_tool' AND value LIKE 'srv%%' GROUP BY 1")}
+    assert got == {"srv-b": (2, 0), "srv_c": (1, 0)}
 
 
 @needs_db
