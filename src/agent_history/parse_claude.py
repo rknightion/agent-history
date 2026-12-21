@@ -603,13 +603,15 @@ class ClaudeParser:
             # mismatch so that a later foreign sessionId is still reported.
             forked = sid == self.fork_origin
             latch = "fork_linked" if forked else "mismatch"
-            if not self.s[latch]:
+            when = ts or parse_ts(self.s.get("last_ts"))
+            # A fork match without a timestamp cannot write its link, so it leaves the latch open
+            # for the next matching record.
+            if not self.s[latch] and not (forked and when is None):
                 self.s[latch] = True
                 if not forked:
                     out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
                                              line_number=pos.line_number,
                                              detail="sessionId differs from path"))
-                when = ts or parse_ts(self.s.get("last_ts"))
                 if self.role == "main" and when is not None:
                     out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=sid,
                                                kind="other", session=self.key, ts=when,
