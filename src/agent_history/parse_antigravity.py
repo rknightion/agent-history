@@ -130,6 +130,7 @@ STEP_FIELDS = {
     "cache_read_tokens",
     "output_tokens",
     "error",
+    "error_code",  # recognised only: nothing is stored from it
     "media",
     "exit_code",
 }

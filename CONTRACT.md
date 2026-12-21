@@ -686,8 +686,9 @@ A parser version change also purges and reparses the file.
 
 **Drift.** The parser holds the step types (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
 `SYSTEM_MESSAGE`, `CHECKPOINT`, `ERROR_MESSAGE`), sources (`USER_EXPLICIT`, `MODEL`, `SYSTEM`,
-`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields (plus `exit_code`)
-and tool-call fields (`name`, `args`) of agy 1.5.25, and the status `INVALID` agy has written
+`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields (plus `exit_code`,
+and `error_code`, which is recognised and not stored) and tool-call fields (`name`, `args`) of agy
+1.5.25, and the status `INVALID` agy has written
 since: like `RUNNING`, it gives a tool result no outcome. Anything else is a parse issue, once per
 file and value: `unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`,
 `record/`, `workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step
