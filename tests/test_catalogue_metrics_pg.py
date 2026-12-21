@@ -30,6 +30,11 @@ def conn(scratch_conn):  # noqa: F811 - imported fixture
     scratch_conn.commit()
     yield scratch_conn
     scratch_conn.rollback()
+    # The fault test seeds refresh_log with id 1, which the shared refresh sequence would hand out next
+    # to whichever test refreshes first; leave no synthetic row behind, whatever ran before this file.
+    scratch_conn.execute("DELETE FROM ah.refresh_log")
+    scratch_conn.execute("DELETE FROM ah.embed_failure")
+    scratch_conn.commit()
 
 
 @pytest.mark.parametrize(

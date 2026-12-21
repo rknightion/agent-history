@@ -374,6 +374,7 @@ and captured only in a private environment.
 just setup      # dev virtualenv and the leak-gate git hooks
 just check      # format, lint, unit tests, leak gate
 just ci         # check plus the database tests against a throwaway ParadeDB container
+just pg-test 2/4  # one quarter of the database test files (CI runs the four shards in parallel)
 ```
 
 Test fixtures are synthetic. Never add a real transcript to `tests/fixtures`.

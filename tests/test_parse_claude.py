@@ -358,6 +358,7 @@ def test_injected_harness_text_is_searchable_only_outside_human_class_pg(tmp_pat
         conn.commit()
         stats = loader.refresh(conn, hot, cold, log=lambda *_: None)
         assert stats.errors == 0 and stats.files_parsed == 3
+        loader.create_post_load_indexes(conn)  # the search below needs the BM25 index; do not rely on another file
         assert conn.execute(
             "SELECT agent, count(*) FROM ah.message WHERE message_class='human_prompt' GROUP BY agent ORDER BY agent"
         ).fetchall() == [("claude", 1), ("codex", 1), ("pi", 1)]

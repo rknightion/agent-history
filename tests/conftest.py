@@ -12,6 +12,7 @@ own variables with `monkeypatch.setenv`, pointing at a loopback receiver it star
 import os
 
 import pytest
+import sharding
 
 _PREFIX = "OTEL_"
 
@@ -33,3 +34,33 @@ def _isolated_telemetry_environment(monkeypatch):
     for name in [name for name in os.environ if name.upper().startswith(_PREFIX)]:
         monkeypatch.delenv(name)
     yield
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        metavar="I/N",
+        default=None,
+        help="run only shard I of N (1 <= I <= N): whole test files, balanced by recorded run time",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    text = config.getoption("--shard")
+    if text is None:
+        return
+    try:
+        shard = sharding.parse_shard(text)
+        weights = sharding.load_weights()
+    except (ValueError, OSError) as error:
+        raise pytest.UsageError(f"--shard: {error}") from error
+    kept, dropped = sharding.select(items, lambda item: item.nodeid, shard, weights)
+    items[:] = kept
+    config.hook.pytest_deselected(items=dropped)
+
+
+def pytest_report_header(config):
+    text = config.getoption("--shard")
+    return (
+        None if text is None else f"shard {text}: whole test files, balanced by recorded run time"
+    )

@@ -39,8 +39,26 @@ including test order and compatibility. For `review` or `code-review` use `pre-p
 ## Task interface
 
 `just check` is the gate before every commit. `just ci` adds the database tests and needs Docker.
-Repository utilities use locked uv with Python 3.15. Both Python CI jobs run `just typecheck-tools`.
-That recipe checks the utilities, not the application or test suite.
+Repository utilities use locked uv with Python 3.15. The `check` job and every `pg-test` shard run
+`just typecheck-tools`. That recipe checks the utilities, not the application or test suite.
+
+## Sharded database tests
+
+CI runs `just pg-test I/N` as four parallel jobs, each with its own ParadeDB container. `pytest --shard I/N`
+(`tests/sharding.py`, wired in `tests/conftest.py`) keeps whole test files, assigned heaviest first from
+`tests/shard_weights.json`. Every file lands in exactly one shard, so the shards together are the unsharded
+collection; a bare `just pg-test` still runs everything. The weights only balance run time: a file missing from
+the table is weighted by its test count and a stale entry is ignored. Refresh them after the suite changes
+shape: `PYTEST_ADDOPTS=--junitxml=junit.xml just pg-test`, then `python3 scripts/shard_weights.py junit.xml`.
+Changing the shard count means editing the matrix in `.github/workflows/ci.yml`; `ci-success` requires the
+whole matrix. A database test must set up what it needs and clean up what it seeds: a shard runs only its
+own files, so state left by a test in another file is not there.
+
+The `changes` job skips the shards only for a pull request from `release-please--branches--main` in this
+repository whose complete file list is the release version bump: `.release-please-manifest.json`,
+`CHANGELOG.md`, `pyproject.toml`, `src/agent_history/__init__.py` and `uv.lock`, with every changed line outside the
+changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs the shards. `ci-success` accepts a
+skipped `pg-test` only on a pull request when `changes` succeeded and decided `pg=false`.
 
 ## Task tracking
 

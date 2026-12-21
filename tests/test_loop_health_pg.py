@@ -178,6 +178,17 @@ def test_exporter_latest_completed_health_and_otlp(clean, scratch_catalogue, tmp
     clean.commit()
 
 
+@pytest.fixture
+def synthetic_refresh_log(clean):  # noqa: F811
+    """The fault test seeds refresh_log with id 1, which the shared refresh sequence hands out next to
+    whichever test refreshes first; leave no synthetic row behind, whatever ran before this file."""
+    yield
+    clean.rollback()
+    clean.execute("DELETE FROM ah.refresh_log")
+    clean.commit()
+
+
+@pytest.mark.usefixtures("synthetic_refresh_log")
 @pytest.mark.parametrize("fault", ["permission", "lock"])
 def test_health_fault_isolation_and_recovery(clean, scratch_catalogue, tmp_path, receiver, fault):  # noqa: F811
     """A real health-query failure retires only health; its 60s budget stays local."""

@@ -67,11 +67,16 @@ check: fmt-check lint typecheck-tools baseline-ledger-check alerts-check dashboa
 [group('check')]
 ci: check pg-test alerts-test
 
-# Needs a Docker daemon: the database tests against a disposable ParadeDB container
+# Needs a Docker daemon: the database tests against a disposable ParadeDB container. With no
+# argument it runs every test; "I/N" runs shard I of N (whole test files, balanced by recorded
+# run time), so CI can give each shard its own container. See tests/sharding.py.
 [group('check')]
-pg-test: typecheck-tools
+[positional-arguments]
+pg-test shard="": typecheck-tools
     #!/usr/bin/env bash
     set -euo pipefail
+    shard_args=()
+    if [ -n "${1:-}" ]; then shard_args=(--shard "$1"); fi
     name="agent-history-test-$$"
     admin="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
     writer="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
@@ -92,7 +97,7 @@ pg-test: typecheck-tools
     AGENT_HISTORY_TEST_READER_DSN="postgresql://ah_reader:${reader}@${base}" \
     AGENT_HISTORY_TEST_ADMIN_DSN="postgresql://postgres:${admin}@${base}" \
     AGENT_HISTORY_CONFIG=/dev/null/absent \
-        uv run --locked --group dev python -m pytest -q -rs tests
+        uv run --locked --group dev python -m pytest -q -rs ${shard_args[@]+"${shard_args[@]}"} tests
 
 # Read-only natural-key readback after deployment. Supply the exact candidate schema_hash, not
 # a moving installed version; AGENT_HISTORY_READER_DSN stays in the environment, never argv.
