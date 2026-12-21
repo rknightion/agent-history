@@ -1892,11 +1892,12 @@ FORK_STEM = f"{FORK_ORIGIN}.fork-host-a-0123456789ab"
 FOREIGN = "33333333-3333-4333-8333-333333333333"
 
 
-def parse_named(tmp_path, stem: str, sids: list[str], batch_lines: int) -> MemStore:
+def parse_named(tmp_path, stem: str, sids: list[str], batch_lines: int,
+                untimed: tuple[int, ...] = ()) -> MemStore:
     path = tmp_path / f"{stem}.jsonl"
     path.write_text("".join(
         json.dumps({"type": "user", "sessionId": sid, "uuid": f"u-name-{n}",
-                    "timestamp": f"2026-12-01T10:00:0{n}Z",
+                    **({} if n in untimed else {"timestamp": f"2026-12-01T10:00:0{n}Z"}),
                     "message": {"role": "user", "content": "synthetic"}}) + "\n"
         for n, sid in enumerate(sids)))
     store = MemStore()
@@ -1928,6 +1929,15 @@ def test_fork_file_still_reports_a_real_session_mismatch(tmp_path, batch_lines):
     store = parse_named(tmp_path, FORK_STEM, [FORK_ORIGIN, FOREIGN, FOREIGN], batch_lines)
     assert mismatches(store) == [2]
     assert (FORK_STEM, FORK_ORIGIN, "other", "sessionId_mismatch") in links(store)
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+def test_fork_file_links_once_a_matching_record_has_a_timestamp(tmp_path, batch_lines):
+    store = parse_named(tmp_path, FORK_STEM, [FORK_ORIGIN] * 3, batch_lines, untimed=(0,))
+    assert mismatches(store) == []
+    assert links(store) == {(FORK_STEM, FORK_ORIGIN, "other", "sessionId_mismatch")}
+    assert [r["ts"] for r in store.rows("session_continuation")] == [
+        datetime(2026, 12, 1, 10, 0, 1, tzinfo=UTC)]
 
 
 @pytest.mark.parametrize("stem", [
