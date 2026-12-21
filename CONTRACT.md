@@ -785,6 +785,11 @@ Unknown before/after measurements are independent. Validly recorded zero is know
 invalid values and inferred summary-token estimates are not zero. Historical session-event rows
 require retained transcripts to be re-parsed or rebuilt after the parser version changes.
 
+A pi `custom` entry with `customType` `loop-root-context-budget` produces `ah.session_event` kind
+`context_budget` (value `latched` when `data.latched` is boolean true, else `active`, with scalar
+`attempts`, `latched`, `binding` and `v` fields in `detail`). Parser version 14 added this and
+reparses existing pi session and lane files once.
+
 ### pi compaction method and `ah.v_compaction` (migration 087)
 
 `ah.compaction.method` is `native` or `summary` for pi rows and NULL (not classified) for every other
@@ -818,11 +823,6 @@ carries `after_tokens` NULL: only the view derives an after-size, and the stored
 `ah.v_session_summary.compactions_native` counts the session's own `method = 'native'` compactions and
 `ah.v_loop_summary.compactions_native` counts them as `compactions` is counted (the root's compactions inside
 the launch window plus linked sessions whole). Both are appended as the last column.
-
-A pi `custom` entry with `customType` `loop-root-context-budget` produces `ah.session_event` kind
-`context_budget` (value `latched` when `data.latched` is boolean true, else `active`, with scalar
-`attempts`, `latched`, `binding` and `v` fields in `detail`). Parser version 14 added this and
-reparses existing pi session and lane files once.
 
 ### Nullable transcript telemetry
 
