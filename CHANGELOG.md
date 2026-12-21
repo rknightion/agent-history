@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.29.1](https://github.com/rknightion/agent-history/compare/v0.29.0...v0.29.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **analytics:** resolve pi lane detail once per loop summary query ([#421](https://github.com/rknightion/agent-history/issues/421)) ([0f667df](https://github.com/rknightion/agent-history/commit/0f667df1eb628c4b15a602459d9080131322f59d))
+* **grafana:** align catalogue and archive panels with session evidence ([#420](https://github.com/rknightion/agent-history/issues/420)) ([2d11061](https://github.com/rknightion/agent-history/commit/2d1106129ca69646f537db3d894494c03b614ae9))
+* **parse-claude:** recognise call-started and curious-sprout records ([#416](https://github.com/rknightion/agent-history/issues/416)) ([65f6541](https://github.com/rknightion/agent-history/commit/65f6541b3b10e4796916b45e6f2d9e9c1a1a5f84))
+* **pricing:** price gemini-helium-medium and gemini-helium-tiered-xhigh ([#417](https://github.com/rknightion/agent-history/issues/417)) ([68b889e](https://github.com/rknightion/agent-history/commit/68b889e0aa4c391e9f3312984989ca0d0eff6418))
+
+
+### Documentation
+
+* refresh documentation for changes since 7ed65fceeb95 ([#423](https://github.com/rknightion/agent-history/issues/423)) ([f793d2b](https://github.com/rknightion/agent-history/commit/f793d2bae52f130c73cbfa6db86e1c380a484214))
+* refresh documentation for changes since v0.29.0 ([#419](https://github.com/rknightion/agent-history/issues/419)) ([7ed65fc](https://github.com/rknightion/agent-history/commit/7ed65fceeb95330d65c238f87f6911d2f084f86d))
+
 ## [0.29.0](https://github.com/rknightion/agent-history/compare/v0.28.2...v0.29.0) (2026-12-21)
 
 
