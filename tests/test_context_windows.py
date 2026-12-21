@@ -36,6 +36,8 @@ def test_unsupported_model_has_no_context_window(agent, model):
         ("pi", None, None),
         ("codex", "gpt-6.1-sol", 100000),
         ("codex", "gpt-6.1-sol", None),
+        ("claude", "claude-opus-5-6", 1000000),
+        ("claude", "claude-sonnet-5-6", 1000000),
         ("claude", "claude-opus-5-5", 1000000),
         ("claude", "claude-sonnet-5-5", 1000000),
         ("claude", "claude-fable-5-2", 1000000),

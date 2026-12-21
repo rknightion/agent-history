@@ -65,6 +65,8 @@ GEMINI_MODELS = {
 
 def test_the_seed_names_the_models_it_prices():
     assert {
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
         "claude-opus-5-5-medium",
