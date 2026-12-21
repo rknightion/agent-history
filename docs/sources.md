@@ -68,6 +68,8 @@ An `antigravity-` namespace holds one append-only file per conversation: `projec
 
 A record that cannot be read, or a record, message or field type that the parser does not know, is recorded as a parse issue with a kind such as `unknown_type` or `unknown_field`. It does not stop indexing. The catalogue collector reports parse issues by kind in `agent_history_parse_issues_total` (see [Telemetry and dashboards](telemetry.md)).
 
+Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues.
+
 ## Namespaces and machines
 
 A namespace is `<agent>-<label>`. A namespace named `<agent>-standalone-<machine>` holds the files of one machine, and its sessions carry that machine name.
