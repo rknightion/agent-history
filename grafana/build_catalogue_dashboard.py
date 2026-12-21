@@ -946,10 +946,10 @@ bars(
 table(
     "ov_projects",
     "Projects in range",
-    "ah.week(since, namespaces) rolled up per project (root session cwd). Sub-agent tokens and cost roll into their root. summary_coverage = share of root sessions with a journal summary.",
+    "ah.week(since, namespaces) rolled up per project (root session cwd). Sub-agent tokens and cost roll into their root. summary_coverage = share of returned root sessions with a summary, weighted by session count. The function returns up to 300 day and project combinations across agents.",
     [
         sql(
-            f"SELECT {RP('project')} AS project, sum(sessions) AS sessions, sum(subagent_sessions) AS subagents, sum(loops) AS loops, sum(commits) AS commits, sum(tokens) AS tokens, sum(priced_cost_usd) AS cost_usd, sum(claude_cost_usd) AS claude_cost_usd, round(avg(coverage),3) AS summary_coverage FROM ah.week({SINCE}, {NSARR}) WHERE day <= $__timeTo()::date GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 40"
+            f"SELECT {RP('project')} AS project, sum(sessions) AS sessions, sum(subagent_sessions) AS subagents, sum(loops) AS loops, sum(commits) AS commits, sum(tokens) AS tokens, sum(priced_cost_usd) AS cost_usd, sum(claude_cost_usd) AS claude_cost_usd, round(sum(summarised)::numeric/nullif(sum(sessions),0),3) AS summary_coverage FROM ah.week({SINCE}, {NSARR}) WHERE day <= $__timeTo()::date GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 40"
         )
     ],
     cols=[
@@ -1062,13 +1062,14 @@ stat(
         )
     ],
 )
+WRITE_ACTION = "a.action IN ('update','edited','written','add','modified','delete','move')"
 stat(
     "ac_files",
     "Distinct files touched",
-    "Distinct artifact paths written, edited, added or updated.",
+    "Distinct artifact paths written, edited, added, updated, moved or deleted.",
     [
         sql(
-            f"SELECT count(DISTINCT a.path) FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND a.action IN ('update','edited','written','add','modified','delete') AND {NSAG('s')}"
+            f"SELECT count(DISTINCT a.path) FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND {WRITE_ACTION} AND {NSAG('s')}"
         )
     ],
 )
@@ -1169,10 +1170,10 @@ pie(
 table(
     "ac_hot_files",
     "Most-touched files",
-    "Artifact paths with the most write/edit/update references in range, with how many sessions touched each.",
+    "File and document paths ranked by changes, including moves and deletions. Reads and links do not count as writes.",
     [
         sql(
-            f"SELECT {TX('a.path')} AS path, count(*) AS writes, count(*) FILTER (WHERE a.action='read') AS reads, count(DISTINCT a.session_id) AS sessions, max(a.ts) AS last FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND a.kind IN ('file','document') AND {NSAG('s')} GROUP BY a.path HAVING count(*) FILTER (WHERE a.action <> 'read') > 0 ORDER BY count(*) FILTER (WHERE a.action <> 'read') DESC LIMIT 40"
+            f"SELECT {TX('a.path')} AS path, count(*) FILTER (WHERE {WRITE_ACTION}) AS writes, count(*) FILTER (WHERE a.action='read') AS reads, count(DISTINCT a.session_id) AS sessions, max(a.ts) AS last FROM ah.artifact a {JS.format(a='a')} WHERE $__timeFilter(a.ts) AND a.kind IN ('file','document') AND {NSAG('s')} GROUP BY a.path HAVING bool_or({WRITE_ACTION}) ORDER BY writes DESC LIMIT 40"
         )
     ],
     cols=[col("writes", gauge=True), col("path", width=520)],
@@ -1971,10 +1972,10 @@ bargauge(
 bars(
     "su_compact_ts",
     "Compactions by trigger",
-    "Compactions per bucket by trigger (manual, auto, or blank for Codex). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
+    "Compactions per bucket by trigger (manual, auto, or the agent name when absent). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
     [
         sql(
-            f"SELECT {BUCKET.format(col='c.ts')}, CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')} GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='c.ts')}, CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),c.agent) || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')} GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -2038,10 +2039,10 @@ barchart(
 stat(
     "su_dropped",
     "Tokens dropped by compaction",
-    "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown drops count as zero.",
+    "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown changes are excluded. Negative values mean the context grew.",
     [
         sql(
-            f"SELECT coalesce(sum(c.dropped_tokens),0) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')}"
+            f"SELECT sum(c.dropped_tokens) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')}"
         )
     ],
 )
@@ -2063,6 +2064,7 @@ tab(
         (9, [("su_model", 12), ("su_type", 6), ("su_status", 6)]),
         (8, [("su_dur", 8), ("su_dur_hist", 8), ("su_effort", 8)]),
         (8, [("su_compact_ts", 12), ("su_depth", 8), ("su_dropped", 4)]),
+        (8, [("su_evidence", 24)]),
         (10, [("su_routing", 24)]),
         (10, [("su_problem", 24)]),
         (10, [("su_trees", 24)]),
@@ -2532,17 +2534,17 @@ stat(
 )
 stat(
     "lo_running",
-    "Running",
-    "Loops with no end recorded.",
+    "No recorded end",
+    "Loops with no end recorded. This does not establish that a process is running.",
     [sql(f"SELECT count(*) {LS} AND end_ts IS NULL")],
 )
 table(
     "lo_recent",
     "Recent loops",
-    "ah.v_loop_summary launched in range. Click a loop id to load its lanes below.",
+    "ah.v_loop_summary launched in range. Click a loop id to load its lanes below. Blank merge counts mean no verified count. Lanes per merge requires a positive count.",
     [
         sql(
-            f"SELECT loop_run_id AS loop, launch_ts AS launched, {RP('repo_slug')} AS repo, {TX('campaign_slug')} AS campaign, loop_number AS n, mode, protocol, status, wall_s, budget_s, lanes, sessions, llm_calls, tool_calls, tool_errors, api_errors, compactions, commits, pushes, priced_cost_usd AS cost_usd {LS} ORDER BY launch_ts DESC LIMIT 100"
+            f"SELECT loop_run_id AS loop, launch_ts AS launched, {RP('repo_slug')} AS repo, {TX('campaign_slug')} AS campaign, loop_number AS n, mode, protocol, status, merged_prs, lanes_per_merge, wall_s, budget_s, lanes, sessions, llm_calls, tool_calls, tool_errors, api_errors, compactions, compactions_native, commits, pushes, priced_cost_usd AS cost_usd {LS} ORDER BY launch_ts DESC LIMIT 100"
         )
     ],
     cols=[
@@ -2584,7 +2586,7 @@ pie(
     "lane.return_status for lanes of loops launched in range. (none) = the lane ended without a parsed lane-return block, not a failure.",
     [
         sql(
-            f"SELECT coalesce(l.return_status,'(none)') AS status, count(*) AS lanes FROM ah.lane l JOIN ah.v_loop_summary v ON v.loop_run_id = l.loop_run_id WHERE $__timeFilter(v.launch_ts) AND {NS('v.namespace')} AND ('__all__' IN ($repo) OR v.repo_slug IN ($repo)) GROUP BY 1 ORDER BY 2 DESC"
+            f"SELECT coalesce(l.return_status,'(none)') AS status, count(*) AS lanes FROM ah.lane l JOIN ah.v_loop_summary v ON v.loop_run_id = l.loop_run_id WHERE $__timeFilter(v.launch_ts) AND {NS('v.namespace')} AND ({AGALL} OR v.root_agent IN ($agent)) AND ('__all__' IN ($repo) OR v.repo_slug IN ($repo)) GROUP BY 1 ORDER BY 2 DESC"
         )
     ],
     overrides=[
@@ -2608,10 +2610,10 @@ table(
 table(
     "lo_repo",
     "Loops by repo",
-    "Per repo over the range: loops, wall time, cost and outcome counts.",
+    "Reported merges cover only loops with explicit counts. Compare reporting_loops with loops before comparing repositories.",
     [
         sql(
-            f"SELECT {RP_NONE} AS repo, count(*) AS loops, sum(lanes) AS lanes, sum(wall_s) AS wall_s, sum(commits) AS commits, sum(tool_errors) AS tool_errors, sum(api_errors) AS api_errors, sum(priced_cost_usd) AS cost_usd, sum(priced_cost_usd)/nullif(sum(commits),0) AS cost_per_commit {LS} GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST"
+            f"SELECT {RP_NONE} AS repo, count(*) AS loops, count(merged_prs) AS reporting_loops, sum(merged_prs) AS reported_merges, sum(lanes) AS lanes, sum(wall_s) AS wall_s, sum(commits) AS commits, sum(tool_errors) AS tool_errors, sum(api_errors) AS api_errors, sum(priced_cost_usd) AS cost_usd, sum(priced_cost_usd)/nullif(sum(commits),0) AS cost_per_commit {LS} GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST"
         )
     ],
     cols=[
@@ -2933,6 +2935,7 @@ tab(
         (9, [("to_io_bytes", 10), ("to_io_tools", 14)]),
         (8, [("to_hooks_ts", 12), ("to_hook_out", 12)]),
         (9, [("to_hooks", 24)]),
+        (8, [("to_signals", 12), ("to_recovery", 12)]),
         (9, [("to_denials", 12), ("to_perm", 12)]),
     ],
 )
@@ -3730,7 +3733,7 @@ text(
         "conversation (prompts, replies, briefs, reports, summaries) or everything, including reasoning and "
         "harness-injected text. **Tool I/O hits** search tool inputs, outputs, stdout and stderr. Panels marked "
         "**· ParadeDB** run on the ParadeDB BM25 indexes (`message_search_idx` over message text with the "
-        "`source_code` tokenizer, `session_summary_search_idx` over journal summaries with English stemming): "
+        "`source_code` tokenizer, `session_summary_search_idx` over session summaries with English stemming): "
         "the `&&&` / `|||` / `###` match operators, `pdb.score` ranking, and `pdb.agg` facets computed from the "
         "index's columnar fast fields rather than by scanning rows. **Watch terms** trends several phrases at once. "
         "Semantic search needs a query embedding, so hybrid (BM25 + pgvector HNSW) stays in "
@@ -3829,7 +3832,7 @@ table(
     "se_sessions",
     "Best sessions" + PDB,
     PDBD
-    + "ah.find_sessions(q): BM25 over messages grouped by session (top 300 hits) plus journal title/objective hits.",
+    + "ah.find_sessions(q): BM25 over messages grouped by session (top 300 hits) plus summary title/objective hits.",
     [
         sql(
             f"SELECT last_event_at, namespace, agent, round(score::numeric,2) AS score, message_hits, summary_hit, is_subagent, {RP('ah.project_of(cwd)')} AS project, {TX('title')} AS title, session_uid, root_session_uid FROM ah.find_sessions(${{q:sqlstring}}, {NSARR}, 100) WHERE {QOK} AND {AG()} AND last_event_at BETWEEN {SINCE} AND {UNTIL} ORDER BY score DESC LIMIT 30"
@@ -3843,9 +3846,9 @@ table(
 )
 table(
     "se_summaries",
-    "Journal summary hits" + PDB,
+    "Session summary hits" + PDB,
     PDBD
-    + "ah.search_summaries(q): BM25 over agentic-journal titles, objectives and narratives with English stemming.",
+    + "ah.search_summaries(q): BM25 over summary titles, objectives and narratives with English stemming.",
     [
         sql(
             f"SELECT analysed_at, namespace, classification, {RP('project')} AS project, {TX('title')} AS title, {TX('objective')} AS objective, {TX_SNIPPET} AS snippet, round(score::numeric,2) AS score, session_uid FROM ah.search_summaries(${{q:sqlstring}}, {NSARR}, {SINCE}, 50) WHERE {QOK} AND {AG()} ORDER BY score DESC"
@@ -3899,7 +3902,7 @@ table(
     "se_threads",
     "Open threads" + PDB,
     PDBD
-    + "ah.open_threads(since): journal 'unfinished' items and similar loose ends, closed off by later BM25 matches.",
+    + "ah.open_threads(since): summary 'unfinished' items and similar loose ends, closed off by later BM25 matches.",
     [
         sql(
             f"SELECT ts, kind, namespace, agent, {TX('title')} AS title, {TX('ref')} AS ref, {TX('detail')} AS detail, session_uid FROM ah.open_threads({SINCE}, {NSARR}) WHERE ts <= {UNTIL} AND {AG()} ORDER BY ts DESC LIMIT 200"
@@ -3921,8 +3924,8 @@ table(
 )
 table(
     "se_week",
-    "Journal: what happened each day",
-    "ah.week(since): one row per day and project with journal titles and objectives (only analysed conversations have them).",
+    "Daily session summaries",
+    "ah.week(since): one row per day and project with summary titles and objectives (only analysed conversations have them).",
     [
         sql(
             f"SELECT day, {RP('project')} AS project, sessions, subagent_sessions, coverage, commits, loops, priced_cost_usd AS cost_usd, {TX('titles')} AS titles, {TX('objectives')} AS objectives FROM ah.week({SINCE}, {NSARR}) WHERE day <= {UNTIL}::date AND project <> '(all)' ORDER BY day DESC, sessions DESC LIMIT 200"
@@ -3937,21 +3940,21 @@ table(
 )
 pie(
     "se_class",
-    "Journal classification",
+    "Summary classification",
     "session_summary.classification for conversations analysed in range.",
     [
         sql(
-            f"SELECT classification, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND {NS()} GROUP BY 1 ORDER BY 2 DESC"
+            f"SELECT classification, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND {NSAG()} GROUP BY 1 ORDER BY 2 DESC"
         )
     ],
 )
 bargauge(
     "se_topics",
-    "Top journal topics",
-    "ah.session_topic for conversations analysed in range, top 20.",
+    "Top summary topics",
+    "Top 20 topics by distinct sessions analysed in range. Includes journal topics and Decisions matches at confidence 0.5 or above. A session can have several topics.",
     [
         sql(
-            f"SELECT {TX('t.topic')} AS topic, count(*) AS sessions FROM ah.session_topic t JOIN ah.session_summary m ON m.journal_conversation_id = t.journal_conversation_id WHERE $__timeFilter(m.analysed_at) AND {NS('m.namespace')} GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+            f"SELECT {TX('t.topic')} AS topic, count(DISTINCT m.id) AS sessions FROM ah.session_topic t JOIN ah.session_summary m ON m.journal_conversation_id = t.journal_conversation_id WHERE $__timeFilter(m.analysed_at) AND {NSAG('m')} AND (t.provenance IS DISTINCT FROM 'decisions' OR t.confidence >= 0.5) GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
         )
     ],
 )
@@ -3969,6 +3972,7 @@ tab(
         (8, [("se_watch", 24)]),
         (9, [("se_threads", 24)]),
         (9, [("se_lessons", 24)]),
+        (8, [("se_status", 12), ("se_kind", 12)]),
         (8, [("se_class", 8), ("se_topics", 16)]),
         (12, [("se_week", 24)]),
     ],
@@ -4041,11 +4045,11 @@ stat(
 )
 table(
     "sd_journal",
-    "Journal summary",
-    "agentic-journal's summary of the session, when it has been analysed.",
+    "Session summary",
+    "Latest catalogue or journal summaries for the selected session. Status describes the summary assessment.",
     [
         sql(
-            f"SELECT m.analysed_at, m.classification, {RP('m.project')} AS project, {TX('m.title')} AS title, {TX('m.objective')} AS objective, {TX('m.narrative')} AS narrative, {TX('m.outcomes::text')} AS outcomes, {TX('m.unfinished::text')} AS unfinished FROM ah.session_summary m JOIN ah.session s ON s.id = m.session_id WHERE s.session_uid = {SESS} ORDER BY m.analysed_at DESC LIMIT 5"
+            f"SELECT m.analysed_at, m.source, m.status, {TX('m.work_kind')} AS work_kind, m.classification, {RP('m.project')} AS project, {TX('m.title')} AS title, {TX('m.objective')} AS objective, {TX('m.narrative')} AS narrative, {TX('m.outcomes::text')} AS outcomes, {TX('m.unfinished::text')} AS unfinished FROM ah.session_summary m JOIN ah.session s ON s.id = m.session_id WHERE s.session_uid = {SESS} ORDER BY m.analysed_at DESC LIMIT 5"
         )
     ],
     cols=[col("narrative", width=640), col("objective", width=320)],
@@ -4898,7 +4902,7 @@ table(
     + "bytes per Tantivy component in each index: term dictionary, postings, positions (phrase search), fast fields (facets, sorting, ts filters), fieldnorms and the doc store.",
     [
         sql(
-            f"SELECT i.idx::text AS index, count(*) AS segments, sum(x.num_docs) AS docs, sum(x.num_deleted) AS deleted, sum(x.termdict_bytes) AS termdict, sum(x.postings_bytes) AS postings, sum(x.positions_bytes) AS positions, sum(x.fast_fields_bytes) AS fast_fields, sum(x.fieldnorms_bytes) AS fieldnorms, sum(x.store_bytes) AS store, sum(x.byte_size) AS total FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x GROUP BY 1"
+            f"SELECT i.idx::text AS index, count(*) AS segments, sum(x.num_docs) AS docs, sum(x.num_deleted) AS deleted, sum(x.termdict_bytes) AS termdict, sum(x.postings_bytes) AS postings, sum(x.positions_bytes) AS positions, sum(coalesce((to_jsonb(x)->>'columnar_bytes')::bigint,(to_jsonb(x)->>'fast_fields_bytes')::bigint)) AS fast_fields, sum(x.fieldnorms_bytes) AS fieldnorms, sum(x.store_bytes) AS store, sum(x.byte_size) AS total FROM {IDX_VALUES} CROSS JOIN LATERAL paradedb.index_info(i.idx) x GROUP BY 1"
         )
     ],
     cols=[
@@ -5334,6 +5338,68 @@ tab(
     "Loop health",
     [(8, [(f"health_{i}", 12), (f"health_{i + 1}", 12)]) for i in (0, 2, 4)]
     + [(8, [("health_6", 12), ("health_coverage", 12)]), (6, [("health_completed", 24)])],
+)
+
+# Append definitions to preserve existing panel IDs and links.
+table(
+    "su_evidence",
+    "Compaction measurements",
+    "After size is recorded or inferred from the next eligible pi call. The latter can include new input. Known changes and priced compaction calls have separate coverage.",
+    [
+        sql(
+            f"SELECT agent, method, coalesce(post_tokens_source,'unknown') AS after_source, count(*) AS events, "
+            f"count(dropped_tokens) AS known_changes, sum(dropped_tokens) AS net_tokens_dropped, "
+            f"count(call_cost_usd) AS priced_calls, sum(call_cost_usd) AS cost_usd "
+            f"FROM ah.v_compaction WHERE $__timeFilter(ts) AND {NSAG()} GROUP BY 1,2,3 ORDER BY 4 DESC"
+        )
+    ],
+    cols=[col("cost_usd", unit="currencyUSD")],
+)
+table(
+    "to_signals",
+    "Tool refusals and guard codes",
+    "Calls grouped by the recorded pair of codes. A call can have both. These signals are independent of the error class.",
+    [
+        sql(
+            f"SELECT s.agent, c.refusal_code, c.guard_code, count(*) AS calls, count(DISTINCT c.session_id) AS sessions "
+            f"{TC} AND (c.refusal_code IS NOT NULL OR c.guard_code IS NOT NULL) GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 40"
+        )
+    ],
+)
+table(
+    "to_recovery",
+    "Request recovery decisions",
+    "Observations by disposition. Unchanged decisions do not imply a retry or failure. Only sessions with recovery telemetry appear.",
+    [
+        sql(
+            f"SELECT s.agent, r.disposition, count(*) AS observations, count(DISTINCT r.session_id) AS sessions "
+            f"FROM ah.request_recovery r {JS.format(a='r')} WHERE $__timeFilter(r.observed_at) AND {NSAG('s')} "
+            f"GROUP BY 1,2 ORDER BY 3 DESC LIMIT 40"
+        )
+    ],
+)
+SUMMARIES = f"FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND {NSAG()}"
+bargauge(
+    "se_status",
+    "Summary outcomes",
+    "Latest summaries analysed in range. Automatic placeholders have no model assessment. Completed is a model judgement, not a verified merge.",
+    [
+        sql(
+            f"SELECT CASE WHEN model='none' THEN 'placeholder' ELSE coalesce(status,'unclassified') END AS outcome, "
+            f"count(*) AS sessions {SUMMARIES} GROUP BY 1 ORDER BY 2 DESC"
+        )
+    ],
+)
+bargauge(
+    "se_kind",
+    "Kinds of work",
+    "Summary work kinds for the same analysis window, including sessions without an assigned kind.",
+    [
+        sql(
+            f"SELECT coalesce({TX('work_kind')}, '(unassigned)') AS kind, count(*) AS sessions "
+            f"{SUMMARIES} GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+        )
+    ],
 )
 
 VARIABLES = [

@@ -1812,6 +1812,31 @@ def build() -> dict[str, Any]:
                 "short",
                 source="loki",
             ),
+            chart(
+                "pipe_enrich_steps",
+                212,
+                "Enrichment steps per hour",
+                [
+                    (
+                        'sum by(agent_history_enrich_step, agent_history_outcome) (increase(agent_history_enrich_steps_total{job="agent-history-enrich"}[1h]))',
+                        "{{agent_history_enrich_step}} / {{agent_history_outcome}}",
+                    )
+                ],
+                "Estimated step counts over the preceding hour by outcome. A session can have several steps or attempts.",
+            ),
+            chart(
+                "pipe_enrich_cost",
+                213,
+                "Enrichment cost per hour",
+                [
+                    (
+                        'sum by(agent_history_enrich_step) (increase(agent_history_enrich_cost_USD_total{job="agent-history-enrich"}[1h]))',
+                        "{{agent_history_enrich_step}}",
+                    )
+                ],
+                "Estimated list price of summary and tagging calls over the preceding hour. Separate from agent session usage.",
+                "currencyUSD",
+            ),
             logs(
                 "pipe_failed_logs",
                 210,
