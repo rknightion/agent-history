@@ -183,7 +183,7 @@ KNOWN_TYPES = {
     # Which provider and credential kind served the session's requests.
     "api-request-route",
     # Account ownership metadata has no catalogue identity field.
-    "session-owner",
+    "session-owner", "curious-sprout",
     # Client resume bookkeeping (isolation latch), REPL mode, tool data-flow capture and session lineage.
     "isolation-latch", "repl-mode", "data-flow-records", "data-flow-incomplete", "derived-from",
     # Start marker for a tool call: repeats the tool_use block's id, name and input, which the
