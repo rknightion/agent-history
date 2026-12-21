@@ -509,10 +509,14 @@ message type or part type is a parse issue (`unknown_type`, its detail naming `f
 `message/` or `part/` and the value), never a crash.
 
 **Drift.** `parse_opencode.KNOWN_COLUMNS` holds every table and column of OpenCode 2.5.0 (observed
-9 December 2026), plus the `env_secret` table OpenCode 2.5.1 adds and the `automation.timeout` column
-and `blob_ref_v2` table a newer OpenCode adds (seen in 2.6.4), exported or not; the agent-history
-change that adopts a new OpenCode version updates it. `env_secret` and `blob_ref_v2` are known by name
-only: they have no export record and the parser reads none of their rows. A column of a `session`, `message` (and each of its `parts`), `job`, `blob`, `inbox`,
+9 December 2026), plus the `env_secret` table OpenCode 2.5.1 adds, the `automation.timeout` column
+and `blob_ref_v2` table a newer OpenCode adds (seen in 2.6.4), the `session_asset` table (seen in
+2.6.6) and the `session_v2.doorbell` column (upstream migration 20261218030000), exported or not;
+the agent-history change that adopts a new OpenCode version updates it.
+`env_secret`, `blob_ref_v2` and `session_asset` are known by name only: they have no export record
+and the parser reads none of their rows. `session_v2.doorbell` is also known by name only: the parser
+stores nothing from it. A column of a `session`, `message` (and each of its
+`parts`), `job`, `blob`, `inbox`,
 `instruction_entry`, `blob_v2` or `automation` body that is not in its table's set is an `unknown_field` parse issue
 (detail `column/<table>.<column>`, with `session_v2`, `session_message`, `session_part`, `job`, `blob`,
 `session_inbox`, `instruction_entry`, `blob_v2` or `automation` as the table). A `schema` record is checked the same
@@ -684,8 +688,9 @@ A parser version change also purges and reparses the file.
 
 **Drift.** The parser holds the step types (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`,
 `SYSTEM_MESSAGE`, `CHECKPOINT`, `ERROR_MESSAGE`), sources (`USER_EXPLICIT`, `MODEL`, `SYSTEM`,
-`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields (plus `exit_code`)
-and tool-call fields (`name`, `args`) of agy 1.5.25, and the status `INVALID` agy has written
+`SYSTEM_SDK`), statuses (`DONE`, `RUNNING`, `ERROR`, `CANCELED`), step fields (plus `exit_code`,
+and `error_code`, which is recognised and not stored) and tool-call fields (`name`, `args`) of agy
+1.5.25, and the status `INVALID` agy has written
 since: like `RUNNING`, it gives a tool result no outcome. Anything else is a parse issue, once per
 file and value: `unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`,
 `record/`, `workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step
@@ -922,6 +927,10 @@ up on a rebuild):
   `thinking_drop` emits `thinking_drop` (`value = model`, scalar `newlyDropped`,
   `thinkingBlocksSent`, `thinkingTurnsSent`, `model` and `requestId` in `detail`, staying out of
   `ah.message`).
+- A Claude main file named `<id>.fork-<machine>-<12 hex>.jsonl` (a diverged copy) whose records carry
+  `sessionId` `<id>` is keyed by its full file stem and linked to `<id>` in
+  `ah.session_continuation` (`kind = 'other'`, `evidence = 'sessionId_mismatch'`), with no
+  `session_mismatch` parse issue. Any other `sessionId` that differs from the path still raises one.
 - Codex `retained_context` with `payload.type = 'verified_answer'` is recognised as compaction
   bookkeeping (unknown `retained_context` subtypes still report `unknown_type`).
   `event_msg/item_completed` for `ContextCompaction` computes `duration_ms` from positive

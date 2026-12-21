@@ -262,6 +262,24 @@ def test_unknown_values_and_fields_are_issues_once_per_file(tmp_path):
     assert {r["call_uid"] for r in store.rows("tool_call")} == {call(c, 6, 0), call(c, 7, 0)}
 
 
+def test_step_error_code_is_recognised_and_not_stored(tmp_path):
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
+        ag.step(
+            c,
+            1,
+            "ERROR_MESSAGE",
+            "SYSTEM",
+            content="synthetic failure",
+            error_code="SYNTHETIC_ERROR_CODE",
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == []
+    assert "SYNTHETIC_ERROR_CODE" not in repr(store.tables)
+
+
 def test_step_gap_is_reported(tmp_path):
     c = ag.ROOT
     records = [
