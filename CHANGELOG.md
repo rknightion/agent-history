@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/rknightion/agent-history/compare/v0.29.2...v0.30.0) (2026-12-21)
+
+
+### Features
+
+* **pricing:** price Claude Opus 5.6 and Sonnet 5.6 ([#429](https://github.com/rknightion/agent-history/issues/429)) ([ec2a869](https://github.com/rknightion/agent-history/commit/ec2a869a19038dd783f744dc77603639711e267c))
+
 ## [0.29.2](https://github.com/rknightion/agent-history/compare/v0.29.1...v0.29.2) (2026-12-21)
 
 
