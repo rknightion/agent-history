@@ -33,6 +33,8 @@ agent-history walks only the subtrees in the table above. It skips symlinked fil
 | `projects/<project>/<session>/subagents/agent-<id>.meta.json` | A sub-agent sidecar. It never sets the session's agent type. |
 | `.../subagents/workflows/.../agent-*.jsonl` and `journal.jsonl` | Workflow agent transcripts and workflow journals. |
 
+A diverged main file named `<session>.fork-<machine>-<12 hex>.jsonl` is indexed as a separate session using its full file stem. When the first matching record has a timestamp and carries the original `sessionId`, agent-history links it to the original in `ah.session_continuation` with `kind = 'other'` and `evidence = 'sessionId_mismatch'`, without a `session_mismatch` issue. Other mismatched session IDs still raise an issue.
+
 ### Codex CLI
 
 Every `.jsonl` file under `sessions/` and `archived_sessions/` is read.
@@ -58,9 +60,13 @@ An `opencode-` namespace is a spool. For each session, in `projects/<encoded-cwd
 
 `<encoded-cwd>` is the session's first directory with every `/` and `.` replaced by `-`. The repository does not include the exporter or plugin that writes these files. See the [OpenCode section of the contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md#opencode-native-transcripts) for the record formats.
 
+The parser recognises `session_asset` in schema records and `session_v2.doorbell` without reporting schema drift. It does not read `session_asset` rows or store the `doorbell` value.
+
 ### Antigravity
 
 An `antigravity-` namespace holds one append-only file per conversation: `projects/<encoded-cwd>/<conversationId>.agy.jsonl`. A diverged fork is stored beside it as `<conversationId>.fork-<machine>-<12 hex>.agy.jsonl`, with the machine segment optional. The repository does not include the capture that writes them. The older Claude-shaped files of the retired converter are parsed only until a raw file supersedes them. See the [Antigravity section of the contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md#antigravity-raw-transcripts).
+
+The parser recognises the step field `error_code` without recording a parse issue, but does not store its value.
 
 ## Incremental indexing
 
@@ -68,7 +74,7 @@ An `antigravity-` namespace holds one append-only file per conversation: `projec
 
 A record that cannot be read, or a record, message or field type that the parser does not know, is recorded as a parse issue with a kind such as `unknown_type` or `unknown_field`. It does not stop indexing. The catalogue collector reports parse issues by kind in `agent_history_parse_issues_total` (see [Telemetry and dashboards](telemetry.md)).
 
-Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues.
+Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
 
 ## Namespaces and machines
 
