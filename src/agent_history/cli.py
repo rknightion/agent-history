@@ -708,7 +708,7 @@ def _dispatch(args, parser, argv, reader_commands):
                     (namespaces, args.session, args.agent_id if args.session else None),
                 )
             rows = cur.fetchall()
-            _print_rows(rows, [d.name for d in cur.description], args.json)
+            _print_rows(rows, [d.name for d in cur.description], args.json or args.format == "json")
             return 0
         except ConfigError as exc:
             print(f"agent-history: {exc}", file=sys.stderr)

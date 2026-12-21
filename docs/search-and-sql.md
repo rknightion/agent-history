@@ -39,7 +39,7 @@ agent-history --format csv search "flaky test" --mode bm25 --since 7d
 
 If no query vector can be built, `search` prints `vector search unavailable ... falling back to BM25` to standard error and runs as BM25. Vector search needs [embeddings](configuration.md#embeddings) to be configured.
 
-`bm25-search QUERY` is the direct-connection variant. It takes `--mode all|any|phrase` (default `all`), `--since` as an ISO timestamp, `--limit` (default 20), `--context` and `--json`.
+`bm25-search QUERY` is the direct-connection variant. It takes `--mode all|any|phrase` (default `all`), `--since` as an ISO timestamp, `--limit` (default 20), `--context` and `--json` (the same output as `--format json` before the command name).
 
 `summaries QUERY` searches session summaries the same way as `search`. It takes `--mode`, `--since`, `--limit` and `--w-vec`.
 
