@@ -237,7 +237,7 @@ def build(root: Path) -> tuple[Path, Path]:
 def test_pi_tree_loads_links_children_and_tags_the_launch(clean, tmp_path):  # noqa: F811
     hot, cold = build(tmp_path)
     stats = load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None)
-    assert stats.errors == 0 and stats.files_parsed == 8
+    assert stats.errors == 0 and stats.files_parsed == 9
     rows = clean.execute(
         "SELECT c.agent_type, p.session_uid, r.session_uid, c.spawn_depth "
         "FROM ah.session c JOIN ah.session p ON p.id = c.parent_session_id "

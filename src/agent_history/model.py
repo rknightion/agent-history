@@ -582,6 +582,11 @@ class CompactionRow(Row):
     window_number: int | None = None
     window_id: str | None = None
     previous_window_id: str | None = None
+    method: str | None = None
+    checkpoint_id: str | None = None
+    checkpoint_model: str | None = None
+    checkpoint_chars: int | None = None
+    retained_messages: int | None = None
 
 
 @dataclass

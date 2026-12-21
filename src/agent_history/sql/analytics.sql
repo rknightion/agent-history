@@ -32,7 +32,8 @@ DROP VIEW IF EXISTS ah.v_session_summary, ah.v_session_tree, ah.v_loop_summary, 
     ah.v_tool_reliability, ah.v_daily_usage, ah.v_correction_signals, ah.v_cli_model_timeline,
     ah.v_feature_usage, ah.v_git_commits, ah.v_session_cost, ah.v_task_effort, ah.v_agent_commit_quality,
     ah.v_agent_commit_quality_weekly, ah.v_rate_limit_forecast,
-    ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary, ah.v_manual_tag_cost_daily CASCADE;
+    ah.v_spawn_outcome, ah.v_infra_action, ah.v_orca_run_summary, ah.v_manual_tag_cost_daily,
+    ah.v_compaction CASCADE;
 
 -- ---- helpers ------------------------------------------------------------------------------------
 
@@ -257,7 +258,54 @@ RETURNS numeric LANGUAGE sql STABLE AS $$
     SELECT v.priced_cost_usd FROM ah.v_session_cost v WHERE v.session_id = sid
 $$;
 
--- Per-session rollup plus identity, lineage and loop columns.
+-- One row per compaction, every agent, with the session identity. method (migration 087) is set for pi
+-- only: NULL means not classified. post_tokens is the recorded value; otherwise, for pi (which records
+-- none), the context of the session's first own conversation call after the compaction and before
+-- the next one, with post_tokens_source 'next_call'. That call is not the context at the boundary, but
+-- the first prompt sent after it, so it includes whatever the turn added. Whole-lane totals
+-- (pi_lane_run_id), the compaction and branch-summary requests, usage entries, '<synthetic>' rows, API
+-- errors and calls with no context are never read as the next call. dropped_tokens is the recorded value,
+-- else pre_tokens minus the derived post_tokens when both are known (negative when the context grew).
+-- The call_* columns are the compaction request itself, found by its exact key (response_id
+-- 'pi:<event_uid>'), priced by ah.cost_usd; NULL for agents whose request is not a separate row.
+-- Filter by session_id: both lookups follow the session's own indexes.
+CREATE OR REPLACE VIEW ah.v_compaction AS
+SELECT c.id AS compaction_id, c.session_id, s.session_uid, s.namespace, s.agent, s.is_subagent, s.agent_type,
+       c.event_uid, c.ts, c.trigger, c.method, c.pre_tokens,
+       COALESCE(c.post_tokens, nx.context_tokens) AS post_tokens,
+       CASE WHEN c.post_tokens IS NOT NULL THEN 'recorded'
+            WHEN nx.context_tokens IS NOT NULL THEN 'next_call' END AS post_tokens_source,
+       COALESCE(c.dropped_tokens, c.pre_tokens - COALESCE(c.post_tokens, nx.context_tokens)) AS dropped_tokens,
+       c.duration_ms, c.window_number, c.window_id, c.previous_window_id,
+       c.checkpoint_id, c.checkpoint_model, c.checkpoint_chars, c.retained_messages,
+       k.input_uncached AS call_input_uncached, k.cache_read AS call_cache_read, k.output AS call_output,
+       ah.cost_usd(s.namespace, k.model, k.ts::date, k.service_tier, k.input_uncached, k.cache_read,
+                   k.cache_write_5m, k.cache_write_1h, k.output, k.cost_usd) AS call_cost_usd
+FROM ah.compaction c
+JOIN ah.session s ON s.id = c.session_id
+LEFT JOIN LATERAL (
+    SELECT n.context_tokens FROM ah.llm_call n
+    WHERE c.agent = 'pi' AND c.post_tokens IS NULL
+      AND n.session_id = c.session_id AND n.ts > c.ts
+      AND n.ts < COALESCE((SELECT min(x.ts) FROM ah.compaction x
+                           WHERE x.session_id = c.session_id AND x.ts > c.ts), 'infinity')
+      AND n.pi_lane_run_id IS NULL AND NOT n.is_api_error
+      AND n.model IS DISTINCT FROM '<synthetic>'
+      AND COALESCE(n.stop_reason, '') NOT IN ('compaction', 'branch_summary')
+      AND COALESCE(n.stop_reason, '') NOT LIKE 'usage:%'
+      AND n.context_tokens > 0
+    ORDER BY n.ts, n.id LIMIT 1) nx ON true
+LEFT JOIN LATERAL (
+    SELECT l.model, l.ts, l.service_tier, l.input_uncached, l.cache_read, l.cache_write_5m, l.cache_write_1h,
+           l.output, l.cost_usd
+    FROM ah.llm_call l
+    WHERE c.agent = 'pi' AND l.agent = 'pi' AND l.response_id = 'pi:' || c.event_uid
+      AND l.session_id = c.session_id) k ON true;
+COMMENT ON VIEW ah.v_compaction IS
+    'One row per compaction. post_tokens and dropped_tokens are recorded when stored; for pi post_tokens is the first own conversation call after the compaction (post_tokens_source next_call), never a lane total. method is native or summary for pi, NULL for other agents. call_* is the pi compaction request itself.';
+
+-- Per-session rollup plus identity, lineage and loop columns. compactions_native counts the session's
+-- own pi compactions made natively, as r.compactions counts all of them.
 CREATE OR REPLACE VIEW ah.v_session_summary AS
 SELECT s.id AS session_id, s.agent, s.namespace, s.profile, s.machine, s.session_uid, s.agent_id,
        s.is_subagent, s.spawn_kind, s.agent_type, s.root_session_id, s.parent_session_id,
@@ -267,7 +315,9 @@ SELECT s.id AS session_id, s.agent, s.namespace, s.profile, s.machine, s.session
        r.cache_write, r.output, r.reasoning, r.peak_context_tokens, r.tool_calls, r.tool_errors,
        r.tool_denials, r.tool_interrupts, r.subagents, r.compactions, r.commits, r.pushes,
        r.api_errors, r.interrupts, r.models, r.duration_s, r.claude_cost_usd,
-       s.orca_run_id, s.orca_task_id
+       s.orca_run_id, s.orca_task_id,
+       (SELECT count(*) FROM ah.compaction x WHERE x.session_id = s.id AND x.method = 'native')::integer
+           AS compactions_native
 FROM ah.session s LEFT JOIN ah.session_rollup r ON r.session_id = s.id
 WHERE NOT s.is_stub;
 
@@ -355,7 +405,8 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        COALESCE(u.api_errors, 0) AS api_errors, u.peak_context_tokens,
        COALESCE(u.priced_cost_usd, 0) AS priced_cost_usd,
        l.orca_run_id, l.orca_task_id, l.merged_prs,
-       round(lane_count.lanes::numeric / NULLIF(l.merged_prs, 0), 3) AS lanes_per_merge
+       round(lane_count.lanes::numeric / NULLIF(l.merged_prs, 0), 3) AS lanes_per_merge,
+       COALESCE(rw.compactions_native, 0) + COALESCE(m.compactions_native, 0) AS compactions_native
 FROM ah.loop_run l
 CROSS JOIN LATERAL (SELECT count(*) AS lanes FROM ah.lane x WHERE x.loop_run_id = l.id) lane_count
 LEFT JOIN ah.loops live ON live.launch_uid = l.launch_uid
@@ -364,7 +415,9 @@ LEFT JOIN LATERAL (
     SELECT count(*) AS sessions, count(*) FILTER (WHERE s.loop_link_method = 'heuristic') AS heuristic_sessions,
            sum(r.turns_human) AS turns_human, sum(r.tool_calls) AS tool_calls, sum(r.tool_errors) AS tool_errors,
            sum(r.tool_denials) AS tool_denials, sum(r.tool_interrupts) AS tool_interrupts,
-           sum(r.compactions) AS compactions, sum(r.commits) AS commits, sum(r.pushes) AS pushes
+           sum(r.compactions) AS compactions, sum(r.commits) AS commits, sum(r.pushes) AS pushes,
+           sum((SELECT count(*) FROM ah.compaction x WHERE x.session_id = s.id AND x.method = 'native'))::bigint
+               AS compactions_native
     FROM ah.session s JOIN ah.session_rollup r ON r.session_id = s.id
     WHERE s.loop_run_id = l.id AND s.id <> l.root_session_id) m ON true
 LEFT JOIN LATERAL (
@@ -414,6 +467,8 @@ LEFT JOIN LATERAL (
            tc.tool_calls, tc.tool_errors, tc.tool_denials, tc.tool_interrupts,
            (SELECT count(*) FROM ah.compaction x WHERE x.session_id = l.root_session_id
               AND x.ts >= l.launch_ts AND x.ts < COALESCE(l.end_ts, 'infinity')) AS compactions,
+           (SELECT count(*) FROM ah.compaction x WHERE x.session_id = l.root_session_id AND x.method = 'native'
+              AND x.ts >= l.launch_ts AND x.ts < COALESCE(l.end_ts, 'infinity')) AS compactions_native,
            (SELECT count(*) FROM ah.git_event g WHERE g.session_id = l.root_session_id AND g.op IN ('commit','cherry_pick')
               AND g.ts >= l.launch_ts AND g.ts < COALESCE(l.end_ts, 'infinity')) AS commits,
            (SELECT count(*) FROM ah.git_event g WHERE g.session_id = l.root_session_id AND g.op = 'push'
