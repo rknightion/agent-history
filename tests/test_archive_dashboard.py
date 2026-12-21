@@ -25,7 +25,12 @@ WORKER_JOBS = {
     'job=~"agent-history-index|agent-history-embed"',
 }
 # Series that come from outside the indexer's collection, by name, with the job matchers they may use.
+ENRICH = {
+    "agent_history_enrich_steps_total": "agent_history.enrich.steps",
+    "agent_history_enrich_cost_USD_total": "agent_history.enrich.cost",
+}
 EXTERNAL = {
+    **{name: {'job="agent-history-enrich"'} for name in ENRICH},
     "traces_spanmetrics_calls_total": WORKER_JOBS,
     # A native histogram: a `_bucket` selector on it reads nothing.
     "traces_spanmetrics_latency": WORKER_JOBS,
@@ -78,6 +83,7 @@ def stored(name: str) -> str:
 
 
 STORED = {stored(name): name for name in SPECS}
+STORED.update(ENRICH)
 STORED.update(
     {f"{name}{part}_total": name for name in HISTOGRAMS for part in ("_bucket", "_sum", "_count")}
 )
@@ -159,6 +165,15 @@ def test_every_agent_history_metric_is_a_published_family(dashboard):
             continue
         for name, _ in SELECTOR.findall(text):
             assert name in STORED or name in EXTERNAL, (panel_id, name)
+        # Enrichment grouping labels share the metric prefix. Check the full grouping
+        # before removing it from the scan for bare metric names.
+        if panel_id in (212, 213):
+            labels = "agent_history_enrich_step"
+            if panel_id == 212:
+                labels += ", agent_history_outcome"
+            grouping = f"sum by({labels})"
+            assert grouping in text
+            text = text.replace(grouping, "sum")
         for name in AGENT_HISTORY_FAMILY.findall(text):
             assert name in STORED, (panel_id, name)
 

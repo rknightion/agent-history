@@ -924,7 +924,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT count(DISTINCT a.path) FROM ah.artifact a JOIN ah.session s ON s.id = a.session_id WHERE $__timeFilter(a.ts) AND a.action IN ('update','edited','written','add','modified','delete') AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent))"
+                        "rawSql": "SELECT count(DISTINCT a.path) FROM ah.artifact a JOIN ah.session s ON s.id = a.session_id WHERE $__timeFilter(a.ts) AND a.action IN ('update','edited','written','add','modified','delete','move') AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent))"
                       },
                       "version": "v0"
                     },
@@ -936,7 +936,7 @@
               "transformations": []
             }
           },
-          "description": "Distinct artifact paths written, edited, added or updated.",
+          "description": "Distinct artifact paths written, edited, added, updated, moved or deleted.",
           "id": 30,
           "links": [],
           "title": "Distinct files touched",
@@ -1010,7 +1010,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE a.path END) AS path, count(*) AS writes, count(*) FILTER (WHERE a.action='read') AS reads, count(DISTINCT a.session_id) AS sessions, max(a.ts) AS last FROM ah.artifact a JOIN ah.session s ON s.id = a.session_id WHERE $__timeFilter(a.ts) AND a.kind IN ('file','document') AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) GROUP BY a.path HAVING count(*) FILTER (WHERE a.action <> 'read') > 0 ORDER BY count(*) FILTER (WHERE a.action <> 'read') DESC LIMIT 40"
+                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE a.path END) AS path, count(*) FILTER (WHERE a.action IN ('update','edited','written','add','modified','delete','move')) AS writes, count(*) FILTER (WHERE a.action='read') AS reads, count(DISTINCT a.session_id) AS sessions, max(a.ts) AS last FROM ah.artifact a JOIN ah.session s ON s.id = a.session_id WHERE $__timeFilter(a.ts) AND a.kind IN ('file','document') AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) GROUP BY a.path HAVING bool_or(a.action IN ('update','edited','written','add','modified','delete','move')) ORDER BY writes DESC LIMIT 40"
                       },
                       "version": "v0"
                     },
@@ -1022,7 +1022,7 @@
               "transformations": []
             }
           },
-          "description": "Artifact paths with the most write/edit/update references in range, with how many sessions touched each.",
+          "description": "File and document paths ranked by changes, including moves and deletions. Reads and links do not count as writes.",
           "id": 39,
           "links": [],
           "title": "Most-touched files",
@@ -16246,7 +16246,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT loop_run_id AS loop, launch_ts AS launched, (CASE WHEN '$redact' = 'on' AND repo_slug !~ '^\\(' AND (repo_slug ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE repo_slug END) AS repo, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE campaign_slug END) AS campaign, loop_number AS n, mode, protocol, status, wall_s, budget_s, lanes, sessions, llm_calls, tool_calls, tool_errors, api_errors, compactions, commits, pushes, priced_cost_usd AS cost_usd FROM ah.v_loop_summary WHERE $__timeFilter(launch_ts) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR root_agent IN ($agent)) AND ('__all__' IN ($repo) OR repo_slug IN ($repo)) ORDER BY launch_ts DESC LIMIT 100"
+                        "rawSql": "SELECT loop_run_id AS loop, launch_ts AS launched, (CASE WHEN '$redact' = 'on' AND repo_slug !~ '^\\(' AND (repo_slug ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(repo_slug, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE repo_slug END) AS repo, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE campaign_slug END) AS campaign, loop_number AS n, mode, protocol, status, merged_prs, lanes_per_merge, wall_s, budget_s, lanes, sessions, llm_calls, tool_calls, tool_errors, api_errors, compactions, compactions_native, commits, pushes, priced_cost_usd AS cost_usd FROM ah.v_loop_summary WHERE $__timeFilter(launch_ts) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR root_agent IN ($agent)) AND ('__all__' IN ($repo) OR repo_slug IN ($repo)) ORDER BY launch_ts DESC LIMIT 100"
                       },
                       "version": "v0"
                     },
@@ -16258,7 +16258,7 @@
               "transformations": []
             }
           },
-          "description": "ah.v_loop_summary launched in range. Click a loop id to load its lanes below.",
+          "description": "ah.v_loop_summary launched in range. Click a loop id to load its lanes below. Blank merge counts mean no verified count. Lanes per merge requires a positive count.",
           "id": 145,
           "links": [],
           "title": "Recent loops",
@@ -16400,7 +16400,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' AND coalesce(repo_slug,'(none)') !~ '^\\(' AND (coalesce(repo_slug,'(none)') ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE coalesce(repo_slug,'(none)') END) AS repo, count(*) AS loops, sum(lanes) AS lanes, sum(wall_s) AS wall_s, sum(commits) AS commits, sum(tool_errors) AS tool_errors, sum(api_errors) AS api_errors, sum(priced_cost_usd) AS cost_usd, sum(priced_cost_usd)/nullif(sum(commits),0) AS cost_per_commit FROM ah.v_loop_summary WHERE $__timeFilter(launch_ts) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR root_agent IN ($agent)) AND ('__all__' IN ($repo) OR repo_slug IN ($repo)) GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST"
+                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' AND coalesce(repo_slug,'(none)') !~ '^\\(' AND (coalesce(repo_slug,'(none)') ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(coalesce(repo_slug,'(none)'), ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE coalesce(repo_slug,'(none)') END) AS repo, count(*) AS loops, count(merged_prs) AS reporting_loops, sum(merged_prs) AS reported_merges, sum(lanes) AS lanes, sum(wall_s) AS wall_s, sum(commits) AS commits, sum(tool_errors) AS tool_errors, sum(api_errors) AS api_errors, sum(priced_cost_usd) AS cost_usd, sum(priced_cost_usd)/nullif(sum(commits),0) AS cost_per_commit FROM ah.v_loop_summary WHERE $__timeFilter(launch_ts) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR root_agent IN ($agent)) AND ('__all__' IN ($repo) OR repo_slug IN ($repo)) GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST"
                       },
                       "version": "v0"
                     },
@@ -16412,7 +16412,7 @@
               "transformations": []
             }
           },
-          "description": "Per repo over the range: loops, wall time, cost and outcome counts.",
+          "description": "Reported merges cover only loops with explicit counts. Compare reporting_loops with loops before comparing repositories.",
           "id": 150,
           "links": [],
           "title": "Loops by repo",
@@ -16537,7 +16537,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT coalesce(l.return_status,'(none)') AS status, count(*) AS lanes FROM ah.lane l JOIN ah.v_loop_summary v ON v.loop_run_id = l.loop_run_id WHERE $__timeFilter(v.launch_ts) AND ('__all__' IN ($namespace) OR v.namespace IN ($namespace)) AND ('__all__' IN ($repo) OR v.repo_slug IN ($repo)) GROUP BY 1 ORDER BY 2 DESC"
+                        "rawSql": "SELECT coalesce(l.return_status,'(none)') AS status, count(*) AS lanes FROM ah.lane l JOIN ah.v_loop_summary v ON v.loop_run_id = l.loop_run_id WHERE $__timeFilter(v.launch_ts) AND ('__all__' IN ($namespace) OR v.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR v.root_agent IN ($agent)) AND ('__all__' IN ($repo) OR v.repo_slug IN ($repo)) GROUP BY 1 ORDER BY 2 DESC"
                       },
                       "version": "v0"
                     },
@@ -16662,10 +16662,10 @@
               "transformations": []
             }
           },
-          "description": "Loops with no end recorded.",
+          "description": "Loops with no end recorded. This does not establish that a process is running.",
           "id": 144,
           "links": [],
-          "title": "Running",
+          "title": "No recorded end",
           "vizConfig": {
             "group": "stat",
             "kind": "VizConfig",
@@ -19762,7 +19762,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' AND project !~ '^\\(' AND (project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE project END) AS project, sum(sessions) AS sessions, sum(subagent_sessions) AS subagents, sum(loops) AS loops, sum(commits) AS commits, sum(tokens) AS tokens, sum(priced_cost_usd) AS cost_usd, sum(claude_cost_usd) AS claude_cost_usd, round(avg(coverage),3) AS summary_coverage FROM ah.week($__timeFrom()::timestamptz, (CASE WHEN '__all__' IN ($namespace) THEN NULL ELSE ARRAY[$namespace]::text[] END)) WHERE day <= $__timeTo()::date GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 40"
+                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' AND project !~ '^\\(' AND (project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE project END) AS project, sum(sessions) AS sessions, sum(subagent_sessions) AS subagents, sum(loops) AS loops, sum(commits) AS commits, sum(tokens) AS tokens, sum(priced_cost_usd) AS cost_usd, sum(claude_cost_usd) AS claude_cost_usd, round(sum(summarised)::numeric/nullif(sum(sessions),0),3) AS summary_coverage FROM ah.week($__timeFrom()::timestamptz, (CASE WHEN '__all__' IN ($namespace) THEN NULL ELSE ARRAY[$namespace]::text[] END)) WHERE day <= $__timeTo()::date GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 40"
                       },
                       "version": "v0"
                     },
@@ -19774,7 +19774,7 @@
               "transformations": []
             }
           },
-          "description": "ah.week(since, namespaces) rolled up per project (root session cwd). Sub-agent tokens and cost roll into their root. summary_coverage = share of root sessions with a journal summary.",
+          "description": "ah.week(since, namespaces) rolled up per project (root session cwd). Sub-agent tokens and cost roll into their root. summary_coverage = share of returned root sessions with a summary, weighted by session count. The function returns up to 300 day and project combinations across agents.",
           "id": 23,
           "links": [],
           "title": "Projects in range",
@@ -20868,7 +20868,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT i.idx::text AS index, count(*) AS segments, sum(x.num_docs) AS docs, sum(x.num_deleted) AS deleted, sum(x.termdict_bytes) AS termdict, sum(x.postings_bytes) AS postings, sum(x.positions_bytes) AS positions, sum(x.fast_fields_bytes) AS fast_fields, sum(x.fieldnorms_bytes) AS fieldnorms, sum(x.store_bytes) AS store, sum(x.byte_size) AS total FROM (VALUES ('ah.message_search_idx'::regclass), ('ah.session_summary_search_idx'::regclass), ('ah.tool_io_search_idx'::regclass)) i(idx) CROSS JOIN LATERAL paradedb.index_info(i.idx) x GROUP BY 1"
+                        "rawSql": "SELECT i.idx::text AS index, count(*) AS segments, sum(x.num_docs) AS docs, sum(x.num_deleted) AS deleted, sum(x.termdict_bytes) AS termdict, sum(x.postings_bytes) AS postings, sum(x.positions_bytes) AS positions, sum(coalesce((to_jsonb(x)->>'columnar_bytes')::bigint,(to_jsonb(x)->>'fast_fields_bytes')::bigint)) AS fast_fields, sum(x.fieldnorms_bytes) AS fieldnorms, sum(x.store_bytes) AS store, sum(x.byte_size) AS total FROM (VALUES ('ah.message_search_idx'::regclass), ('ah.session_summary_search_idx'::regclass), ('ah.tool_io_search_idx'::regclass)) i(idx) CROSS JOIN LATERAL paradedb.index_info(i.idx) x GROUP BY 1"
                       },
                       "version": "v0"
                     },
@@ -24281,7 +24281,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT m.analysed_at, m.classification, (CASE WHEN '$redact' = 'on' AND m.project !~ '^\\(' AND (m.project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE m.project END) AS project, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.title END) AS title, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.objective END) AS objective, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.narrative END) AS narrative, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.outcomes::text END) AS outcomes, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.unfinished::text END) AS unfinished FROM ah.session_summary m JOIN ah.session s ON s.id = m.session_id WHERE s.session_uid = ${session:sqlstring} ORDER BY m.analysed_at DESC LIMIT 5"
+                        "rawSql": "SELECT m.analysed_at, m.source, m.status, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.work_kind END) AS work_kind, m.classification, (CASE WHEN '$redact' = 'on' AND m.project !~ '^\\(' AND (m.project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(m.project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE m.project END) AS project, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.title END) AS title, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.objective END) AS objective, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.narrative END) AS narrative, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.outcomes::text END) AS outcomes, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE m.unfinished::text END) AS unfinished FROM ah.session_summary m JOIN ah.session s ON s.id = m.session_id WHERE s.session_uid = ${session:sqlstring} ORDER BY m.analysed_at DESC LIMIT 5"
                       },
                       "version": "v0"
                     },
@@ -24293,10 +24293,10 @@
               "transformations": []
             }
           },
-          "description": "agentic-journal's summary of the session, when it has been analysed.",
+          "description": "Latest catalogue or journal summaries for the selected session. Status describes the summary assessment.",
           "id": 260,
           "links": [],
-          "title": "Journal summary",
+          "title": "Session summary",
           "vizConfig": {
             "group": "table",
             "kind": "VizConfig",
@@ -25544,7 +25544,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT classification, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) GROUP BY 1 ORDER BY 2 DESC"
+                        "rawSql": "SELECT classification, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR agent IN ($agent)) GROUP BY 1 ORDER BY 2 DESC"
                       },
                       "version": "v0"
                     },
@@ -25559,7 +25559,7 @@
           "description": "session_summary.classification for conversations analysed in range.",
           "id": 252,
           "links": [],
-          "title": "Journal classification",
+          "title": "Summary classification",
           "vizConfig": {
             "group": "piechart",
             "kind": "VizConfig",
@@ -25926,8 +25926,102 @@
                   "showLineNumbers": false,
                   "showMiniMap": false
                 },
-                "content": "Type in **Search** above; **Match** picks all words, any word or the exact phrase; **Scope** searches the conversation (prompts, replies, briefs, reports, summaries) or everything, including reasoning and harness-injected text. **Tool I/O hits** search tool inputs, outputs, stdout and stderr. Panels marked **\u00b7 ParadeDB** run on the ParadeDB BM25 indexes (`message_search_idx` over message text with the `source_code` tokenizer, `session_summary_search_idx` over journal summaries with English stemming): the `&&&` / `|||` / `###` match operators, `pdb.score` ranking, and `pdb.agg` facets computed from the index's columnar fast fields rather than by scanning rows. **Watch terms** trends several phrases at once. Semantic search needs a query embedding, so hybrid (BM25 + pgvector HNSW) stays in `agent-history search --hybrid` and the MCP. Click a session to open it in **Session drill-down**.",
+                "content": "Type in **Search** above; **Match** picks all words, any word or the exact phrase; **Scope** searches the conversation (prompts, replies, briefs, reports, summaries) or everything, including reasoning and harness-injected text. **Tool I/O hits** search tool inputs, outputs, stdout and stderr. Panels marked **\u00b7 ParadeDB** run on the ParadeDB BM25 indexes (`message_search_idx` over message text with the `source_code` tokenizer, `session_summary_search_idx` over session summaries with English stemming): the `&&&` / `|||` / `###` match operators, `pdb.score` ranking, and `pdb.agg` facets computed from the index's columnar fast fields rather than by scanning rows. **Watch terms** trends several phrases at once. Semantic search needs a query embedding, so hybrid (BM25 + pgvector HNSW) stays in `agent-history search --hybrid` and the MCP. Click a session to open it in **Session drill-down**.",
                 "mode": "markdown"
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
+      "se_kind": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "table",
+                        "rawQuery": true,
+                        "rawSql": "SELECT coalesce((CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE work_kind END), '(unassigned)') AS kind, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR agent IN ($agent)) GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Summary work kinds for the same analysis window, including sessions without an assigned kind.",
+          "id": 358,
+          "links": [],
+          "title": "Kinds of work",
+          "vizConfig": {
+            "group": "bargauge",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "continuous-BlPu"
+                  },
+                  "mappings": [],
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "options": {
+                "displayMode": "gradient",
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false
+                },
+                "maxVizHeight": 22,
+                "minVizHeight": 14,
+                "minVizWidth": 8,
+                "namePlacement": "left",
+                "orientation": "horizontal",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": true
+                },
+                "showUnfilled": true,
+                "sizing": "manual",
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 13
+                },
+                "valueMode": "color"
               }
             },
             "version": "13.2.0"
@@ -26573,7 +26667,7 @@
               "transformations": []
             }
           },
-          "description": "Powered by ParadeDB: ah.find_sessions(q): BM25 over messages grouped by session (top 300 hits) plus journal title/objective hits.",
+          "description": "Powered by ParadeDB: ah.find_sessions(q): BM25 over messages grouped by session (top 300 hits) plus summary title/objective hits.",
           "id": 244,
           "links": [],
           "title": "Best sessions \u00b7 ParadeDB",
@@ -26683,6 +26777,100 @@
           }
         }
       },
+      "se_status": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "table",
+                        "rawQuery": true,
+                        "rawSql": "SELECT CASE WHEN model='none' THEN 'placeholder' ELSE coalesce(status,'unclassified') END AS outcome, count(*) AS sessions FROM ah.session_summary WHERE $__timeFilter(analysed_at) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR agent IN ($agent)) GROUP BY 1 ORDER BY 2 DESC"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Latest summaries analysed in range. Automatic placeholders have no model assessment. Completed is a model judgement, not a verified merge.",
+          "id": 357,
+          "links": [],
+          "title": "Summary outcomes",
+          "vizConfig": {
+            "group": "bargauge",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "continuous-BlPu"
+                  },
+                  "mappings": [],
+                  "min": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "options": {
+                "displayMode": "gradient",
+                "legend": {
+                  "calcs": [],
+                  "displayMode": "list",
+                  "placement": "bottom",
+                  "showLegend": false
+                },
+                "maxVizHeight": 22,
+                "minVizHeight": 14,
+                "minVizWidth": 8,
+                "namePlacement": "left",
+                "orientation": "horizontal",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": true
+                },
+                "showUnfilled": true,
+                "sizing": "manual",
+                "text": {
+                  "titleSize": 12,
+                  "valueSize": 13
+                },
+                "valueMode": "color"
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
       "se_summaries": {
         "kind": "Panel",
         "spec": {
@@ -26716,10 +26904,10 @@
               "transformations": []
             }
           },
-          "description": "Powered by ParadeDB: ah.search_summaries(q): BM25 over agentic-journal titles, objectives and narratives with English stemming.",
+          "description": "Powered by ParadeDB: ah.search_summaries(q): BM25 over summary titles, objectives and narratives with English stemming.",
           "id": 245,
           "links": [],
-          "title": "Journal summary hits \u00b7 ParadeDB",
+          "title": "Session summary hits \u00b7 ParadeDB",
           "vizConfig": {
             "group": "table",
             "kind": "VizConfig",
@@ -26844,7 +27032,7 @@
               "transformations": []
             }
           },
-          "description": "Powered by ParadeDB: ah.open_threads(since): journal 'unfinished' items and similar loose ends, closed off by later BM25 matches.",
+          "description": "Powered by ParadeDB: ah.open_threads(since): summary 'unfinished' items and similar loose ends, closed off by later BM25 matches.",
           "id": 249,
           "links": [],
           "title": "Open threads \u00b7 ParadeDB",
@@ -27172,7 +27360,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE t.topic END) AS topic, count(*) AS sessions FROM ah.session_topic t JOIN ah.session_summary m ON m.journal_conversation_id = t.journal_conversation_id WHERE $__timeFilter(m.analysed_at) AND ('__all__' IN ($namespace) OR m.namespace IN ($namespace)) GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
+                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE t.topic END) AS topic, count(DISTINCT m.id) AS sessions FROM ah.session_topic t JOIN ah.session_summary m ON m.journal_conversation_id = t.journal_conversation_id WHERE $__timeFilter(m.analysed_at) AND ('__all__' IN ($namespace) OR m.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR m.agent IN ($agent)) AND (t.provenance IS DISTINCT FROM 'decisions' OR t.confidence >= 0.5) GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
                       },
                       "version": "v0"
                     },
@@ -27184,10 +27372,10 @@
               "transformations": []
             }
           },
-          "description": "ah.session_topic for conversations analysed in range, top 20.",
+          "description": "Top 20 topics by distinct sessions analysed in range. Includes journal topics and Decisions matches at confidence 0.5 or above. A session can have several topics.",
           "id": 253,
           "links": [],
-          "title": "Top journal topics",
+          "title": "Top summary topics",
           "vizConfig": {
             "group": "bargauge",
             "kind": "VizConfig",
@@ -27502,10 +27690,10 @@
               "transformations": []
             }
           },
-          "description": "ah.week(since): one row per day and project with journal titles and objectives (only analysed conversations have them).",
+          "description": "ah.week(since): one row per day and project with summary titles and objectives (only analysed conversations have them).",
           "id": 251,
           "links": [],
-          "title": "Journal: what happened each day",
+          "title": "Daily session summaries",
           "vizConfig": {
             "group": "table",
             "kind": "VizConfig",
@@ -31124,7 +31312,7 @@
                         "editorMode": "code",
                         "format": "time_series",
                         "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(c.ts, $bucket, NULL), CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent)) GROUP BY 1,2 ORDER BY 1"
+                        "rawSql": "SELECT $__timeGroupAlias(c.ts, $bucket, NULL), CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),c.agent) || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent)) GROUP BY 1,2 ORDER BY 1"
                       },
                       "version": "v0"
                     },
@@ -31136,7 +31324,7 @@
               "transformations": []
             }
           },
-          "description": "Compactions per bucket by trigger (manual, auto, or blank for Codex). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
+          "description": "Compactions per bucket by trigger (manual, auto, or the agent name when absent). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
           "id": 101,
           "links": [],
           "title": "Compactions by trigger",
@@ -31437,7 +31625,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT coalesce(sum(c.dropped_tokens),0) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent))"
+                        "rawSql": "SELECT sum(c.dropped_tokens) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent))"
                       },
                       "version": "v0"
                     },
@@ -31449,7 +31637,7 @@
               "transformations": []
             }
           },
-          "description": "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown drops count as zero.",
+          "description": "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown changes are excluded. Negative values mean the context grew.",
           "id": 106,
           "links": [],
           "title": "Tokens dropped by compaction",
@@ -31808,6 +31996,105 @@
                   "valueSize": 13
                 },
                 "valueMode": "color"
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
+      "su_evidence": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "table",
+                        "rawQuery": true,
+                        "rawSql": "SELECT agent, method, coalesce(post_tokens_source,'unknown') AS after_source, count(*) AS events, count(dropped_tokens) AS known_changes, sum(dropped_tokens) AS net_tokens_dropped, count(call_cost_usd) AS priced_calls, sum(call_cost_usd) AS cost_usd FROM ah.v_compaction WHERE $__timeFilter(ts) AND ('__all__' IN ($namespace) OR namespace IN ($namespace)) AND ('__all__' IN ($agent) OR agent IN ($agent)) GROUP BY 1,2,3 ORDER BY 4 DESC"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "After size is recorded or inferred from the next eligible pi call. The latter can include new input. Known changes and priced compaction calls have separate coverage.",
+          "id": 354,
+          "links": [],
+          "title": "Compaction measurements",
+          "vizConfig": {
+            "group": "table",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "cost_usd"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "currencyUSD"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "cellHeight": "sm",
+                "footer": {
+                  "countRows": false,
+                  "fields": [],
+                  "reducer": [
+                    "sum"
+                  ],
+                  "show": false
+                },
+                "showHeader": true,
+                "sortBy": []
               }
             },
             "version": "13.2.0"
@@ -36849,6 +37136,92 @@
           }
         }
       },
+      "to_recovery": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "table",
+                        "rawQuery": true,
+                        "rawSql": "SELECT s.agent, r.disposition, count(*) AS observations, count(DISTINCT r.session_id) AS sessions FROM ah.request_recovery r JOIN ah.session s ON s.id = r.session_id WHERE $__timeFilter(r.observed_at) AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) GROUP BY 1,2 ORDER BY 3 DESC LIMIT 40"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Observations by disposition. Unchanged decisions do not imply a retry or failure. Only sessions with recovery telemetry appear.",
+          "id": 356,
+          "links": [],
+          "title": "Request recovery decisions",
+          "vizConfig": {
+            "group": "table",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "options": {
+                "cellHeight": "sm",
+                "footer": {
+                  "countRows": false,
+                  "fields": [],
+                  "reducer": [
+                    "sum"
+                  ],
+                  "show": false
+                },
+                "showHeader": true,
+                "sortBy": []
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
       "to_rel": {
         "kind": "Panel",
         "spec": {
@@ -37069,6 +37442,92 @@
                     "displayName": "calls"
                   }
                 ]
+              }
+            },
+            "version": "13.2.0"
+          }
+        }
+      },
+      "to_signals": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "agent-history"
+                      },
+                      "group": "grafana-postgresql-datasource",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "format": "table",
+                        "rawQuery": true,
+                        "rawSql": "SELECT s.agent, c.refusal_code, c.guard_code, count(*) AS calls, count(DISTINCT c.session_id) AS sessions FROM ah.tool_call c JOIN ah.session s ON s.id = c.session_id WHERE $__timeFilter(c.started_at) AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) AND (c.refusal_code IS NOT NULL OR c.guard_code IS NOT NULL) GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 40"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Calls grouped by the recorded pair of codes. A call can have both. These signals are independent of the error class.",
+          "id": 355,
+          "links": [],
+          "title": "Tool refusals and guard codes",
+          "vizConfig": {
+            "group": "table",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "filterable": true,
+                    "inspect": true
+                  },
+                  "mappings": [],
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "text",
+                        "value": null
+                      }
+                    ]
+                  },
+                  "unit": "short"
+                },
+                "overrides": []
+              },
+              "options": {
+                "cellHeight": "sm",
+                "footer": {
+                  "countRows": false,
+                  "fields": [],
+                  "reducer": [
+                    "sum"
+                  ],
+                  "show": false
+                },
+                "showHeader": true,
+                "sortBy": []
               }
             },
             "version": "13.2.0"
@@ -38950,12 +39409,25 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
+                          "name": "su_evidence"
+                        },
+                        "height": 8,
+                        "width": 24,
+                        "x": 0,
+                        "y": 29
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "su_routing"
                         },
                         "height": 10,
                         "width": 24,
                         "x": 0,
-                        "y": 29
+                        "y": 37
                       }
                     },
                     {
@@ -38968,7 +39440,7 @@
                         "height": 10,
                         "width": 24,
                         "x": 0,
-                        "y": 39
+                        "y": 47
                       }
                     },
                     {
@@ -38981,7 +39453,7 @@
                         "height": 10,
                         "width": 24,
                         "x": 0,
-                        "y": 49
+                        "y": 57
                       }
                     }
                   ]
@@ -39899,12 +40371,38 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
+                          "name": "to_signals"
+                        },
+                        "height": 8,
+                        "width": 12,
+                        "x": 0,
+                        "y": 85
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "to_recovery"
+                        },
+                        "height": 8,
+                        "width": 12,
+                        "x": 12,
+                        "y": 85
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "to_denials"
                         },
                         "height": 9,
                         "width": 12,
                         "x": 0,
-                        "y": 85
+                        "y": 93
                       }
                     },
                     {
@@ -39917,7 +40415,7 @@
                         "height": 9,
                         "width": 12,
                         "x": 12,
-                        "y": 85
+                        "y": 93
                       }
                     }
                   ]
@@ -40991,12 +41489,38 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
+                          "name": "se_status"
+                        },
+                        "height": 8,
+                        "width": 12,
+                        "x": 0,
+                        "y": 84
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "se_kind"
+                        },
+                        "height": 8,
+                        "width": 12,
+                        "x": 12,
+                        "y": 84
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "se_class"
                         },
                         "height": 8,
                         "width": 8,
                         "x": 0,
-                        "y": 84
+                        "y": 92
                       }
                     },
                     {
@@ -41009,7 +41533,7 @@
                         "height": 8,
                         "width": 16,
                         "x": 8,
-                        "y": 84
+                        "y": 92
                       }
                     },
                     {
@@ -41022,7 +41546,7 @@
                         "height": 12,
                         "width": 24,
                         "x": 0,
-                        "y": 92
+                        "y": 100
                       }
                     }
                   ]
