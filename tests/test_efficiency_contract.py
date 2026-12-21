@@ -2414,6 +2414,51 @@ def test_cached_loop_map_bridges_an_outage_then_expires(looped: LoopedHarness):
     assert "loop_map" not in looped.saved()
 
 
+def run_window(
+    h: LoopedHarness, protocol: str | None, end: float | None = None
+) -> tuple[list, list]:
+    """One run-folder run rooted in root-55: launched at b + 100, ended by its closeout or still open."""
+    evidence = "closeout" if end is not None else None
+    row = ("codex", "root-55", "", "example-repo", None, "run", None, h.b + 100, end, evidence)
+    return [(*row, protocol)], []
+
+
+def by_protocol(samples: dict) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for labels, number in samples.items():
+        if labels[0] == "agent_efficiency_root_llm_calls_by_protocol_total":
+            protocol = dict(labels[1])["protocol"]
+            totals[protocol] = totals.get(protocol, 0) + number
+    return totals
+
+
+def ordinary_root(h: LoopedHarness, prompt: str = "Please tidy the parser.") -> Path:
+    b = h.b
+    return h.codex_file(
+        "rollout-root-55.jsonl",
+        [
+            codex_meta(b, "root-55"),
+            codex(b + 1, "event_msg", {"type": "task_started"}),
+            user_item(b + 1, prompt),
+            record(b + 10, "root-55"),  # before the run is launched
+            record(b + 200, "root-55"),  # inside the run
+        ],
+    )
+
+
+def test_run_window_labels_a_root_whose_first_prompt_was_ordinary(looped: LoopedHarness):
+    b = looped.b
+    with ordinary_root(looped).open("a", encoding="utf-8") as handle:
+        handle.write(record(b + 700, "root-55"))  # after its closeout
+    samples = looped.collect(looped.now, loop_rows=run_window(looped, "v5.5", b + 400))
+    assert by_protocol(samples) == {"none": 2, "v5.5": 1}
+    seconds = lambda protocol: total(
+        samples, "agent_efficiency_root_time_seconds_by_protocol_total", protocol=protocol
+    )
+    # Like the loop label, a stretch of time belongs to the window it started in.
+    assert (seconds("none"), seconds("v5.5")) == (200, 500)
+
+
 def test_loop_series_are_pruned_after_retention(looped: LoopedHarness):
     """Mapped loops are not capped (tests/test_efficiency_collector.py); they retire after the retention window."""
     write_loop_threads(looped)
