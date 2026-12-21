@@ -927,6 +927,10 @@ up on a rebuild):
   `thinking_drop` emits `thinking_drop` (`value = model`, scalar `newlyDropped`,
   `thinkingBlocksSent`, `thinkingTurnsSent`, `model` and `requestId` in `detail`, staying out of
   `ah.message`).
+- A Claude main file named `<id>.fork-<machine>-<12 hex>.jsonl` (a diverged copy) whose records carry
+  `sessionId` `<id>` is keyed by its full file stem and linked to `<id>` in
+  `ah.session_continuation` (`kind = 'other'`, `evidence = 'sessionId_mismatch'`), with no
+  `session_mismatch` parse issue. Any other `sessionId` that differs from the path still raises one.
 - Codex `retained_context` with `payload.type = 'verified_answer'` is recognised as compaction
   bookkeeping (unknown `retained_context` subtypes still report `unknown_type`).
   `event_msg/item_completed` for `ContextCompaction` computes `duration_ms` from positive
