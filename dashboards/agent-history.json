@@ -1752,7 +1752,7 @@
             }
           },
           "description": "Calls with an explicit cache_miss_type per bucket, split by agent and recorded type. Missing classifications are excluded, not inferred from uncached input. Uses the call telemetry filters.",
-          "id": 341,
+          "id": 330,
           "links": [],
           "title": "Recorded cache misses by type",
           "vizConfig": {
@@ -1864,7 +1864,7 @@
             }
           },
           "description": "Output tokens per second during generation, measured from first token to completion. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
-          "id": 343,
+          "id": 332,
           "links": [],
           "title": "Generation speed by model, tier and role",
           "vizConfig": {
@@ -1978,7 +1978,7 @@
             }
           },
           "description": "Output tokens / observed call interval in seconds, not measured provider generation speed. pi_request_to_entry is request to retained entry; claude_parent_to_last_line is an estimated parent to last streaming line interval; codex_prev_boundary_to_usage is an estimated boundary to usage interval. These bases are not interchangeable and are kept separate. Missing output or latency, unknown basis and zero-duration calls are excluded; recorded zero output is included. Filters: namespace, agent, model, service tier and effort. NULL tier/effort/model reads (unrecorded), never default.",
-          "id": 340,
+          "id": 329,
           "links": [],
           "title": "Call interval and output throughput p50 (pi, Claude, Codex)",
           "vizConfig": {
@@ -2093,7 +2093,7 @@
             }
           },
           "description": "Output tokens / observed call interval in seconds, not measured provider generation speed. pi_request_to_entry is request to retained entry; claude_parent_to_last_line is an estimated parent to last streaming line interval; codex_prev_boundary_to_usage is an estimated boundary to usage interval. These bases are not interchangeable and are kept separate. Missing output or latency, unknown basis and zero-duration calls are excluded; recorded zero output is included. Filters: namespace, agent, model, service tier and effort. NULL tier/effort/model reads (unrecorded), never default.",
-          "id": 339,
+          "id": 328,
           "links": [],
           "title": "Observed output tokens/sec p50 by model, tier, effort and agent",
           "vizConfig": {
@@ -2207,7 +2207,7 @@
             }
           },
           "description": "Elapsed time from the request to the first recorded token. Each series shows p50 or p90 for calls with a measurement in the selected bucket.",
-          "id": 344,
+          "id": 333,
           "links": [],
           "title": "Time to first token by model, tier and role",
           "vizConfig": {
@@ -2321,7 +2321,7 @@
             }
           },
           "description": "Sessions with at least one explicit true has_unknown_model_cost observation in the selected range. This is recorded cumulative cost-state evidence, not a missing catalogue price. False/NULL do not flag a session. Namespace and agent filters apply; call model/tier/effort filters do not apply to cumulative session cost states.",
-          "id": 342,
+          "id": 331,
           "links": [],
           "title": "Sessions with recorded unknown-model cost",
           "vizConfig": {
@@ -2451,7 +2451,7 @@
             }
           },
           "description": "ah.change_log rows in range: one per session changed by a refresh (the agentic-journal feed).",
-          "id": 305,
+          "id": 294,
           "links": [],
           "title": "Session changes",
           "vizConfig": {
@@ -2537,7 +2537,7 @@
             }
           },
           "description": "ah.v_session_state.is_open: an event in the last 30 min, or an open turn active in the last 6 h. The journal waits for these to settle.",
-          "id": 304,
+          "id": 293,
           "links": [],
           "title": "Open sessions",
           "vizConfig": {
@@ -2623,7 +2623,7 @@
             }
           },
           "description": "The latest kind='rebuild' marker in ah.change_log: consumers re-page seq cursors from 0 after it.",
-          "id": 307,
+          "id": 296,
           "links": [],
           "title": "Last rebuild",
           "vizConfig": {
@@ -2709,7 +2709,7 @@
             }
           },
           "description": "Time since the last finished refresh in ah.refresh_log (each ends with NOTIFY ah_refresh).",
-          "id": 306,
+          "id": 295,
           "links": [],
           "title": "Last refresh",
           "vizConfig": {
@@ -2803,7 +2803,7 @@
             }
           },
           "description": "ah.refresh_log: sessions_changed per refresh and how long each took.",
-          "id": 309,
+          "id": 298,
           "links": [],
           "title": "Sessions changed per refresh",
           "vizConfig": {
@@ -2930,7 +2930,7 @@
             }
           },
           "description": "ah.change_log rows per bucket: content (new events) and orchestration (reclassified) changes.",
-          "id": 308,
+          "id": 297,
           "links": [],
           "title": "Change feed by kind",
           "vizConfig": {
@@ -8473,7 +8473,7 @@
             }
           },
           "description": "Share of embeddable messages (conversation classes except task_notification_summary, non-empty text) that have at least one chunk with a vector.",
-          "id": 293,
+          "id": 282,
           "links": [],
           "title": "Message coverage \u00b7 pgvector",
           "vizConfig": {
@@ -8560,7 +8560,7 @@
             }
           },
           "description": "ah.meta embed_tokens_<date>: tokens the 10-minute timer counted against its daily cap. Manual uncapped runs (a full re-embed) are not in this ledger; see Embed tokens per run.",
-          "id": 299,
+          "id": 288,
           "links": [],
           "title": "Embedding tokens per day",
           "vizConfig": {
@@ -8670,7 +8670,7 @@
             }
           },
           "description": "tool_call / tool_op error_excerpt chunks with a vector (header [tool_error:<tool>:<class>]); search_hybrid ranks them as tool I/O hits.",
-          "id": 302,
+          "id": 291,
           "links": [],
           "title": "Error excerpts embedded \u00b7 pgvector",
           "vizConfig": {
@@ -8756,7 +8756,7 @@
             }
           },
           "description": "ah.embed_failure: inputs currently failing (last_error is the API status, not content). attempts counts retries; 3 or more means failed for good.",
-          "id": 301,
+          "id": 290,
           "links": [],
           "title": "Embedding failures",
           "vizConfig": {
@@ -8842,7 +8842,7 @@
             }
           },
           "description": "Inputs whose latest embedding attempt failed and that have no vector yet (ah.embed_failure), retrying or failed for good. A row clears once its input embeds; orphans are pruned after chunks refill.",
-          "id": 291,
+          "id": 280,
           "links": [],
           "title": "Failed inputs",
           "vizConfig": {
@@ -8936,7 +8936,7 @@
             }
           },
           "description": "ah.meta embedding_model and input version (a change is a deliberate full re-embed).",
-          "id": 294,
+          "id": 283,
           "links": [],
           "title": "Embedding model",
           "vizConfig": {
@@ -9022,7 +9022,7 @@
             }
           },
           "description": "Chunks and embedded messages per namespace (ah.chunk).",
-          "id": 300,
+          "id": 289,
           "links": [],
           "title": "Semantic coverage by namespace \u00b7 pgvector",
           "vizConfig": {
@@ -9131,7 +9131,7 @@
             }
           },
           "description": "agent_history_embed_run_success_ratio for the last 10-minute embed run.",
-          "id": 292,
+          "id": 281,
           "links": [],
           "title": "Last embed run",
           "vizConfig": {
@@ -9256,7 +9256,7 @@
             }
           },
           "description": "Vectors in ah.embedding and messages still waiting for one.",
-          "id": 297,
+          "id": 286,
           "links": [],
           "title": "Vectors and pending",
           "vizConfig": {
@@ -9379,7 +9379,7 @@
             }
           },
           "description": "Eligible messages without a vector yet.",
-          "id": 290,
+          "id": 279,
           "links": [],
           "title": "Pending messages",
           "vizConfig": {
@@ -9518,7 +9518,7 @@
             }
           },
           "description": "Per 10-minute run: inputs sent to the API, inputs served from the embedding cache, chunks.",
-          "id": 295,
+          "id": 284,
           "links": [],
           "title": "Embed run: API vs cached inputs",
           "vizConfig": {
@@ -9628,7 +9628,7 @@
             }
           },
           "description": "ah.session_embedding rows: the mean of each session's message-chunk vectors, recomputed by the post-pass at no API cost. Feeds ah.similar_sessions.",
-          "id": 303,
+          "id": 292,
           "links": [],
           "title": "Session vectors \u00b7 pgvector",
           "vizConfig": {
@@ -9715,7 +9715,7 @@
             }
           },
           "description": "Why a run did nothing: refresh in progress, rebuild, daily cap, none.",
-          "id": 298,
+          "id": 287,
           "links": [],
           "title": "Embed skips by reason",
           "vizConfig": {
@@ -9826,7 +9826,7 @@
             }
           },
           "description": "OpenAI tokens billed per run (text-embedding-3-large list price $0.13/M).",
-          "id": 296,
+          "id": 285,
           "links": [],
           "title": "Embed tokens per run",
           "vizConfig": {
@@ -9936,7 +9936,7 @@
             }
           },
           "description": "Rows in ah.embedding (paid cache keyed by model + input hash).",
-          "id": 289,
+          "id": 278,
           "links": [],
           "title": "Vectors \u00b7 pgvector",
           "vizConfig": {
@@ -10023,7 +10023,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Sum of clipped persisted pi assistant request intervals / catalogue launch-to-end wall time, capped at one. Includes linked relaunch roots, excludes lane and compaction time. Incomplete timing omits the share; coverage is plotted separately. Tool, review, wait and idle time remain in the denominator.",
-          "id": 345,
+          "id": 334,
           "links": [],
           "title": "Root model-time share",
           "vizConfig": {
@@ -10135,7 +10135,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: root assistant text messages containing owner question, question(s) for (the) owner, or owner/you followed within 160 characters on the same line by a question mark. At most one match per message, divided by root assistant text messages, times 1000. Not verified owner interventions.",
-          "id": 346,
+          "id": 335,
           "links": [],
           "title": "Approximate owner questions / 1k root messages",
           "vizConfig": {
@@ -10247,7 +10247,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: root assistant text messages containing the word park, parked, parks or parking. At most one match per message, divided by root assistant text messages, times 1000. Mentions, quoted text and negations can match; not the authoritative closeout/state park count.",
-          "id": 347,
+          "id": 336,
           "links": [],
           "title": "Approximate owner parks / 1k root messages",
           "vizConfig": {
@@ -10359,7 +10359,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Text heuristic: number of root assistant text messages containing for-ratification or for ratification. Multiple rulings in one message count once; mentions are not verified rulings.",
-          "id": 348,
+          "id": 337,
           "links": [],
           "title": "Approximate for-ratification rulings",
           "vizConfig": {
@@ -10471,7 +10471,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Indexed lanes whose latest return status is complete / all indexed lanes. Missing returns do not count as complete. No indexed lanes is unknown. A complete return is not root acceptance or publication.",
-          "id": 349,
+          "id": 338,
           "links": [],
           "title": "Lane complete rate",
           "vizConfig": {
@@ -10583,7 +10583,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Catalogue tasks_done, with its existing closeout/state/Done-flip precedence. Unknown delivery counts are omitted.",
-          "id": 350,
+          "id": 339,
           "links": [],
           "title": "Tasks done",
           "vizConfig": {
@@ -10695,7 +10695,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Catalogue list-price estimate for root and linked lanes, not an invoice or recorded provider cost. Missing token components or prices omit the estimate rather than publishing a subtotal.",
-          "id": 351,
+          "id": 340,
           "links": [],
           "title": "Estimated loop cost",
           "vizConfig": {
@@ -10807,7 +10807,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Seconds since the latest observed completion, not index freshness. Gauge values are repeated, not new loop completions.",
-          "id": 353,
+          "id": 342,
           "links": [],
           "title": "Completed-loop observation age",
           "vizConfig": {
@@ -10941,7 +10941,7 @@
             }
           },
           "description": "Latest completed loop per canonical repository and root harness, held until the next completion. Not every completion is observable between index passes. Missing evidence is a gap, never zero. Uses only Loop health repo/harness filters, not namespace or the short-slug Repo filter. Repository names are shown as recorded, including in presentation mode. Timed root assistant calls versus all root assistant calls, excluding compaction, usage and synthetic records. Only valid ended pi progress linked by response identity supplies timing; other harnesses remain unsupported.",
-          "id": 352,
+          "id": 341,
           "links": [],
           "title": "Root model-time coverage",
           "vizConfig": {
@@ -11848,7 +11848,7 @@
             }
           },
           "description": "Whether the NFS cold archive was reachable on the last run.",
-          "id": 277,
+          "id": 266,
           "links": [],
           "title": "Cold tier available",
           "vizConfig": {
@@ -11950,7 +11950,7 @@
             }
           },
           "description": "Sessions queued for a rollup recompute.",
-          "id": 275,
+          "id": 264,
           "links": [],
           "title": "Dirty sessions",
           "vizConfig": {
@@ -12036,7 +12036,7 @@
             }
           },
           "description": "ah.record_type_seen first seen in range: new JSONL record shapes from a CLI upgrade. The parser may be ignoring them.",
-          "id": 287,
+          "id": 276,
           "links": [],
           "title": "New record types (schema drift)",
           "vizConfig": {
@@ -12135,7 +12135,7 @@
             }
           },
           "description": "agent_history_run_duration_seconds of the last refresh.",
-          "id": 274,
+          "id": 263,
           "links": [],
           "title": "Last run duration",
           "vizConfig": {
@@ -12222,7 +12222,7 @@
             }
           },
           "description": "Seconds per 5-minute refresh.",
-          "id": 279,
+          "id": 268,
           "links": [],
           "title": "Index run duration",
           "vizConfig": {
@@ -12333,7 +12333,7 @@
             }
           },
           "description": "parsed, rewritten (a transcript that shrank or changed head and was re-read) and load_error.",
-          "id": 280,
+          "id": 269,
           "links": [],
           "title": "Files per run by result",
           "vizConfig": {
@@ -12443,7 +12443,7 @@
             }
           },
           "description": "ah.parse_issue rows created in range.",
-          "id": 288,
+          "id": 277,
           "links": [],
           "title": "Recent parse issues",
           "vizConfig": {
@@ -12621,7 +12621,7 @@
             }
           },
           "description": "Raw unindexed bytes, actionable bytes, confirmed NUL-only tails and dirty sessions. Original source bytes and indexed offsets are preserved.",
-          "id": 282,
+          "id": 271,
           "links": [],
           "title": "Lag and backlog",
           "vizConfig": {
@@ -12780,7 +12780,7 @@
             }
           },
           "description": "1 while a refresh or rebuild holds the advisory lock.",
-          "id": 276,
+          "id": 265,
           "links": [],
           "title": "Refresh lock held",
           "vizConfig": {
@@ -12866,7 +12866,7 @@
             }
           },
           "description": "agent_history_run_success_ratio for the last 5-minute refresh.",
-          "id": 273,
+          "id": 262,
           "links": [],
           "title": "Last index run",
           "vizConfig": {
@@ -12968,7 +12968,7 @@
             }
           },
           "description": "Rows in ah.parse_issue (tolerated oddities, not failures).",
-          "id": 278,
+          "id": 267,
           "links": [],
           "title": "Parse issues",
           "vizConfig": {
@@ -13055,7 +13055,7 @@
             }
           },
           "description": "agent_history_parse_issues_total by kind (tolerated oddities, not failures).",
-          "id": 284,
+          "id": 273,
           "links": [],
           "title": "Parse issues by kind",
           "vizConfig": {
@@ -13166,7 +13166,7 @@
             }
           },
           "description": "agent_history_rows per table.",
-          "id": 285,
+          "id": 274,
           "links": [],
           "title": "Catalogue rows by table",
           "vizConfig": {
@@ -13301,7 +13301,7 @@
             }
           },
           "description": "Rows written and transcript lines read per refresh.",
-          "id": 281,
+          "id": 270,
           "links": [],
           "title": "Rows and lines ingested per run",
           "vizConfig": {
@@ -13424,7 +13424,7 @@
             }
           },
           "description": "ah.source_file by namespace, status and tier, with parser versions and rewrite counts.",
-          "id": 286,
+          "id": 275,
           "links": [],
           "title": "Source files",
           "vizConfig": {
@@ -13550,7 +13550,7 @@
             }
           },
           "description": "Sessions whose root or spawn child could not be linked yet (usually the other side not synced).",
-          "id": 283,
+          "id": 272,
           "links": [],
           "title": "Unresolved links",
           "vizConfig": {
@@ -13613,1062 +13613,6 @@
                   "calcs": [],
                   "displayMode": "list",
                   "placement": "bottom",
-                  "showLegend": true
-                },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
-                }
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_help": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "",
-          "id": 223,
-          "links": [],
-          "title": "What this tab counts",
-          "vizConfig": {
-            "group": "text",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {},
-                "overrides": []
-              },
-              "options": {
-                "code": {
-                  "language": "plaintext",
-                  "showLineNumbers": false,
-                  "showMiniMap": false
-                },
-                "content": "**jg** (jevgrep) ranks the files that matter for a question using the Jev model through the Cloudflare AI Gateway; the `jevgrep` skill tells agents when to use it. Nothing extra is collected: a run is a Claude `Bash` call or Codex command whose command invokes `jg`, and the result is read from jg's own output. **complete** = ranked files returned, **incomplete** = Jev calls failed or were rate limited (Workers AI throttles Jev with 429s), **refused** = the wrapper blocked a backup repo, agent home or credential folder, **no jg output** = `jg` appeared in a command that never printed a jg message (a quoted mention, not a run) and is left out of the headline numbers. Admin runs (`jg doctor`, `jg --version`) are counted apart from searches. Panels stay empty until agents start using it.",
-                "mode": "markdown"
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_inc": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT count(*) FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output' AND result = 'incomplete'"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Searches that reported 'discovery incomplete' (Jev failures or Workers AI 429s).",
-          "id": 228,
-          "links": [],
-          "title": "Incomplete",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      },
-                      {
-                        "color": "yellow",
-                        "value": 1
-                      },
-                      {
-                        "color": "red",
-                        "value": 5
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_log": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT ts, namespace, agent, kind, result, files, duration_ms, exit_code, (CASE WHEN '$redact' = 'on' AND project !~ '^\\(' AND (project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE project END) AS project, (CASE WHEN '$redact' = 'on' THEN '(redacted)' ELSE left(cmd, 400) END) AS command, session_uid FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j ORDER BY ts DESC LIMIT 200"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Every jg run in range, newest first. The command is the whole tool input (redacted in presentation mode).",
-          "id": 233,
-          "links": [],
-          "title": "Recent jg runs",
-          "vizConfig": {
-            "group": "table",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "thresholds"
-                  },
-                  "custom": {
-                    "align": "auto",
-                    "cellOptions": {
-                      "type": "auto"
-                    },
-                    "filterable": true,
-                    "inspect": true
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": [
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "session_uid"
-                    },
-                    "properties": [
-                      {
-                        "id": "links",
-                        "value": [
-                          {
-                            "title": "Open in Session drill-down",
-                            "url": "/d/agent-history/?var-session=${__value.raw}&${namespace:queryparam}&${agent:queryparam}&${__url_time_range}&dtab=Session-drill-down"
-                          }
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "duration_ms"
-                    },
-                    "properties": [
-                      {
-                        "id": "unit",
-                        "value": "ms"
-                      }
-                    ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "command"
-                    },
-                    "properties": [
-                      {
-                        "id": "custom.width",
-                        "value": 520
-                      }
-                    ]
-                  }
-                ]
-              },
-              "options": {
-                "cellHeight": "sm",
-                "footer": {
-                  "countRows": false,
-                  "fields": [],
-                  "reducer": [
-                    "sum"
-                  ],
-                  "show": false
-                },
-                "showHeader": true,
-                "sortBy": []
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_n": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT count(*) FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output'"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "jg search runs in range.",
-          "id": 224,
-          "links": [],
-          "title": "Searches",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_ns": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "time_series",
-                        "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(ts, $bucket, NULL), namespace || ' search' AS metric, count(*) AS value FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output' GROUP BY 1,2 UNION ALL SELECT $__timeGroupAlias(ts, $bucket, NULL), namespace || ' skill' AS metric, count(*) AS value FROM (SELECT e.ts, s.namespace, s.agent, s.session_uid FROM ah.session_event e JOIN ah.session s ON s.id = e.session_id WHERE $__timeFilter(e.ts) AND e.kind = 'skill_invoke' AND e.value ILIKE 'jevgrep%' AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) UNION ALL SELECT io.ts, io.namespace, io.agent, s.session_uid FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id WHERE $__timeFilter(io.ts) AND io.agent = 'codex' AND io.tool_name = 'CommandExecution' AND io.input_text LIKE '%plugins/cache/%jevgrep/%SKILL.md%' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) k GROUP BY 1,2 ORDER BY 1"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "jg searches and jevgrep skill loads per bucket and namespace.",
-          "id": 231,
-          "links": [],
-          "title": "Searches and skill loads by namespace",
-          "vizConfig": {
-            "group": "timeseries",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "palette-classic"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisCenteredZero": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "drawStyle": "bars",
-                    "fillOpacity": 80,
-                    "gradientMode": "none",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "smooth",
-                    "lineWidth": 1,
-                    "pointSize": 6,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "never",
-                    "spanNulls": false,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "normal"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "legend": {
-                  "calcs": [
-                    "sum"
-                  ],
-                  "displayMode": "table",
-                  "placement": "right",
-                  "showLegend": true
-                },
-                "tooltip": {
-                  "hideZeros": false,
-                  "mode": "multi",
-                  "sort": "desc"
-                }
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_ok": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT avg((result = 'complete')::int) FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output'"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Share of searches that returned a complete ranked file list.",
-          "id": 227,
-          "links": [],
-          "title": "Complete",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "decimals": 0,
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "red",
-                        "value": null
-                      },
-                      {
-                        "color": "yellow",
-                        "value": 0.8
-                      },
-                      {
-                        "color": "green",
-                        "value": 0.95
-                      }
-                    ]
-                  },
-                  "unit": "percentunit"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_p50": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output' AND result = 'complete'"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Median tool-call duration of complete searches.",
-          "id": 229,
-          "links": [],
-          "title": "Median search time",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      },
-                      {
-                        "color": "yellow",
-                        "value": 20000
-                      },
-                      {
-                        "color": "red",
-                        "value": 60000
-                      }
-                    ]
-                  },
-                  "unit": "ms"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_proj": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT (CASE WHEN '$redact' = 'on' AND project !~ '^\\(' AND (project ~* '(__AH_PRIVATE_TERMS__)' OR NOT (CASE WHEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) LIKE '%/%' THEN lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['brotek-solutions/ha-addons', 'rknightion/.github', 'rknightion/arcane', 'rknightion/autopi-ha', 'rknightion/backlog-publishing', 'rknightion/bumblebee-catalog', 'rknightion/bumblebee-intune', 'rknightion/cf2otel', 'rknightion/chatgpt-exporter', 'rknightion/claude-notifications-go', 'rknightion/codex-lb', 'rknightion/codexlb2otel', 'rknightion/core', 'rknightion/fleet-management-operator', 'rknightion/gcx', 'rknightion/genai-otel-bridge', 'rknightion/grafana-aio11y-demo', 'rknightion/grafana-cloud-org-insights', 'rknightion/grafana-cloud-reference-examples', 'rknightion/grafana-cloud-vending-machine', 'rknightion/graph2otel', 'rknightion/grottrack', 'rknightion/intune-assignments-manager', 'rknightion/intuneomator', 'rknightion/k8s-monitoring-helm', 'rknightion/meraki-dashboard-exporter', 'rknightion/meraki-dashboard-ha', 'rknightion/mq-exporter-dist', 'rknightion/openbao-plugin-secrets-github', 'rknightion/opentelemetry-demo', 'rknightion/opnsense2otel', 'rknightion/paperless-ngx-dedupe', 'rknightion/polylens2otel', 'rknightion/profilarr', 'rknightion/rfc6035-2otel', 'rknightion/sagemcom-f3896-py', 'rknightion/sf2loki', 'rknightion/synthkit', 'rknightion/tailscale2otel', 'rknightion/third-party-patcher', 'rknightion/transceiver-exporter', 'rknightion/unpoller']) ELSE lower(regexp_replace(coalesce(project, ''), '^(https?://)?(github\\.com/)?', '')) = ANY (ARRAY['ha-addons', '.github', 'arcane', 'autopi-ha', 'backlog-publishing', 'bumblebee-catalog', 'bumblebee-intune', 'cf2otel', 'chatgpt-exporter', 'claude-notifications-go', 'codex-lb', 'codexlb2otel', 'core', 'fleet-management-operator', 'gcx', 'genai-otel-bridge', 'grafana-aio11y-demo', 'grafana-cloud-org-insights', 'grafana-cloud-reference-examples', 'grafana-cloud-vending-machine', 'graph2otel', 'grottrack', 'intune-assignments-manager', 'intuneomator', 'k8s-monitoring-helm', 'meraki-dashboard-exporter', 'meraki-dashboard-ha', 'mq-exporter-dist', 'openbao-plugin-secrets-github', 'opentelemetry-demo', 'opnsense2otel', 'paperless-ngx-dedupe', 'polylens2otel', 'profilarr', 'rfc6035-2otel', 'sagemcom-f3896-py', 'sf2loki', 'synthkit', 'tailscale2otel', 'third-party-patcher', 'transceiver-exporter', 'unpoller']) END)) THEN 'private repo' ELSE project END) AS project, count(*) AS searches, count(DISTINCT session_uid) AS sessions, count(*) FILTER (WHERE result = 'complete') AS complete, count(*) FILTER (WHERE result = 'incomplete') AS incomplete, count(*) FILTER (WHERE result NOT IN ('complete','incomplete')) AS other, round(avg(files) FILTER (WHERE result = 'complete'), 1) AS avg_files, percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE result = 'complete') AS p50_ms, max(ts) AS last FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output' GROUP BY 1 ORDER BY searches DESC LIMIT 40"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Per project (root session cwd): searches, sessions, outcome mix, files returned and timing.",
-          "id": 232,
-          "links": [],
-          "title": "Searches by project",
-          "vizConfig": {
-            "group": "table",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "thresholds"
-                  },
-                  "custom": {
-                    "align": "auto",
-                    "cellOptions": {
-                      "type": "auto"
-                    },
-                    "filterable": true,
-                    "inspect": true
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": [
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "searches"
-                    },
-                    "properties": [
-                      {
-                        "id": "custom.cellOptions",
-                        "value": {
-                          "mode": "basic",
-                          "type": "gauge",
-                          "valueDisplayMode": "text"
-                        }
-                      },
-                      {
-                        "id": "color",
-                        "value": {
-                          "mode": "continuous-BlPu"
-                        }
-                      }
-                    ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "p50_ms"
-                    },
-                    "properties": [
-                      {
-                        "id": "unit",
-                        "value": "ms"
-                      }
-                    ]
-                  }
-                ]
-              },
-              "options": {
-                "cellHeight": "sm",
-                "footer": {
-                  "countRows": false,
-                  "fields": [],
-                  "reducer": [
-                    "sum"
-                  ],
-                  "show": false
-                },
-                "showHeader": true,
-                "sortBy": [
-                  {
-                    "desc": true,
-                    "displayName": "searches"
-                  }
-                ]
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_sessions": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT count(DISTINCT session_uid) FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j WHERE kind = 'search' AND result <> 'no jg output'"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Distinct sessions that ran a jg search.",
-          "id": 225,
-          "links": [],
-          "title": "Sessions using jg",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_skill": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "table",
-                        "rawQuery": true,
-                        "rawSql": "SELECT count(*) FROM (SELECT e.ts, s.namespace, s.agent, s.session_uid FROM ah.session_event e JOIN ah.session s ON s.id = e.session_id WHERE $__timeFilter(e.ts) AND e.kind = 'skill_invoke' AND e.value ILIKE 'jevgrep%' AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) UNION ALL SELECT io.ts, io.namespace, io.agent, s.session_uid FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id WHERE $__timeFilter(io.ts) AND io.agent = 'codex' AND io.tool_name = 'CommandExecution' AND io.input_text LIKE '%plugins/cache/%jevgrep/%SKILL.md%' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) k"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Claude skill_invoke of jevgrep plus Codex reads of the installed jevgrep SKILL.md.",
-          "id": 226,
-          "links": [],
-          "title": "Skill loads",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "fixedColor": "text",
-                    "mode": "thresholds"
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "thresholds",
-                "graphMode": "none",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "percentChangeColorMode": "standard",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "text": {
-                  "titleSize": 13
-                },
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.2.0"
-          }
-        }
-      },
-      "jg_ts": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "agent-history"
-                      },
-                      "group": "grafana-postgresql-datasource",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "format": "time_series",
-                        "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(ts, $bucket, NULL), kind || ' ' || result AS metric, count(*) AS value FROM (SELECT io.ts, io.namespace, io.agent, s.session_uid, ah.project_of(s.cwd) AS project, x.cmd, coalesce(c.duration_ms, o.duration_ms) AS duration_ms, coalesce(o.exit_code, c.exit_code) AS exit_code, CASE WHEN r.out !~ 'Jevgrep: [0-9]+ relevant files' AND x.cmd ~ '(^|[\\s;&|(])jg\\s+(doctor|auth|skill|--version|--help|-h)' THEN 'admin' ELSE 'search' END AS kind, CASE WHEN r.out LIKE '%jg: refusing to search%' THEN 'refused' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files; discovery incomplete' THEN 'incomplete' WHEN r.out ~ 'Jevgrep: [0-9]+ relevant files[.]' THEN 'complete' WHEN r.out LIKE '%Jev connection verified%' THEN 'doctor ok' WHEN r.out ~ '(Command failed[.] Check the root|Run jg auth|Jev connection check failed|jg: AGENT_CONTEXT|jg is not installed|Interrupted[.])' THEN 'failed' ELSE 'no jg output' END AS result, substring(r.out from 'Jevgrep: ([0-9]+) relevant files')::int AS files FROM ah.tool_io io JOIN ah.session s ON s.id = io.session_id CROSS JOIN LATERAL (SELECT coalesce(io.stdout_text,'') || coalesce(io.output_text,'') AS out) r CROSS JOIN LATERAL (SELECT CASE WHEN NOT pg_input_is_valid(io.input_text, 'jsonb') THEN io.input_text WHEN jsonb_typeof(io.input_text::jsonb) = 'array' THEN io.input_text::jsonb->>-1 ELSE io.input_text::jsonb->>'command' END AS cmd) x LEFT JOIN ah.tool_call c ON io.kind = 'call' AND c.agent = io.agent AND c.call_uid = io.io_uid LEFT JOIN ah.tool_op o ON io.kind = 'op' AND o.agent = io.agent AND 'item:' || o.item_uid = io.io_uid WHERE $__timeFilter(io.ts) AND io.tool_name IN ('Bash','CommandExecution') AND io.input_text LIKE '%jg%' AND x.cmd ~ '(^|[\\s;&|(])jg\\s' AND s.session_uid <> 'a6080704-44be-4fdd-ad3e-5f890d0be3ee' AND ('__all__' IN ($namespace) OR io.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR io.agent IN ($agent))) j GROUP BY 1,2 ORDER BY 1"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Search and admin runs per bucket by result.",
-          "id": 230,
-          "links": [],
-          "title": "jg runs by result",
-          "vizConfig": {
-            "group": "timeseries",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "palette-classic"
-                  },
-                  "custom": {
-                    "axisBorderShow": false,
-                    "axisCenteredZero": false,
-                    "axisColorMode": "text",
-                    "axisLabel": "",
-                    "axisPlacement": "auto",
-                    "barAlignment": 0,
-                    "drawStyle": "bars",
-                    "fillOpacity": 80,
-                    "gradientMode": "none",
-                    "hideFrom": {
-                      "legend": false,
-                      "tooltip": false,
-                      "viz": false
-                    },
-                    "insertNulls": false,
-                    "lineInterpolation": "smooth",
-                    "lineWidth": 1,
-                    "pointSize": 6,
-                    "scaleDistribution": {
-                      "type": "linear"
-                    },
-                    "showPoints": "never",
-                    "spanNulls": false,
-                    "stacking": {
-                      "group": "A",
-                      "mode": "normal"
-                    },
-                    "thresholdsStyle": {
-                      "mode": "off"
-                    }
-                  },
-                  "mappings": [],
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "text",
-                        "value": null
-                      }
-                    ]
-                  },
-                  "unit": "short"
-                },
-                "overrides": []
-              },
-              "options": {
-                "legend": {
-                  "calcs": [
-                    "sum"
-                  ],
-                  "displayMode": "table",
-                  "placement": "right",
                   "showLegend": true
                 },
                 "tooltip": {
@@ -20795,7 +19739,7 @@
             }
           },
           "description": "Powered by ParadeDB: byte_size of the three BM25 indexes.",
-          "id": 332,
+          "id": 321,
           "links": [],
           "title": "BM25 index bytes \u00b7 ParadeDB",
           "vizConfig": {
@@ -20881,7 +19825,7 @@
             }
           },
           "description": "Powered by ParadeDB: bytes per Tantivy component in each index: term dictionary, postings, positions (phrase search), fast fields (facets, sorting, ts filters), fieldnorms and the doc store.",
-          "id": 334,
+          "id": 323,
           "links": [],
           "title": "BM25 index composition \u00b7 ParadeDB",
           "vizConfig": {
@@ -21066,7 +20010,7 @@
             }
           },
           "description": "Powered by ParadeDB: num_deleted across segments: rows rewritten or deleted but still in a segment until the next merge.",
-          "id": 331,
+          "id": 320,
           "links": [],
           "title": "Deleted docs awaiting merge \u00b7 ParadeDB",
           "vizConfig": {
@@ -21152,7 +20096,7 @@
             }
           },
           "description": "Powered by ParadeDB: num_docs summed over visible segments of the three BM25 indexes (messages, journal summaries, tool I/O; paradedb.index_info).",
-          "id": 329,
+          "id": 318,
           "links": [],
           "title": "Documents in BM25 indexes \u00b7 ParadeDB",
           "vizConfig": {
@@ -21238,7 +20182,7 @@
             }
           },
           "description": "pgvector HNSW index embedding_hnsw_idx (halfvec cosine), bundled with ParadeDB.",
-          "id": 333,
+          "id": 322,
           "links": [],
           "title": "HNSW index bytes \u00b7 pgvector",
           "vizConfig": {
@@ -21324,7 +20268,7 @@
             }
           },
           "description": "Powered by ParadeDB: paradedb.schema(): which fields are indexed, which are fast (columnar, usable by pdb.agg and ts filters) and their tokenizers.",
-          "id": 336,
+          "id": 325,
           "links": [],
           "title": "BM25 index schema \u00b7 ParadeDB",
           "vizConfig": {
@@ -21410,7 +20354,7 @@
             }
           },
           "description": "Powered by ParadeDB: docs per segment for message_search_idx (pdb.index_segments), largest first. A long tail of tiny segments means the background merger is behind.",
-          "id": 335,
+          "id": 324,
           "links": [],
           "title": "Segment size distribution \u00b7 ParadeDB",
           "vizConfig": {
@@ -21518,7 +20462,7 @@
             }
           },
           "description": "Powered by ParadeDB: visible Tantivy segments across the three indexes. Many small segments = merges falling behind.",
-          "id": 330,
+          "id": 319,
           "links": [],
           "title": "BM25 segments \u00b7 ParadeDB",
           "vizConfig": {
@@ -21612,7 +20556,7 @@
             }
           },
           "description": "Powered by ParadeDB: paradedb.version_info(). Upgrades are manual: pull, up -d, ALTER EXTENSION pg_search UPDATE.",
-          "id": 328,
+          "id": 317,
           "links": [],
           "title": "ParadeDB version \u00b7 ParadeDB",
           "vizConfig": {
@@ -23497,7 +22441,7 @@
             }
           },
           "description": "ah.attachment in the tree (binary payloads are metadata only).",
-          "id": 272,
+          "id": 261,
           "links": [],
           "title": "Attachments",
           "vizConfig": {
@@ -23596,7 +22540,7 @@
             }
           },
           "description": "LLM calls across the selected session and its descendants, not counting <synthetic> records.",
-          "id": 257,
+          "id": 246,
           "links": [],
           "title": "Tree LLM calls",
           "vizConfig": {
@@ -23682,7 +22626,7 @@
             }
           },
           "description": "The root session's conversation in seq order (the order ah.session_events pages): prompts with their origin, replies, briefs, reports and summaries, first 1,500 characters each, bounded to 500 messages.",
-          "id": 270,
+          "id": 259,
           "links": [],
           "title": "Conversation",
           "vizConfig": {
@@ -23800,7 +22744,7 @@
             }
           },
           "description": "Priced cost of the session and all its descendants.",
-          "id": 256,
+          "id": 245,
           "links": [],
           "title": "Tree priced cost",
           "vizConfig": {
@@ -23887,7 +22831,7 @@
             }
           },
           "description": "context_tokens per call in the root session: the saw-tooth is compaction.",
-          "id": 262,
+          "id": 251,
           "links": [],
           "title": "Context tokens (root)",
           "vizConfig": {
@@ -23997,7 +22941,7 @@
             }
           },
           "description": "Failed tool calls and Codex operations in the tree with their error_excerpt.",
-          "id": 271,
+          "id": 260,
           "links": [],
           "title": "Failures",
           "vizConfig": {
@@ -24096,7 +23040,7 @@
             }
           },
           "description": "ah.file_touch in the tree: operations per file with lines added and removed (repo-relative when inside a known checkout).",
-          "id": 267,
+          "id": 256,
           "links": [],
           "title": "Files touched",
           "vizConfig": {
@@ -24195,7 +23139,7 @@
             }
           },
           "description": "Commits, pushes and PRs made in the tree.",
-          "id": 266,
+          "id": 255,
           "links": [],
           "title": "Git events",
           "vizConfig": {
@@ -24294,7 +23238,7 @@
             }
           },
           "description": "Latest catalogue or journal summaries for the selected session. Status describes the summary assessment.",
-          "id": 260,
+          "id": 249,
           "links": [],
           "title": "Session summary",
           "vizConfig": {
@@ -24405,7 +23349,7 @@
             }
           },
           "description": "Top-level sessions with activity in range. Click a session_uid to load it into this tab (or paste one into the Session box).",
-          "id": 254,
+          "id": 243,
           "links": [],
           "title": "Recent root sessions",
           "vizConfig": {
@@ -24533,7 +23477,7 @@
             }
           },
           "description": "ah.similar_sessions: nearest sessions by the mean of their message-chunk vectors (HNSW over ah.session_embedding). Lower distance is closer.",
-          "id": 269,
+          "id": 258,
           "links": [],
           "title": "Similar sessions \u00b7 pgvector",
           "vizConfig": {
@@ -24649,7 +23593,7 @@
             }
           },
           "description": "ah.v_spawn_outcome for spawns made anywhere in the tree.",
-          "id": 264,
+          "id": 253,
           "links": [],
           "title": "Spawns",
           "vizConfig": {
@@ -24774,7 +23718,7 @@
             }
           },
           "description": "ah.v_session_orchestration + ah.v_session_state + session_rollup for every session in the tree: where it sits in an orchestration, whether it is still open, what it cost and how it ended.",
-          "id": 268,
+          "id": 257,
           "links": [],
           "title": "Orchestration and state",
           "vizConfig": {
@@ -24933,7 +23877,7 @@
             }
           },
           "description": "The selected session plus every session rooted in it.",
-          "id": 259,
+          "id": 248,
           "links": [],
           "title": "Sessions in tree",
           "vizConfig": {
@@ -25019,7 +23963,7 @@
             }
           },
           "description": "Selected session and descendants with agent type provenance. A missing type is unknown, not a display label.",
-          "id": 255,
+          "id": 244,
           "links": [],
           "title": "Session and its subagents",
           "vizConfig": {
@@ -25156,7 +24100,7 @@
             }
           },
           "description": "ah.session_timeline(uid): turns, message excerpts, tool calls, spawns, compactions and git events in order (bounded to 400 rows, no tool I/O).",
-          "id": 265,
+          "id": 254,
           "links": [],
           "title": "Timeline",
           "vizConfig": {
@@ -25267,7 +24211,7 @@
             }
           },
           "description": "llm_call tokens per interval across the whole tree.",
-          "id": 261,
+          "id": 250,
           "links": [],
           "title": "Tokens over the session",
           "vizConfig": {
@@ -25377,7 +24321,7 @@
             }
           },
           "description": "Tool calls across the tree, top 20.",
-          "id": 263,
+          "id": 252,
           "links": [],
           "title": "Tools used",
           "vizConfig": {
@@ -25471,7 +24415,7 @@
             }
           },
           "description": "Tool calls across the selected session and its descendants.",
-          "id": 258,
+          "id": 247,
           "links": [],
           "title": "Tree tool calls",
           "vizConfig": {
@@ -25557,7 +24501,7 @@
             }
           },
           "description": "session_summary.classification for conversations analysed in range.",
-          "id": 252,
+          "id": 241,
           "links": [],
           "title": "Summary classification",
           "vizConfig": {
@@ -25654,7 +24598,7 @@
             }
           },
           "description": "Powered by ParadeDB: a pdb.agg terms facet over message_class: prompts, replies, briefs, reports, summaries.",
-          "id": 241,
+          "id": 230,
           "links": [],
           "title": "Hits by message class \u00b7 ParadeDB",
           "vizConfig": {
@@ -25748,7 +24692,7 @@
             }
           },
           "description": "Powered by ParadeDB: a pdb.agg terms facet over the namespace fast field: one index pass, no row scan.",
-          "id": 240,
+          "id": 229,
           "links": [],
           "title": "Hits by namespace \u00b7 ParadeDB",
           "vizConfig": {
@@ -25845,7 +24789,7 @@
             }
           },
           "description": "Powered by ParadeDB: earliest matching message in range.",
-          "id": 237,
+          "id": 226,
           "links": [],
           "title": "First mention \u00b7 ParadeDB",
           "vizConfig": {
@@ -25909,7 +24853,7 @@
             }
           },
           "description": "",
-          "id": 234,
+          "id": 223,
           "links": [],
           "title": "How to search",
           "vizConfig": {
@@ -25968,7 +24912,7 @@
             }
           },
           "description": "Summary work kinds for the same analysis window, including sessions without an assigned kind.",
-          "id": 358,
+          "id": 347,
           "links": [],
           "title": "Kinds of work",
           "vizConfig": {
@@ -26062,7 +25006,7 @@
             }
           },
           "description": "Powered by ParadeDB: latest matching message in range.",
-          "id": 238,
+          "id": 227,
           "links": [],
           "title": "Latest mention \u00b7 ParadeDB",
           "vizConfig": {
@@ -26148,7 +25092,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.lesson_candidates(since): BM25 over correction-shaped phrasing, scored, with the session's correction count.",
-          "id": 250,
+          "id": 239,
           "links": [],
           "title": "Lesson candidates \u00b7 ParadeDB",
           "vizConfig": {
@@ -26264,7 +25208,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.search(q, namespaces, since, 100, mode): BM25-ranked messages with an excerpt around the first hit.",
-          "id": 243,
+          "id": 232,
           "links": [],
           "title": "Message hits \u00b7 ParadeDB",
           "vizConfig": {
@@ -26402,7 +25346,7 @@
             }
           },
           "description": "Powered by ParadeDB: count of messages matching the query in range, answered from the BM25 index.",
-          "id": 235,
+          "id": 224,
           "links": [],
           "title": "Matching messages \u00b7 ParadeDB",
           "vizConfig": {
@@ -26488,7 +25432,7 @@
             }
           },
           "description": "Powered by ParadeDB: matching messages grouped by session in the index, then by the session's project.",
-          "id": 242,
+          "id": 231,
           "links": [],
           "title": "Hits by project \u00b7 ParadeDB",
           "vizConfig": {
@@ -26582,7 +25526,7 @@
             }
           },
           "description": "Powered by ParadeDB: distinct sessions with at least one matching message.",
-          "id": 236,
+          "id": 225,
           "links": [],
           "title": "Sessions mentioning it \u00b7 ParadeDB",
           "vizConfig": {
@@ -26668,7 +25612,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.find_sessions(q): BM25 over messages grouped by session (top 300 hits) plus summary title/objective hits.",
-          "id": 244,
+          "id": 233,
           "links": [],
           "title": "Best sessions \u00b7 ParadeDB",
           "vizConfig": {
@@ -26811,7 +25755,7 @@
             }
           },
           "description": "Latest summaries analysed in range. Automatic placeholders have no model assessment. Completed is a model judgement, not a verified merge.",
-          "id": 357,
+          "id": 346,
           "links": [],
           "title": "Summary outcomes",
           "vizConfig": {
@@ -26905,7 +25849,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.search_summaries(q): BM25 over summary titles, objectives and narratives with English stemming.",
-          "id": 245,
+          "id": 234,
           "links": [],
           "title": "Session summary hits \u00b7 ParadeDB",
           "vizConfig": {
@@ -27033,7 +25977,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.open_threads(since): summary 'unfinished' items and similar loose ends, closed off by later BM25 matches.",
-          "id": 249,
+          "id": 238,
           "links": [],
           "title": "Open threads \u00b7 ParadeDB",
           "vizConfig": {
@@ -27149,7 +26093,7 @@
             }
           },
           "description": "Powered by ParadeDB: ah.search_tool_io(q): BM25 over tool_io (input, output, stdout, stderr, result) with an excerpt around the first hit. The session link opens the calling session.",
-          "id": 247,
+          "id": 236,
           "links": [],
           "title": "Tool I/O hits \u00b7 ParadeDB",
           "vizConfig": {
@@ -27287,7 +26231,7 @@
             }
           },
           "description": "Powered by ParadeDB: tool calls and Codex operations whose input, output, stdout, stderr or structured result match (ah.search_tool_io over tool_io_search_idx, top 200).",
-          "id": 246,
+          "id": 235,
           "links": [],
           "title": "Tool I/O hits \u00b7 ParadeDB",
           "vizConfig": {
@@ -27373,7 +26317,7 @@
             }
           },
           "description": "Top 20 topics by distinct sessions analysed in range. Includes journal topics and Decisions matches at confidence 0.5 or above. A session can have several topics.",
-          "id": 253,
+          "id": 242,
           "links": [],
           "title": "Top summary topics",
           "vizConfig": {
@@ -27467,7 +26411,7 @@
             }
           },
           "description": "Powered by ParadeDB: matching messages per bucket and namespace (BM25 match operator, ts is an index fast field).",
-          "id": 239,
+          "id": 228,
           "links": [],
           "title": "Mentions over time \u00b7 ParadeDB",
           "vizConfig": {
@@ -27579,7 +26523,7 @@
             }
           },
           "description": "Powered by ParadeDB: phrase matches (###) per bucket for each term in the Watch terms variable. Edit the variable to track your own phrases.",
-          "id": 248,
+          "id": 237,
           "links": [],
           "title": "Watch terms \u00b7 ParadeDB",
           "vizConfig": {
@@ -27691,7 +26635,7 @@
             }
           },
           "description": "ah.week(since): one row per day and project with summary titles and objectives (only analysed conversations have them).",
-          "id": 251,
+          "id": 240,
           "links": [],
           "title": "Daily session summaries",
           "vizConfig": {
@@ -29289,7 +28233,7 @@
             }
           },
           "description": "Transcript bytes on the scotty NFS cold tier (the permanent authority).",
-          "id": 311,
+          "id": 300,
           "links": [],
           "title": "Cold JSONL",
           "vizConfig": {
@@ -29376,7 +28320,7 @@
             }
           },
           "description": "pg_stat_activity_count for agent_history by connection state.",
-          "id": 323,
+          "id": 312,
           "links": [],
           "title": "Connections by state",
           "vizConfig": {
@@ -29486,7 +28430,7 @@
             }
           },
           "description": "pg_stat_activity count for agent_history.",
-          "id": 315,
+          "id": 304,
           "links": [],
           "title": "DB connections",
           "vizConfig": {
@@ -29572,7 +28516,7 @@
             }
           },
           "description": "pg_database_size('agent_history').",
-          "id": 312,
+          "id": 301,
           "links": [],
           "title": "Database size",
           "vizConfig": {
@@ -29659,7 +28603,7 @@
             }
           },
           "description": "n_dead_tup per table, top 10. Rising and never falling = autovacuum not keeping up.",
-          "id": 321,
+          "id": 310,
           "links": [],
           "title": "Dead tuples",
           "vizConfig": {
@@ -29770,7 +28714,7 @@
             }
           },
           "description": "Hot (camden) and cold (NFS) filesystems.",
-          "id": 317,
+          "id": 306,
           "links": [],
           "title": "Filesystem utilisation",
           "vizConfig": {
@@ -29882,7 +28826,7 @@
             }
           },
           "description": "Transcript bytes in the camden hot tier (the shared archive metrics).",
-          "id": 310,
+          "id": 299,
           "links": [],
           "title": "Hot JSONL",
           "vizConfig": {
@@ -29969,7 +28913,7 @@
             }
           },
           "description": "pg_stat_user_tables_index_size_bytes for the ah schema, top 12 (includes the ParadeDB BM25 and HNSW indexes).",
-          "id": 319,
+          "id": 308,
           "links": [],
           "title": "Index size",
           "vizConfig": {
@@ -30082,7 +29026,7 @@
             }
           },
           "description": "Insert + update + delete rate per table: the ingest shape of each refresh.",
-          "id": 320,
+          "id": 309,
           "links": [],
           "title": "Rows written per second",
           "vizConfig": {
@@ -30192,7 +29136,7 @@
             }
           },
           "description": "agent_sessions_cold_nfs_mounted_ratio: 1 when the scotty NFS cold tier is mounted on camden.",
-          "id": 313,
+          "id": 302,
           "links": [],
           "title": "Cold NFS mounted",
           "vizConfig": {
@@ -30294,7 +29238,7 @@
             }
           },
           "description": "Files not yet archived to the cold tier.",
-          "id": 314,
+          "id": 303,
           "links": [],
           "title": "Awaiting archive",
           "vizConfig": {
@@ -30381,7 +29325,7 @@
             }
           },
           "description": "ParadeDB container log lines carrying the ERROR, FATAL or PANIC severity token (Postgres logs it as ':ERROR:  '). A match on the bare word error is far broader: it also hits statement text.",
-          "id": 327,
+          "id": 316,
           "links": [],
           "title": "Postgres errors, fatals and panics",
           "vizConfig": {
@@ -30444,7 +29388,7 @@
             }
           },
           "description": "Log lines from the ParadeDB container per interval, split by Loki's detected_level. Postgres writes ERROR lines as level error but FATAL and most other lines as unknown, so the error panel beside it matches the severity token itself.",
-          "id": 326,
+          "id": 315,
           "links": [],
           "title": "Postgres log lines by level",
           "vizConfig": {
@@ -30556,7 +29500,7 @@
             }
           },
           "description": "Heap, index and TOAST per ah relation (pg_total_relation_size), live now.",
-          "id": 324,
+          "id": 313,
           "links": [],
           "title": "Relations by total size",
           "vizConfig": {
@@ -30711,7 +29655,7 @@
             }
           },
           "description": "seq_scan rate per table: the tables dashboards and the CLI read without an index.",
-          "id": 322,
+          "id": 311,
           "links": [],
           "title": "Sequential scans per second",
           "vizConfig": {
@@ -30822,7 +29766,7 @@
             }
           },
           "description": "pg_stat_user_tables_table_size_bytes for the ah schema, top 12.",
-          "id": 318,
+          "id": 307,
           "links": [],
           "title": "Table size (heap)",
           "vizConfig": {
@@ -30935,7 +29879,7 @@
             }
           },
           "description": "agent_sessions_storage_bytes per namespace and tier.",
-          "id": 316,
+          "id": 305,
           "links": [],
           "title": "JSONL by namespace and tier",
           "vizConfig": {
@@ -31048,7 +29992,7 @@
             }
           },
           "description": "Last (auto)vacuum and (auto)analyze per table from the exporter, and rows modified since analyze.",
-          "id": 325,
+          "id": 314,
           "links": [],
           "title": "Vacuum and analyze",
           "vizConfig": {
@@ -32036,7 +30980,7 @@
             }
           },
           "description": "After size is recorded or inferred from the next eligible pi call. The latter can include new input. Known changes and priced compaction calls have separate coverage.",
-          "id": 354,
+          "id": 343,
           "links": [],
           "title": "Compaction measurements",
           "vizConfig": {
@@ -37170,7 +36114,7 @@
             }
           },
           "description": "Observations by disposition. Unchanged decisions do not imply a retry or failure. Only sessions with recovery telemetry appear.",
-          "id": 356,
+          "id": 345,
           "links": [],
           "title": "Request recovery decisions",
           "vizConfig": {
@@ -37482,7 +36426,7 @@
             }
           },
           "description": "Calls grouped by the recorded pair of codes. A call can have both. These signals are independent of the error class.",
-          "id": 355,
+          "id": 344,
           "links": [],
           "title": "Tool refusals and guard codes",
           "vizConfig": {
@@ -37842,7 +36786,7 @@
             }
           },
           "description": "Child session agent type and provenance: explicit from recorded launch or child metadata; default only when the harness default is certain. Unknown remains visible.",
-          "id": 338,
+          "id": 327,
           "links": [],
           "title": "Child types and source",
           "vizConfig": {
@@ -37936,7 +36880,7 @@
             }
           },
           "description": "Subagent sessions with no explicit type or certain harness default. Display names and task labels are never type evidence.",
-          "id": 337,
+          "id": 326,
           "links": [],
           "title": "Children with unknown type",
           "vizConfig": {
@@ -41112,162 +40056,6 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "jg_help"
-                        },
-                        "height": 4,
-                        "width": 24,
-                        "x": 0,
-                        "y": 0
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_n"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 0,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_sessions"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 4,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_skill"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 8,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_ok"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 12,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_inc"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 16,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_p50"
-                        },
-                        "height": 4,
-                        "width": 4,
-                        "x": 20,
-                        "y": 4
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_ts"
-                        },
-                        "height": 9,
-                        "width": 12,
-                        "x": 0,
-                        "y": 8
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_ns"
-                        },
-                        "height": 9,
-                        "width": 12,
-                        "x": 12,
-                        "y": 8
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_proj"
-                        },
-                        "height": 9,
-                        "width": 24,
-                        "x": 0,
-                        "y": 17
-                      }
-                    },
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
-                          "name": "jg_log"
-                        },
-                        "height": 12,
-                        "width": 24,
-                        "x": 0,
-                        "y": 26
-                      }
-                    }
-                  ]
-                }
-              },
-              "title": "Jevgrep"
-            }
-          },
-          {
-            "kind": "TabsLayoutTab",
-            "spec": {
-              "layout": {
-                "kind": "GridLayout",
-                "spec": {
-                  "items": [
-                    {
-                      "kind": "GridLayoutItem",
-                      "spec": {
-                        "element": {
-                          "kind": "ElementReference",
                           "name": "se_help"
                         },
                         "height": 5,
@@ -42944,8 +41732,8 @@
         "keepTime": true,
         "tags": [],
         "targetBlank": false,
-        "title": "Session Archive and Index (SQLite)",
-        "tooltip": "The v1 SQLite index dashboard",
+        "title": "Session Archive",
+        "tooltip": "Archive health, pipeline, embeddings, storage and agent efficiency",
         "type": "link",
         "url": "/d/agent-session-archive"
       }
