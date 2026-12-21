@@ -879,6 +879,20 @@ def test_request_capture_tools_used_and_session_owner_records_are_known(tmp_path
     assert {"api-request", "api-request-blob", "api-request-shape", "tools-used", "session-owner"} <= types
 
 
+def test_call_started_record_is_known_and_duplicates_the_tool_use(tmp_path):
+    sid = "call-started-session"
+    records = [
+        {"type": "call-started", "sessionId": sid, "timestamp": "2026-12-16T19:00:00.000Z",
+         "toolUseId": "toolu_synthetic", "name": "REPL", "input": {"code": "synthetic"},
+         "promptUuid": "prompt-synthetic", "lastRowUuid": "row-synthetic"},
+    ]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
+    types = {r["record_type"] for r in store.rows("record_type_seen")}
+    assert "call-started" in types
+    assert not store.rows("tool_call")
+
+
 def test_repl_data_flow_and_derived_from_records_are_known(tmp_path):
     sid = "meta-session"
     records = [
@@ -901,6 +915,21 @@ def test_api_request_route_record_is_known(tmp_path):
     store = _load_telemetry_records(tmp_path, records)
     assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
     assert "api-request-route" in {r["record_type"] for r in store.rows("record_type_seen")}
+
+
+def test_curious_sprout_record_is_known_and_its_values_are_not_stored(tmp_path):
+    records = [
+        {"type": "user", "sessionId": "telemetry", "uuid": "u-sprout",
+         "timestamp": "2026-12-01T10:00:00Z", "message": {"role": "user", "content": "hi"}},
+        {"type": "curious-sprout", "sessionId": "telemetry", "began": "2001-02-03T04:05:06Z",
+         "account": "synthetic-sprout-account", "organization": "synthetic-sprout-organisation"},
+    ]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
+    assert "curious-sprout" in {r["record_type"] for r in store.rows("record_type_seen")}
+    stored = repr(store.tables) + repr(store.issues)
+    for value in ("synthetic-sprout-account", "synthetic-sprout-organisation", "2001-02-03", "datetime(2001,"):
+        assert value not in stored
 
 
 def test_genuinely_unknown_record_type_still_raises_issue(tmp_path):
