@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.0](https://github.com/rknightion/agent-history/compare/v0.28.2...v0.29.0) (2026-12-21)
+
+
+### Features
+
+* **catalogue:** classify pi compactions and add a compaction view ([#415](https://github.com/rknightion/agent-history/issues/415)) ([a4b3af3](https://github.com/rknightion/agent-history/commit/a4b3af37064ca6815d8ec9b222dd24424b23b18d))
+
+
+### Documentation
+
+* publish the documentation site on m7kni.io ([#410](https://github.com/rknightion/agent-history/issues/410)) ([3ffb8eb](https://github.com/rknightion/agent-history/commit/3ffb8eb109f8bbc4d12d3f6039db5a84baf33b6e))
+
 ## [0.28.2](https://github.com/rknightion/agent-history/compare/v0.28.1...v0.28.2) (2026-12-20)
 
 
