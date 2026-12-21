@@ -61,6 +61,13 @@ changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs th
 `tested` job skips them when the merged pull request already passed `ci-success` and the shards on the same tree.
 `ci-success` accepts a skipped `pg-test` only in those two cases.
 
+## Image build check
+
+The `image` job builds the Dockerfile on amd64 and arm64, runs it and applies publish's Trivy gate. On a pull
+request or a push it runs only when `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock` or
+`.python-version` changes, and `ci-success` accepts a skip only when the `changes` job says none of them did.
+The builder installs from `uv.lock` with `uv sync --locked`, so update the lock with any dependency change.
+
 ## Task tracking
 
 This repository has no task board and does not use GitHub Issues for planned work: the maintainer
