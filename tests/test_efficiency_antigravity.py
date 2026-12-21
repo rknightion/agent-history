@@ -259,6 +259,27 @@ def test_a_subagent_conversation_is_a_worker_naming_its_parent(tmp_path):
     assert entry["tid"] == CHILD
 
 
+@pytest.mark.parametrize("namespace,suffix", [(NS, ".agy.jsonl"), ("opencode-local", ".v2.jsonl")])
+def test_a_native_lane_file_is_in_flight_for_the_root_it_names(namespace, suffix):
+    now = 1_000_000.0
+    root = {"role": "root", "proto": "v5.5", "tid": ROOT, "in_task": True, "last": now - 10}
+    lane = {"role": "worker", "parent": ROOT, "tid": CHILD, "in_task": True, "last": now - 20}
+
+    def stalled(files):
+        rendered = {}
+        metrics = type(
+            "Metrics",
+            (),
+            {"add": lambda _self, name, amount, *_a, **_k: rendered.__setitem__(name, amount)},
+        )()
+        rules.efficiency_emit_stalls(metrics, files, {namespace}, now)
+        return rendered["agent_efficiency_roots_without_lanes"]
+
+    files = {f"{namespace}/projects/-x/{ROOT}{suffix}": root}
+    assert stalled(files) == 1
+    assert stalled({**files, f"{namespace}/projects/-y/{CHILD}{suffix}": lane}) == 0
+
+
 def test_a_legacy_file_is_superseded_only_by_a_raw_sibling_in_its_namespace(tmp_path):
     home = tmp_path / "home"
     other = tmp_path / "other"

@@ -1444,7 +1444,11 @@ later activity at tied timestamps. Child-only activity cannot set, invalidate or
 Expiry is re-evaluated without new transcript bytes and restores ordinary running/stale semantics;
 paused has no invented expiry. Terminal evidence wins and clears `waiting_until`.
 
-The efficiency collector recognises v3 inline launches through the same pure target grammar.
+The efficiency collector labels a root's calls and time by protocol from the `loop_run` window
+they fall in, using that run's declared `protocol`. Outside a window, or when the run declares
+none, it uses the thread's first human prompt. The stalled-root gauges use the same label. Counts
+made before the catalogue knew of the run keep the label they were given.
+For the prompt it recognises v3 inline launches through the same pure target grammar.
 It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5` or `other` and uses `none`
 when no contract or v3 launch is recognised. Explicit unexpired waits
 and pauses suppress stalled-root observations, not token/call accounting. Expiry or new root

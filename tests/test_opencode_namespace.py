@@ -194,7 +194,7 @@ def test_efficiency_session_keys_use_the_namespace_agent():
     # An opencode catalogue row resolves a loop label through its transcript key.
     loops = LoopMap(
         build_loop_map(
-            [("opencode", SID, "", "r", "c", "n", 1, 100.0, 200.0, "closeout")], [], 1000.0
+            [("opencode", SID, "", "r", "c", "n", 1, 100.0, 200.0, "closeout", None)], [], 1000.0
         )
     )
     key, parent = efficiency_session_keys(f"{base}.jsonl", {})

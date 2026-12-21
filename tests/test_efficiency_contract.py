@@ -2459,6 +2459,77 @@ def test_run_window_labels_a_root_whose_first_prompt_was_ordinary(looped: Looped
     assert (seconds("none"), seconds("v5.5")) == (200, 500)
 
 
+@pytest.mark.parametrize(
+    ("prompt", "declared", "before", "inside"),
+    [
+        # Without a declared protocol the first prompt still decides.
+        ("Contract: loop-v2.1", None, "v2.1", "v2.1"),
+        ("You are the root. Write codex/closeout-example-loop7.md when done.", None, "v3", "v3"),
+        ("Please tidy the parser.", None, "none", "none"),
+        ("Contract: loop-v2.1", "v5", "v2.1", "v5"),
+        # Every value stays within the bounded label set.
+        ("Please tidy the parser.", "v2", "none", "v2.0"),
+        ("Please tidy the parser.", "v7.3", "none", "other"),
+    ],
+)
+def test_prompt_label_is_the_fallback_for_the_run_window(
+    looped: LoopedHarness, prompt, declared, before, inside
+):
+    ordinary_root(looped, prompt)
+    samples = looped.collect(looped.now, loop_rows=run_window(looped, declared))
+    expected = {before: 2} if before == inside else {before: 1, inside: 1}
+    assert by_protocol(samples) == expected
+
+
+def test_loop_map_cached_without_protocols_still_loads_and_recounts_nothing(looped: LoopedHarness):
+    path = ordinary_root(looped)
+    looped.collect(looped.now)  # an earlier collector counted both calls under none
+    saved = looped.saved()
+    saved["loop_map"] = {
+        "fetched": looped.now,
+        "roots": {"codex\troot-55\t": [[looped.b + 100, None, "example-repo/loop1", False]]},
+        "members": {},
+    }
+    looped.state.write_text(json.dumps(saved), encoding="utf-8")
+    samples = looped.collect(looped.now + 1, loop_error=OSError("connection refused"))
+    assert samples[("agent_efficiency_loop_map_loops", frozenset())] == 1
+    assert by_protocol(samples) == {"none": 2}
+    assert looped.saved()["totals"] == saved["totals"]
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(record(looped.b + 300, "root-55"))
+    samples = looped.collect(looped.now + 2, loop_error=OSError("connection refused"))
+    assert by_protocol(samples) == {"none": 3}
+    # Once the catalogue answers again only new calls take the run's protocol.
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(record(looped.b + 310, "root-55"))
+    samples = looped.collect(looped.now + 3, loop_rows=run_window(looped, "v5.5"))
+    assert by_protocol(samples) == {"none": 3, "v5.5": 1}
+
+
+def test_stalled_gauges_see_a_root_through_its_run_window(looped: LoopedHarness):
+    now = looped.now
+    looped.codex_file(
+        "rollout-root-55.jsonl",
+        [
+            codex_meta(now - 900, "root-55"),
+            codex(now - 890, "event_msg", {"type": "task_started"}),
+            user_item(now - 890, "Please tidy the parser."),
+            *(spawn_fn(now - 600, "s1"), fn_out(now - 599, "s1", '{"task_name":"/root/a"}')),
+            record(now - 60, "root-55"),
+        ],
+    )
+    stalled = lambda rows: total(
+        looped.collect(now, loop_rows=rows), "agent_efficiency_roots_without_lanes"
+    )
+    (row,), _ = run_window(looped, "v5.5")
+    launch = 7
+    row = (*row[:launch], now - 800, *row[launch + 1 :])
+    assert stalled(([], [])) == 0  # an interactive session is not a loop root
+    assert stalled(([row], [])) == 1
+    closed = (*row[: launch + 1], now - 30, "closeout", "v5.5")
+    assert stalled(([closed], [])) == 0
+
+
 def test_loop_series_are_pruned_after_retention(looped: LoopedHarness):
     """Mapped loops are not capped (tests/test_efficiency_collector.py); they retire after the retention window."""
     write_loop_threads(looped)

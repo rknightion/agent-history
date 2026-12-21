@@ -250,7 +250,7 @@ EFFICIENCY_CELL_SPAWN = re.compile(r"tools\.(?:collaboration__)?spawn_agent\(")
 EFFICIENCY_CELL_NO_SPAWN = re.compile(r"spawn_agent is not a function")
 EFFICIENCY_SPAWN_OK_TEXT = re.compile(r'"(?:task_name|agent_id)"\s*:')
 EFFICIENCY_ROUTE_KEYS = ("model", "reasoning_effort", "agent_type", "fork_turns")
-# v1.3: the loop protocol a thread's first human prompt declares, and the stalled-loop windows.
+# v1.3: the loop protocol a thread's first human prompt declares (the fallback when no run window does), and the stalled-loop windows.
 EFFICIENCY_PROTOCOL_RE = re.compile(r"Contract:\s*`?loop-v(\d+(?:\.\d+)*)")
 EFFICIENCY_PROTOCOLS = frozenset({"v5.5", "v5", "v4", "v3", "v2.1", "v2.0", "other", "none"})
 EFFICIENCY_PROTOCOL_SHAPE_VERSION = 4
@@ -413,7 +413,7 @@ EFFICIENCY_LOOP_RETAIN_SECONDS = (
 LOOP_SLUG_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 LOOP_ROOTS_SQL = (
     "SELECT rs.agent, rs.session_uid, rs.agent_id, r.repo_slug, r.campaign_slug, r.naming, r.loop_number, "
-    "extract(epoch FROM r.launch_ts)::float8, extract(epoch FROM r.end_ts)::float8, r.end_evidence "
+    "extract(epoch FROM r.launch_ts)::float8, extract(epoch FROM r.end_ts)::float8, r.end_evidence, r.protocol "
     "FROM ah.loop_run r JOIN ah.session rs ON rs.id = r.root_session_id "
     f"WHERE r.launch_ts IS NOT NULL AND COALESCE(r.end_ts, r.launch_ts) >= now() - interval '{LOOP_LOOKBACK_DAYS} days'"
 )
@@ -453,11 +453,24 @@ def build_loop_map(
 ) -> dict[str, Any]:
     """JSON-serialisable loop map: root windows and lane membership keyed by catalogue natural key.
 
-    Each root window is [launch, stop, label, concluded]. Concluded means the run has end evidence other
-    than its root falling quiet (a closeout or report write), so the loop is over even if the root talks again.
+    Each root window is [launch, stop, label, concluded, protocol]. Concluded means the run has end evidence
+    other than its root falling quiet (a closeout or report write), so the loop is over even if the root talks
+    again. Protocol is the token the run declared, or None.
     """
     windows: dict[str, list[list[Any]]] = defaultdict(list)
-    for agent, uid, agent_id, repo, campaign, naming, number, launch, end, evidence in roots:
+    for (
+        agent,
+        uid,
+        agent_id,
+        repo,
+        campaign,
+        naming,
+        number,
+        launch,
+        end,
+        evidence,
+        protocol,
+    ) in roots:
         if launch is None:
             continue
         label = loop_label_value(repo, campaign, naming, number, launch)
@@ -471,7 +484,7 @@ def build_loop_map(
             stop = float(end)
         concluded = stop is not None and evidence != "root_last_event"
         windows[loop_session_key(agent, uid, agent_id)].append(
-            [float(launch), stop, label, concluded]
+            [float(launch), stop, label, concluded, protocol]
         )
     for spans in windows.values():
         spans.sort(key=lambda span: span[0])
@@ -530,6 +543,24 @@ class LoopMap:
                         return label if stop is None or ts < stop else LOOP_NONE
                 return LOOP_NONE
         return LOOP_NONE
+
+    def protocol(self, key: str | None, ts: float | None) -> str | None:
+        """The protocol label of the run a root was executing at `ts`, or None when no window declares one.
+
+        A map cached by an older collector has no protocol in its windows and declares none.
+        """
+        spans = self.roots.get(key) if key else None
+        if not spans or ts is None:
+            return None
+        for span in reversed(spans):
+            if ts >= span[0]:
+                declared = span[4] if len(span) > 4 else None
+                if not declared or (span[1] is not None and ts >= span[1]):
+                    return None
+                if declared == "v2":
+                    return "v2.0"
+                return declared if declared in EFFICIENCY_PROTOCOLS else "other"
+        return None
 
     def concluded(self, key: str | None, ts: float | None) -> bool:
         """Whether a root's latest loop window at `ts` has ended with a closeout or report write."""
@@ -1378,6 +1409,12 @@ class EfficiencyRun:
             self.loop_seen.setdefault(label, self.baseline)
         return label
 
+    def protocol_label(self, relative: str, file_state: dict[str, Any], ts: float | None) -> str:
+        """A root's protocol at `ts`: its run window's, else what its first human prompt declared."""
+        declared = self.loops.protocol(efficiency_session_keys(relative, file_state)[0], ts)
+        proto = declared or file_state.get("proto")
+        return proto if proto in EFFICIENCY_PROTOCOLS else "none"
+
     def add(self, metric: str, values: tuple[str, ...], amount: float) -> None:
         self.delta[(metric, "\t".join(values))] += amount
 
@@ -1663,13 +1700,13 @@ class EfficiencyParser:
             self.add("agent_efficiency_interventions_total", 1, self.s["role"], kind)
 
     def protocol(self) -> str:
-        proto = self.s["proto"]
-        return proto if proto in EFFICIENCY_PROTOCOLS else "none"
+        """Protocol label resolved at the same event time as the loop label."""
+        return self.run.protocol_label(self.relative, self.s, self.s["last"])
 
     def human_message(self, ts: float | None, text: str = "") -> None:
         """A human message after the thread's first prompt (or after it has called the model) intervenes.
 
-        The first human prompt of a non-worker thread fixes its protocol; nothing later changes it.
+        The first human prompt of a non-worker thread fixes its fallback protocol; no later prompt changes it.
         """
         if self.s["proto"] is None and self.s["role"] != "worker":
             self.s["proto"] = efficiency_protocol(text)
@@ -3359,7 +3396,7 @@ def efficiency_emit(
     def concluded(relative: str, file_state: dict[str, Any], ts: float | None) -> bool:
         return run.loops.concluded(efficiency_session_keys(relative, file_state)[0], ts)
 
-    efficiency_emit_stalls(metrics, files, namespaces, now, loop_of, concluded)
+    efficiency_emit_stalls(metrics, files, namespaces, now, loop_of, concluded, run.protocol_label)
 
     windows: dict[tuple[str, str, str], list[int]] = defaultdict(list)
     fills: dict[tuple[str, str, str], list[float]] = defaultdict(list)
@@ -3421,10 +3458,13 @@ def efficiency_emit_stalls(
     concluded: Callable[
         [str, dict[str, Any], float | None], bool
     ] = lambda relative, file_state, ts: False,
+    protocol_of: Callable[
+        [str, dict[str, Any], float | None], str
+    ] = lambda relative, file_state, ts: file_state.get("proto") or "none",
 ) -> None:
     """Stalled-loop gauges: live spawning loop roots with no child task in flight, and for how long.
 
-    Only loop roots count: a root whose first prompt declared a protocol. Interactive
+    Only loop roots count: a root whose run window or first prompt declares a protocol. Interactive
     sessions (none) and legacy threads whose protocol is not yet recovered (?) are excluded, as is a root whose
     loop has concluded: the owner talking to it afterwards is a conversation, not a stall. A human message
     restarts the clock, so a root the owner is steering counts from that message rather than its last lane.
@@ -3432,9 +3472,9 @@ def efficiency_emit_stalls(
     roots: dict[str, dict[str, Any]] = {}
     by_thread: dict[tuple[str, str], str] = {}
     for relative, file_state in files.items():
-        if file_state.get("role") == "root" and file_state.get("proto") in EFFICIENCY_PROTOCOLS - {
-            "none"
-        }:
+        if file_state.get("role") == "root" and protocol_of(
+            relative, file_state, file_state.get("last")
+        ) in EFFICIENCY_PROTOCOLS - {"none"}:
             roots[relative] = file_state
             namespace = relative.split("/", 1)[0]
             thread = (
@@ -3452,7 +3492,8 @@ def efficiency_emit_stalls(
             parent = (
                 relative.rsplit("/subagents/", 1)[0] + ".jsonl"
                 if "/subagents/" in relative
-                else None
+                # A native OpenCode or raw Antigravity lane is a sibling file naming its parent.
+                else by_thread.get((namespace, file_state.get("parent")))
             )
         elif namespace.startswith("pi-"):
             # A pi lane records no parent id; its path under the root's run directory names the root.

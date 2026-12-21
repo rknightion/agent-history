@@ -4348,95 +4348,6 @@
           }
         }
       },
-      "eff_protocol_poll_share_other_stat": {
-        "kind": "Panel",
-        "spec": {
-          "data": {
-            "kind": "QueryGroup",
-            "spec": {
-              "queries": [
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${datasource}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol!=\"v2.1\",poll=\"true\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol!=\"v2.1\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range]))",
-                        "instant": true,
-                        "legendFormat": "Poll share (all except v2.1)",
-                        "range": false
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "A"
-                  }
-                }
-              ],
-              "queryOptions": {},
-              "transformations": []
-            }
-          },
-          "description": "Poll share of root LLM calls across v2.0, v3, v4, v5, v5.5, other and none over the selected range. Compare with the v2.1 panel.",
-          "id": 163,
-          "links": [],
-          "title": "Poll share (all except v2.1)",
-          "vizConfig": {
-            "group": "stat",
-            "kind": "VizConfig",
-            "spec": {
-              "fieldConfig": {
-                "defaults": {
-                  "color": {
-                    "mode": "thresholds"
-                  },
-                  "thresholds": {
-                    "mode": "absolute",
-                    "steps": [
-                      {
-                        "color": "green",
-                        "value": null
-                      },
-                      {
-                        "color": "orange",
-                        "value": 20
-                      },
-                      {
-                        "color": "red",
-                        "value": 35
-                      }
-                    ]
-                  },
-                  "unit": "percent"
-                },
-                "overrides": []
-              },
-              "options": {
-                "colorMode": "background_solid",
-                "graphMode": "area",
-                "justifyMode": "auto",
-                "orientation": "auto",
-                "reduceOptions": {
-                  "calcs": [
-                    "lastNotNull"
-                  ],
-                  "fields": "",
-                  "values": false
-                },
-                "showPercentChange": false,
-                "textMode": "auto",
-                "wideLayout": true
-              }
-            },
-            "version": "13.3.0"
-          }
-        }
-      },
       "eff_protocol_poll_share_ts": {
         "kind": "Panel",
         "spec": {
@@ -4471,7 +4382,7 @@
               "transformations": []
             }
           },
-          "description": "Rolling share of root LLM calls spent polling, split by the contract protocol declared in the thread's first human prompt; good stays under 20% for every protocol.",
+          "description": "Rolling share of root LLM calls spent polling, split by the protocol of the run the call was made in, else the one the thread's first human prompt declared; good stays under 20% for every protocol.",
           "id": 161,
           "links": [],
           "title": "Poll share by protocol",
@@ -4551,7 +4462,7 @@
           }
         }
       },
-      "eff_protocol_poll_share_v21_stat": {
+      "eff_protocol_poll_share_v55_stat": {
         "kind": "Panel",
         "spec": {
           "data": {
@@ -4570,9 +4481,9 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v2.1\",poll=\"true\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v2.1\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range]))",
+                        "expr": "100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v5.5\",poll=\"true\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v5.5\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range]))",
                         "instant": true,
-                        "legendFormat": "Poll share (v2.1)",
+                        "legendFormat": "Poll share (v5.5)",
                         "range": false
                       },
                       "version": "v0"
@@ -4585,10 +4496,99 @@
               "transformations": []
             }
           },
-          "description": "Poll share of root LLM calls from threads whose first prompt declared Contract: loop-v2.1, over the selected range.",
+          "description": "Poll share of root LLM calls made inside runs that declared protocol v5.5, over the selected range. Compare with the v5 panel.",
+          "id": 163,
+          "links": [],
+          "title": "Poll share (v5.5)",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": null
+                      },
+                      {
+                        "color": "orange",
+                        "value": 20
+                      },
+                      {
+                        "color": "red",
+                        "value": 35
+                      }
+                    ]
+                  },
+                  "unit": "percent"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "background_solid",
+                "graphMode": "area",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "auto",
+                "wideLayout": true
+              }
+            },
+            "version": "13.3.0"
+          }
+        }
+      },
+      "eff_protocol_poll_share_v5_stat": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${datasource}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "100 * sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v5\",poll=\"true\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range])) / sum(increase(agent_efficiency_root_llm_calls_by_protocol_total{job=\"agent-history-index\",loop=~\"${loop:pipe}\",protocol=\"v5\",namespace=~\"${namespace:regex}\",agent=~\"${agent:regex}\"}[$__range]))",
+                        "instant": true,
+                        "legendFormat": "Poll share (v5)",
+                        "range": false
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Poll share of root LLM calls made inside runs that declared protocol v5, over the selected range. Compare with the v5.5 panel.",
           "id": 162,
           "links": [],
-          "title": "Poll share (v2.1)",
+          "title": "Poll share (v5)",
           "vizConfig": {
             "group": "stat",
             "kind": "VizConfig",
@@ -14337,7 +14337,7 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "eff_protocol_poll_share_v21_stat"
+                          "name": "eff_protocol_poll_share_v5_stat"
                         },
                         "height": 4,
                         "width": 4,
@@ -14350,7 +14350,7 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
-                          "name": "eff_protocol_poll_share_other_stat"
+                          "name": "eff_protocol_poll_share_v55_stat"
                         },
                         "height": 4,
                         "width": 4,
