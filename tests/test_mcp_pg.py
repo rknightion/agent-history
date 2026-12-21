@@ -51,7 +51,7 @@ def reader(monkeypatch, tmp_path):
 def test_reader_role_is_accepted_and_header_names_the_context(reader):
     out = reader.sql_impl("SELECT count(*) AS n FROM ah.session")
     header, _, body = out.partition("\n")
-    assert header == "[context=local]"
+    assert header == "[context=all (unscoped)]"
     assert json.loads(body)[0]["n"] >= 0
 
 
@@ -199,3 +199,45 @@ def test_search_and_session_stay_inside_the_context(loaded, tmp_path, monkeypatc
     explicit = mcp_server.efficiency(root, "", False, "claude", namespaces=["pi-local"])
     assert explicit.startswith("[context=explicit namespaces=pi-local]")
     assert [r["role"] for r in json.loads(explicit.partition("\n")[2])] == ["root"]
+
+
+UNSCOPED = "[context=all (unscoped)]"
+SCOPED = "[context=local namespaces=claude-local,codex-local,pi-local]"
+
+
+def test_headers_say_when_no_context_filter_was_applied(loaded):
+    sha = "abc1234def567"
+    uid = "11111111-1111-4111-8111-111111111111"
+    for out in (
+        loaded.why_impl(sha),
+        loaded.touched_impl("%"),
+        loaded.loops_impl(5),
+        loaded.session_impl(uid, ""),
+        loaded.task_impl("synthetic-task"),
+        loaded.sql_impl("SELECT 1 AS n"),
+        loaded.schema_impl("session"),
+    ):
+        assert out.partition("\n")[0] == UNSCOPED
+    for out in (
+        loaded.why_impl(sha, "local"),
+        loaded.touched_impl("%", "local"),
+        loaded.loops_impl(5, "local"),
+        loaded.session_impl(uid, "", "local"),
+    ):
+        assert out.partition("\n")[0] == SCOPED
+    rows = json.loads(loaded.why_impl(sha).partition("\n")[2])
+    expected = loaded._run("SELECT * FROM ah.why(%s)", (sha,))
+    assert rows and rows == json.loads(json.dumps(expected, default=str))
+
+
+@pytest.mark.parametrize(
+    "command", [["efficiency"], ["bm25-search", "repository"]], ids=["efficiency", "bm25-search"]
+)
+def test_global_format_json_matches_the_json_flag(loaded, capsys, command):
+    from agent_history import cli
+
+    assert cli.main([*command, "--context", "local", "--json"]) == 0
+    flag = capsys.readouterr().out
+    assert cli.main(["--format", "json", *command, "--context", "local"]) == 0
+    assert capsys.readouterr().out == flag
+    assert json.loads(flag)
