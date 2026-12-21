@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.2](https://github.com/rknightion/agent-history/compare/v0.29.1...v0.29.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **analytics:** count Codex MCP calls in feature usage and unused features ([#424](https://github.com/rknightion/agent-history/issues/424)) ([a8811b0](https://github.com/rknightion/agent-history/commit/a8811b0c8b4e13275b946bbbadfe53c59db28c67))
+
 ## [0.29.1](https://github.com/rknightion/agent-history/compare/v0.29.0...v0.29.1) (2026-12-21)
 
 
