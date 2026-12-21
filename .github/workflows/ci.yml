@@ -51,10 +51,17 @@ jobs:
           LEAK_SCAN_PUBLIC_ONLY: '1'
         run: just check
 
+  # `just pg-test I/N` runs shard I of N: whole test files, balanced by recorded run time, each shard
+  # in its own database container. The shards together run exactly what a bare `just pg-test` runs
+  # (tests/sharding.py), and ci-success requires every shard.
   pg-test:
-    name: pg-test
+    name: pg-test (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     permissions:
       contents: read
     steps:
@@ -68,7 +75,9 @@ jobs:
         uses: rknightion/.github/.github/actions/setup-uv@83276a5af512f579d91664ba17762c4d8cfe1319 # v1.52.3
       - run: uv sync --locked
       - name: just pg-test
-        run: just pg-test
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: just pg-test "${SHARD}"
 
   alerts-test:
     name: alerts-test
@@ -136,7 +145,8 @@ jobs:
   ci-success:
     name: ci-success
     # Aggregate gate: the one name a ruleset needs to require. It runs even when a
-    # leaf fails or is skipped, and fails unless every leaf succeeded.
+    # leaf fails or is skipped, and fails unless every leaf succeeded. The pg-test shards count as one
+    # result, which is success only when every shard succeeded.
     if: ${{ always() }}
     needs: [check, pg-test, alerts-test, history-scans, secret-scan, actionlint, zizmor]
     runs-on: ubuntu-latest
