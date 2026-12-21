@@ -1230,6 +1230,7 @@ def _pass(
                 if outcome.reason in SYSTEMIC:
                     systemic = systemic or error or ProviderError(0, "systemic", outcome.reason)
                     write_spend(conn, candidate, step, model, version, outcome)
+                    _count(step, "error", outcome.reason)
                     continue
                 transient = transient or outcome.reason in TRANSIENT
                 if outcome.reason:
