@@ -11,6 +11,8 @@ and the shapes pi-subagents writes. No content comes from a real session. Layout
     <ts>_<LISTED>.jsonl         a `subagent {action: list}` call
     <ts>_<LOOP>.jsonl           a loop root: launch prompt, loop-watch, loop-wake, loop-continuation,
                                 a thinking-level change and a manual compaction
+    <ts>_<COMPACT>.jsonl        three compactions: native, a hook one that is not native, a manual one;
+                                a whole-lane total, a failed call and an empty call before the first real call
     subagent-artifacts/         pi-subagents copies: transcripts pair run id and response id
 """
 
@@ -30,6 +32,7 @@ ASYNC = "01900000-0000-7000-8000-00000000a001"
 FAILED = "01900000-0000-7000-8000-00000000a002"
 LISTED = "01900000-0000-7000-8000-00000000a003"
 LOOP = "01900000-0000-7000-8000-00000000a004"
+COMPACT = "01900000-0000-7000-8000-00000000a005"
 MAPPER_UID = "01900000-0000-7000-8000-00000000b001"
 WORKER_UID = "01900000-0000-7000-8000-00000000b002"
 WORKFLOW = "5f000000-0000-4000-8000-000000000001"
@@ -330,6 +333,73 @@ def loop_root(root: Path) -> None:
     s.write(root / f"{base_name(start, LOOP)}.jsonl")
 
 
+def compaction_root(root: Path) -> None:
+    """Three compactions: native, a hook one that is not native, and a manual one with no later call."""
+    start = "2026-09-01T12:00:00"
+    s = Session(COMPACT, start, "model-large", "medium")
+    s.user("Work on the example, then keep going.")
+    s.assistant([text("Working.")], "stop", "resp_cmp_01", usage(1000, 10))
+    # Native compaction by loop-pi: the checkpoint is opaque and large, the summary carries its marker.
+    s.add(
+        {
+            "type": "compaction",
+            "summary": "[loop-pi native checkpoint cmp_example_1]\nSynthetic native checkpoint summary.",
+            "firstKeptEntryId": "e0005",
+            "tokensBefore": 90000,
+            "fromHook": True,
+            "details": {
+                "kind": "loop-pi-native-compaction",
+                "v": 1,
+                "model": "model-native",
+                "item": {"id": "cmp_example_1", "type": "compaction", "encrypted_content": "SYNTHETIC" * 400},
+                "retained": [{"role": "user", "text": "kept one"}, {"role": "user", "text": "kept two"}, {"role": "x"}],
+            },
+            "usage": usage(8000, 40, 2000),
+        }
+    )
+    # Whole-lane totals, a failed call and an empty call all sit before the first real call. None of them
+    # is the context after the compaction.
+    s.add(
+        {
+            "type": "usage",
+            "kind": "subagent",
+            "note": "run example-attempt step 0",
+            "provider": "example-provider",
+            "model": "model-small",
+            "usage": usage(777000, 500),
+        }
+    )
+    s.assistant([], "error", "resp_cmp_err", usage(5, 0), error="upstream_request_timeout: the upstream did not answer")
+    s.assistant([text("Empty usage.")], "stop", "resp_cmp_empty", usage(0, 0))
+    s.assistant([text("First call after the native compaction.")], "stop", "resp_cmp_02", usage(12000, 25, 3000))
+    # A hook compaction that is not loop-pi's: other details, and no checkpoint.
+    s.add(
+        {
+            "type": "compaction",
+            "summary": "Synthetic extension summary.",
+            "firstKeptEntryId": "e0005",
+            "tokensBefore": 40000,
+            "fromHook": True,
+            "details": {"kind": "example-extension-compaction", "v": 1, "model": "model-other"},
+            "usage": usage(3000, 30, 500),
+        }
+    )
+    s.assistant([text("First call after the extension compaction.")], "stop", "resp_cmp_03", usage(5000, 20, 2000))
+    # A manual compaction with malformed details and nothing after it.
+    s.add(
+        {
+            "type": "compaction",
+            "summary": "Synthetic manual summary.",
+            "firstKeptEntryId": "e0005",
+            "tokensBefore": 30000,
+            "fromHook": False,
+            "details": "loop-pi-native-compaction",
+            "usage": usage(2000, 10),
+        }
+    )
+    s.write(root / f"{base_name(start, COMPACT)}.jsonl")
+
+
 def main() -> None:
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args()
     sessions = HERE / "sessions"
@@ -340,6 +410,7 @@ def main() -> None:
     failed_root(root)
     listed_root(root)
     loop_root(root)
+    compaction_root(root)
     print(f"wrote {sum(1 for p in sessions.rglob('*') if p.is_file())} files under {sessions}")
 
 

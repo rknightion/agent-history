@@ -227,7 +227,7 @@ def test_namespace_filter(loaded):
     )
     assert (
         loaded.execute("SELECT count(*) FROM ah.efficiency_calls(ARRAY['pi-local'])").fetchone()[0]
-        == 26
+        == 31  # the pi fixtures: 26 calls, plus 5 from the compaction session (3 real, one empty, one failed)
     )
     loaded.rollback()
 

@@ -790,6 +790,40 @@ A pi `custom` entry with `customType` `loop-root-context-budget` produces `ah.se
 `attempts`, `latched`, `binding` and `v` fields in `detail`). Parser version 14 added this and
 reparses existing pi session and lane files once.
 
+### pi compaction method and `ah.v_compaction` (migration 087)
+
+`ah.compaction.method` is `native` or `summary` for pi rows and NULL (not classified) for every other
+agent. A pi `compaction` entry is `native` exactly when `details.kind` is the string
+`loop-pi-native-compaction`; a missing, malformed or different details value is `summary`, never a parse
+issue. `trigger` is unchanged and does not identify a native compaction. For a native one the parser keeps
+`checkpoint_id` (`details.item.id`, else the id in the summary's leading `[loop-pi native checkpoint <id>]`
+marker), `checkpoint_model` (`details.model`), `checkpoint_chars` (the length of
+`details.item.encrypted_content`) and `retained_messages` (the length of `details.retained`), each NULL when
+absent or malformed. The encrypted content and the retained messages are never stored. These columns are
+filled for new and reparsed rows; the migration does not bump the parser version. It backfills retained pi
+rows instead: `native` and `checkpoint_id` from the stored `compaction_summary` message with the same
+`event_uid` when its text starts with the marker, `checkpoint_model` from the model of the compaction's own
+`llm_call`, and every other pi row `summary`. `checkpoint_chars` and `retained_messages` stay NULL on
+backfilled rows. `post_tokens` and `duration_ms` remain NULL on every pi row.
+
+`ah.v_compaction` has one row per compaction for every agent: `compaction_id`, `session_id`, `session_uid`,
+`namespace`, `agent`, `is_subagent`, `agent_type`, the stored columns (`event_uid`, `ts`, `trigger`, `method`,
+`pre_tokens`, `duration_ms`, the window columns and the checkpoint columns) and derived values. `post_tokens`
+is the stored value (`post_tokens_source` `recorded`); otherwise, for pi only, the `context_tokens` of the
+session's first own conversation call strictly after the compaction and before the next compaction in that
+session (`next_call`). That call is the first prompt sent after the boundary, so it is not a measurement of
+the context at the boundary. It never reads a whole-lane total (`pi_lane_run_id` set), a `compaction`,
+`branch_summary` or `usage:*` row, a `<synthetic>` model, an API error, or a call with NULL or zero context.
+With no such call both are NULL. `dropped_tokens` is the stored value, else `pre_tokens` minus the derived
+`post_tokens` when both are known (negative when the context grew), else NULL. `call_input_uncached`,
+`call_cache_read`, `call_output` and `call_cost_usd` describe the pi compaction request, the `llm_call` row
+with `response_id` `pi:<event_uid>` in the same session, priced by `ah.cost_usd`; they are NULL for other
+agents and when no such row exists. The `ah.session_event` detail for a pi compaction still
+carries `after_tokens` NULL: only the view derives an after-size, and the stored rows do not.
+`ah.v_session_summary.compactions_native` counts the session's own `method = 'native'` compactions and
+`ah.v_loop_summary.compactions_native` counts them as `compactions` is counted (the root's compactions inside
+the launch window plus linked sessions whole). Both are appended as the last column.
+
 ### Nullable transcript telemetry
 
 Migration `033_nullable_telemetry.sql` adds the following optional seam in schema_version 1.

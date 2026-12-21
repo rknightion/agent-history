@@ -114,6 +114,8 @@ REPLAYED = (
     # Revisit retained run roots to reconcile duplicate authority rewrites and Measures merges.
     "085_requeue_run_attribution.sql",
     "086_pi_resume_accounting.sql",
+    # Adds ah.compaction method and checkpoint columns and classifies the retained pi rows.
+    "087_compaction_method.sql",
 )
 
 

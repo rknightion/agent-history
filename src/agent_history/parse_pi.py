@@ -168,6 +168,8 @@ PARENT_WAKE_TEXTS = frozenset({
 ARTIFACT_PARSER_VERSION = "6-links1"
 # Resolved agent-file names are evidence, including custom agents and route suffixes such as -low.
 PI_AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+NATIVE_COMPACTION_KIND = "loop-pi-native-compaction"
+NATIVE_CHECKPOINT_MARKER = re.compile(r"\[loop-pi native checkpoint ([^\] ]+)\]")
 # loop-pi's async completion ledger emits `run ${runId} step ${index}`.
 LANE_USAGE_NOTE = re.compile(r"run ([A-Za-z0-9][A-Za-z0-9_.-]*) step (0|[1-9][0-9]{0,15})")
 KNOWN_TYPES = {"session", "message", "model_change", "thinking_level_change", "usage", "compaction",
@@ -500,6 +502,23 @@ def lineage(rel_path: str) -> dict[str, Any]:
     if not runs:
         return {}
     return {"root": root, "depth": len(runs), "path": "/".join([root, *segs]), "task": runs[-1]}
+
+
+def _compaction_method(record: dict[str, Any]) -> dict[str, Any]:
+    """How a pi compaction was made. Only loop-pi's native compaction writes the exact details kind;
+    any other, missing or malformed details is a summary. Sizes are kept, never the encrypted
+    checkpoint or the retained messages themselves."""
+    details = record.get("details")
+    if not isinstance(details, dict) or details.get("kind") != NATIVE_COMPACTION_KIND:
+        return {"method": "summary"}
+    item = details.get("item")
+    item = item if isinstance(item, dict) else {}
+    encrypted, retained = item.get("encrypted_content"), details.get("retained")
+    marker = NATIVE_CHECKPOINT_MARKER.match(record["summary"]) if isinstance(record.get("summary"), str) else None
+    return {"method": "native", "checkpoint_id": as_str(item.get("id")) or (marker[1] if marker else None),
+            "checkpoint_model": as_str(details.get("model")),
+            "checkpoint_chars": len(encrypted) if isinstance(encrypted, str) else None,
+            "retained_messages": len(retained) if isinstance(retained, list) else None}
 
 
 class PiParser:
@@ -1014,7 +1033,8 @@ class PiParser:
         if rtype == "compaction":
             rows.append(CompactionRow(AGENT, uid, self._key(), ts, pos.byte_offset, turn,
                                       trigger="extension" if record.get("fromHook") else None,
-                                      pre_tokens=as_int(record.get("tokensBefore"))))
+                                      pre_tokens=as_int(record.get("tokensBefore")),
+                                      **_compaction_method(record)))
             before = record.get("tokensBefore")
             before = before if type(before) is int and before >= 0 else None
             # pi records no authoritative post-context count. Summary-generation usage and later

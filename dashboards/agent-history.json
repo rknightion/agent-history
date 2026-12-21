@@ -31124,7 +31124,7 @@
                         "editorMode": "code",
                         "format": "time_series",
                         "rawQuery": true,
-                        "rawSql": "SELECT $__timeGroupAlias(c.ts, $bucket, NULL), CASE WHEN s.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') AS metric, count(*) AS value FROM ah.compaction c JOIN ah.session s ON s.id = c.session_id WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent)) GROUP BY 1,2 ORDER BY 1"
+                        "rawSql": "SELECT $__timeGroupAlias(c.ts, $bucket, NULL), CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent)) GROUP BY 1,2 ORDER BY 1"
                       },
                       "version": "v0"
                     },
@@ -31136,7 +31136,7 @@
               "transformations": []
             }
           },
-          "description": "Compactions per bucket by trigger (manual, auto, or blank for Codex).",
+          "description": "Compactions per bucket by trigger (manual, auto, or blank for Codex). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
           "id": 101,
           "links": [],
           "title": "Compactions by trigger",
@@ -31437,7 +31437,7 @@
                         "editorMode": "code",
                         "format": "table",
                         "rawQuery": true,
-                        "rawSql": "SELECT coalesce(sum(coalesce(c.dropped_tokens, c.pre_tokens - c.post_tokens, 0)),0) FROM ah.compaction c JOIN ah.session s ON s.id = c.session_id WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR s.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR s.agent IN ($agent))"
+                        "rawSql": "SELECT coalesce(sum(c.dropped_tokens),0) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND ('__all__' IN ($namespace) OR c.namespace IN ($namespace)) AND ('__all__' IN ($agent) OR c.agent IN ($agent))"
                       },
                       "version": "v0"
                     },
@@ -31449,7 +31449,7 @@
               "transformations": []
             }
           },
-          "description": "Sum of pre_tokens - post_tokens over compactions in range.",
+          "description": "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown drops count as zero.",
           "id": 106,
           "links": [],
           "title": "Tokens dropped by compaction",

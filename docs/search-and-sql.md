@@ -172,6 +172,16 @@ ORDER BY 1 DESC, 3 DESC;
 ```
 
 ```sql
+-- Compactions in the last week: how each was made, the context it dropped and what the request cost.
+-- For pi, post_tokens is the context of the next call (post_tokens_source = 'next_call').
+SELECT c.ts, c.agent, c.method, c.pre_tokens, c.post_tokens, c.post_tokens_source,
+       c.dropped_tokens, c.call_cost_usd
+FROM ah.v_compaction c
+WHERE c.ts >= now() - interval '7 days'
+ORDER BY c.ts DESC;
+```
+
+```sql
 -- BM25 search over one namespace for the last 30 days.
 SELECT ts, namespace, session_uid, message_class, round(score::numeric, 3) AS score, snippet
 FROM ah.search('flaky test', ARRAY['claude-local'], now() - interval '30 days', 20, 'all');

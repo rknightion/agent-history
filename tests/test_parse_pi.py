@@ -28,6 +28,7 @@ WORKFLOW = "5f000000-0000-4000-8000-000000000001"
 FAILED = "2026-09-01T09-00-00-000Z_01900000-0000-7000-8000-00000000a002.jsonl"
 LISTED = "2026-09-01T09-30-00-000Z_01900000-0000-7000-8000-00000000a003.jsonl"
 FAUX = REAL / "2026-09-01T11-00-00-000Z_01900000-0000-7000-8000-00000000a004.jsonl"
+COMPACTED = REAL / "2026-09-01T12-00-00-000Z_01900000-0000-7000-8000-00000000a005.jsonl"
 
 
 def parse(path: Path, batch_lines: int = 5000) -> MemStore:
@@ -62,7 +63,7 @@ def test_inventory_parses_sessions_children_and_artifact_evidence(tmp_path):
     shutil.copytree(FIX, tmp_path / "hot" / "pi-local")
     entries = load.inventory(tmp_path / "hot", None)
     roles = sorted((e.role, e.logical_uid) for e in entries.values())
-    assert [r for r, _ in roles] == ["main"] * 4 + ["pi_artifact"] * 2 + ["subagent"] * 2
+    assert [r for r, _ in roles] == ["main"] * 5 + ["pi_artifact"] * 2 + ["subagent"] * 2
     assert (("subagent", f"{ROOT_UID}/{MAPPER_DIR}/run-0") in roles
             and ("main", ROOT_UID) in roles)
     assert sum("subagent-artifacts" in rel for rel in entries) == 2  # metadata-only parser avoids double count
@@ -470,6 +471,60 @@ def test_compaction_event_measurements_are_recorded_not_coerced(tmp_path, record
     assert (usage["input_uncached"], usage["output"], usage["cache_read"], usage["cache_write_5m"]) == (500000, 4000, 1, 2)
     run_file(PiParser, ctx, store)
     assert by(store, "session_event", kind="compaction") == [event]
+
+
+def test_native_extension_and_manual_compactions_are_classified_without_storing_the_checkpoint():
+    store = parse(COMPACTED)
+    rows = sorted(store.rows("compaction"), key=lambda c: c["ts"])
+    assert [
+        (c["trigger"], c["method"], c["checkpoint_id"], c["checkpoint_model"], c["checkpoint_chars"],
+         c["retained_messages"], c["post_tokens"], c["duration_ms"])
+        for c in rows
+    ] == [
+        ("extension", "native", "cmp_example_1", "model-native", 3600, 3, None, None),
+        ("extension", "summary", None, None, None, None, None, None),
+        (None, "summary", None, None, None, None, None, None),
+    ]
+    # Neither the encrypted checkpoint nor the retained messages reach any stored row.
+    stored = json.dumps([r for table in ("compaction", "session_event", "message", "llm_call")
+                         for r in store.rows(table)], default=str)
+    assert "SYNTHETICSYNTHETIC" not in stored and "kept one" not in stored
+    # pi still records no after-size.
+    assert {(e["detail"]["after_tokens"], e["detail"]["after_tokens_source"])
+            for e in by(store, "session_event", kind="compaction")} == {(None, None)}
+    # Each compaction request is the exact-key llm_call row the view reads.
+    requests = {c["response_id"]: c for c in by(store, "llm_call", stop_reason="compaction")}
+    assert set(requests) == {f"pi:{c['event_uid']}" for c in rows}
+    assert [lane["pi_lane_run_id"] for lane in by(store, "llm_call", stop_reason="usage:subagent")] == ["example-attempt"]
+
+
+@pytest.mark.parametrize("details,expected", [
+    (None, ("summary", None, None, None, None)),
+    ("loop-pi-native-compaction", ("summary", None, None, None, None)),
+    (["loop-pi-native-compaction"], ("summary", None, None, None, None)),
+    ({"kind": "loop-pi-native-compaction-v2"}, ("summary", None, None, None, None)),
+    ({"kind": ["loop-pi-native-compaction"]}, ("summary", None, None, None, None)),
+    ({"item": {"id": "cmp_1"}}, ("summary", None, None, None, None)),
+    # The exact kind is native, even when its item and retained list are missing or malformed.
+    ({"kind": "loop-pi-native-compaction"}, ("native", "cmp_from_marker", None, None, None)),
+    ({"kind": "loop-pi-native-compaction", "item": "x", "retained": "y", "model": 3},
+     ("native", "cmp_from_marker", None, None, None)),
+    ({"kind": "loop-pi-native-compaction", "item": {"id": "cmp_1", "encrypted_content": 12}, "retained": [],
+      "model": "m"}, ("native", "cmp_1", "m", None, 0)),
+    ({"kind": "loop-pi-native-compaction", "item": {"id": "cmp_1", "encrypted_content": ""}, "retained": {"a": 1}},
+     ("native", "cmp_1", None, 0, None)),
+])
+def test_compaction_method_tolerates_missing_and_malformed_details(tmp_path, details, expected):
+    record = {"type": "compaction", "id": "compact", "timestamp": AT, "tokensBefore": 10,
+              "firstKeptEntryId": "x", "summary": "[loop-pi native checkpoint cmp_from_marker]\nSynthetic.",
+              "usage": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}}
+    if details is not None:
+        record["details"] = details
+    store = synth(tmp_path, [record])
+    assert not store.issues
+    [row] = store.rows("compaction")
+    assert (row["method"], row["checkpoint_id"], row["checkpoint_model"], row["checkpoint_chars"],
+            row["retained_messages"]) == expected
 
 
 def test_branch_summary_is_not_a_compaction_event(tmp_path):

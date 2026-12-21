@@ -1971,10 +1971,10 @@ bargauge(
 bars(
     "su_compact_ts",
     "Compactions by trigger",
-    "Compactions per bucket by trigger (manual, auto, or blank for Codex).",
+    "Compactions per bucket by trigger (manual, auto, or blank for Codex). A pi compaction made natively by loop-pi is marked native (ah.v_compaction.method).",
     [
         sql(
-            f"SELECT {BUCKET.format(col='c.ts')}, CASE WHEN s.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') AS metric, count(*) AS value FROM ah.compaction c {JS.format(a='c')} WHERE $__timeFilter(c.ts) AND {NSAG('s')} GROUP BY 1,2 ORDER BY 1",
+            f"SELECT {BUCKET.format(col='c.ts')}, CASE WHEN c.is_subagent THEN 'subagent ' ELSE 'root ' END || coalesce(nullif(c.trigger,''),'codex') || CASE WHEN c.method = 'native' THEN ' native' ELSE '' END AS metric, count(*) AS value FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')} GROUP BY 1,2 ORDER BY 1",
             ts=True,
         )
     ],
@@ -2038,10 +2038,10 @@ barchart(
 stat(
     "su_dropped",
     "Tokens dropped by compaction",
-    "Sum of pre_tokens - post_tokens over compactions in range.",
+    "Sum of ah.v_compaction.dropped_tokens over compactions in range: the recorded value, else pre_tokens minus the recorded post_tokens or, for pi, the next call's context. Unknown drops count as zero.",
     [
         sql(
-            f"SELECT coalesce(sum(coalesce(c.dropped_tokens, c.pre_tokens - c.post_tokens, 0)),0) FROM ah.compaction c {JS.format(a='c')} WHERE $__timeFilter(c.ts) AND {NSAG('s')}"
+            f"SELECT coalesce(sum(c.dropped_tokens),0) FROM ah.v_compaction c WHERE $__timeFilter(c.ts) AND {NSAG('c')}"
         )
     ],
 )
