@@ -158,9 +158,21 @@ The repository holds two generated Grafana dashboards in [`dashboards/`](https:/
 | File | UID | Data sources |
 | --- | --- | --- |
 | `agent-history.json` | `agent-history` | A PostgreSQL data source named `agent-history`, plus `grafanacloud-prom` and `grafanacloud-logs`. SQL over the catalogue with metric panels, including a Loop health tab. |
-| `agent-session-archive.json` | `agent-session-archive` | A Prometheus data source chosen by the `datasource` variable (default `grafanacloud-prom`), `grafanacloud-logs` and `grafanacloud-traces`. Health, capacity, worker pipeline, embedding provider and efficiency. |
+| `agent-session-archive.json` | `agent-session-archive` | A Prometheus data source chosen by the `datasource` variable (default `grafanacloud-prom`), `grafanacloud-logs` and `grafanacloud-traces`. Health, capacity, worker pipeline, embedding and enrichment, and efficiency. |
 
 Create data sources with these names, or change the constants at the top of the generator scripts and regenerate the files. Point the PostgreSQL data source at the `ah_reader` role, not the writer.
+
+The archive dashboard's enrichment panels show estimated step counts by outcome and estimated list-price cost by step over the preceding hour. A session can have several steps or attempts. Enrichment cost is separate from agent session usage. Configure metric export for the enricher as well as the indexer; these panels select `job="agent-history-enrich"`.
+
+On the catalogue dashboard, **Distinct files touched** includes moved and deleted artifact paths. **Most-touched files** ranks file and document paths by changes; reads and links do not count as writes. **Projects in range** weights summary coverage by the number of returned root sessions. Its source returns at most 300 day and project combinations across agents.
+
+The loop panels include reported merge counts, lanes per merge and native compactions. A blank merge count means no verified count, and lanes per merge requires a positive count. Compare `reporting_loops` with `loops` before comparing reported merges across repositories. **No recorded end** does not establish that a process is running.
+
+The compaction measurements distinguish recorded after-sizes from sizes inferred from the next eligible pi call, which can include new input. Unknown token changes are excluded from the total; a negative value means the context grew. The table separately counts known changes and priced compaction calls.
+
+The search panels show summary outcomes and work kinds. An automatic placeholder has no model assessment, and a completed assessment is not a verified merge. Top summary topics count distinct sessions, including journal topics and Decisions matches at confidence `0.5` or above. The session drill-down shows catalogue or journal summaries with their source, status and work kind.
+
+Tool refusals and guard codes are grouped by their recorded pair and are independent of error class. Request recovery decisions include only sessions with recovery telemetry; an unchanged decision does not imply a retry or failure.
 
 Both files are Grafana App Platform `dashboard.grafana.app/v2` resources. Their folder annotation is the placeholder `REPLACE_WITH_FOLDER_UID`. Create a folder, replace the placeholder with its UID, then push the files with `gcx`, the Grafana command-line client:
 
