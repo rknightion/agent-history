@@ -1,7 +1,6 @@
 """The shard assignment covers every file exactly once and is the same for every shard."""
 
 import pytest
-
 import sharding
 
 
