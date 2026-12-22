@@ -26,6 +26,7 @@ jobs:
       pull-requests: read # lists the pull request's changed files
     outputs:
       pg: ${{ steps.decide.outputs.pg }}
+      image: ${{ steps.image.outputs.image }}
     steps:
       - name: Decide whether the database tests must run
         id: decide
@@ -64,6 +65,43 @@ jobs:
             decide true "files or lines beyond the release version bump changed"; exit 0
           fi
           decide false "only the release version bump changed"
+
+      # Only the files that decide what goes into the image count; src/ is left to the other jobs.
+      # Any doubt builds the image.
+      - name: Decide whether the image must be built
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          decide() { echo "image=$1" >> "$GITHUB_OUTPUT"; echo "image: $1 ($2)"; }
+          case "${EVENT_NAME}" in
+            pull_request)
+              if ! files="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[]' | jq -s '.')"; then
+                decide true "file list unavailable"; exit 0
+              fi
+              if [ "$(printf '%s' "${files}" | jq 'length')" != "${PR_CHANGED_FILES}" ]; then
+                decide true "file list empty or incomplete"; exit 0
+              fi ;;
+            push)
+              if ! files="$(gh api "repos/${REPO}/compare/${BEFORE}...${AFTER}" --jq '.files')"; then
+                decide true "file list unavailable"; exit 0
+              fi
+              # The compare API lists at most 300 files.
+              if ! printf '%s' "${files}" | jq -e 'length > 0 and length < 300' > /dev/null; then
+                decide true "file list empty or incomplete"; exit 0
+              fi ;;
+            *) decide true "not a pull request or push"; exit 0 ;;
+          esac
+          touched="$(printf '%s' "${files}" | jq 'any(.[] | .filename, (.previous_filename // empty);
+            IN("Dockerfile", ".dockerignore", "pyproject.toml", "uv.lock", ".python-version"))')"
+          if [ "${touched}" = "false" ]; then decide false "no image input changed"; exit 0; fi
+          decide true "an image input changed"
 
   # On a push to main, says whether the merged pull request already tested this exact tree: it was up to
   # date with main, the merged tree is its head's tree, and its ci-success and pg-test (1/4) checks passed.
@@ -165,6 +203,52 @@ jobs:
       - name: just alerts-test
         run: just alerts-test
 
+  # Builds the image publish.yml will build, on a native runner per architecture, then runs it and
+  # applies publish's Trivy gate (HIGH and CRITICAL findings that have a fix).
+  image:
+    name: image (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.image != 'false'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build --tag agent-history:ci .
+      - name: Smoke test the image as its own user
+        run: |
+          docker run --rm agent-history:ci --help
+          docker run --rm --entrypoint agent-history-collect agent-history:ci --help
+          docker run --rm --entrypoint python agent-history:ci -c '
+          import os
+          import psycopg, tzdata
+          from opentelemetry import trace
+          from opentelemetry.sdk.trace import TracerProvider
+          from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+          assert os.getuid() == 10001, os.getuid()
+          '
+      - name: Scan the image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: agent-history:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          cache: false
+
   history-scans:
     name: history-scans
     runs-on: ubuntu-latest
@@ -218,9 +302,10 @@ jobs:
     # leaf fails or is skipped, and fails unless every leaf succeeded. The pg-test shards count as one
     # result (success only when every shard succeeded). They may be skipped only on a pull request
     # when the changes job succeeded and decided that only the release version bump changed, or on a push
-    # when the tested job succeeded and said the merged pull request already tested this tree.
+    # when the tested job succeeded and said the merged pull request already tested this tree. The image
+    # jobs may be skipped only when the changes job succeeded and said no image input changed.
     if: ${{ always() }}
-    needs: [changes, tested, check, pg-test, alerts-test, history-scans, secret-scan, actionlint, zizmor]
+    needs: [changes, tested, check, pg-test, image, alerts-test, history-scans, secret-scan, actionlint, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -233,6 +318,8 @@ jobs:
           TESTED: ${{ needs.tested.result }}
           TESTED_TREE: ${{ needs.tested.outputs.tested_tree }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+          IMAGE_DECISION: ${{ needs.changes.outputs.image }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           echo "leaf results: ${NEEDS_RESULTS} pg-test: ${PG_RESULT} (changes decided pg=${PG_DECISION}) actionlint: ${ACTIONLINT_RESULT}"
@@ -251,6 +338,12 @@ jobs:
           if [ "${PG_RESULT}" != "success" ]; then
             if [ "${PG_RESULT}" != "skipped" ] || [ "${may_skip}" != "true" ]; then
               echo "pg-test finished as ${PG_RESULT} (changes decided pg=${PG_DECISION}, event ${EVENT_NAME})" >&2
+              exit 1
+            fi
+          fi
+          if [ "${IMAGE_RESULT}" != "success" ]; then
+            if [ "${IMAGE_RESULT}" != "skipped" ] || [ "${IMAGE_DECISION}" != "false" ]; then
+              echo "image finished as ${IMAGE_RESULT} (changes decided image=${IMAGE_DECISION})" >&2
               exit 1
             fi
           fi
