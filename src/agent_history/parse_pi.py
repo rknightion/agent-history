@@ -199,7 +199,6 @@ SESSION_PATH_RE = re.compile(rf"/({UUID})/(?:(run-\d+)/)?[^/\"\s]+\.jsonl")
 ERROR_KIND_RE = re.compile(r"^([a-z][a-z0-9_]{2,63}):")
 ERROR_STATUS_RE = re.compile(r"\((\d{3})\)")
 ERROR_FAMILY_RE = re.compile(r"\b(cyber_policy|server_is_overloaded|stream_incomplete|upstream_request_timeout)\b")
-SPAWN_BUDGET_KEYS = ("runFanoutBudget", "spawnBudget", "activeAsyncCapacity")
 PROGRESS_PARSER_VERSION = "1"
 PROGRESS_SESSION = re.compile(r"[A-Za-z0-9._-]{1,128}")
 PROGRESS_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")

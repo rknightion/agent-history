@@ -7,7 +7,6 @@ corpus sweeps can assert on the rows the database would hold without a Postgres 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -165,8 +164,3 @@ def run_file(parser_cls: type, ctx: FileContext, store: MemStore, *, start: int 
     for row in parser.flush():
         store.upsert(row, ctx.rel_path)
     return offset, json.loads(json.dumps(parser.state()))
-
-
-def upsert_all(store: MemStore, rows: Iterable[Row], source: str = "") -> None:
-    for row in rows:
-        store.upsert(row, source)

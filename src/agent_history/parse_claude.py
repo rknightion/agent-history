@@ -206,8 +206,6 @@ FILE_TOOLS = {"Read": "read", "Write": "written", "Edit": "edited", "MultiEdit":
 HOOK_ATTACHMENTS = {"hook_success", "hook_non_blocking_error", "hook_blocking_error",
                     "hook_cancelled", "hook_additional_context", "hook_system_message",
                     "async_hook_response", "hook_error_during_execution", "hook_stopped_continuation"}
-STRONG = {"human", "queued", "sdk", "task_notification", "peer", "coordinator", "slash_command",
-          "compaction_summary", "bash", "subagent_brief", "scheduled"}
 EXIT_CODE = re.compile(r"^(?:Error: )?Exit code (-?\d+)")
 TN_TAG = re.compile(r"<(task-id|tool-use-id|status|subagent_tokens|tool_uses|duration_ms)>\s*([^<]{0,200}?)\s*</\1>")
 TN_SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
