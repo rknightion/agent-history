@@ -43,6 +43,7 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('gemini-4-neon-low',        '2000-01-01',  3.00, 0.15,   NULL, NULL, 15.00, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-neon)'),
     ('gemini-4-hydrogen-tiered-high', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)'),
     ('gemini-4-hydrogen-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-11-30 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-4-hydrogen)'),
+    ('gemini-helium-high', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-12-21 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-helium)'),
     ('gemini-helium-medium', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-12-19 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-helium)'),
     ('gemini-helium-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-12-19 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-helium)'),
     ('deepseek/deepseek-flash',  '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-14 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash = DeepSeek-V4.1-Flash-1214, off-peak; peak is double)')
