@@ -436,10 +436,14 @@ def find_local_checkout(repo_slug: str) -> Path | None:
     return None
 
 
+# The most similar prompts `rules --similar` counts on each side of a change.
+SIMILAR_CAP = 5000
+
+
 def narrow_rule_similarity(
     repo_slug: str, path: str, sha: str, committed_at: str, days: int, ns: list[str] | None
 ) -> None:
-    """Prints similar-human-prompt counts before/after a rule change (`rules --similar`)."""
+    """Prints similar human prompts per 100 human turns before/after a rule change (`rules --similar`)."""
     checkout = find_local_checkout(repo_slug)
     if checkout is None:
         print(
@@ -468,21 +472,34 @@ def narrow_rule_similarity(
         )
         return
     variables = {"qvec": qvec, "committed_at": committed_at}
-    before = query(
-        f"SELECT count(*) AS n FROM ah.similar_messages(:'qvec'::halfvec, {ns_literal(ns)}, "
-        f":'committed_at'::timestamptz - interval '{int(days)} days', "
-        f":'committed_at'::timestamptz, 200, 0.6) AS x;",
-        variables,
-    )
-    after = query(
-        f"SELECT count(*) AS n FROM ah.similar_messages(:'qvec'::halfvec, {ns_literal(ns)}, "
-        f":'committed_at'::timestamptz, "
-        f":'committed_at'::timestamptz + interval '{int(days)} days', 200, 0.6) AS x;",
-        variables,
-    )
-    b = before[0]["n"] if before else "0"
-    a = after[0]["n"] if after else "0"
-    print(f"  similar human prompts near {path}@{sha[:12]}: before={b}  after={a}")
+    window = f"interval '{int(days)} days'"
+    scope = ns_literal(ns)
+    edge = ":'committed_at'::timestamptz"
+    sides = []
+    covered = float(days)
+    for side, lo, hi in (
+        ("before", f"{edge} - {window}", edge),
+        # A window that is not over yet ends now.
+        ("after", edge, f"least({edge} + {window}, now())"),
+    ):
+        row = query(
+            f"SELECT (SELECT count(*) FROM ah.similar_messages(:'qvec'::halfvec, {scope}, "
+            f"{lo}, {hi}, {SIMILAR_CAP}, 0.6) AS x) AS n, "
+            f"(SELECT count(*) FROM ah.message m JOIN ah.session s ON s.id = m.session_id "
+            f"WHERE m.message_class IN ('human_prompt', 'queued_prompt') "
+            f"AND m.ts >= {lo} AND m.ts < {hi} "
+            f"AND ({scope} IS NULL OR s.namespace = ANY({scope}))) AS turns, "
+            f"round(greatest(extract(epoch FROM ({hi}) - ({lo})), 0) / 86400.0, 1) AS days;",
+            variables,
+        )[0]
+        n, turns = int(row["n"]), int(row["turns"])
+        floor = "at least " if n >= SIMILAR_CAP else ""
+        rate = f"{floor}{n * 100 / turns:.1f} per 100" if turns else "no rate"
+        sides.append(f"{side}={floor}{n} of {turns} human turns ({rate})")
+        if side == "after":
+            covered = float(row["days"])
+    short = f"  after window covers {covered:g} of {int(days)} days" if covered < days else ""
+    print(f"  similar human prompts near {path}@{sha[:12]}: {', '.join(sides)}{short}")
 
 
 # The most rows ah.policy_changes returns.
