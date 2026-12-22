@@ -17,6 +17,12 @@ trailing comments: labels may contain #). A malformed line exits 2. An entry tha
 is only counted on stderr and never fails, because the term lists differ between machines and CI.
 No other mode reads the file.
 
+--history remembers which blobs it found clean, in leak-scan/ under the shared git directory, so the
+next scan with the same scanner, Python and term lists reads only new blobs. The file holds object ids
+and a checksum, nothing else. A blob with any finding, accepted or not, and every binary is scanned each
+time, and so are all commits, path names, refs and tags. A missing or damaged file means a full scan.
+Nothing is remembered with --no-cache, when CI is set, or while the repository has replace refs.
+
 Exit 0 clean, 1 on a finding, 2 when the scan cannot be trusted (no term source, an empty or
 malformed list, zero files, a shallow repository, any internal error). A finding prints
 `path:line: label` and never the matched text, the line or the pattern.
@@ -26,13 +32,17 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
 import fnmatch
 import hashlib
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import time
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +53,10 @@ SHARED_FILE = "shared.txt"
 BINARY_ALLOW_FILE = "leak-scan.binary-allow"
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__"}
 MAX_NGRAM = 4
+MEMO_LIMIT = 200_000  # entries per table, so a huge history cannot exhaust memory
+READ_BATCH = 16 * 1024 * 1024  # bytes of blob content held at once
+CACHE_DIR = "leak-scan"
+CACHE_MAX_AGE = 30 * 86400  # seconds before a list for an older scanner or term list is removed
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"))
 COARSE = re.compile(r"[^\W_]+")
 FINE = re.compile(r"[^\W\d_]+|\d+")
@@ -55,8 +69,13 @@ class ScanError(Exception):
 
 # ---------------------------------------------------------------- normalisation and terms
 
+def fold_text(text: str) -> str:
+    """NFKC with zero-width characters stripped, which leaves ASCII as it is."""
+    return text if text.isascii() else unicodedata.normalize("NFKC", text).translate(ZERO_WIDTH)
+
+
 def normalise_text(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).translate(ZERO_WIDTH).lower()
+    return fold_text(text).lower()
 
 
 def tokens(text: str, pattern: re.Pattern) -> list[str]:
@@ -83,12 +102,14 @@ class Terms:
         self.regexes: list[tuple[str, re.Pattern]] = []
         self.literals: dict[str, str] = {}  # normalised literal -> label
         self.hashes: dict[str, dict[str, str]] = {}  # salt -> {hexdigest: label}
+        self.sources: list[str] = []  # digest of every list exactly as it was read
 
     def count(self) -> int:
         return len(self.regexes) + len(self.literals) + sum(len(v) for v in self.hashes.values())
 
     def add_lines(self, text: str, source: str) -> int:
         added = 0
+        self.sources.append(hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest())
         for number, raw in enumerate(text.splitlines(), 1):
             line = raw.strip().strip("\r")
             if not line or line.startswith("#"):
@@ -210,6 +231,12 @@ def binary_allow(root: Path) -> list[str]:
 
 # ---------------------------------------------------------------- matching
 
+def remember(table: dict, key, value) -> None:
+    if len(table) >= MEMO_LIMIT:
+        table.clear()
+    table[key] = value
+
+
 class Scanner:
     def __init__(self, terms: Terms, allow: list[str], accepted: set[tuple[str, str, str]] | None = None) -> None:
         self.terms = terms
@@ -217,6 +244,10 @@ class Scanner:
         self.accepted = accepted or set()  # history findings accepted by leak-scan.history-allow
         self.matched: set[tuple[str, str, str]] = set()
         self.findings: list[str] = []
+        # Versions of a file share most of their lines, so what a line yields is worked out once.
+        self._lines: list[dict[str, tuple]] = [{}, {}, {}]  # by base64 depth
+        self._starts: dict[tuple, tuple[str, ...]] = {}
+        self._joined: dict[str, tuple[str, ...]] = {}
 
     def report(self, where: str, label: str, key: tuple[str, str] | None = None) -> None:
         """key is (sha12, path:line) for a history finding that leak-scan.history-allow can accept."""
@@ -227,47 +258,67 @@ class Scanner:
         if entry not in self.findings:
             self.findings.append(entry)
 
-    def _token_hits(self, lines: list[str]) -> list[tuple[int, str]]:
-        """(line number, label) for every literal or hashed term formed by <= MAX_NGRAM consecutive tokens.
-        Tokens run across line boundaries, so a term split over two lines is found at its first line."""
-        if not self.terms.literals and not self.terms.hashes:
-            return []
-        candidates: dict[str, set] = {}
-        for pattern in (COARSE, FINE):
-            stream: list[tuple[str, int]] = []
-            for number, line in enumerate(lines, 1):
-                stream.extend((token, number) for token in tokens(line, pattern))
-            for start in range(len(stream)):
-                joined = ""
-                for end in range(start, min(start + MAX_NGRAM, len(stream))):
-                    joined += stream[end][0]
-                    candidates.setdefault(joined, set()).add(stream[start][1])
-        hits: list[tuple[int, str]] = []
-        for candidate, numbers in candidates.items():
-            labels = [self.terms.literals.get(candidate)]
-            labels += [table.get(term_hash(salt, candidate)) for salt, table in self.terms.hashes.items()]
-            hits.extend((number, label) for label in labels if label for number in numbers)
-        return hits
+    def _joined_labels(self, joined: str) -> tuple[str, ...]:
+        """Labels of the literal and hashed terms equal to these joined tokens."""
+        labels = self._joined.get(joined)
+        if labels is None:
+            found = [self.terms.literals.get(joined)]
+            found += [table.get(term_hash(salt, joined)) for salt, table in self.terms.hashes.items()]
+            labels = tuple(label for label in found if label)
+            remember(self._joined, joined, labels)
+        return labels
 
-    def _regex_hits(self, lines: list[str]) -> list[tuple[int, str]]:
-        hits = []
-        for number, line in enumerate(lines, 1):
-            variants = {line, unicodedata.normalize("NFKC", line).translate(ZERO_WIDTH)}
-            for label, regex in self.terms.regexes:
-                if any(regex.search(variant) for variant in variants):
-                    hits.append((number, label))
-        return hits
+    def _start_labels(self, line: str, tails: tuple) -> tuple[str, ...]:
+        """Labels of every literal or hashed term formed by <= MAX_NGRAM consecutive tokens that starts on
+        this line. tails holds, for each tokeniser, the tokens that follow the line."""
+        key = (line, tails)
+        labels = self._starts.get(key)
+        if labels is None:
+            found: set[str] = set()
+            for pattern, tail in zip((COARSE, FINE), tails):
+                own = tokens(line, pattern)
+                stream = own + list(tail)
+                for start in range(len(own)):
+                    joined = ""
+                    for token in stream[start:start + MAX_NGRAM]:
+                        joined += token
+                        found.update(self._joined_labels(joined))
+            labels = tuple(found)
+            remember(self._starts, key, labels)
+        return labels
 
-    def text_hits(self, text: str, depth: int = 0) -> list[tuple[int, str]]:
-        lines = text.splitlines() or [""]
-        hits = self._regex_hits(lines) + self._token_hits(lines)
-        if depth < 2:
-            for number, line in enumerate(lines, 1):
+    def _line_facts(self, line: str, depth: int) -> tuple:
+        """What the line yields whatever surrounds it: the labels of its regex and base64 hits, and its
+        first tokens under each tokeniser, which a term that starts on an earlier line can run into."""
+        facts = self._lines[depth].get(line)
+        if facts is None:
+            variants = {line, fold_text(line)}
+            labels = [label for label, regex in self.terms.regexes if any(regex.search(v) for v in variants)]
+            if depth < 2:
                 for run in BASE64_RUN.findall(line):
                     decoded = decode_base64(run)
                     if decoded is not None:
-                        hits.extend((number, f"{label} (base64)") for _, label in self.text_hits(decoded, depth + 1))
-        return sorted(set(hits))
+                        labels.extend(f"{label} (base64)" for _, label in self.text_hits(decoded, depth + 1))
+            heads = tuple(tuple(tokens(line, pattern)[:MAX_NGRAM - 1]) for pattern in (COARSE, FINE))
+            facts = (tuple(labels), heads)
+            remember(self._lines[depth], line, facts)
+        return facts
+
+    def text_hits(self, text: str, depth: int = 0) -> list[tuple[int, str]]:
+        """(line number, label) for every hit. Tokens run across line boundaries, so a term split over
+        two lines is found at its first line; the walk goes backwards to know what follows each line."""
+        lines = text.splitlines() or [""]
+        joins = bool(self.terms.literals or self.terms.hashes)
+        hits: set[tuple[int, str]] = set()
+        tails: tuple = ((), ())
+        for number in range(len(lines), 0, -1):
+            line = lines[number - 1]
+            labels, heads = self._line_facts(line, depth)
+            hits.update((number, label) for label in labels)
+            if joins and heads[0]:
+                hits.update((number, label) for label in self._start_labels(line, tails))
+                tails = tuple((head + tail)[:MAX_NGRAM - 1] for head, tail in zip(heads, tails))
+        return sorted(hits)
 
     def scan_text(self, where: str, text: str) -> None:
         for number, label in self.text_hits(text):
@@ -442,51 +493,177 @@ def scan_message(scanner: Scanner, path: Path) -> str:
     return "commit message"
 
 
-def scan_history(scanner: Scanner, cwd: Path) -> str:
+def commit_records(top: Path, commits: list[str]) -> list[tuple[str, str]]:
+    """(root tree, author, committer and message) for each commit, in order, from one git process."""
+    out = git(["log", "--no-walk=unsorted", "--stdin", "-s", "-z", "--no-show-signature",
+               "--format=%H%n%T%n%an%n%ae%n%cn%n%ce%n%B"], top, ("\n".join(commits) + "\n").encode())
+    records = [record.split(b"\n", 2) for record in out.split(b"\0")]
+    if records.pop() != [b""] or [record[0].decode() for record in records] != commits:
+        raise ScanError("git log did not return every commit")
+    return [(tree.decode(), meta.decode("utf-8", "replace")) for _, tree, meta in records]
+
+
+def tree_entries(data: bytes, id_bytes: int) -> list[tuple[bytes, str, bool]]:
+    """(name, object id, is a directory) for each entry of a raw tree object."""
+    entries, pos = [], 0
+    while pos < len(data):
+        end = data.index(b"\0", pos)
+        mode, name = data[pos:end].split(b" ", 1)
+        pos = end + 1 + id_bytes
+        if pos > len(data) or not name:
+            raise ScanError("git returned a malformed tree")
+        entries.append((name, data[end + 1:pos].hex(), int(mode, 8) & 0o170000 == 0o040000))
+    return entries
+
+
+def path_names(top: Path, roots: set[str]) -> set[str]:
+    """Every path `git ls-tree -r` lists for these root trees, reading each distinct tree once."""
+    trees: dict[str, list[tuple[bytes, str, bool]]] = {}
+    wanted = set(roots)
+    while wanted:
+        batch = sorted(wanted)
+        for tree, data in zip(batch, read_blobs(top, batch)):
+            trees[tree] = tree_entries(data, len(tree) // 2)
+        wanted = {sha for tree in batch for _, sha, is_dir in trees[tree] if is_dir} - trees.keys()
+    names: set[bytes] = set()
+    seen = {(root, b"") for root in roots}
+    todo = list(seen)
+    while todo:
+        tree, prefix = todo.pop()
+        for name, sha, is_dir in trees[tree]:
+            if not is_dir:
+                names.add(prefix + name)
+            elif (sha, prefix + name + b"/") not in seen:
+                seen.add((sha, prefix + name + b"/"))
+                todo.append((sha, prefix + name + b"/"))
+    return {name.decode("utf-8", "surrogateescape") for name in names}
+
+
+class CleanBlobs:
+    """Ids of blobs already scanned clean by this exact scanner, Python and set of term lists."""
+
+    def __init__(self, folder: Path | None, terms: Terms) -> None:
+        self.folder = folder  # None: remember nothing
+        parts = [hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), sys.version,
+                 unicodedata.unidata_version, *terms.sources]
+        self.key = hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
+        self.known = self.load()
+        self.fresh: set[str] = set()
+
+    def checksum(self, body: bytes) -> bytes:
+        return hashlib.sha256(self.key.encode() + b"\0" + body).hexdigest().encode()
+
+    def load(self) -> set[str]:
+        """The remembered ids, or none at all when the file is missing or not exactly as written."""
+        if self.folder is None:
+            return set()
+        try:
+            body, _, check = (self.folder / self.key).read_bytes().rpartition(b"\n")
+        except OSError:
+            return set()
+        return set(body.decode("ascii").split("\n")) if check == self.checksum(body) else set()
+
+    def save(self) -> None:
+        """Replace the file in one step. Of two scans that finish together one may drop the other's new
+        ids, which costs a rescan and nothing else."""
+        if self.folder is None or not self.fresh:
+            return
+        body = "\n".join(sorted(self.load() | self.fresh)).encode("ascii")
+        temporary = None
+        try:
+            self.folder.mkdir(exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=self.folder)
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(body + b"\n" + self.checksum(body))
+            os.replace(temporary, self.folder / self.key)
+        except OSError:
+            print("leak-scan: could not remember the clean blobs; the next scan reads them again", file=sys.stderr)
+            if temporary is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+            return
+        with contextlib.suppress(OSError):
+            for path in self.folder.iterdir():
+                if path.stat().st_mtime < time.time() - CACHE_MAX_AGE:
+                    path.unlink()
+
+
+def clean_blobs(top: Path, terms: Terms, use_cache: bool) -> CleanBlobs:
+    # A replace ref makes git return other content for an id, so an id would no longer prove its content.
+    if (not use_cache or os.environ.get("CI") or os.environ.get("GIT_REPLACE_REF_BASE")
+            or git(["for-each-ref", "--count=1", "refs/replace/"], top)):
+        return CleanBlobs(None, terms)
+    common = git(["rev-parse", "--git-common-dir"], top).decode("utf-8", "surrogateescape").rstrip("\n")
+    return CleanBlobs(top / common / CACHE_DIR, terms)
+
+
+def in_batches(sizes: dict[str, int]) -> Iterator[list[str]]:
+    batch: list[str] = []
+    held = 0
+    for sha, size in sizes.items():
+        if batch and held + size > READ_BATCH:
+            yield batch
+            batch, held = [], 0
+        batch.append(sha)
+        held += size
+    if batch:
+        yield batch
+
+
+def scan_history(scanner: Scanner, cwd: Path, use_cache: bool) -> str:
     top = git_toplevel(cwd)
     if git(["rev-parse", "--is-shallow-repository"], top).decode().strip() != "false":
         raise ScanError("shallow repository: history cannot be scanned; fetch with full depth")
     commits = git(["rev-list", "--all"], top).decode().split()
     if not commits:
         raise ScanError("zero commits scanned")
-    for commit in commits:
-        meta = git(["show", "-s", "--format=%an%n%ae%n%cn%n%ce%n%B", commit], top).decode("utf-8", "replace")
+    records = commit_records(top, commits)
+    for commit, (_, meta) in zip(commits, records):
         for _, label in scanner.text_hits(meta):
             scanner.report(f"{commit[:12]}: commit metadata", label, (commit[:12], "commit-metadata:0"))
-    names: set[str] = set()
-    for commit in commits:
-        listing = git(["ls-tree", "-r", "-z", "--name-only", commit], top).decode("utf-8", "surrogateescape")
-        names.update(n for n in listing.split("\0") if n)
-    for name in sorted(names):
+    for name in sorted(path_names(top, {tree for tree, _ in records})):
         scanner.scan_name(name)
     blobs: dict[str, str] = {}
     for line in git(["rev-list", "--objects", "--all"], top).decode("utf-8", "surrogateescape").splitlines():
         sha, _, path = line.partition(" ")
         blobs.setdefault(sha, path)
-    kinds = git(["cat-file", "--batch-check=%(objectname) %(objecttype)"], top,
-                ("\n".join(blobs) + "\n").encode()).decode().split("\n")
-    blob_shas = [k.split()[0] for k in kinds if k.endswith(" blob")]
-    for sha, data in zip(blob_shas, read_blobs(top, blob_shas)):
-        rel = blobs[sha] or sha[:12]
-        text = as_text(data)
-        if text is None:
-            if not any(fnmatch.fnmatch(rel, glob) for glob in scanner.allow):
-                scanner.report(f"{rel}@{sha[:12]}:0", "binary-not-allowed", (sha[:12], f"{rel}:0"))
-            continue
-        for number, label in scanner.text_hits(text):
-            scanner.report(f"{rel}@{sha[:12]}:{number}", label, (sha[:12], f"{rel}:{number}"))
-    refs = git(["for-each-ref", "--format=%(objecttype) %(refname)"], top).decode().splitlines()
-    for ref in refs:
-        kind, _, name = ref.partition(" ")
+    sizes: dict[str, int] = {}
+    for line in git(["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], top,
+                    ("\n".join(blobs) + "\n").encode()).decode().splitlines():
+        sha, kind, size = line.split()  # a missing object has two fields: fail closed
+        if kind == "blob":
+            sizes[sha] = int(size)
+    clean = clean_blobs(top, scanner.terms, use_cache)
+    unread = {sha: size for sha, size in sizes.items() if sha not in clean.known}
+    if len(unread) < len(sizes):
+        print(f"leak-scan: {len(sizes) - len(unread)} of {len(sizes)} blobs were already scanned clean", file=sys.stderr)
+    for batch in in_batches(unread):
+        for sha, data in zip(batch, read_blobs(top, batch)):
+            rel = blobs[sha] or sha[:12]
+            text = as_text(data)
+            if text is None:
+                if not any(fnmatch.fnmatch(rel, glob) for glob in scanner.allow):
+                    scanner.report(f"{rel}@{sha[:12]}:0", "binary-not-allowed", (sha[:12], f"{rel}:0"))
+                continue
+            hits = scanner.text_hits(text)
+            if not hits:
+                clean.fresh.add(sha)
+            for number, label in hits:
+                scanner.report(f"{rel}@{sha[:12]}:{number}", label, (sha[:12], f"{rel}:{number}"))
+    clean.save()
+    refs = [line.split(" ", 2) for line in
+            git(["for-each-ref", "--format=%(objecttype) %(objectname) %(refname)"], top).decode().splitlines()]
+    tags = [sha for kind, sha, _ in refs if kind == "tag"]
+    bodies = dict(zip(tags, read_blobs(top, tags)))
+    for kind, sha, name in refs:
         short = name.split("/", 2)[-1] if name.startswith("refs/") else name
         where = f"tag {short}" if name.startswith("refs/tags/") else f"ref {short}"
         for _, label in scanner.text_hits(name):
             scanner.report(where, label)
         if kind == "tag":
-            body = git(["cat-file", "-p", name], top).decode("utf-8", "replace")
-            for _, label in scanner.text_hits(body):
+            for _, label in scanner.text_hits(bodies[sha].decode("utf-8", "replace")):
                 scanner.report(where, label)
-    return f"{len(commits)} commits, {len(blob_shas)} blobs"
+    return f"{len(commits)} commits, {len(sizes)} blobs"
 
 
 # ---------------------------------------------------------------- entry point
@@ -501,6 +678,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=ROOT, help="where the committed scanner config lives")
     parser.add_argument("--public-only", action="store_true",
                         help="skip the private list (fork pull requests only); says so loudly")
+    parser.add_argument("--no-cache", action="store_true", help="with --history, read every blob and remember nothing")
     args = parser.parse_args(argv)
     try:
         terms = load_terms(args.root, args.public_only)
@@ -513,7 +691,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.message is not None:
             summary = scan_message(scanner, args.message)
         else:
-            summary = scan_history(scanner, cwd)
+            summary = scan_history(scanner, cwd, not args.no_cache)
     except ScanError as error:
         print(f"leak-scan: {error}", file=sys.stderr)
         return 2

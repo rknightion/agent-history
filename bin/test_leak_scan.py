@@ -65,7 +65,7 @@ class Repo:
         (self.root / "leak-scan.binary-allow").write_text("# globs\nassets/*.png\n")
         self.config = tmp / "xdg"
         (self.config / "leak-scan").mkdir(parents=True)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("LEAK_")}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("LEAK_") and k != "CI"}
         self.env["XDG_CONFIG_HOME"] = str(self.config)
         self.env["HOME"] = str(tmp / "home")
         self.env["GIT_CONFIG_GLOBAL"] = str(tmp / "gitconfig")
@@ -702,6 +702,171 @@ class HistoryAllow(LeakScanTestCase):
         proc = self.repo.scan("--history", "--public-only")
         self.assertClean(proc)
         self.assertIn("1 accepted by", proc.stdout)
+
+
+class CleanCache(LeakScanTestCase):
+    """--history remembers clean blobs; anything that could change a verdict must mean a full scan."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo.init()
+        self.repo.write("a.txt", "Wombat Cooperative\n")
+        self.commit("init")
+        self.folder = self.repo.root / ".git/leak-scan"
+
+    def commit(self, message: str) -> None:
+        self.repo.git("add", "-A")
+        self.repo.git("commit", "-q", "-m", message)
+
+    def remembered(self, proc: subprocess.CompletedProcess) -> int:
+        """How many blobs the scan skipped, from its own account of the run."""
+        for line in proc.stderr.splitlines():
+            if line.endswith("blobs were already scanned clean"):
+                return int(line.split()[1])
+        return 0
+
+    def warm(self) -> Path:
+        """Fill the cache, prove the next scan uses it, and return its file."""
+        self.assertClean(self.repo.scan("--history"))
+        proc = self.repo.scan("--history")
+        self.assertClean(proc)
+        self.assertGreater(self.remembered(proc), 0)
+        (path,) = self.folder.iterdir()
+        return path
+
+    def assertFullScan(self, proc: subprocess.CompletedProcess) -> None:
+        self.assertEqual(self.remembered(proc), 0, proc.stderr)
+
+    def test_a_new_blob_is_scanned_on_a_warm_cache(self):
+        self.warm()
+        self.repo.write("b.txt", "Zebracorp Holdings\n")
+        self.commit("more")
+        proc = self.repo.scan("--history")
+        self.assertHit(proc, "b.txt@", ":1: customer#1")
+        self.assertGreater(self.remembered(proc), 0)
+
+    def test_names_metadata_and_tags_are_scanned_on_a_warm_cache(self):
+        self.warm()
+        self.repo.git("mv", "a.txt", "zebracorp-holdings")
+        self.commit("fix QRX-1234")
+        self.repo.git("tag", "-a", "v1", "-m", "id 4471902")
+        self.assertHit(self.repo.scan("--history"), "zebracorp-holdings:name: customer#1",
+                       "commit metadata: task#1", "tag v1: id#1")
+
+    def test_findings_accepted_findings_and_binaries_are_never_remembered(self):
+        self.repo.write("bad.txt", "Zebracorp Holdings\n")
+        self.repo.write("bad.bin", b"\x00\x01")
+        self.commit("bad")
+        ids = {name: self.repo.git("rev-parse", f"HEAD:{name}").strip() for name in ("a.txt", "bad.txt", "bad.bin")}
+        first = self.repo.scan("--history")
+        self.assertHit(first, "bad.txt@", "bad.bin@")
+        second = self.repo.scan("--history")
+        self.assertEqual(second.stdout, first.stdout)
+        self.repo.write("leak-scan.history-allow", f"{ids['bad.txt'][:12]} bad.txt:1 customer#1\n"
+                                                   f"{ids['bad.bin'][:12]} bad.bin:0 binary-not-allowed\n")
+        self.assertClean(self.repo.scan("--history"))
+        (path,) = self.folder.iterdir()
+        text = path.read_text()
+        self.assertIn(ids["a.txt"], text)
+        self.assertNotIn(ids["bad.txt"], text)
+        self.assertNotIn(ids["bad.bin"], text)
+        self.assertRegex(text, r"\A([0-9a-f]{40,64}\n)+[0-9a-f]{64}\Z")
+        (self.repo.root / "leak-scan.history-allow").unlink()
+        self.assertEqual(self.repo.scan("--history").stdout, first.stdout)
+
+    def test_a_changed_term_list_scans_everything_again(self):
+        term = "late#1\tlit:Wombat Cooperative\n"
+        lists = {
+            "private": self.repo.config / "leak-scan/demo.txt",
+            "shared": self.repo.config / "leak-scan/shared.txt",
+            "public": self.repo.root / "leak-patterns.public.txt",
+        }
+        for name, path in lists.items():
+            with self.subTest(list=name):
+                before = path.read_text() if path.exists() else None
+                self.assertClean(self.repo.scan("--history"))
+                self.assertGreater(self.remembered(self.repo.scan("--history")), 0)
+                path.write_text((before or "") + term)
+                proc = self.repo.scan("--history")
+                self.assertHit(proc, "a.txt@", ":1: late#1")
+                self.assertFullScan(proc)
+                if before is None:
+                    path.unlink()
+                else:
+                    path.write_text(before)
+        proc = self.repo.scan("--history", env={"LEAK_TERMS": term})
+        self.assertHit(proc, "a.txt@", ":1: late#1")
+        self.assertFullScan(proc)
+
+    def test_a_changed_scanner_scans_everything_again(self):
+        self.warm()
+        with (self.repo.root / "bin/leak-scan").open("a") as handle:
+            handle.write("# changed\n")
+        proc = self.repo.scan("--history")
+        self.assertClean(proc)
+        self.assertFullScan(proc)
+
+    def test_a_damaged_cache_means_a_full_scan(self):
+        self.repo.write("bad.txt", "Zebracorp Holdings\n")
+        self.commit("bad")
+        bad = self.repo.git("rev-parse", "HEAD:bad.txt").strip().encode()
+        expected = self.repo.scan("--history").stdout
+        (path,) = self.folder.iterdir()
+        good = path.read_bytes()
+        first = good.split(b"\n")[0]
+        for name, data in {
+            "an id swapped for a dirty blob": good.replace(first, bad),
+            "a dirty blob added": bad + b"\n" + good,
+            "truncated": good[:-1],
+            "checksum lost": good.rpartition(b"\n")[0],
+            "empty": b"",
+            "not text": b"\xff\x00\xfe",
+        }.items():
+            with self.subTest(damage=name):
+                path.write_bytes(data)
+                proc = self.repo.scan("--history")
+                self.assertEqual(proc.stdout, expected)
+                self.assertFullScan(proc)
+                self.assertEqual(path.read_bytes(), good)
+
+    def test_an_unwritable_cache_only_costs_time(self):
+        self.folder.write_text("in the way\n")
+        proc = self.repo.scan("--history")
+        self.assertClean(proc)
+        self.assertIn("could not remember", proc.stderr)
+        self.repo.write("bad.txt", "Zebracorp Holdings\n")
+        self.commit("bad")
+        self.assertHit(self.repo.scan("--history"), "bad.txt@")
+
+    def test_ci_and_no_cache_neither_read_nor_write_it(self):
+        self.assertClean(self.repo.scan("--history", env={"CI": "true"}))
+        self.assertClean(self.repo.scan("--history", "--no-cache"))
+        self.assertFalse(self.folder.exists())
+        self.warm()
+        self.assertFullScan(self.repo.scan("--history", env={"CI": "true"}))
+        self.assertFullScan(self.repo.scan("--history", "--no-cache"))
+
+    def test_content_seen_through_a_replace_ref_is_not_remembered(self):
+        self.repo.write("bad.txt", "Zebracorp Holdings\n")
+        self.commit("bad")
+        bad, good = (self.repo.git("rev-parse", f"HEAD:{name}").strip() for name in ("bad.txt", "a.txt"))
+        self.repo.git("replace", bad, good)
+        self.assertClean(self.repo.scan("--history"))
+        self.repo.git("replace", "-d", bad)
+        self.assertHit(self.repo.scan("--history"), "bad.txt@")
+
+    def test_linked_worktrees_share_it_and_scans_can_overlap(self):
+        worktree = self.tmp / "linked"
+        self.repo.git("worktree", "add", "-q", "--detach", str(worktree))
+        command = [sys.executable, str(self.repo.root / "bin/leak-scan"), "--history"]
+        running = [subprocess.Popen(command, cwd=cwd, env=self.repo.env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+                   for cwd in (self.repo.root, worktree) * 3]
+        for proc in running:
+            stdout, stderr = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 0, stdout + stderr)
+        self.assertEqual(len(list(self.folder.iterdir())), 1)
+        self.assertGreater(self.remembered(self.repo.scan("--history")), 0)
 
 
 if __name__ == "__main__":

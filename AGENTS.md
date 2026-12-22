@@ -91,6 +91,9 @@ id into a file, commit message or pull request.
   the scan prints; never the matched text). Only `--history` reads it, a finding not listed still fails,
   and an entry that matches nothing is counted on stderr but never fails, because CI holds fewer terms
   than a machine with the shared list. Add an entry only for a finding in commits already pushed.
+- `--history` keeps the ids of blobs it found clean in `leak-scan/` under the shared git directory, so a push
+  scan reads only new blobs. A changed scanner, Python or term list, or a damaged file, means a full scan.
+  CI never uses it, and `--no-cache` turns it off. Never cache anything but the ids of clean blobs.
 - Public code may name `camden` and system paths under `/opt`, `/etc`, `/usr/local`, `/var/lib` and
   `/nasmount`. Never commit credentials or credential paths, real transcripts or
   session files, personal emails or home paths, IP addresses, tailnet or private domains, Grafana
