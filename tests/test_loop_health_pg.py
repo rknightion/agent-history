@@ -3,6 +3,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 from scratch_catalogue import (  # noqa: F401 - guarded fixtures
     Clock,
@@ -188,9 +189,40 @@ def synthetic_refresh_log(clean):  # noqa: F811
     clean.commit()
 
 
+# Stands in for the health section's 60s budget: far enough above the ordinary 5s to tell them apart.
+SHORT_HEALTH_BUDGET = 8
+
+
+@pytest.fixture
+def short_health_budget(monkeypatch):
+    """Keep the real server timeout, but do not wait out all 60s of the health section's budget.
+
+    Only a request for exactly 60s is shortened, so a different product budget is left alone and
+    fails the elapsed bounds. The list records that the substitution happened.
+    """
+    shortened = []
+    execute = psycopg.Connection.execute
+
+    def shorten(self, query, params=None, **kwargs):
+        if "set_config('statement_timeout'" in str(query) and params == ("60s",):
+            shortened.append(params)
+            params = (f"{SHORT_HEALTH_BUDGET}s",)
+        return execute(self, query, params, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "execute", shorten)
+    return shortened
+
+
 @pytest.mark.usefixtures("synthetic_refresh_log")
 @pytest.mark.parametrize("fault", ["permission", "lock"])
-def test_health_fault_isolation_and_recovery(clean, scratch_catalogue, tmp_path, receiver, fault):  # noqa: F811
+def test_health_fault_isolation_and_recovery(
+    clean,  # noqa: F811
+    scratch_catalogue,  # noqa: F811
+    tmp_path,
+    receiver,  # noqa: F811
+    short_health_budget,
+    fault,
+):
     """A real health-query failure retires only health; its 60s budget stays local."""
     _, _, source = seed(clean)
     clean.execute("INSERT INTO ah.parse_issue (source_id,byte_offset,kind) VALUES (%s,0,'json_error')", (source,))
@@ -228,9 +260,11 @@ def test_health_fault_isolation_and_recovery(clean, scratch_catalogue, tmp_path,
         started = time.monotonic()
         failed, decoded = collect()
         elapsed = time.monotonic() - started
-        assert elapsed < (70 if fault == "lock" else 10)
+        assert elapsed < (SHORT_HEALTH_BUDGET + 10 if fault == "lock" else 10)
         if fault == "lock":
-            assert elapsed >= 59  # Health retains its intended 60s, not the ordinary 5s.
+            # Health asked for its intended 60s, not the ordinary 5s, and waited out the stand-in.
+            assert short_health_budget
+            assert elapsed >= SHORT_HEALTH_BUDGET - 1
         assert PREFIX not in failed
         assert not any(name.startswith(PREFIX) for name in decoded)
         assert "agent_history_last_success_timestamp_seconds 200" in failed
