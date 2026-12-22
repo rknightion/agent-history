@@ -34,6 +34,7 @@ Nothing leaves unless you turn it on.
 | --- | --- | --- | --- |
 | Embeddings | yes | Chunks of `human_prompt`, `queued_prompt`, `assistant_text`, `subagent_brief`, `subagent_report` and `compaction_summary` messages, session-summary text and the excerpts of failed tool calls. Each chunk has a header with its class and the working-directory basename, or the namespace when there is none. | The `[embedding]` endpoint |
 | Hybrid search | with embeddings | The raw search query, up to 12000 characters, with no redaction. `--mode bm25` and `mode="bm25"` send nothing. | The `[embedding]` endpoint |
+| `rules --similar` | with query embeddings | Up to 12000 characters of the rule text at each commit, with no redaction. | The query embedding provider |
 | Enrichment | yes | For each settled root session of the `[enrich]` namespaces: its prompts, replies, compaction summaries, interrupt markers and tool calls (names, the excerpts of failed calls, and the stored result of each `AskUserQuestion` and `request_user_input` call, which holds your answer), with the namespace and working directory. Sub-agent sessions, reasoning and other tool input and output are not sent. | The `[enrich]` endpoint |
 | Legacy query embedding | yes | Up to 12000 unredacted characters of a hybrid or vector query. Setting `AGENT_HISTORY_EMBED_ENV` turns it on even when `[embedding]` is disabled. | The provider named in that file |
 | LiteLLM usage fill | yes | Request IDs, in queries to the spend-log database you name. No transcript text. | The `[litellm]` database |
