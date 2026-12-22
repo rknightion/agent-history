@@ -59,9 +59,9 @@ The error reads `refusing to run as a writable role: <reasons>. Connect as a SEL
 
 Search tools read the namespaces of one configured context. A tool takes a `context` argument, else the server uses `AGENT_HISTORY_CONTEXT`, else `default_context`. Where a tool takes `namespaces`, that list overrides the context.
 
-The first line of every response names what was searched, for example `[context=default namespaces=claude-local,codex-local]`. A note after it says when a search fell back to BM25.
+The first line of every response names what was searched, or says that it is unscoped. A scoped example is `[context=default namespaces=claude-local,codex-local]`. A note after it says when a search fell back to BM25.
 
-Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `loops` and `task` tools keep unscoped defaults. For the first four, an explicit `context` opts into filtering.
+Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `loops` and `task` tools keep unscoped defaults. For the first four, an explicit `context` opts into filtering. When no context filter is applied, and for `sql` and `schema`, the first line is `[context=all (unscoped)]`.
 
 ## Tools
 

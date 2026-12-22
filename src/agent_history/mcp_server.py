@@ -14,7 +14,7 @@ second `;`-separated statement outright.
 
 Scoping: tools that search read only the namespaces of one configured context: the `context`
 argument, else $AGENT_HISTORY_CONTEXT, else the config's default_context. Every response's first
-line names the context and namespaces used.
+line names the context and namespaces used, or says that no context filter was applied.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ from .config import ConfigError, load_config
 
 DURATION = re.compile(r"^(\d+)([hdw])$")
 STATEMENT_TIMEOUT = "30s"
+# The header of a response that no context filter was applied to.
+UNSCOPED = "[context=all (unscoped)]"
 
 
 class UnsafeRole(ToolError):
@@ -280,7 +282,7 @@ mcp = MCPServer(
         "loop runs and per-call efficiency for Claude Code, Codex and pi sessions. Use search() to find "
         "prior work by phrase, find_sessions() + session() to inspect one session, why()/touched() for "
         "provenance, efficiency() for how a root spent its model calls, and sql()/schema() for anything "
-        "else. Every response's first line names the context and namespaces searched."
+        "else. Every response's first line names the context and namespaces searched, or says it is unscoped."
     ),
 )
 
@@ -398,7 +400,7 @@ def session_impl(session_uid: str, agent_id: str, context: str | None = None) ->
         rows = _run(
             "SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200)
         )
-        return _header(ctx) + "\n" + _json(rows)
+        return UNSCOPED + "\n" + _json(rows)
     found = _run(
         "SELECT namespace FROM ah.session WHERE session_uid = %s AND agent_id = %s AND NOT is_stub",
         (session_uid, agent_id),
@@ -424,7 +426,7 @@ def why_impl(sha: str, context: str | None = None) -> str:
     rows = _run("SELECT * FROM ah.why(%s)", (sha.strip().lower(),))
     if context is not None:
         rows = _in_context(rows, ns)
-    return _header(ctx, ns if context is not None else None) + "\n" + _json(rows)
+    return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
 @mcp.tool()
@@ -439,7 +441,7 @@ def touched_impl(path: str, context: str | None = None) -> str:
     rows = _run("SELECT * FROM ah.who_touched(%s, %s)", (path, 200 if context is not None else 50))
     if context is not None:
         rows = _in_context(rows, ns)[:50]
-    return _header(ctx, ns if context is not None else None) + "\n" + _json(rows)
+    return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
 @mcp.tool()
@@ -456,7 +458,7 @@ def loops_impl(limit: int, context: str | None = None) -> str:
     )
     if context is not None:
         rows = _in_context(rows, ns)[:lim]
-    return _header(ctx, ns if context is not None else None) + "\n" + _json(rows)
+    return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
 @mcp.tool()
@@ -566,7 +568,7 @@ def sql_impl(query: str) -> str:
     body = json.dumps(rows, default=str, ensure_ascii=False)
     if truncated:
         body += "\n[truncated: showing first 200 rows; the query returned more]"
-    return _header(_ns(None)[1]) + "\n" + body
+    return UNSCOPED + "\n" + body
 
 
 @mcp.tool()
@@ -589,7 +591,7 @@ def schema_impl(table: str | None) -> str:
         "WHERE n.nspname = 'ah' AND (%s::text IS NULL OR p.proname = %s) ORDER BY p.proname",
         (table, table),
     )
-    return _header(_ns(None)[1]) + "\n" + _json({"columns": columns, "functions": functions})
+    return UNSCOPED + "\n" + _json({"columns": columns, "functions": functions})
 
 
 @mcp.tool()
@@ -639,7 +641,7 @@ def task_impl(task_key: str) -> str:
         "tokens, output, priced_cost_usd, claude_cost_usd, commits FROM ah.task_effort(%s)",
         (task_key,),
     )
-    return _header(_ns(None)[1]) + "\n" + _json(rows)
+    return UNSCOPED + "\n" + _json(rows)
 
 
 @mcp.tool()

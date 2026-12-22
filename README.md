@@ -158,7 +158,7 @@ stdio command from the project directory with the internal reader DSN. For a sep
 managed database, install the CLI with `uv tool install '.[mcp]'` and register
 `agent-history mcp` with `AGENT_HISTORY_READER_DSN` pointing at that database. The template does
 not publish a database port for a host CLI. Tools: `search`, `find_sessions`, `session`, `why`, `touched`, `loops`, `active_sessions`,
-`infra_actions`, `efficiency`, `sql` and `schema`.
+`infra_actions`, `efficiency`, `search_summaries`, `task`, `sql` and `schema`.
 
 Registering this server gives the connected agent read access to every database row, including every
 stored tool output and any secrets captured in transcripts. The connected model provider may receive
@@ -350,9 +350,11 @@ identities, including transcript-derived model identifiers and paths; protect th
 volume as well as the transcript mounts and database. Periodic index/embed logs
 discard nested command stdout/stderr and use only fixed status/error categories, without raw
 exception messages. `SystemExit` still exits rather than retrying, but its payload is replaced
-with a numeric status; interrupts and other `BaseException` types still escape. Interactive
-one-shot commands retain detailed diagnostics and should be run
-and captured only in a private environment.
+with a numeric status; interrupts and other `BaseException` types still escape. A one-shot worker
+command that fails with an unhandled exception also prints one line with the command, a fixed
+category and the exception type, never the exception message. Configuration errors and ordinary
+command output can still name keys and other details, so run and capture one-shot commands only in
+a private environment.
 
 ## Documentation
 
@@ -458,7 +460,8 @@ includes `search_summaries` and `task`, retains explicit `namespaces` overrides,
 `efficiency`. The existing plain-reader role checks and single-statement SQL guard remain in force.
 Contexts are search scopes, not access-control boundaries. For compatibility, `session`, `why`,
 `touched`, `loops` and `task` keep the reader's unscoped defaults; an explicit `context` on the
-first four opts into context filtering. The optional legacy embedding adapters
+first four opts into context filtering. Without one, their response header says
+`[context=all (unscoped)]`, as it does for `sql` and `schema`. The optional legacy embedding adapters
 read `AGENT_HISTORY_EMBED_ENV`; OpenAI/Cohere gateway routes require `EMBED_BASE_URL` alongside
 `EMBED_PROVIDER`, `EMBED_MODEL` and `CF_AIG_TOKEN`. Workers AI also reads `CF_ACCOUNT_ID` and optional
 `CF_AIG_GATEWAY_ID`. Otherwise query embedding uses `[embedding]` from the public config.
