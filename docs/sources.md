@@ -33,7 +33,7 @@ agent-history walks only the subtrees in the table above. It skips symlinked fil
 | `projects/<project>/<session>/subagents/agent-<id>.meta.json` | A sub-agent sidecar. It never sets the session's agent type. |
 | `.../subagents/workflows/.../agent-*.jsonl` and `journal.jsonl` | Workflow agent transcripts and workflow journals. |
 
-A diverged main file named `<session>.fork-<machine>-<12 hex>.jsonl` is indexed as a separate session using its full file stem. When the first matching record has a timestamp and carries the original `sessionId`, agent-history links it to the original in `ah.session_continuation` with `kind = 'other'` and `evidence = 'sessionId_mismatch'`, without a `session_mismatch` issue. Other mismatched session IDs still raise an issue.
+A diverged main file named `<session>.fork-<machine>-<12 hex>.jsonl` is indexed as a separate session using its full file stem. At the first record that carries the original `sessionId` and has a timestamp, or follows a record that has one, agent-history links it to the original in `ah.session_continuation` with `kind = 'other'` and `evidence = 'sessionId_mismatch'`, without a `session_mismatch` issue. Other mismatched session IDs still raise an issue.
 
 ### Codex CLI
 
