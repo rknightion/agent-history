@@ -40,6 +40,11 @@ rename, `write-docs` before docs, `github-actions-security-review` before a work
 test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
 <!-- END vended: rknightion/.github -->
 
+## Code Review Rules
+
+- Flag a change that makes a line in the documentation, a rule, a reference or `AGENTS.md` wrong and does not
+  correct it, a design's status line included.
+
 ## Task interface
 
 `just check` is the gate before every commit. `just ci` adds the database tests and needs Docker.
