@@ -2459,6 +2459,46 @@ def test_run_window_labels_a_root_whose_first_prompt_was_ordinary(looped: Looped
     assert (seconds("none"), seconds("v5.5")) == (200, 500)
 
 
+@pytest.mark.parametrize("second_run", [False, True])
+def test_held_token_count_call_keeps_the_labels_of_its_own_time(looped: LoopedHarness, second_run):
+    """A token_count call is counted when its turn ends, which can be after its run has closed."""
+    b = looped.b
+    counted = {"total_token_usage": usage(100, 0, 5), "last_token_usage": usage(100, 0, 5)}
+    looped.codex_file(
+        "rollout-root-55.jsonl",
+        [
+            codex_meta(b, "root-55"),
+            codex(b + 1, "event_msg", {"type": "task_started"}),
+            user_item(b + 1, "Please tidy the parser."),
+            codex(b + 150, "event_msg", {"type": "token_count", "info": counted}),
+            codex(b + 210, "event_msg", {"type": "task_complete"}),
+        ],
+    )
+    run = lambda number, start, end, protocol: (
+        *("codex", "root-55", "", "example-repo", None, "loop", number),
+        *(b + start, b + end, "closeout", protocol),
+    )
+    rows = [run(16, 100, 200, "v5.5")]
+    if second_run:
+        rows.append(run(17, 205, 290, "v5"))
+    samples = looped.collect(b + 300, loop_rows=(rows, []))
+    assert by_protocol(samples) == {"v5.5": 1}
+    for name, amount in (
+        ("root_llm_calls_by_protocol", 1),
+        ("llm_calls", 1),
+        ("model_calls", 1),
+        ("input_tokens", 100),
+        ("output_tokens", 5),
+    ):
+        counts = by_loop(samples, f"agent_efficiency_{name}_total")
+        assert {loop: n for loop, n in counts.items() if n} == {LOOP16: amount}, name
+    assert set(by_loop(samples, "agent_efficiency_context_tokens")) == {LOOP16}
+    # Time still belongs to the window each stretch started in.
+    time_name = "agent_efficiency_root_time_seconds_by_protocol_total"
+    assert total(samples, time_name, protocol="none") == 150
+    assert total(samples, time_name, protocol="v5.5") == 60
+
+
 @pytest.mark.parametrize(
     ("prompt", "declared", "before", "inside"),
     [
