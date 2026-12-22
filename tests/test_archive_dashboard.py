@@ -224,13 +224,15 @@ def test_stalled_loop_companion_panel_carries_the_alert_thresholds(dashboard):
     assert [step["value"] for step in steps if step["value"] is not None] == [900, 1200]
 
 
-def test_protocol_poll_share_stats_compare_v2_1_against_everything_else(dashboard):
+def test_protocol_poll_share_stats_compare_v5_with_v5_5(dashboard):
     exprs = [
         query["spec"]["query"]["spec"]["expr"]
         for panel_id in (162, 163)
         for query in element(dashboard, panel_id)["data"]["spec"]["queries"]
     ]
-    assert 'protocol="v2.1"' in exprs[0] and 'protocol!="v2.1"' in exprs[1]
+    # Numerator and denominator both select the version, so each stat is that protocol's own share.
+    assert [expr.count('protocol="v5"') for expr in exprs] == [2, 0]
+    assert [expr.count('protocol="v5.5"') for expr in exprs] == [0, 2]
 
 
 def test_agent_changes_annotation_reads_the_grafana_tag(dashboard):

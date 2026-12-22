@@ -264,8 +264,12 @@ class _Connection:
     def __init__(self, roots, members):
         self.results = [roots, members]
 
-    def execute(self, _sql):
+    def execute(self, sql):
         rows = self.results.pop(0)
+        if "r.root_session_id" in sql:
+            # A root row may end with the run's declared protocol; answer it only when it is selected.
+            width = 11 if "r.protocol" in sql else 10
+            rows = [(*row, None)[:width] for row in rows]
         return type("Result", (), {"fetchall": lambda self: list(rows)})()
 
 

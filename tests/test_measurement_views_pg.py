@@ -9,6 +9,7 @@ import pytest
 from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable catalogue fixture
 
 from agent_history import load
+from agent_history.efficiency import parser as rules
 from agent_history.metrics.loop_health import QUERY as HEALTH_QUERY
 
 pytestmark = pytest.mark.skipif(
@@ -194,6 +195,23 @@ def test_loop_summary_protocol_counters_and_synthetic_calls(clean):
     )
     lanes = one(db, "SELECT llm_calls, synthetic_calls, model FROM ah.loop_lanes(%s)", (run,))
     assert lanes == {"llm_calls": 1, "synthetic_calls": 1, "model": PRICED}
+
+
+def test_efficiency_loop_map_reads_the_declared_protocol(clean):
+    """The collector treats a failing map query as no map, so run its SQL against the real schema."""
+    db = clean
+    now = datetime.now(UTC)
+    loop(db, protocol="v5.5")
+    db.execute(
+        "UPDATE ah.loop_run SET launch_ts = %s, end_ts = NULL, end_evidence = NULL",
+        (now - timedelta(hours=1),),
+    )
+    db.commit()
+    rows = db.execute(rules.LOOP_ROOTS_SQL).fetchall()
+    loops = rules.LoopMap(rules.build_loop_map(rows, [], now.timestamp()))
+    key = rules.loop_session_key("claude", "measure-root", "")
+    assert loops.protocol(key, now.timestamp()) == "v5.5"
+    assert loops.protocol(key, (now - timedelta(hours=2)).timestamp()) is None
 
 
 def test_loop_summary_closeout_time_and_active_time(clean):
