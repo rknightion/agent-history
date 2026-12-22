@@ -43,6 +43,8 @@ def clean(conn):
     conn.commit()
     yield conn
     conn.rollback()
+    conn.execute("DELETE FROM ah.loop_state")  # collected state outlives the next test's TRUNCATE
+    conn.commit()
 
 
 @pytest.fixture

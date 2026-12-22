@@ -37,7 +37,9 @@ def clean(conn):
         + ", ".join(f"ah.{table}" for table in load.DATA_TABLES)
         + " RESTART IDENTITY CASCADE"
     )
-    conn.execute("DELETE FROM ah.loop_receipt")
+    # Collected evidence is not in DATA_TABLES, so another test's rows would join this one's run.
+    for table in ("loop_receipt", "loop_state", "loop_run_metadata"):
+        conn.execute(f"DELETE FROM ah.{table}")
     conn.commit()
     yield conn
     conn.rollback()

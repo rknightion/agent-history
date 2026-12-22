@@ -135,9 +135,6 @@ def test_v3_state_outcomes_keep_precedence_over_positive_trailers(clean, tmp_pat
 
 
 def test_public_alias_trailers_do_not_add_to_the_private_consuming_commit(clean, tmp_path):
-    clean.execute(
-        "DELETE FROM ah.loop_state"
-    )  # collected state is not a data table; earlier tests leave it
     root, _, at = setup_run(clean, tmp_path)
     clean.execute(
         "INSERT INTO ah.git_event (agent,event_uid,session_id,ts,op,remote_url,evidence,source_id,byte_offset) "
