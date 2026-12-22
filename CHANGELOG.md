@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.30.1](https://github.com/rknightion/agent-history/compare/v0.30.0...v0.30.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* build the image from uv.lock and check it before merge ([#439](https://github.com/rknightion/agent-history/issues/439)) ([5919bdf](https://github.com/rknightion/agent-history/commit/5919bdf071b7555b9cc1f5ed93f7c0a7304dd695))
+* **dashboards:** drop the retired Jevgrep tab ([#441](https://github.com/rknightion/agent-history/issues/441)) ([f1180e7](https://github.com/rknightion/agent-history/commit/f1180e7fa8e27c88d1937e90d602364dd7416e51))
+* **efficiency:** label root calls with the protocol of the run they fall in ([#436](https://github.com/rknightion/agent-history/issues/436)) ([b44c2e8](https://github.com/rknightion/agent-history/commit/b44c2e8e70823bc4bbb627315cf4fe4a7a1df496))
+* **enrich:** count systemic failures in the enrichment step metric ([#437](https://github.com/rknightion/agent-history/issues/437)) ([c0303a7](https://github.com/rknightion/agent-history/commit/c0303a7db484930969ff33e3d333127867811169))
+* **mcp:** say when a response is unscoped, and honour --format json ([#440](https://github.com/rknightion/agent-history/issues/440)) ([c664842](https://github.com/rknightion/agent-history/commit/c664842c3284f6b596ac02668cc9e7f84d56098d))
+* **parse:** close OpenCode, Antigravity and Claude fork parser gaps ([#432](https://github.com/rknightion/agent-history/issues/432)) ([7a8bf18](https://github.com/rknightion/agent-history/commit/7a8bf182281789ec7ca19b6dec2cd4d2534fd536))
+* **parse:** link a Claude fork whose first matching record has no timestamp ([#438](https://github.com/rknightion/agent-history/issues/438)) ([1ae4c07](https://github.com/rknightion/agent-history/commit/1ae4c0704c541844e097f62a23c1026cbce24a32))
+
+
+### Performance Improvements
+
+* **leak-scan:** scan repeated lines once and skip blobs already found clean ([#442](https://github.com/rknightion/agent-history/issues/442)) ([1907f6d](https://github.com/rknightion/agent-history/commit/1907f6df6b517981b5af2722ba86ddc4ca7a260d))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.30.0 ([#435](https://github.com/rknightion/agent-history/issues/435)) ([f1a0186](https://github.com/rknightion/agent-history/commit/f1a01865d9b9eb92f1db6f6481eef4dfc5127d93))
+
 ## [0.30.0](https://github.com/rknightion/agent-history/compare/v0.29.2...v0.30.0) (2026-12-21)
 
 
