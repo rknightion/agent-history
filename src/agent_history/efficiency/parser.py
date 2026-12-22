@@ -1502,15 +1502,16 @@ class EfficiencyParser:
         self.s["counted"] = max(self.s["counted"], ts)
         return True
 
-    def loop(self) -> str:
-        """Loop label of this thread at its latest event (every count happens at or after tick)."""
-        at = (self.s["last"], self.s.get("tid"), self.s.get("parent"))
+    def loop(self, ts: float | None = None) -> str:
+        """Loop label of this thread at `ts`, else at its latest event."""
+        moment = self.s["last"] if ts is None else ts
+        at = (moment, self.s.get("tid"), self.s.get("parent"))
         if self._loop is None or self._loop[0] != at:
-            self._loop = (at, self.run.loop_label(self.relative, self.s, self.s["last"]))
+            self._loop = (at, self.run.loop_label(self.relative, self.s, moment))
         return self._loop[1]
 
-    def add(self, metric: str, amount: float, *values: str) -> None:
-        self.run.add(metric, (self.agent, self.namespace, *values, self.loop()), amount)
+    def add(self, metric: str, amount: float, *values: str, ts: float | None = None) -> None:
+        self.run.add(metric, (self.agent, self.namespace, *values, self.loop(ts)), amount)
 
     def observe(self, family: str, amount: float) -> None:
         self.run.observe(family, (self.agent, self.namespace, self.loop()), amount)
@@ -1595,21 +1596,33 @@ class EfficiencyParser:
         output: int,
         window: int | None,
     ) -> None:
+        # A held token_count call is counted after later events, so its labels come from its own time.
         if self.countable(ts):
-            self.add("agent_efficiency_llm_calls_total", 1, role, trigger)
+            self.add("agent_efficiency_llm_calls_total", 1, role, trigger, ts=ts)
             if role != "worker":
                 # poll follows poll_calls_total: a call reacting to a wait that timed out (event wakes are not polls).
                 poll = "true" if trigger == "wait" else "false"
                 self.add(
-                    "agent_efficiency_root_llm_calls_by_protocol_total", 1, self.protocol(), poll
+                    "agent_efficiency_root_llm_calls_by_protocol_total",
+                    1,
+                    self.protocol(ts),
+                    poll,
+                    ts=ts,
                 )
-            self.add("agent_efficiency_input_tokens_total", hit, role, trigger, "hit")
+            self.add("agent_efficiency_input_tokens_total", hit, role, trigger, "hit", ts=ts)
             self.add(
-                "agent_efficiency_input_tokens_total", max(0, total - hit), role, trigger, "miss"
+                "agent_efficiency_input_tokens_total",
+                max(0, total - hit),
+                role,
+                trigger,
+                "miss",
+                ts=ts,
             )
-            self.add("agent_efficiency_output_tokens_total", output, role)
-            self.add("agent_efficiency_model_calls_total", 1, role, self.run.model_label(model))
-            self.run.recent.append([ts, self.namespace, role, total, window, self.loop()])
+            self.add("agent_efficiency_output_tokens_total", output, role, ts=ts)
+            self.add(
+                "agent_efficiency_model_calls_total", 1, role, self.run.model_label(model), ts=ts
+            )
+            self.run.recent.append([ts, self.namespace, role, total, window, self.loop(ts)])
 
     def spawn(self, ts: float | None) -> None:
         """Count a spawn request; its route is counted by spawn_route once the result shows success."""
@@ -1699,9 +1712,9 @@ class EfficiencyParser:
         if self.s["role"] != "worker" and self.countable(ts):
             self.add("agent_efficiency_interventions_total", 1, self.s["role"], kind)
 
-    def protocol(self) -> str:
-        """Protocol label resolved at the same event time as the loop label."""
-        return self.run.protocol_label(self.relative, self.s, self.s["last"])
+    def protocol(self, ts: float | None = None) -> str:
+        """Protocol label of this thread at `ts`, else at its latest event, like the loop label."""
+        return self.run.protocol_label(self.relative, self.s, self.s["last"] if ts is None else ts)
 
     def human_message(self, ts: float | None, text: str = "") -> None:
         """A human message after the thread's first prompt (or after it has called the model) intervenes.
