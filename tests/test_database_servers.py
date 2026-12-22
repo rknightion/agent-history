@@ -75,14 +75,19 @@ def server_starts(source):
     forbidden = (*SERVER_LIBRARIES, *(Path(name).stem for name in EXEMPT))
     found = []
     for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.stmt, ast.expr)):
+            continue
         for name in _imports(node):
             if any(name == library or name.startswith(library + ".") for library in forbidden):
                 found.append((node.lineno, f"imports {name}"))
         if _program(node) in SERVER_PROGRAMS:
             found.append((node.lineno, f"names {_program(node)}"))
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
-            if _program(node.elts[0]) in CONTAINER_PROGRAMS:
-                found.append((node.lineno, f"builds a {_program(node.elts[0])} command"))
+        if (
+            isinstance(node, (ast.List, ast.Tuple))
+            and node.elts
+            and _program(node.elts[0]) in CONTAINER_PROGRAMS
+        ):
+            found.append((node.lineno, f"builds a {_program(node.elts[0])} command"))
         if isinstance(node, ast.Call) and node.args:
             function = node.func
             called = getattr(function, "attr", getattr(function, "id", None))
