@@ -23,7 +23,10 @@ pytestmark = pytest.mark.skipif(
 
 psycopg = pytest.importorskip("psycopg")
 
-from agent_history import embed, enrich, load, vocab  # noqa: E402
+from opentelemetry.sdk.metrics import MeterProvider  # noqa: E402
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint  # noqa: E402
+
+from agent_history import embed, enrich, load, telemetry, vocab  # noqa: E402
 from agent_history.embed import ProviderError  # noqa: E402
 
 NS = "claude-synthetic"
@@ -564,6 +567,41 @@ def test_a_systemic_reason_with_paid_usage_is_spent_but_blames_no_session(db):
     assert db.execute(
         "SELECT outcome, input_tokens, cost_usd > 0 FROM ah.enrich_call WHERE step = 'tags'"
     ).fetchall() == [("failed", 4000, True)]
+    db.commit()
+
+
+def test_systemic_failures_are_counted_as_enrichment_steps(db, monkeypatch):
+    # One failure raised by the call and one returned as an outcome: both were attempts.
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("synthetic")
+    monkeypatch.setattr(telemetry, "meter", lambda: meter)
+    make_session(db, "a")
+
+    def denied(text):
+        raise ProviderError(401, "denied", "auth")
+
+    tags = lambda text: enrich.Outcome(reason="billing_quota", input_tokens=4000)
+    with pytest.raises(ProviderError):
+        run(db, FakeClient(summary=denied, tags=tags), concurrency=1)
+    data = reader.get_metrics_data()
+    assert data is not None
+    counted = {
+        tuple(sorted((point.attributes or {}).items())): point.value
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agent_history.enrich.steps"
+        for point in metric.data.data_points
+        if isinstance(point, NumberDataPoint)
+    }
+    assert counted == {
+        (
+            ("agent_history.enrich.step", step),
+            ("agent_history.outcome", "error"),
+            ("error.type", reason),
+        ): 1
+        for step, reason in (("summary", "auth"), ("tags", "billing_quota"))
+    }
     db.commit()
 
 
