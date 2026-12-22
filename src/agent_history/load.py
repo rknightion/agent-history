@@ -16,7 +16,7 @@ import stat as stat_mode
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from itertools import groupby
 from pathlib import Path
@@ -2757,10 +2757,6 @@ def backfill_pi_lane_usage(
     finally:
         conn.rollback()
         unlock(conn)
-
-
-def now_utc() -> datetime:
-    return datetime.now(UTC)
 
 
 # Progress observations survive source rewrites (multiple independent sources can observe a

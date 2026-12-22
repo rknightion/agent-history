@@ -46,7 +46,6 @@ def opencode_format():
 
 EFFICIENCY_STATE_VERSION = 2
 EFFICIENCY_BUDGET_SECONDS = 20.0
-EFFICIENCY_FIRST_PARSE_SECONDS = 3 * 86400
 EFFICIENCY_ACTIVE_SECONDS = 600
 EFFICIENCY_GAP_SECONDS = 1800
 EFFICIENCY_MAX_MODELS = 20
@@ -401,9 +400,7 @@ EFFICIENCY_CLAUDE_MARKERS = (
 # The value is "<repo_slug>/<naming><loop_number>" (e.g. "agentic-journal/loop16"), falling back to
 # campaign_slug then "unknown" for the slug and to the UTC launch minute when the number is unknown.
 # Catalogue surrogate ids are never used: they are not stable across a catalogue rebuild.
-OPTIONAL_SECTIONS = frozenset({"loops"})
 LOOP_NONE = "none"
-LOOP_DSN_FILE = ""
 LOOP_LOOKBACK_DAYS = 7  # loops that ended (or launched) this recently are mapped
 LOOP_OPEN_GRACE_SECONDS = 1800  # catalogue refresh lag tolerated before a live root's loop closes
 LOOP_MAP_MAX_AGE_SECONDS = 6 * 3600  # a cached map is used this long while the catalogue is down
@@ -496,26 +493,6 @@ def build_loop_map(
         if launch is not None
     }
     return {"fetched": fetched, "roots": dict(windows), "members": lanes}
-
-
-def fetch_loop_map(dsn_file: Path, now: float) -> dict[str, Any]:
-    """Read loop membership from the catalogue with the read-only reader role. Raises on any failure."""
-    dsn = dsn_file.read_text(encoding="utf-8").strip()
-    if not dsn:
-        raise ValueError("loop catalogue DSN file is empty")
-    # Only this optional section needs the driver.
-    import psycopg
-
-    with psycopg.connect(
-        dsn,
-        connect_timeout=5,
-        autocommit=True,
-        application_name="collect-agent-session-metrics",
-        options="-c statement_timeout=10000 -c default_transaction_read_only=on",
-    ) as connection:
-        roots = connection.execute(LOOP_ROOTS_SQL).fetchall()
-        members = connection.execute(LOOP_MEMBERS_SQL).fetchall()
-    return build_loop_map(roots, members, now)
 
 
 class LoopMap:

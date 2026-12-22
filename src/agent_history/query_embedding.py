@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import urllib.request
 from contextlib import suppress
 from pathlib import Path
@@ -21,9 +20,6 @@ EMBED_DIMS = 1024
 QUERY_INSTRUCTION = (
     "Given a question about past AI coding-agent work, retrieve transcript passages that answer it"
 )
-# Short queries and identifier-shaped ones (paths, dotted names, snake_case, camelCase, alnum ids)
-# read as keyword search; the bake-off showed fusing vectors in hurts them, so they get a low w_vec.
-IDENTIFIER_LIKE = re.compile(r"[_./]|::|--|[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]")
 
 
 def _load_embed_env() -> dict[str, str] | None:
