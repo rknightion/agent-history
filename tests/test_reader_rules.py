@@ -99,7 +99,9 @@ def similar_output(monkeypatch, capsys, sides) -> str:
 
     def query(sql, variables):
         matches, turns, days = sides["before" if "- interval" in sql else "after"]
-        limit = int(re.search(r", (\d+), 0\.6\)", sql)[1])
+        cap = re.search(r", (\d+), 0\.6\)", sql)
+        assert cap is not None
+        limit = int(cap[1])
         return [{"n": str(min(matches, limit)), "turns": str(turns), "days": str(days)}]
 
     monkeypatch.setattr(reader, "find_local_checkout", lambda slug: Path("checkout"))
