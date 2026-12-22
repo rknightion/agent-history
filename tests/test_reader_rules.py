@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
+from pathlib import Path
 from typing import TypedDict
 
 import pytest
@@ -89,3 +92,43 @@ def test_a_failed_effect_query_is_the_exit_code(calls):
     calls["changes"] = [change(1)]
     calls["rc"] = [0, 3]
     assert reader.main(["rules"]) == 3
+
+
+def similar_output(monkeypatch, capsys, sides) -> str:
+    """Runs `--similar` for one change against a database holding `sides` (matches, turns, days)."""
+
+    def query(sql, variables):
+        matches, turns, days = sides["before" if "- interval" in sql else "after"]
+        limit = int(re.search(r", (\d+), 0\.6\)", sql)[1])
+        return [{"n": str(min(matches, limit)), "turns": str(turns), "days": str(days)}]
+
+    monkeypatch.setattr(reader, "find_local_checkout", lambda slug: Path("checkout"))
+    monkeypatch.setattr(
+        reader.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "rule text", "")
+    )
+    monkeypatch.setattr(reader, "query_vector", lambda text: "[0]")
+    monkeypatch.setattr(reader, "query", query)
+    row = change(1)
+    reader.narrow_rule_similarity(
+        row["repo_slug"], row["path"], row["sha"], row["committed_at"], 14, None
+    )
+    return capsys.readouterr().out
+
+
+def test_similar_rates_differ_when_both_sides_are_busy(monkeypatch, capsys):
+    out = similar_output(
+        monkeypatch, capsys, {"before": (300, 1000, 14.0), "after": (600, 4000, 14.0)}
+    )
+    assert "before=300 of 1000 human turns (30.0 per 100)" in out
+    assert "after=600 of 4000 human turns (15.0 per 100)" in out
+    assert "covers" not in out
+
+
+def test_similar_says_at_least_at_the_cap_and_shows_a_short_window(monkeypatch, capsys):
+    cap = 5000
+    out = similar_output(
+        monkeypatch, capsys, {"before": (cap + 1, 20000, 14.0), "after": (0, 0, 3.5)}
+    )
+    assert "before=at least 5000 of 20000 human turns (at least 25.0 per 100)" in out
+    assert "after=0 of 0 human turns (no rate)" in out
+    assert "after window covers 3.5 of 14 days" in out
