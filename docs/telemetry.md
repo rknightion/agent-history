@@ -145,7 +145,7 @@ Which transcripts the efficiency counters read is described in [Supported transc
 
 ### Label values
 
-A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an [explicit list of public model identifiers](https://github.com/rknightion/agent-history/blob/main/src/agent_history/metrics/collection.py), including `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
+A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an [explicit list of public model identifiers](https://github.com/rknightion/agent-history/blob/main/src/agent_history/metrics/collection.py), including `deepseek-flash`, `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
 
 ### Names in your backend
 

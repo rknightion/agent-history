@@ -119,7 +119,7 @@ The embedding cache in `ah.embedding` is keyed by model and input hash, and surv
 | `litellm-usage --days N` | Fill unknown proxied usage from LiteLLM spend logs (default 90 days). |
 | `backfill-pi-lane-usage` | Restore missing pi lane summary identity for one indexed session. It needs `--namespace` and `--session`, and takes `--dry-run`. |
 
-Run `agent-history seed-pricing` after upgrading if you use the optional list prices and want the current seed's models, including `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`, priced in an existing catalogue. The seed leaves rows with the same model and effective date unchanged. `ah.cost_usd` uses an applicable catalogue price in preference to recorded cost. Without an applicable price, cost estimates use recorded cost when available; otherwise they remain unknown. The [pricing seed](https://github.com/rknightion/agent-history/blob/main/src/agent_history/sql/seed_pricing.sql) lists the models and rates.
+Run `agent-history seed-pricing` after upgrading if you use the optional list prices and want the current seed's models, including `deepseek-flash`, `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`, priced in an existing catalogue. The seed uses off-peak rates for `deepseek-flash`; peak rates are double. The seed leaves rows with the same model and effective date unchanged. `ah.cost_usd` uses an applicable catalogue price in preference to recorded cost. Without an applicable price, cost estimates use recorded cost when available; otherwise they remain unknown. The [pricing seed](https://github.com/rknightion/agent-history/blob/main/src/agent_history/sql/seed_pricing.sql) lists the models and rates.
 
 ## Troubleshooting
 
