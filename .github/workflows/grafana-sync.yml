@@ -36,6 +36,9 @@ jobs:
     environment: grafana-sync
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # exchanged for a tailnet identity and an OpenBao token
     env:
       GCX_CONFIG: ${{ github.workspace }}/.gcx-ci.yaml
       GRAFANA_STACK_ID: ${{ vars.GRAFANA_STACK_ID }}
@@ -69,10 +72,19 @@ jobs:
           rm -f gcx gcx.tgz
           gcx version
 
+      # A token of this repository's own service account, for this job only.
+      - name: Lease a Grafana token
+        uses: rknightion/.github/.github/actions/bao-grafana@81621dda098024bcc3b8ef6045fe8117327520ba # v1.58.0
+        with:
+          role: grafana-agent-history
+          grafana-role: ci-agent-history
+          bao-addr: ${{ secrets.BAO_ADDR }}
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+
       - name: Write the gcx context
         env:
           GRAFANA_SERVER: ${{ vars.GRAFANA_SERVER }}
-          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
@@ -94,7 +106,6 @@ jobs:
       - name: Resolve the existing alerts folder UID
         env:
           GRAFANA_SERVER: ${{ vars.GRAFANA_SERVER }}
-          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
           FOLDER_SEED_UID: ${{ env.RULES_FOLDER_SEED_UID }}
           FOLDER_TITLE: ${{ env.RULES_FOLDER_TITLE }}
           FOLDER_ENV: RULES_FOLDER_UID
@@ -184,7 +195,6 @@ jobs:
       - name: Resolve the existing dashboards folder UID
         env:
           GRAFANA_SERVER: ${{ vars.GRAFANA_SERVER }}
-          GRAFANA_TOKEN: ${{ secrets.GRAFANA_TOKEN }}
           FOLDER_SEED_UID: ${{ env.DASHBOARDS_FOLDER_SEED_UID }}
           FOLDER_TITLE: ${{ env.DASHBOARDS_FOLDER_TITLE }}
           FOLDER_ENV: DASHBOARDS_FOLDER_UID
@@ -321,3 +331,9 @@ jobs:
               *) echo "::error::unexpected dashboards directory"; exit 1 ;;
             esac
           fi
+
+      - name: Revoke the Grafana token
+        if: always()
+        uses: rknightion/.github/.github/actions/bao-revoke@81621dda098024bcc3b8ef6045fe8117327520ba # v1.58.0
+        with:
+          token-file: ${{ runner.temp }}/bao-grafana-token
