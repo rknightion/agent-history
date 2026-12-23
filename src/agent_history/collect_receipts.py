@@ -14,12 +14,11 @@ import hashlib
 import os
 import re
 import stat
-import subprocess
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .collect_git import GIT_ENV, Deadline, parse_remote
+from . import collect_loop_common
+from .collect_git import Deadline
 from .loop_launch import REPORT_HEADER
 
 COLS = [
@@ -76,33 +75,8 @@ def _open_regular(path: Path, *, dir_fd: int | None = None, nofollow: bool = Fal
         raise
 
 
-def _utc(ns: int) -> datetime:
-    """UTC time from integer nanoseconds, exact to the database's microsecond resolution."""
-    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(
-        microseconds=ns % 1_000_000_000 // 1000
-    )
-
-
 def _version(stat: Any) -> tuple:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-
-
-def _origin(repo: Path) -> str | None:
-    """owner/repo from the origin remote URL, or None when absent or unparsable."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(repo), "remote", "get-url", "origin"],
-            check=False,
-            capture_output=True,
-            text=True,
-            env=GIT_ENV,
-            timeout=30,
-            errors="replace",
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    parsed = parse_remote(result.stdout.strip()) if result.returncode == 0 else None
-    return f"{parsed[1]}/{parsed[2]}" if parsed else None
 
 
 def _target(path: Path, want_line1: bool) -> tuple[bool, str | None, str | None]:
@@ -155,7 +129,7 @@ def _receipt(
         "path": str(target.absolute()),
         "kind": kind,
         "content": raw.decode("utf-8"),
-        "receipt_mtime": _utc(before.st_mtime_ns),
+        "receipt_mtime": collect_loop_common.utc_from_ns(before.st_mtime_ns),
         "target_exists": exists,
         "target_sha256": digest,
         "target_line1": line1,
@@ -177,7 +151,7 @@ def receipts(
     for pattern, suffix, kind in SOURCES:
         for path in sorted((repo / "codex").glob(pattern)):
             if not resolved:
-                origin, resolved = _origin(repo), True
+                origin, resolved = collect_loop_common.repo_origin(repo), True
             try:
                 yield _receipt(path, kind, suffix, machine, origin)
             except (OSError, ValueError) as error:  # includes Changed and UnicodeDecodeError
@@ -203,7 +177,7 @@ def states(repo: Path, machine: str, errors: list[dict[str, str]] | None = None)
         if not match:
             continue
         if not resolved:
-            origin, resolved = _origin(repo), True
+            origin, resolved = collect_loop_common.repo_origin(repo), True
         try:
             repo_fd = os.open(repo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
@@ -237,7 +211,7 @@ def states(repo: Path, machine: str, errors: list[dict[str, str]] | None = None)
                 "loop": match[1],
                 "repo_origin": origin,
                 "content": raw.decode("utf-8"),
-                "state_mtime": _utc(before.st_mtime_ns),
+                "state_mtime": collect_loop_common.utc_from_ns(before.st_mtime_ns),
             }
         except (OSError, ValueError) as error:
             if errors is not None:
