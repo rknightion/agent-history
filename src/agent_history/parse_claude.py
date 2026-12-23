@@ -103,7 +103,8 @@ File touches (FileTouchRow, touch_uid "<call_uid>:0", written once at the call):
   in tool_io.result_json. Glob/Grep are searches, not touches.
 Continuations (ContinuationRow): `continued-in` -> (child continuedInSessionId, parent this
   session, kind resume); a main-file record whose sessionId differs from the path -> (child path
-  session, parent that id, kind other, evidence sessionId_mismatch); a main file named
+  session, parent that id, kind other, evidence sessionId_mismatch). If no timestamp is available,
+  report the mismatch immediately and link on a later timestamped record with that same id. A main file named
   `<id>.fork-<machine>-<12 hex>` whose records carry `<id>` gets that same link and no
   session_mismatch issue; fork-context-ref with a
   parentSessionId other than the path session -> kind fork. Resumes that copy history into a new
@@ -597,24 +598,29 @@ class ClaudeParser:
         b["seen"] = True
         sid = rec.get("sessionId")
         if isinstance(sid, str) and sid and sid != self.sid and rec.get("type") != "derived-from":
-            # A fork file links to its original without an issue, and latches apart from a real
-            # mismatch so that a later foreign sessionId is still reported.
-            forked = sid == self.fork_origin
-            latch = "fork_linked" if forked else "mismatch"
             when = ts or parse_ts(self.s.get("last_ts"))
-            # A fork match without a timestamp cannot write its link, so it leaves the latch open
-            # for the next matching record.
-            if not self.s[latch] and not (forked and when is None):
-                self.s[latch] = True
-                if not forked:
-                    out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
-                                             line_number=pos.line_number,
-                                             detail="sessionId differs from path"))
-                if self.role == "main" and when is not None:
-                    out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=sid,
-                                               kind="other", session=self.key, ts=when,
-                                               byte_offset=pos.byte_offset,
-                                               evidence="sessionId_mismatch"))
+            if sid == self.fork_origin:
+                # The fork link is independent of the first foreign sessionId, which still reports an issue.
+                if self.s["fork_linked"]:
+                    when = None
+                elif when is not None:
+                    self.s["fork_linked"] = True
+            elif not self.s["mismatch"]:
+                self.s["mismatch"] = True
+                out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="session_mismatch",
+                                         line_number=pos.line_number, detail="sessionId differs from path"))
+                if self.role == "main" and when is None:
+                    self.s["mismatch_pending"] = sid
+            elif ts is not None and sid == self.s.get("mismatch_pending"):
+                # Only a timestamp on the pending parent's own record can resolve the link.
+                when = ts
+                del self.s["mismatch_pending"]
+            else:
+                when = None
+            if self.role == "main" and when is not None:
+                out.append(ContinuationRow(agent=self.agent, child_uid=self.sid, parent_uid=sid,
+                                           kind="other", session=self.key, ts=when,
+                                           byte_offset=pos.byte_offset, evidence="sessionId_mismatch"))
         if rec.get("type") in ("user", "assistant", "attachment", "system") and not sid:
             out.append(ParseIssueRow(byte_offset=pos.byte_offset, kind="missing_field",
                                      line_number=pos.line_number, detail="sessionId"))
