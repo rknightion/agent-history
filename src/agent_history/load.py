@@ -25,7 +25,7 @@ from typing import Any, LiteralString, cast
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import model, telemetry
+from . import locks, model, telemetry
 from .common import clean_text, parse_ts
 from .model import (
     KEEP,
@@ -50,7 +50,6 @@ from .model import (
 HOT_ROOT: Path | None = None    # archive layout: <root>/<namespace>/... (optional)
 COLD_ROOT: Path | None = None   # second archive tier, checked for fresh receipts (optional)
 TEXTFILE: Path | None = None    # Prometheus textfile output (optional)
-ADVISORY_LOCK = 0x61676869  # 'aghi'
 CHECKPOINT_BYTES = 64 * 1024
 BATCH_LINES = 20_000
 BATCH_BYTES = 64 * 1024 * 1024
@@ -2344,7 +2343,7 @@ def apply_schema(conn: psycopg.Connection, force: bool = False) -> bool:
         except psycopg.Error:
             conn.rollback()
     with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK + 1,))
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (locks.ADVISORY_LOCK + 1,))
         conn.execute("SET LOCAL lock_timeout = '30s'")
         present = _one_row(conn.execute("SELECT to_regclass('ah.meta') IS NOT NULL"))[0]
         if not present:
@@ -2401,7 +2400,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
     a stored zero), is recorded as `stats.usage_fill_failed`, and never fails the pass."""
     stats = RunStats()
     previous = previous_success_timestamp(textfile) if textfile else None
-    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
+    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (locks.ADVISORY_LOCK,)))[0]
     conn.commit()
     if not got:
         stats.lock_held = True
@@ -2504,7 +2503,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
             except psycopg.Error:
                 conn.rollback()
         try:
-            conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK,))
+            conn.execute("SELECT pg_advisory_unlock(%s)", (locks.ADVISORY_LOCK,))
             conn.commit()
         except psycopg.Error:
             conn.rollback()
@@ -2770,14 +2769,14 @@ POST_LOAD_INDEXES = ("message_search_idx", "tool_io_search_idx")
 
 
 def try_lock(conn: psycopg.Connection) -> bool:
-    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
+    got = _one_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (locks.ADVISORY_LOCK,)))[0]
     conn.commit()
     return bool(got)
 
 
 def unlock(conn: psycopg.Connection) -> None:
     try:
-        conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK,))
+        conn.execute("SELECT pg_advisory_unlock(%s)", (locks.ADVISORY_LOCK,))
         conn.commit()
     except psycopg.Error:
         conn.rollback()

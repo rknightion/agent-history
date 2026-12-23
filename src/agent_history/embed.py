@@ -32,11 +32,10 @@ from typing import Any, Literal, LiteralString, cast
 
 import psycopg
 
-from . import embed_telemetry, telemetry
+from . import embed_telemetry, locks, telemetry
 from .drain import stop_requested
-from .load import ADVISORY_LOCK
 
-EMBED_LOCK = ADVISORY_LOCK + 2
+EMBED_LOCK = locks.ADVISORY_LOCK + 2
 TEXTFILE: Path | None = None   # Prometheus textfile output (optional)
 DIMS = 1024
 INPUT_VERSION = "2"  # bump on any change to scrub/chunk/header: a deliberate full re-embed
@@ -599,9 +598,9 @@ def gate(conn: psycopg.Connection) -> str | None:
     if not _singleton_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (EMBED_LOCK,)))[0]:
         conn.commit()
         return "embed_running"
-    busy = not _singleton_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))[0]
+    busy = not _singleton_row(conn.execute("SELECT pg_try_advisory_lock(%s)", (locks.ADVISORY_LOCK,)))[0]
     if not busy:
-        conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK,))
+        conn.execute("SELECT pg_advisory_unlock(%s)", (locks.ADVISORY_LOCK,))
     # A rebuild killed before its finally leaves the flag behind: ignore it after 3 hours.
     rebuilding = conn.execute(
         "SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress' "
@@ -814,7 +813,7 @@ def write_metrics(conn: psycopg.Connection, stats: EmbedStats, success: bool, pa
 # or an INPUT_VERSION re-chunk empties ah.chunk and refills it gradually, so for a while almost every
 # vector looks orphaned. GC therefore runs only when all of these hold, else it skips with a reason:
 #   - it holds the embed lock (EMBED_LOCK) and, for the one short transaction, the refresh/rebuild
-#     lock (ADVISORY_LOCK), so no rebuild can empty ah.chunk and no refresh add messages meanwhile;
+#     lock (locks.ADVISORY_LOCK), so no rebuild can empty ah.chunk and no refresh add messages meanwhile;
 #   - meta.rebuild_in_progress is absent (at any age: a killed rebuild blocks GC until cleared);
 #   - meta.chunks_reset_at is present, parses, and is at least 7 days old;
 #   - the embed backlog is drained (every embeddable message and summary has its chunks);
@@ -926,7 +925,7 @@ def gc(conn: psycopg.Connection, dry_run: bool = False, max_rows: int = GC_MAX_R
     try:
         with conn.transaction():
             # Held to commit: a rebuild cannot empty ah.chunk and a refresh cannot add messages mid-GC.
-            if not _singleton_row(conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (ADVISORY_LOCK,)))[0]:
+            if not _singleton_row(conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (locks.ADVISORY_LOCK,)))[0]:
                 stats.skipped = "refresh_running"
             else:
                 conn.execute("SET LOCAL statement_timeout = '15min'")
