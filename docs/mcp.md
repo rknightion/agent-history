@@ -45,7 +45,7 @@ The server takes its connection string from `AGENT_HISTORY_READER_DSN`, then `AG
 
 ## The role checks
 
-Every call opens a fresh connection, checks the role, runs one statement in a read-only transaction with a 30 second statement timeout, and closes the connection. Use the `ah_reader` role that `src/agent_history/sql/roles.sql` creates.
+For each query, the server opens a fresh connection, checks the role, runs the query in a read-only transaction with a 30 second statement timeout, and closes the connection. Use the `ah_reader` role that `src/agent_history/sql/roles.sql` creates.
 
 The server refuses to run a query as a role that is any of these:
 
@@ -94,6 +94,6 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 
 ### Hybrid search and your query text
 
-With embeddings configured, `search` in `hybrid` mode sends the raw query, up to 12000 characters and without redaction, to the embeddings endpoint. `mode="bm25"` sends nothing. If no query vector can be built, or the vector search times out, the search runs as BM25 and the header says so.
+With embeddings configured, `search` in `hybrid` mode and `search_summaries` send the raw query, up to 12000 characters and without redaction, to the embeddings endpoint. `mode="bm25"` sends nothing. Both tools use BM25 if no query vector can be built. If a search with a vector hits the database statement timeout, the tool retries once with BM25 under the same scope. The response header notes the fallback.
 
 Setting `AGENT_HISTORY_EMBED_ENV` also enables a legacy query-embedding provider, even when `[embedding]` is disabled. See [Privacy and redaction](privacy.md).
