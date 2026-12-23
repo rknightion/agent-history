@@ -1,8 +1,9 @@
 """Read-only stdio MCP server over the agent-history catalogue (schema `ah`).
 
-It never writes and never shells out. Every call opens a fresh psycopg connection as the reader role
-(reader DSN: $AGENT_HISTORY_READER_DSN, else `reader_dsn` / `reader_dsn_file` in the config), runs
-one statement in a read-only transaction with a 30 s statement_timeout, and closes it.
+It never writes and never shells out. For each query, the server opens a fresh psycopg connection
+as the reader role (reader DSN: $AGENT_HISTORY_READER_DSN, else `reader_dsn` / `reader_dsn_file`
+in the config), runs the query in a read-only transaction with a 30 s statement_timeout, and
+closes the connection.
 
 The server refuses to start a query unless the role is a plain reader:
 - not a superuser, not the owner (or a member of the owner) of schema `ah` or any of its tables;
@@ -229,6 +230,22 @@ def _run(statement: LiteralString, params: tuple = ()) -> list[dict[str, Any]]:
         conn.close()
 
 
+def _run_hybrid_search(
+    statement: LiteralString, query: str, qvec: str | None, scope: tuple, *, note: str
+) -> tuple[list[dict[str, Any]], str]:
+    try:
+        return _run(statement, (query, qvec, *scope)), note
+    except ToolError as exc:
+        cause = exc.__cause__
+        if (
+            qvec is None
+            or not isinstance(cause, psycopg.errors.QueryCanceled)
+            or "statement timeout" not in str(cause)
+        ):
+            raise
+        return _run(statement, (query, None, *scope)), "hybrid search timed out, BM25 only"
+
+
 def _cell(value: Any) -> Any:
     if isinstance(value, str) and len(value) > 2000:
         return value[:2000] + "…[truncated]"
@@ -286,18 +303,7 @@ def search_impl(
     scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + (
         (automation,) if extra else ()
     )
-    try:
-        rows = _run(statement, (query, qvec, *scope))
-    except ToolError as exc:
-        cause = exc.__cause__
-        if (
-            qvec is None
-            or not isinstance(cause, psycopg.errors.QueryCanceled)
-            or "statement timeout" not in str(cause)
-        ):
-            raise
-        rows = _run(statement, (query, None, *scope))
-        note = "hybrid search timed out, BM25 only"
+    rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
     return _header(ctx, ns, note) + "\n" + _json(rows)
 
 
@@ -578,17 +584,15 @@ def search_summaries_impl(
 ) -> str:
     ns, ctx = _ns(context, namespaces)
     qvec = query_vector(query, embedding=_config().embedding)
-    rows = _run(
+    note = "" if qvec else "vector unavailable, BM25-only fallback"
+    statement = (
         "SELECT summary_id, session_id, namespace, agent, session_uid, agent_id, analysed_at, "
         "classification, project, title, objective, snippet, round(score::numeric, 3) AS score, "
-        "bm25_rank, vec_rank, cwd FROM ah.hybrid_search_summaries(%s, %s::halfvec, %s, %s, %s::integer, %s::real)",
-        (query, qvec, ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)),
+        "bm25_rank, vec_rank, cwd FROM ah.hybrid_search_summaries(%s, %s::halfvec, %s, %s, %s::integer, %s::real)"
     )
-    return (
-        _header(ctx, ns, "" if qvec else "vector unavailable, BM25-only fallback")
-        + "\n"
-        + _json(rows)
-    )
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query))
+    rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
+    return _header(ctx, ns, note) + "\n" + _json(rows)
 
 
 @mcp.tool()
