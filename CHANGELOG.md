@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.30.4](https://github.com/rknightion/agent-history/compare/v0.30.3...v0.30.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **claude:** link untimed mismatches when their timestamp arrives ([#482](https://github.com/rknightion/agent-history/issues/482)) ([fdecd93](https://github.com/rknightion/agent-history/commit/fdecd93df347321b1fa4067e4866f7245b983502))
+* **efficiency:** count explicit tests and builds in simple shell lists ([#497](https://github.com/rknightion/agent-history/issues/497)) ([d86ea43](https://github.com/rknightion/agent-history/commit/d86ea435dac2f37ffc1133af08641e2601209806))
+* **mcp:** retry summary search without a vector on timeout ([#492](https://github.com/rknightion/agent-history/issues/492)) ([dc867f8](https://github.com/rknightion/agent-history/commit/dc867f89fec38b67c9f477638b1a9b7cea962c27))
+* **search:** allow CLI queries without MCP installed ([#486](https://github.com/rknightion/agent-history/issues/486)) ([a7c70b7](https://github.com/rknightion/agent-history/commit/a7c70b7ed683f8821d3dc76065da2c147f9fc8dc))
+* **search:** fall back for invalid legacy embedding configuration ([#499](https://github.com/rknightion/agent-history/issues/499)) ([4d5a819](https://github.com/rknightion/agent-history/commit/4d5a8197157425edf59e7370a9454cfffdbdfdc1))
+* **telemetry:** retry first metric callback registration ([#478](https://github.com/rknightion/agent-history/issues/478)) ([a11d598](https://github.com/rknightion/agent-history/commit/a11d598c48f662c78e9abab4f38cbcdb149618fe))
+
+
+### Documentation
+
+* refresh documentation for changes since 795e0ed7ffa4 ([#495](https://github.com/rknightion/agent-history/issues/495)) ([13d6cb5](https://github.com/rknightion/agent-history/commit/13d6cb5409c23b1669df3f2a0ab0e8f1f528714b))
+* refresh documentation for changes since v0.30.3 ([#484](https://github.com/rknightion/agent-history/issues/484)) ([795e0ed](https://github.com/rknightion/agent-history/commit/795e0ed7ffa46ce0129e94e1662648ea18f30652))
+
 ## [0.30.3](https://github.com/rknightion/agent-history/compare/v0.30.2...v0.30.3) (2026-12-23)
 
 
