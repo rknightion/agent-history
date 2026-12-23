@@ -72,12 +72,16 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         FROM shells
     ), masked AS (
         -- Keep the path markers from eff_status_re inside quotes, not commands or separators.
-        SELECT (SELECT string_agg(COALESCE(chunk[1], chunk[3], regexp_replace(chunk[2],
-                    '(actions/runs|check-runs|pulls|state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)|.',
-                    '\1_', 'g')), '' ORDER BY pos)
-                FROM regexp_matches(body, $re$([^'"\\]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.)|(.)$re$, 'g')
-                     WITH ORDINALITY AS tokens(chunk, pos)) AS shell
-        FROM bodies
+        -- Match word-start comments in the same pass, before splitting on separators.
+        SELECT shell, commented FROM bodies CROSS JOIN LATERAL (
+            SELECT string_agg(COALESCE(chunk[1], chunk[4], regexp_replace(chunk[2],
+                       '(actions/runs|check-runs|pulls|state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)|.',
+                       '\1_', 'g')), '' ORDER BY pos) AS shell,
+                   bool_or(chunk[3] IS NOT NULL) AS commented
+            FROM regexp_matches(body,
+                $re$([^'"\\#]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.#?)|((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|(.)$re$, 'g')
+                WITH ORDINALITY AS tokens(chunk, pos)
+        ) AS masked_body
     ), parts AS (
         -- Treat each retry loop as a single wait.
         SELECT part FROM masked CROSS JOIN LATERAL regexp_split_to_table(
@@ -91,7 +95,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     )
     SELECT CASE
         WHEN t IS NULL OR t = '' THEN 'noop'
-        WHEN (t ~ wait_re OR t ~ ah.eff_status_re()) AND (SELECT count(*) FROM parts) > 1 THEN
+        WHEN (t ~ wait_re OR t ~ ah.eff_status_re())
+             AND (SELECT count(*) > 1 OR (count(*) = 1 AND EXISTS (SELECT FROM masked WHERE commented)) FROM parts) THEN
             (SELECT CASE WHEN bool_or(part !~ wait_re AND part !~ ah.eff_status_re()) THEN 'work'
                          WHEN bool_or(part ~ wait_re) THEN 'wait' ELSE 'status' END FROM parts)
         WHEN strpos(t, 'tools.') = 0 AND strpos(t, '$') = 0 AND length(t) < 80 THEN 'noop'

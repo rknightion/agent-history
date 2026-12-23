@@ -86,7 +86,11 @@ def _object(value: Any) -> dict[str, Any]:
 _SHELL_BODY = re.compile(
     r"""^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*$""", re.DOTALL
 )
-_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.DOTALL)
+# Only a hash starting a shell word introduces a comment. Match it alongside
+# quoted and escaped text so quotes inside a comment cannot hide the next line.
+_SHELL_MASK = re.compile(
+    r"""((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|'[^']*'|"(?:[^"\\]|\\.)*"|\\.#?""", re.DOTALL
+)
 _POLL_LOOP = re.compile(
     r"\b(?:until\b.{0,200}?\bdo\b|while\b.{0,200}?\bsleep\b).*?\bdone\b", re.DOTALL
 )
@@ -96,7 +100,7 @@ _SEPARATOR = re.compile(r"&&|[;|\n]")
 
 
 def _compound_trigger(text: str, commands: list[str]) -> str | None:
-    if len(commands) < 2 and not _SEPARATOR.search(text):
+    if len(commands) < 2 and "#" not in text and not _SEPARATOR.search(text):
         return None
     if (
         not commands
@@ -106,15 +110,25 @@ def _compound_trigger(text: str, commands: list[str]) -> str | None:
         return None  # Code-mode statements, not a shell list.
     if not (_WAIT.search(text) or _STATUS.search(text)):
         return None
+    commented = False
+
+    def mask(match: re.Match[str]) -> str:
+        nonlocal commented
+        if match[1]:
+            commented = True
+            return ""
+        return _QUOTED_PATH.sub(r"\1_", match[0])
+
     parts = []
     for command in commands or [text]:
         if commands:
             command = command.replace(r"\"", '"')
         body = _SHELL_BODY.fullmatch(command)
-        shell = _QUOTED.sub(lambda m: _QUOTED_PATH.sub(r"\1_", m[0]), body[2] if body else command)
+        shell = _SHELL_MASK.sub(mask, body[2] if body else command)
         shell = _POLL_LOOP.sub("sleep 1", shell)
         parts.extend(part for part in _SEPARATOR.split(shell) if part.strip())
-    if len(parts) < 2:
+    # Do not fall back to matching the original comment if only one command remains.
+    if not parts or (len(parts) == 1 and not commented):
         return None
     waiting = False
     for part in parts:
