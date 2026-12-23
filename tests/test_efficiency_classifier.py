@@ -47,10 +47,26 @@ DIRECTORY_CASES = [
     ("cd /tmp > snapshot && git status", "work"),
 ]
 
+CONTINUATION_CASES = [
+    ("sleep 2 && \\\nsleep 2", "wait"),
+    ("git status && \\\ngit log -1", "status"),
+    ("git status | \\\n  head -20", "status"),
+    ('cd "path with spaces" && \\\nsleep 2', "wait"),
+    ("cd /tmp \\\n&& git status", "status"),
+    ('cat "state-result" | \\\ngrep "sleep 2"', "status"),
+    ("git status && \\\njust check", "work"),
+    ("git status # poll \\\njust check", "work"),
+    ("git status \\\\\njust check", "work"),
+    ("git status; echo 'sleep \\\n2'", "work"),
+]
+
 COMPOUND_CASES = [
     *(
         ("tools." + command, expected)
-        for command, expected in COMMENT_CASES + PIPELINE_CASES + DIRECTORY_CASES
+        for command, expected in COMMENT_CASES
+        + PIPELINE_CASES
+        + DIRECTORY_CASES
+        + CONTINUATION_CASES
     ),
     ("git status && just check", "work"),
     ('{"cmd": "sleep 2; just check"}', "work"),
@@ -97,6 +113,11 @@ def test_bash_pipelines(command, expected):
 
 @pytest.mark.parametrize("command,expected", DIRECTORY_CASES)
 def test_bash_directory_prefixes(command, expected):
+    assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
+
+
+@pytest.mark.parametrize("command,expected", CONTINUATION_CASES)
+def test_bash_continuations(command, expected):
     assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
 
 
