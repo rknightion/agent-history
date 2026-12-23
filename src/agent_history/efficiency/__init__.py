@@ -25,7 +25,7 @@ _STATUS = re.compile(
     re.DOTALL,
 )
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
-_COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
+_COMMAND = re.compile(r'"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"')
 _CODEX_TOOL = {
     "wait": "wait",
     "wait_agent": "wait",
@@ -79,16 +79,60 @@ def _object(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+# Match shell lists, not separators in arguments. Keep retry loops as one poll,
+# but inspect commands after `done`. Never evaluate command text.
+_SHELL_BODY = re.compile(
+    r"""^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*$""", re.S
+)
+_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.S)
+_POLL_LOOP = re.compile(r"\b(?:until\b.{0,200}?\bdo\b|while\b.{0,200}?\bsleep\b).*?\bdone\b", re.S)
+_SEPARATOR = re.compile(r"&&|[;|\n]")
+
+
+def _compound_trigger(text: str, commands: list[str]) -> str | None:
+    if len(commands) < 2 and not _SEPARATOR.search(text):
+        return None
+    if (
+        not commands
+        and "tools." in text
+        and (not text.startswith("tools.") or re.match(r"tools\.\w+\(", text))
+    ):
+        return None  # Code-mode statements, not a shell list.
+    if not (_WAIT.search(text) or _STATUS.search(text)):
+        return None
+    parts = []
+    for command in commands or [text]:
+        if commands:
+            command = command.replace(r"\"", '"')
+        body = _SHELL_BODY.fullmatch(command)
+        shell = _QUOTED.sub("_", body[2] if body else command)
+        shell = _POLL_LOOP.sub("sleep 1", shell)
+        parts.extend(part for part in _SEPARATOR.split(shell) if part.strip())
+    if len(parts) < 2:
+        return None
+    waiting = False
+    for part in parts:
+        if _WAIT.search(part):
+            waiting = True
+        elif not _STATUS.search(part):
+            return "work"
+    return "wait" if waiting else "status"
+
+
 def classify_exec(text: str) -> str:
     """Classify shell/code-mode text by the private collector's trigger precedence."""
-    if not text or "tools." not in text and "$" not in text and len(text) < 80:
+    if not text:
+        return "noop"
+    commands = _COMMAND.findall(text)
+    if compound := _compound_trigger(text, commands):
+        return compound
+    if "tools." not in text and "$" not in text and len(text) < 80:
         return "noop"
     if _CLOCK.fullmatch(text):
         return "status"
     if _WAIT.search(text):
         return "wait"
-    commands = _COMMAND.findall(text) or [text]
-    return "status" if all(_STATUS.search(command) for command in commands) else "work"
+    return "status" if all(_STATUS.search(command) for command in commands or [text]) else "work"
 
 
 def classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str | None:

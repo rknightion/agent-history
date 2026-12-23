@@ -60,18 +60,37 @@ $$;
 -- Classify a shell command or code-mode cell: noop, status, wait or work.
 CREATE OR REPLACE FUNCTION ah.eff_cls_exec(t text)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
+    WITH commands AS (
+        SELECT m[1] AS c FROM regexp_matches(t, '"?cmd"?\s*:\s*"((?:[^"\\]|\\[^\n])*)"', 'g') m
+    ), shells AS (
+        SELECT replace(c, '\"', '"') AS c FROM commands
+        UNION ALL
+        SELECT t WHERE NOT EXISTS (SELECT FROM commands)
+            AND (strpos(t, 'tools.') = 0 OR (t LIKE 'tools.%' AND t !~ '^tools\.\w+\('))
+    ), bodies AS (
+        SELECT regexp_replace(c, $re$^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*\Z$re$, '\2') AS body
+        FROM shells
+    ), parts AS (
+        -- Like Python, protect quoted arguments and treat each retry loop as a single wait.
+        SELECT part FROM bodies CROSS JOIN LATERAL regexp_split_to_table(
+            regexp_replace(regexp_replace(body, $re$'[^']*'|"(?:[^"\\]|\\.)*"|\\.$re$, '_', 'g'),
+                '\y(?:until\y.{0,200}?\ydo\y|while\y.{0,200}?\ysleep\y).*?\ydone\y', 'sleep 1', 'g'),
+            '&&|[;|\n]') part WHERE part ~ '\S'
+    ), rules AS (
+        SELECT 'write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\ysleep\s+\d|tools\.sleep'
+               '|setTimeout|wait_agent|gh run watch|--watch\y|\yuntil\y[^\n]{0,200}\ydo\y'
+               '|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)' AS wait_re
+    )
     SELECT CASE
         WHEN t IS NULL OR t = '' THEN 'noop'
+        WHEN (t ~ wait_re OR t ~ ah.eff_status_re()) AND (SELECT count(*) FROM parts) > 1 THEN
+            (SELECT CASE WHEN bool_or(part !~ wait_re AND part !~ ah.eff_status_re()) THEN 'work'
+                         WHEN bool_or(part ~ wait_re) THEN 'wait' ELSE 'status' END FROM parts)
         WHEN strpos(t, 'tools.') = 0 AND strpos(t, '$') = 0 AND length(t) < 80 THEN 'noop'
         WHEN t ~ '^\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*$' THEN 'status'
-        WHEN t ~ ('write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\ysleep\s+\d|tools\.sleep'
-                  '|setTimeout|wait_agent|gh run watch|--watch\y|\yuntil\y[^\n]{0,200}\ydo\y'
-                  '|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)') THEN 'wait'
-        WHEN (SELECT bool_and(c ~ ah.eff_status_re())
-              FROM (SELECT m[1] AS c FROM regexp_matches(t, 'cmd:\s*"((?:[^"\\]|\\[^\n])*)"', 'g') AS m
-                    UNION ALL
-                    SELECT t WHERE t !~ 'cmd:\s*"(?:[^"\\]|\\[^\n])*"') x) THEN 'status'
-        ELSE 'work' END
+        WHEN t ~ wait_re THEN 'wait'
+        WHEN COALESCE((SELECT bool_and(c ~ ah.eff_status_re()) FROM commands), t ~ ah.eff_status_re()) THEN 'status'
+        ELSE 'work' END FROM rules
 $$;
 
 -- The trigger a pi tool call's result sets: its class, with a subagent wait resolved by its result.

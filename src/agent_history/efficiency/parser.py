@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_history.efficiency import classify_agy
+from agent_history.efficiency import _compound_trigger, classify_agy
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
 
@@ -282,7 +282,6 @@ EFFICIENCY_STATUS_RE = re.compile(
 EFFICIENCY_CLOCK_ONLY = re.compile(
     r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*"
 )
-EFFICIENCY_EXTRACT_CMD = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_TARGET_CMD = re.compile(r'"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
 EFFICIENCY_EMPTY_CHARS = re.compile(r'"?chars"?\s*:\s*""')
@@ -632,14 +631,16 @@ def efficiency_cls_exec(text: str) -> str:
     """Port of the audit extractor's cls_exec: classify a shell or code-mode call."""
     if not text:
         return "noop"
+    commands = EFFICIENCY_TARGET_CMD.findall(text)
+    if compound := _compound_trigger(text, commands):
+        return compound
     if "tools." not in text and "$" not in text and len(text) < 80:
         return "noop"
     if EFFICIENCY_CLOCK_ONLY.fullmatch(text):
         return "status"
     if EFFICIENCY_WAIT_RE.search(text):
         return "wait"
-    commands = EFFICIENCY_EXTRACT_CMD.findall(text) or [text]
-    if all(EFFICIENCY_STATUS_RE.search(command) for command in commands):
+    if all(EFFICIENCY_STATUS_RE.search(command) for command in commands or [text]):
         return "status"
     return "work"
 
