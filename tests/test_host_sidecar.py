@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_history import load
+from agent_history import load, source_availability
 
 CLAUDE = "projects/-home-tester-repo/11111111-1111-4111-8111-111111111111"
 CODEX = "sessions/2026/09/25/rollout-2026-09-25T00-00-00-44444444-4444-4444-8444-444444444444"
@@ -36,9 +36,9 @@ def machines(entries: dict[str, load.SourceEntry]) -> dict[str, str | None]:
 
 
 def test_sidecar_name_replaces_only_the_jsonl_suffix():
-    assert load.host_sidecar_name("a/b/s.jsonl") == "a/b/s.host.json"
-    assert load.host_sidecar_name("p/ses_a1.v2.jsonl") == "p/ses_a1.v2.host.json"
-    assert load.host_sidecar_name("p/c.agy.jsonl") == "p/c.agy.host.json"
+    assert source_availability.host_sidecar_name("a/b/s.jsonl") == "a/b/s.host.json"
+    assert source_availability.host_sidecar_name("p/ses_a1.v2.jsonl") == "p/ses_a1.v2.host.json"
+    assert source_availability.host_sidecar_name("p/c.agy.jsonl") == "p/c.agy.host.json"
 
 
 @pytest.mark.parametrize("strict", [False, True])

@@ -10,11 +10,15 @@ import stat
 import time
 from pathlib import Path
 
-from .load import host_sidecar_name
-
 CENSUS_INTERVAL = 3600
 CENSUS_KEY = "cold_availability_census"
+HOST_SIDECAR_SUFFIX = ".host.json"
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def host_sidecar_name(name: str) -> str:
+    """The host sidecar's file name, or relative path, for a transcript's."""
+    return name.removesuffix(".jsonl") + HOST_SIDECAR_SUFFIX
 
 
 def _open_directory(path: Path) -> int:
