@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
-from test_efficiency_classifier import AGY_CASES  # noqa: E402
+from test_efficiency_classifier import AGY_CASES, COMPOUND_CASES  # noqa: E402
 
 from agent_history import load  # noqa: E402
 from agent_history.efficiency import classify_tool_result  # noqa: E402
@@ -33,6 +33,9 @@ from agent_history.efficiency import classify_tool_result  # noqa: E402
         ("codex", "functions.exec_command", {"command": "sleep 60"}, {"exit_code": 0}),
         ("codex", "functions.exec_command", "sleep 60\n" + "x" * 80, '{"exit_code": 0}'),
         ("claude", "Bash", {"command": "git status"}, {}),
+        ("claude", "Bash", {"command": "sleep 1; git status", "run_in_background": True}, {}),
+        ("pi", "bash", {"command": "sleep 2; just check"}, {}),
+        ("opencode", "shell", {"command": "git status && just check"}, {}),
         ("claude", "TaskOutput", {"task_id": "x"}, {"status": "running"}),
         (
             "opencode",
@@ -237,6 +240,7 @@ def test_namespace_filter(loaded):
     [
         ("", "noop"),
         ("ls", "noop"),
+        *COMPOUND_CASES,
         ("tools.sleep(5)", "wait"),
         ('tools.exec({cmd: "git status"})', "status"),
         ('tools.exec({cmd: "git status"}); tools.exec({cmd: "make"})', "work"),

@@ -1,6 +1,33 @@
 """A tool result is the next model call's trigger, not the tool invocation."""
 
+import pytest
+
 from agent_history.efficiency import classify_exec, classify_tool_result
+
+COMPOUND_CASES = [
+    ("tools.git status && just check", "work"),
+    ("tools.just check || git log", "work"),
+    ("tools.sleep 2; just check", "work"),
+    ("tools.git status\njust check", "work"),
+    ("tools.git log | just check", "work"),
+    ("tools.git status && git log; ps", "status"),
+    ("tools.git log --format='a; b && c'", "status"),
+    (r'tools.git log --format="a; b || c" && git status', "status"),
+    (r"tools.git status -- a\;b", "status"),
+    ("tools.git status; echo 'sleep 2'", "work"),
+    ("tools.sleep 2; git status", "wait"),
+    ("tools.until [ -f done ]; do sleep 1; done", "wait"),
+    ("tools.while true; do git status; sleep 2; done", "wait"),
+    ("tools.until [ -f done ]; do sleep 1; done; just check", "work"),
+    ("tools.bash -lc 'git status && just check'", "work"),
+    ('tools.exec({cmd: "git status && just check"})', "work"),
+    ('tools.exec({cmd: "sleep 1"}); tools.exec({cmd: "just check"})', "work"),
+]
+
+
+@pytest.mark.parametrize("command,expected", COMPOUND_CASES)
+def test_compound_exec(command, expected):
+    assert classify_exec(command) == expected
 
 
 def test_exec_trigger_rules():

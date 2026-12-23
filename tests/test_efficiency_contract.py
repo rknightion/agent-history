@@ -252,6 +252,31 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
     )
 
 
+@pytest.mark.parametrize("command", ["sleep 2; just check", "git status && just check"])
+def test_compound_bash_triggers_work(eff: Harness, command: str):
+    b = eff.baseline + 500
+    eff.claude_file(
+        "compound.jsonl",
+        [
+            claude(b, "user", {"role": "user", "content": "prompt"}),
+            claude_tool(b + 1, "m1", "t1", "Bash", {"command": command}),
+            claude_result(b + 2, "t1", "ok"),
+            claude_tool(b + 3, "m2", "t2", "Read", {"file_path": "/x"}),
+        ],
+    )
+    assert (
+        value(
+            eff.collect(eff.now),
+            "agent_efficiency_llm_calls_total",
+            agent="claude",
+            namespace=CLAUDE,
+            role="solo",
+            trigger="work",
+        )
+        == 1
+    )
+
+
 def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
     b = eff.baseline + 500
     use = {
