@@ -3,8 +3,9 @@ import psycopg
 from agent_history import mcp_server as server
 
 
-def test_hybrid_timeout_retries_bm25_with_identical_scope(monkeypatch):
+def test_hybrid_timeout_retries_bm25_with_identical_scope(monkeypatch, tmp_path):
     calls = []
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "config.toml"))
 
     def run(sql, params):
         calls.append((sql, params))
@@ -16,7 +17,7 @@ def test_hybrid_timeout_retries_bm25_with_identical_scope(monkeypatch):
 
     monkeypatch.setattr(server, "_run", run)
     monkeypatch.setattr(server, "_ns", lambda ctx: (["synthetic"], ctx))
-    monkeypatch.setattr(server, "_query_vector", lambda query: "[1]")
+    monkeypatch.setattr(server, "query_vector", lambda query, **kwargs: "[1]")
     result = server.search_impl("query", "hybrid", None, 7, "local", "exclude")
     assert "timed out, BM25 only" in result
     (sql, params), retry = calls
