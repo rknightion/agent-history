@@ -1,5 +1,7 @@
 ---
 description: Search past sessions with BM25 and hybrid search, read the efficiency classifier, tag sessions and query the ah schema with read-only SQL from the CLI or MCP.
+kind: reference
+reader: user
 ---
 
 # Search and SQL

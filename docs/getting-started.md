@@ -1,5 +1,7 @@
 ---
 description: Install agent-history with Docker Compose, point it at your transcripts, build the catalogue, start the workers and run your first search.
+kind: guide
+reader: operator
 ---
 
 # Getting started

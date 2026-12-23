@@ -1,5 +1,7 @@
 ---
 description: Which agent homes agent-history reads for Claude Code, Codex, pi, OpenCode and Antigravity, their file layouts, and how namespaces and machines are named.
+kind: reference
+reader: operator
 ---
 
 # Supported transcript sources

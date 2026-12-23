@@ -1,5 +1,7 @@
 ---
 description: What agent-history stores, what it sends to external endpoints, where it redacts, and how to control who can read the catalogue.
+kind: explanation
+reader: operator
 ---
 
 # Privacy and redaction

@@ -1,5 +1,7 @@
 ---
 description: Run, monitor, upgrade and rebuild an agent-history catalogue, manage its database roles and workers, and fix the errors you are most likely to see.
+kind: guide
+reader: operator
 ---
 
 # Operations

@@ -1,5 +1,7 @@
 ---
 description: Turn on OpenTelemetry export for agent-history, see the traces, logs and metric families it emits, and load the Grafana dashboards and alert rules.
+kind: reference
+reader: operator
 ---
 
 # Telemetry and dashboards
