@@ -1,6 +1,47 @@
 """A tool result is the next model call's trigger, not the tool invocation."""
 
+import pytest
+
 from agent_history.efficiency import classify_exec, classify_tool_result
+
+SHELL_CASES = [
+    ("git status && just check", "work"),
+    ("just test; git status", "work"),
+    ("sleep 2; just test", "work"),
+    ("just check; sleep 2", "work"),
+    ("git rev-parse HEAD && pytest -q", "work"),
+    ("gh pr view 7\nnpm run build", "work"),
+    ("git fetch && git status; just check", "work"),
+    ("git status && true", "status"),
+    ("git status || true", "status"),
+    ("cd repo && git status; :", "status"),
+    ("sleep 2; true", "wait"),
+    ("git status | head", "status"),
+    ("git status; echo just check", "status"),
+    ("git status; unknown", "status"),
+    ("git status; just check-only", "status"),
+    ("git status; env just check", "status"),
+    ("git status && just check &", "status"),
+    ("git status | head; just check", "status"),
+    ("git status # ignore; just check", "status"),
+    ("git status; echo 'x; just check'", "status"),
+    (r"git status \; just check", "status"),
+    ("git status && \\\njust check", "status"),
+    ("git status; just check $args", "status"),
+    ("while git status; do just check; sleep 2; done", "wait"),
+    ('tools.exec({cmd:"git status; just check"})', "status"),
+]
+
+
+@pytest.mark.parametrize("command,expected", SHELL_CASES)
+def test_shell_list_trigger(command, expected):
+    for agent, name, key in [
+        ("pi", "bash", "command"),
+        ("claude", "Bash", "command"),
+        ("opencode", "shell", "command"),
+        ("antigravity", "run_command", "CommandLine"),
+    ]:
+        assert classify_tool_result(agent, name, {key: command}, {}) == expected, agent
 
 
 def test_exec_trigger_rules():

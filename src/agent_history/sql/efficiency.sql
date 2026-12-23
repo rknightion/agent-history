@@ -64,6 +64,14 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         WHEN t IS NULL OR t = '' THEN 'noop'
         WHEN strpos(t, 'tools.') = 0 AND strpos(t, '$') = 0 AND length(t) < 80 THEN 'noop'
         WHEN t ~ '^\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*$' THEN 'status'
+        -- As in classify_exec, override only for lists made entirely of known literal steps.
+        WHEN t ~ '^tools\..*(&&|;|\n)' AND (
+            SELECT bool_or(work) AND bool_and(work OR step ~
+                '^(git (fetch|status( --short)?|rev-parse HEAD)|gh (pr|run) view( [0-9]+)?|sleep [0-9]+)$')
+            FROM (SELECT step, step ~ '^(just (check|test)|pytest( -q)?|npm (test|run build))$' AS work
+                  FROM (SELECT btrim(part, E' \t') AS step
+                        FROM regexp_split_to_table(substr(t, 7), '&&|;|\n') AS part) s) steps
+        ) THEN 'work'
         WHEN t ~ ('write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\ysleep\s+\d|tools\.sleep'
                   '|setTimeout|wait_agent|gh run watch|--watch\y|\yuntil\y[^\n]{0,200}\ydo\y'
                   '|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)') THEN 'wait'

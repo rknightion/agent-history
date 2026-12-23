@@ -24,6 +24,13 @@ _STATUS = re.compile(
     r"|\bps\b|pgrep|curr_time",
     re.DOTALL,
 )
+# Match whole literal steps only. Unknown steps and shell syntax keep the unsplit rules.
+# Keep these lists in sync with ah.eff_cls_exec.
+_FOREGROUND = re.compile(r"&&|;|\n")
+_WORK_STEP = re.compile(r"just (?:check|test)|pytest(?: -q)?|npm (?:test|run build)")
+_POLL_STEP = re.compile(
+    r"git (?:fetch|status(?: --short)?|rev-parse HEAD)|gh (?:pr|run) view(?: [0-9]+)?|sleep [0-9]+"
+)
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
 _COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 ELAPSED_WAIT_COMMAND = re.compile(r"^\s*sleep|;\s*sleep|until |while ")
@@ -89,6 +96,12 @@ def classify_exec(text: str) -> str:
         return "noop"
     if _CLOCK.fullmatch(text):
         return "status"
+    if text.startswith("tools.") and _FOREGROUND.search(text):
+        steps = [step.strip(" \t") for step in _FOREGROUND.split(text.removeprefix("tools."))]
+        if any(_WORK_STEP.fullmatch(step) for step in steps) and all(
+            _WORK_STEP.fullmatch(step) or _POLL_STEP.fullmatch(step) for step in steps
+        ):
+            return "work"
     if _WAIT.search(text):
         return "wait"
     commands = _COMMAND.findall(text) or [text]
