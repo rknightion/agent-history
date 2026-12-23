@@ -252,8 +252,17 @@ def test_codex_root_spawn_poll_and_wait_attribution(eff: Harness):
     )
 
 
-@pytest.mark.parametrize("command", ["sleep 2; just check", "git status && just check"])
-def test_compound_bash_triggers_work(eff: Harness, command: str):
+@pytest.mark.parametrize(
+    "command,trigger",
+    [
+        ("sleep 2; just check", "work"),
+        ("git status && just check", "work"),
+        ('cat "state-result"; sleep 2', "wait"),
+        ('gh api "repos/org/project/actions/runs" && gh api "repos/org/project/pulls"', "status"),
+        ('cat "state-result"; just check "sleep 2; git status"', "work"),
+    ],
+)
+def test_compound_bash_trigger(eff: Harness, command: str, trigger: str):
     b = eff.baseline + 500
     eff.claude_file(
         "compound.jsonl",
@@ -271,7 +280,7 @@ def test_compound_bash_triggers_work(eff: Harness, command: str):
             agent="claude",
             namespace=CLAUDE,
             role="solo",
-            trigger="work",
+            trigger=trigger,
         )
         == 1
     )
