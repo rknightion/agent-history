@@ -5,6 +5,10 @@ import pytest
 from agent_history.efficiency import classify_exec, classify_tool_result
 
 COMPOUND_CASES = [
+    ("git status && just check", "work"),
+    ('{"cmd": "sleep 2; just check"}', "work"),
+    ("tools.wait({}); text(r)", "wait"),
+    (r'tools.exec({cmd: "git log --format=\"a; b\" && git status"})', "status"),
     ("tools.git status && just check", "work"),
     ("tools.just check || git log", "work"),
     ("tools.sleep 2; just check", "work"),
