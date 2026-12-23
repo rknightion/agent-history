@@ -51,7 +51,7 @@ Redaction is narrow and applies only on the way out:
 - Metric labels never carry transcript text. The `model` label allows only an explicit list of public model identifiers, and everything else becomes `other`. Standalone machine names become `other` unless you trust them in [`[metrics_labels]`](configuration.md#metric-collection). This is not general metadata sanitisation: other namespaces, loop names and collector state can still be sensitive.
 - Traces and logs never carry SQL, paths, URLs, headers, response bodies or exception messages.
 - Worker log lines use fixed categories. A periodic worker discards the output of each pass and prints a category such as `database` or `config: <key>`, never an exception message. An interactive one-shot command prints detailed errors, so run it where its output stays private.
-- The dashboards' presentation mode hides private project and host names with a list you supply. See [Telemetry and dashboards](telemetry.md#dashboards).
+- The catalogue dashboard's presentation mode hides some names using an allowlist and a list you supply. Check its limits in [Telemetry and dashboards](telemetry.md#dashboards) before sharing a view.
 
 ## Controlling access
 
