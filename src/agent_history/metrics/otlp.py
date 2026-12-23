@@ -458,11 +458,11 @@ class Bridge:
             # The first instrument is the sentinel: the SDK runs callbacks in registration order under
             # one lock, so it pins the snapshot every other callback of that export reads.
             sentinel = self._sentinel is None
-            if sentinel:
-                self._sentinel = name
             self._instruments[name] = create(
                 name, callbacks=[self._callback(name, sentinel)], unit=unit, description=description
             )
+            if sentinel:
+                self._sentinel = name
 
     def _callback(self, name: str, sentinel: bool):
         def callback(options):
