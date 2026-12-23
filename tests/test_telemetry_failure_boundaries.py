@@ -8,6 +8,8 @@ import pytest
 
 from agent_history import telemetry
 from agent_history.metrics import Family, Sample, otlp
+from agent_history.metrics.catalogue import RunCollector
+from agent_history.metrics.collection import Collection, State
 
 
 class _OpaqueFailure(Exception):
@@ -183,6 +185,42 @@ def test_bridge_publish_keeps_last_snapshot_and_emits_fixed_event(monkeypatch, b
     assert list(callback(None)) == [(1.0, {})]
     assert bridge.rejected == ()
     assert bridge.unmapped == frozenset()
+    emit.assert_called_once_with("telemetry.export.failed", {"error.type": "error"})
+
+
+def test_collection_recovers_after_first_otlp_registration_fails(monkeypatch, tmp_path):
+    registered = {}
+    first = True
+
+    def register(name, *, callbacks, **_kwargs):
+        nonlocal first
+        if first:
+            first = False
+            _fail()
+        registered[name] = callbacks[0]
+        return object()
+
+    emit = Mock()
+    monkeypatch.setattr(telemetry, "emit", emit)
+    meter = SimpleNamespace(create_observable_gauge=register)
+    bridge = otlp.Bridge(meter, lambda value, labels: (value, labels))
+    collection = Collection([RunCollector(tmp_path)], State(tmp_path), refresh=0, bridge=bridge)
+    run = tmp_path / "agent-history.prom"
+    lines, rows = "agent_history_run_lines", "agent_history_run_rows"
+
+    for line_count, row_count in ((12, 4), (15, 6), (20, 8)):
+        snapshot = f"{lines} {line_count}\n{rows} {row_count}\n"
+        run.write_text(snapshot)
+        assert set(snapshot.splitlines()) <= set(collection.metrics().splitlines())
+
+        # The SDK reads callbacks in registration order, without recollecting.
+        observed = {name: list(callback(None)) for name, callback in registered.items()}
+        if line_count == 12:
+            assert observed == {}
+        else:
+            expected = {lines: [(float(line_count), {})], rows: [(float(row_count), {})]}
+            assert observed == expected, "OTLP callbacks did not publish the current collection"
+
     emit.assert_called_once_with("telemetry.export.failed", {"error.type": "error"})
 
 
