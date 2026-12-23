@@ -32,8 +32,26 @@ PIPELINE_CASES = [
     ("git status | head -20 && just check", "work"),
 ]
 
+DIRECTORY_CASES = [
+    ("cd /tmp && git status", "status"),
+    ('cd "path with spaces" && git status | head -20', "status"),
+    ("cd -- 'path; with spaces'; git log -1", "status"),
+    ("cd /tmp && sleep 2", "wait"),
+    ("cd /tmp; sleep 2; git status", "wait"),
+    ("cd /tmp && git status && just check", "work"),
+    ("cd /tmp && just check", "work"),
+    ("cd /tmp", "work"),
+    ("git status && cd /tmp", "work"),
+    ('cd "$(just check)" && git status', "work"),
+    ("cd `just check` && git status", "work"),
+    ("cd /tmp > snapshot && git status", "work"),
+]
+
 COMPOUND_CASES = [
-    *(("tools." + command, expected) for command, expected in COMMENT_CASES + PIPELINE_CASES),
+    *(
+        ("tools." + command, expected)
+        for command, expected in COMMENT_CASES + PIPELINE_CASES + DIRECTORY_CASES
+    ),
     ("git status && just check", "work"),
     ('{"cmd": "sleep 2; just check"}', "work"),
     ("tools.wait({}); text(r)", "wait"),
@@ -74,6 +92,11 @@ def test_bash_comments(command, expected):
 
 @pytest.mark.parametrize("command,expected", PIPELINE_CASES)
 def test_bash_pipelines(command, expected):
+    assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
+
+
+@pytest.mark.parametrize("command,expected", DIRECTORY_CASES)
+def test_bash_directory_prefixes(command, expected):
     assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
 
 
