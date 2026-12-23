@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.3](https://github.com/rknightion/agent-history/compare/v0.30.2...v0.30.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **dashboards:** keep openbao-plugin-secrets-cloudflare readable in presentation mode ([#476](https://github.com/rknightion/agent-history/issues/476)) ([e4a493c](https://github.com/rknightion/agent-history/commit/e4a493c3ff777f28d04b2da265b6745a780016cf))
+
 ## [0.30.2](https://github.com/rknightion/agent-history/compare/v0.30.1...v0.30.2) (2026-12-23)
 
 
