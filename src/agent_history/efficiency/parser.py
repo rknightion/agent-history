@@ -16,7 +16,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_history.efficiency import classify_agy
+from agent_history.efficiency import (
+    CLAUDE_TOOL_CLASSES,
+    CODEX_EXEC_TOOLS,
+    CODEX_PROCESS_EXIT,
+    CODEX_TOOL_CLASSES,
+    CODEX_WAIT_FINISHED,
+    ELAPSED_WAIT_COMMAND,
+    classify_agy,
+    classify_exec,
+)
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
 
@@ -267,22 +276,6 @@ EFFICIENCY_CLAUDE_NOT_HUMAN = (
     "[Request interrupted",
 )
 
-EFFICIENCY_WAIT_RE = re.compile(
-    r'write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\bsleep\s+\d|tools\.sleep|setTimeout|wait_agent'
-    r"|gh run watch|--watch\b|\buntil\b[^\n]{0,200}\bdo\b|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)",
-    re.DOTALL,
-)
-EFFICIENCY_STATUS_RE = re.compile(
-    r"gh (run|pr) (view|list|checks|status)|gh api [^\n]*(actions/runs|check-runs|pulls)"
-    r"|git (fetch|log|status|rev-parse|ls-remote|worktree list)|backlog task (list|view)|list_agents"
-    r"|\b(cat|tail|head|sed -n|wc)\b[^\n]{0,160}(state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)"
-    r"|\bps\b|pgrep|curr_time",
-    re.DOTALL,
-)
-EFFICIENCY_CLOCK_ONLY = re.compile(
-    r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*"
-)
-EFFICIENCY_EXTRACT_CMD = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_TARGET_CMD = re.compile(r'"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"')
 EFFICIENCY_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
 EFFICIENCY_EMPTY_CHARS = re.compile(r'"?chars"?\s*:\s*""')
@@ -295,14 +288,12 @@ EFFICIENCY_JS_WAIT_MS = {
     ),
     "sleep": re.compile(r'tools\.sleep\(\s*\{[^}]*?"?duration_ms"?\s*:\s*(\d+)'),
 }
-EFFICIENCY_EXITED = re.compile(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
-EFFICIENCY_NOT_TIMED_OUT = re.compile(r'"?timed_out"?\s*:\s*false')
 EFFICIENCY_PROCESS_ID = re.compile(r'"?session_id"?:\s*(\d+)|session ID (\d+)')
 EFFICIENCY_POLL_TARGETS = (
     ("ci", re.compile(r"gh run (watch|view)|gh pr checks|check-runs|actions/runs")),
     ("coderabbit", re.compile(r"coderabbit")),
     ("review_harness", re.compile(r"xreview|claude -p|claude --print|codex exec")),
-    ("sleep", re.compile(r"^\s*sleep|;\s*sleep|until |while ")),
+    ("sleep", ELAPSED_WAIT_COMMAND),
     (
         "gate",
         re.compile(
@@ -312,39 +303,7 @@ EFFICIENCY_POLL_TARGETS = (
     ("other", re.compile(r"git (push|pull|fetch|rebase|merge)")),
     ("other", re.compile(r"\bssh\b")),
 )
-EFFICIENCY_CODEX_TOOL = {
-    "wait": "wait",
-    "wait_agent": "wait",
-    "sleep": "wait",
-    "list_agents": "status",
-    "get_goal": "status",
-    "spawn_agent": "orchestrate",
-    "send_message": "orchestrate",
-    "followup_task": "orchestrate",
-    "interrupt_agent": "orchestrate",
-    "request_user_input": "human",
-    "request_user_input_async": "human",
-}
-EFFICIENCY_CODEX_EXEC = frozenset({"exec", "exec_command", "js", "run", "shell", "write_stdin"})
 EFFICIENCY_CODEX_WAIT_TARGET = {"wait": "cell", "wait_agent": "agent", "sleep": "sleep"}
-EFFICIENCY_CLAUDE_TOOL = {
-    "TaskOutput": "wait",
-    "BashOutput": "wait",
-    "Monitor": "wait",
-    "ScheduleWakeup": "wait",
-    "Sleep": "wait",
-    "TaskList": "status",
-    "TaskGet": "status",
-    "ListAgents": "status",
-    "Agent": "orchestrate",
-    "Task": "orchestrate",
-    "SendMessage": "orchestrate",
-    "TaskStop": "orchestrate",
-    "KillShell": "orchestrate",
-    "Workflow": "orchestrate",
-    "TeamCreate": "orchestrate",
-    "AskUserQuestion": "human",
-}
 EFFICIENCY_CLAUDE_ERRORS = {
     "rate_limit": "usage_limit",
     "server_error": "upstream",
@@ -628,22 +587,6 @@ def efficiency_session_keys(
     )
 
 
-def efficiency_cls_exec(text: str) -> str:
-    """Port of the audit extractor's cls_exec: classify a shell or code-mode call."""
-    if not text:
-        return "noop"
-    if "tools." not in text and "$" not in text and len(text) < 80:
-        return "noop"
-    if EFFICIENCY_CLOCK_ONLY.fullmatch(text):
-        return "status"
-    if EFFICIENCY_WAIT_RE.search(text):
-        return "wait"
-    commands = EFFICIENCY_EXTRACT_CMD.findall(text) or [text]
-    if all(EFFICIENCY_STATUS_RE.search(command) for command in commands):
-        return "status"
-    return "work"
-
-
 def efficiency_poll_target(command: str) -> str:
     """Map a command to a poll target with the audit's waitwhat.cls() precedence."""
     lowered = command.lower()
@@ -725,10 +668,10 @@ def efficiency_output_text(output: Any) -> str:
 def efficiency_codex_result(rule: str, text: str) -> str:
     """event when a Codex wait delivered something; timed_out when it only elapsed."""
     if rule == "agent":
-        return "event" if EFFICIENCY_NOT_TIMED_OUT.search(text) else "timed_out"
+        return "event" if CODEX_WAIT_FINISHED.search(text) else "timed_out"
     # Only an explicit exit marker is an event; marker-less output is common when a script
     # prints only the chunk text and must not hide a still-running poll.
-    return "event" if EFFICIENCY_EXITED.search(text) else "timed_out"
+    return "event" if CODEX_PROCESS_EXIT.search(text) else "timed_out"
 
 
 def efficiency_claude_result(rule: str, tool_result: Any) -> str:
@@ -2112,8 +2055,8 @@ class EfficiencyParser:
         extra: list[str] | None = None
         if name == "apply_patch":
             extra = ["ap"]
-        if name in EFFICIENCY_CODEX_TOOL:
-            cls = EFFICIENCY_CODEX_TOOL[name]
+        if name in CODEX_TOOL_CLASSES:
+            cls = CODEX_TOOL_CLASSES[name]
             target = EFFICIENCY_CODEX_WAIT_TARGET.get(name, "other")
             if cls == "wait":
                 arguments = efficiency_json_object(payload.get("arguments"))
@@ -2126,14 +2069,14 @@ class EfficiencyParser:
                         "cell_wait",
                         arguments.get("yield_time_ms", arguments.get("timeout_ms")),
                     )
-        elif name in EFFICIENCY_CODEX_EXEC:
+        elif name in CODEX_EXEC_TOOLS:
             text = (
                 payload.get("input")
                 if payload_type == "custom_tool_call"
                 else payload.get("arguments")
             )
             text = text if isinstance(text, str) else json.dumps(text)
-            cls = efficiency_cls_exec(text)
+            cls = classify_exec(text)
             poll, process, yield_ms = self.codex_empty_stdin(name, text)
             commands = EFFICIENCY_TARGET_CMD.findall(text)
             if commands and not poll:
@@ -2315,7 +2258,7 @@ class EfficiencyParser:
             raw_command = args.get("command")
             command = raw_command if isinstance(raw_command, str) else ""
             if name == "bash":
-                cls = efficiency_cls_exec("tools." + command)
+                cls = classify_exec("tools." + command)
                 if cls == "wait":
                     target = efficiency_poll_target(command)
                     if target == "sleep":
@@ -2578,9 +2521,7 @@ class EfficiencyParser:
                 raw_command = args.get("command")
                 command = raw_command if isinstance(raw_command, str) else ""
                 cls = (
-                    "work"
-                    if args.get("background") is True
-                    else efficiency_cls_exec("tools." + command)
+                    "work" if args.get("background") is True else classify_exec("tools." + command)
                 )
                 if cls == "wait":
                     target = efficiency_poll_target(command)
@@ -2861,8 +2802,8 @@ class EfficiencyParser:
             target = "other"
             rule = "bash"
             extra: list[str] | None = None
-            if name in EFFICIENCY_CLAUDE_TOOL:
-                cls = EFFICIENCY_CLAUDE_TOOL[name]
+            if name in CLAUDE_TOOL_CLASSES:
+                cls = CLAUDE_TOOL_CLASSES[name]
                 if name in ("ScheduleWakeup", "Sleep"):
                     target, rule = "sleep", "sleep"
                 elif name == "Monitor":
@@ -2873,7 +2814,7 @@ class EfficiencyParser:
                         target = "agent"
             elif name == "Bash":
                 command = str(arguments.get("command", ""))
-                cls = efficiency_cls_exec("tools." + command)
+                cls = classify_exec("tools." + command)
                 if arguments.get("run_in_background"):
                     cls = "work"
                 if cls == "wait":
