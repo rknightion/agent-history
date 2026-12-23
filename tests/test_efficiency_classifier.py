@@ -4,7 +4,22 @@ import pytest
 
 from agent_history.efficiency import classify_exec, classify_tool_result
 
+COMMENT_CASES = [
+    ("sleep 2; # poll again\ngit status", "wait"),
+    ("git status; # show current branch\ngit log -1", "status"),
+    ("# don't execute; just check\ngit log -1 && # next\ngit status", "status"),
+    ("git status # sleep 2; just check", "status"),
+    ("git status;# check later\njust check", "work"),
+    ("just check # git status\nsleep 2", "work"),
+    ('git status "# branch"; just check', "work"),
+    (r"git status \#tag; just check", "work"),
+    ("git status -- path#fragment; just check", "work"),
+    ("git status -- ${path#prefix}; just check", "work"),
+    ("git status -- ${#path}; just check", "work"),
+]
+
 COMPOUND_CASES = [
+    *(("tools." + command, expected) for command, expected in COMMENT_CASES),
     ("git status && just check", "work"),
     ('{"cmd": "sleep 2; just check"}', "work"),
     ("tools.wait({}); text(r)", "wait"),
@@ -36,6 +51,11 @@ COMPOUND_CASES = [
 @pytest.mark.parametrize("command,expected", COMPOUND_CASES)
 def test_compound_exec(command, expected):
     assert classify_exec(command) == expected
+
+
+@pytest.mark.parametrize("command,expected", COMMENT_CASES)
+def test_bash_comments(command, expected):
+    assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
 
 
 def test_exec_trigger_rules():
