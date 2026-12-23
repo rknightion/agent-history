@@ -25,7 +25,7 @@ from typing import Any, LiteralString, cast
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import locks, model, telemetry
+from . import locks, model, source_availability, telemetry
 from .common import clean_text, parse_ts
 from .model import (
     KEEP,
@@ -68,14 +68,8 @@ OPENCODE_HOOKS_SUFFIX = ".hooks.jsonl"
 ANTIGRAVITY_RAW_SUFFIX = ".agy.jsonl"
 # A shared namespace (no machine in its name) holds several machines' uploads in one tree. The uploader
 # puts `<transcript stem>.host.json` beside each new transcript, holding {"version": 1, "machine": "<name>"}.
-HOST_SIDECAR_SUFFIX = ".host.json"
 HOST_SIDECAR_MAX_BYTES = 4096
 MACHINE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
-
-
-def host_sidecar_name(name: str) -> str:
-    """The host sidecar's file name, or relative path, for a transcript's."""
-    return name.removesuffix(".jsonl") + HOST_SIDECAR_SUFFIX
 
 
 def read_host_sidecar(path: Path) -> str | None:
@@ -271,7 +265,7 @@ def inventory(hot: Path | None, cold: Path | None, namespaces: Iterable[str] | N
                         entry = result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
                                                           logical_uid(agent, role, parts))
                     setattr(entry, tier, path)
-                    if machine is None and (sidecar := host_sidecar_name(name)) in names:
+                    if machine is None and (sidecar := source_availability.host_sidecar_name(name)) in names:
                         entry.host_sidecar = Path(dirpath) / sidecar
     return mark_superseded(result)
 
@@ -324,7 +318,7 @@ def inventory_map(sources: dict[str, Path], *, strict: bool = False) -> dict[str
                         with path.open('rb'):
                             pass
                     rel = f"{namespace}/{'/'.join(parts)}"
-                    sidecar = host_sidecar_name(name)
+                    sidecar = source_availability.host_sidecar_name(name)
                     result[rel] = SourceEntry(rel, namespace, agent, profile, machine, role,
                                               logical_uid(agent, role, parts), hot=path,
                                               host_sidecar=Path(dirpath) / sidecar
@@ -2438,8 +2432,7 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
                     existing[rel_path]["hooks_skip_nested"] = bool(skip_nested)
             conn.commit()
         if sources is not None and cold_sources is not None:
-            from .source_availability import reconcile
-            reconcile(conn, entries, existing, sources, cold_sources, log)
+            source_availability.reconcile(conn, entries, existing, sources, cold_sources, log)
         writer = Writer(conn)
         # Main files first so parents exist before children; stable order otherwise.
         order = sorted(entries.values(), key=lambda e: (e.role != "main", e.rel_path))
