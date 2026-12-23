@@ -26,7 +26,11 @@ _STATUS = re.compile(
 )
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
 _COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
-_CODEX_TOOL = {
+ELAPSED_WAIT_COMMAND = re.compile(r"^\s*sleep|;\s*sleep|until |while ")
+CODEX_PROCESS_EXIT = re.compile(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
+CODEX_WAIT_FINISHED = re.compile(r'"?timed_out"?\s*:\s*false')
+CODEX_EXEC_TOOLS = frozenset({"exec", "exec_command", "js", "run", "shell", "write_stdin"})
+CODEX_TOOL_CLASSES = {
     "wait": "wait",
     "wait_agent": "wait",
     "sleep": "wait",
@@ -50,7 +54,7 @@ _AGY_TOOL = {
     "ask_question": "human",
     "schedule": "wait",
 }
-_CLAUDE_TOOL = {
+CLAUDE_TOOL_CLASSES = {
     "TaskOutput": "wait",
     "BashOutput": "wait",
     "Monitor": "wait",
@@ -80,7 +84,7 @@ def _object(value: Any) -> dict[str, Any]:
 
 
 def classify_exec(text: str) -> str:
-    """Classify shell/code-mode text by the private collector's trigger precedence."""
+    """Classify execution text before result and timing attribution."""
     if not text or "tools." not in text and "$" not in text and len(text) < 80:
         return "noop"
     if _CLOCK.fullmatch(text):
@@ -111,7 +115,7 @@ def classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str
         kind = classify_exec("tools." + command)
         if kind != "wait":
             return kind
-        if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+        if ELAPSED_WAIT_COMMAND.search(command.lower()):
             return "wait"
         return "wait" if output.get("status") == "CANCELED" else "event"
     return None
@@ -141,25 +145,18 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
         return "work"
     if agent == "codex":
         tool = name.rsplit(".", 1)[-1]
-        kind = _CODEX_TOOL.get(tool)
+        kind = CODEX_TOOL_CLASSES.get(tool)
         if kind == "wait":
             if tool == "wait_agent":
                 return (
                     "event"
-                    if output.get("timed_out") is False
-                    or re.search(r'"?timed_out"?\s*:\s*false', str(result))
+                    if output.get("timed_out") is False or CODEX_WAIT_FINISHED.search(str(result))
                     else "wait"
                 )
-            return (
-                "event"
-                if re.search(
-                    r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result)
-                )
-                else "wait"
-            )
+            return "event" if CODEX_PROCESS_EXIT.search(str(result)) else "wait"
         if kind:
             return kind
-        if tool in ("exec", "exec_command", "js", "run", "shell", "write_stdin"):
+        if tool in CODEX_EXEC_TOOLS:
             command = args.get("cmd") or args.get("command") or args.get("script") or ""
             if isinstance(arguments, str) and not args:
                 command = arguments
@@ -169,13 +166,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 and "tools.sleep" not in str(command)
                 and "setTimeout" not in str(command)
             ):
-                return (
-                    "event"
-                    if re.search(
-                        r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+', str(result)
-                    )
-                    else "wait"
-                )
+                return "event" if CODEX_PROCESS_EXIT.search(str(result)) else "wait"
             return kind
         return "work"
     if claude_family(agent):
@@ -192,11 +183,11 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             kind = classify_exec("tools." + command)
             if kind != "wait":
                 return kind
-            if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+            if ELAPSED_WAIT_COMMAND.search(command.lower()):
                 return "wait"
             metadata = output.get("metadata")
             return "wait" if isinstance(metadata, dict) and metadata.get("timeout") else "event"
-        kind = _CLAUDE_TOOL.get(name)
+        kind = CLAUDE_TOOL_CLASSES.get(name)
         if kind == "wait":
             if name == "TaskOutput":
                 task = output.get("task")
@@ -216,7 +207,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 return "work"
             kind = classify_exec("tools." + str(args.get("command") or ""))
             command = str(args.get("command") or "")
-            if kind == "wait" and re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+            if kind == "wait" and ELAPSED_WAIT_COMMAND.search(command.lower()):
                 return "wait"
             return (
                 "event"
