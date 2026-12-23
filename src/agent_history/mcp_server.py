@@ -20,12 +20,10 @@ line names the context and namespaces used, or says that no context filter was a
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
-import urllib.request
 from collections.abc import Generator
-from contextlib import closing, suppress
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from itertools import islice
 from typing import Any, Literal, LiteralString, cast
@@ -36,6 +34,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from psycopg.rows import dict_row
 
 from .config import ConfigError, load_config
+from .query_embedding import query_vector
 
 DURATION = re.compile(r"^(\d+)([hdw])$")
 STATEMENT_TIMEOUT = "30s"
@@ -90,36 +89,6 @@ def _w_vec(query: str) -> float:
     if len(words) <= 3 or any(_identifier_like(w) for w in words):
         return 0.35
     return 0.7
-
-
-def _query_vector(text: str) -> str | None:
-    """A query embedding from the configured provider within 3 s, else None (BM25-only)."""
-    emb = _config().embedding
-    if not emb.enabled:
-        from .query_embedding import query_vector
-
-        return query_vector(text)
-    # Provider failures must not prevent the caller from using BM25.
-    with suppress(Exception):
-        body = json.dumps(
-            {"model": emb.model, "input": [text[:12000]], "dimensions": emb.dimensions}
-        ).encode()
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "agent-history-mcp/1",
-            **emb.headers,
-        }
-        token = emb.token()
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        request = urllib.request.Request(
-            emb.base_url.rstrip("/") + "/embeddings", data=body, headers=headers, method="POST"
-        )
-        with urllib.request.urlopen(request, timeout=3.0) as response:
-            vector = json.loads(response.read())["data"][0]["embedding"]
-        norm = math.sqrt(sum(v * v for v in vector)) or 1.0
-        return "[" + ",".join(f"{v / norm:.6g}" for v in vector) + "]"
-    return None
 
 
 def _parse_when(value: str | None) -> datetime | None:
@@ -307,7 +276,7 @@ def search_impl(
 ) -> str:
     ns, ctx = _ns(context)
     extra = _automation_sql(automation)
-    qvec = None if mode == "bm25" else _query_vector(query)
+    qvec = None if mode == "bm25" else query_vector(query, embedding=_config().embedding)
     note = "bm25 requested" if mode == "bm25" else ("" if qvec else "no query vector, BM25 only")
     statement = (
         "SELECT message_id, session_id, agent, namespace, session_uid, agent_id, ts, role, message_class, "
@@ -608,7 +577,7 @@ def search_summaries_impl(
     context: str | None = None,
 ) -> str:
     ns, ctx = _ns(context, namespaces)
-    qvec = _query_vector(query)
+    qvec = query_vector(query, embedding=_config().embedding)
     rows = _run(
         "SELECT summary_id, session_id, namespace, agent, session_uid, agent_id, analysed_at, "
         "classification, project, title, objective, snippet, round(score::numeric, 3) AS score, "

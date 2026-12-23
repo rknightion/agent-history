@@ -22,6 +22,8 @@ import sys
 import threading
 from pathlib import Path
 
+from . import query_embedding
+
 ENV_FILE = Path(os.environ["AGENT_HISTORY_ENV"]) if os.environ.get("AGENT_HISTORY_ENV") else None
 PSQL = next(
     (
@@ -44,13 +46,11 @@ IDENTIFIER_LIKE = re.compile(r"[_./]|::|--|[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z
 
 
 def query_vector(text: str, timeout: float = 3.0) -> str | None:
-    if os.environ.get("AGENT_HISTORY_EMBED_ENV"):
-        from .query_embedding import query_vector as legacy_vector
+    """The CLI's explicit environment file takes precedence over TOML embedding settings."""
+    from .config import load_config
 
-        return legacy_vector(text, timeout)
-    from .mcp_server import _query_vector
-
-    return _query_vector(text)
+    embedding = None if os.environ.get("AGENT_HISTORY_EMBED_ENV") else load_config().embedding
+    return query_embedding.query_vector(text, timeout, embedding=embedding)
 
 
 def default_vector_weight(q: str) -> float:
