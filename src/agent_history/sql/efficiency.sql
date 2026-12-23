@@ -82,12 +82,17 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                 $re$([^'"\\#]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.#?)|((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|(.)$re$, 'g')
                 WITH ORDINALITY AS tokens(chunk, pos)
         ) AS masked_body
-    ), parts AS (
-        -- Treat each retry loop as a single wait.
-        SELECT part FROM masked CROSS JOIN LATERAL regexp_split_to_table(
+    ), pipelines AS (
+        -- Treat each retry loop as a single wait. Split lists before individual pipes.
+        SELECT pipeline FROM masked CROSS JOIN LATERAL regexp_split_to_table(
             regexp_replace(shell,
                 '\y(?:until\y.{0,200}?\ydo\y|while\y.{0,200}?\ysleep\y).*?\ydone\y', 'sleep 1', 'g'),
-            '&&|[;|\n]') part WHERE part ~ '\S'
+            '&&|\|\||[;\n]') pipeline
+    ), parts AS (
+        SELECT part, pos > 1 AND (strpos(part, '>') > 0 OR part ~ '^\s*(?:/(?:usr/)?bin/)?tee(?:\s|$)') AS writes,
+               pos > 1 AND part ~ '^\s*(?:/(?:usr/)?bin/)?(?:head|tail|grep|rg|cut|tr|wc|cat)(?:\s|$)' AS output_filter
+        FROM pipelines CROSS JOIN LATERAL string_to_table(pipeline, '|') WITH ORDINALITY AS stages(part, pos)
+        WHERE part ~ '\S'
     ), rules AS (
         SELECT 'write_stdin\(\{[^}]*chars:\s*""|"chars":\s*""|tools\.wait\(|\ysleep\s+\d|tools\.sleep'
                '|setTimeout|wait_agent|gh run watch|--watch\y|\yuntil\y[^\n]{0,200}\ydo\y'
@@ -97,8 +102,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         WHEN t IS NULL OR t = '' THEN 'noop'
         WHEN (t ~ wait_re OR t ~ ah.eff_status_re())
              AND (SELECT count(*) > 1 OR (count(*) = 1 AND EXISTS (SELECT FROM masked WHERE commented)) FROM parts) THEN
-            (SELECT CASE WHEN bool_or(part !~ wait_re AND part !~ ah.eff_status_re()) THEN 'work'
-                         WHEN bool_or(part ~ wait_re) THEN 'wait' ELSE 'status' END FROM parts)
+            (SELECT CASE WHEN bool_or(writes OR (part !~ wait_re AND part !~ ah.eff_status_re())) THEN 'work'
+                         WHEN bool_or(part ~ wait_re) THEN 'wait' ELSE 'status' END FROM parts WHERE writes OR NOT output_filter)
         WHEN strpos(t, 'tools.') = 0 AND strpos(t, '$') = 0 AND length(t) < 80 THEN 'noop'
         WHEN t ~ '^\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*$' THEN 'status'
         WHEN t ~ wait_re THEN 'wait'

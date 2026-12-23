@@ -96,11 +96,17 @@ _POLL_LOOP = re.compile(
 )
 # Only path markers are meaningful inside quoted arguments, not verbs or operators.
 _QUOTED_PATH = re.compile(rf"({_API_PATH}|{_FILE_PATH})|.", re.DOTALL)
-_SEPARATOR = re.compile(r"&&|[;|\n]")
+_LIST_SEPARATOR = re.compile(r"&&|\|\||[;\n]")
+_OUTPUT_FILTER = re.compile(r"\s*(?:/(?:usr/)?bin/)?(?:head|tail|grep|rg|cut|tr|wc|cat)(?:\s|$)")
 
 
 def _compound_trigger(text: str, commands: list[str]) -> str | None:
-    if len(commands) < 2 and "#" not in text and not _SEPARATOR.search(text):
+    if (
+        len(commands) < 2
+        and "#" not in text
+        and "|" not in text
+        and not _LIST_SEPARATOR.search(text)
+    ):
         return None
     if (
         not commands
@@ -126,12 +132,21 @@ def _compound_trigger(text: str, commands: list[str]) -> str | None:
         body = _SHELL_BODY.fullmatch(command)
         shell = _SHELL_MASK.sub(mask, body[2] if body else command)
         shell = _POLL_LOOP.sub("sleep 1", shell)
-        parts.extend(part for part in _SEPARATOR.split(shell) if part.strip())
+        # A filter only inherits the producer's class after a pipe, never after ||.
+        for pipeline in _LIST_SEPARATOR.split(shell):
+            parts.extend(
+                (part, index > 0) for index, part in enumerate(pipeline.split("|")) if part.strip()
+            )
     # Do not fall back to matching the original comment if only one command remains.
     if not parts or (len(parts) == 1 and not commented):
         return None
     waiting = False
-    for part in parts:
+    for part, piped in parts:
+        if piped:
+            if ">" in part or re.match(r"\s*(?:/(?:usr/)?bin/)?tee(?:\s|$)", part):
+                return "work"
+            if _OUTPUT_FILTER.match(part):
+                continue
         if _WAIT.search(part):
             waiting = True
         elif not _STATUS.search(part):
