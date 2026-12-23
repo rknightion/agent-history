@@ -135,9 +135,9 @@ Embeddings are off by default. When you enable them, `agent-history embed` sends
 
 The table is `[embedding]`. [Privacy and redaction](privacy.md) lists what is sent.
 
-For CLI `search`, `summaries` and `rules --similar`, a non-empty `AGENT_HISTORY_EMBED_ENV` selects its legacy provider file even when `[embedding]` is enabled. Otherwise, the CLI uses `[embedding]` when enabled. MCP searches use `[embedding]` when enabled, and the legacy file only when it is disabled. A missing or unusable legacy file does not make the CLI try `[embedding]`. A provider failure does not switch to another provider.
+For CLI `search`, `summaries` and `rules --similar`, a non-empty `AGENT_HISTORY_EMBED_ENV` selects its legacy provider file even when `[embedding]` is enabled. Otherwise, the CLI uses `[embedding]` when enabled. MCP searches use `[embedding]` when enabled, and the legacy file only when it is disabled. A missing or unusable legacy file, including one that cannot be read or decoded as UTF-8, does not make the CLI try `[embedding]`. A provider failure does not switch to another provider.
 
-Query embedding requests have a 3 second timeout. Configured providers must return a finite vector with exactly `1024` dimensions. The legacy provider uses the first `1024` dimensions and needs at least that many. If a request fails or returns an invalid vector, search falls back to BM25; `rules --similar` skips similarity narrowing.
+Query embedding requests have a 3 second timeout. Configured providers must return a finite vector with exactly `1024` dimensions. The legacy provider uses the first `1024` dimensions and needs at least that many. If the selected provider is unavailable, a request fails or returns an invalid vector, search falls back to BM25; `rules --similar` skips similarity narrowing.
 
 ## Enrichment
 

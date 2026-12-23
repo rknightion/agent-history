@@ -85,12 +85,14 @@ Most take `--since` with the `<N>h`, `<N>d` or `<N>w` form, and `--all` or `--ns
 | `user` | A human prompt, a queued prompt, or in a sub-agent a message from its parent. |
 | `model` | The previous model call, with no tool result or event in between. |
 | `work` | The result of an ordinary tool call. |
-| `status` | The result of a status look: a list or status call, or a shell command that only reads state. |
+| `status` | The result of a status look, such as a list or status call or a shell command classified as reading state. |
 | `wait` | The result of a wait that timed out or only slept. |
 | `event` | A wait that delivered something, or an event the harness injected. |
 | `noop` | The result of an empty or trivial command. |
 | `orchestrate` | The result of spawning or messaging an agent, or of arming a wake. |
 | `agent_msg` | A sub-agent completion notice. |
+
+Shell classification uses heuristics. For foreground shell calls from Claude Code, pi, OpenCode and Antigravity, a simple list of recognised test or build commands and recognised status or sleep steps is classified as `work`, for example `git status && just check`. Lists with other steps or shell syntax use whole-command rules, which can classify a command containing work as `status` or `wait`.
 
 A root whose calls are mostly `wait` and `status` is polling instead of waiting on events.
 
