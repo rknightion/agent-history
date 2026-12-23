@@ -196,6 +196,10 @@ NATIVE_TOOLS = [
     ("ask_question", {"Question": "which?"}, "DONE", "human", "human"),
     ("read_file", {"Path": "/tmp/a"}, "DONE", "work", "work"),
     ("run_command", {"CommandLine": "git status"}, "DONE", "status", "status"),
+    ("run_command", {"CommandLine": "git status && just check"}, "DONE", "work", "work"),
+    ("run_command", {"CommandLine": "just test; sleep 2"}, "DONE", "work", "work"),
+    ("run_command", {"CommandLine": "sleep 2; true"}, "DONE", "wait", "wait"),
+    ("run_command", {"CommandLine": "git status | head; just test"}, "DONE", "status", "status"),
     ("run_command", {"CommandLine": "sleep 10"}, "DONE", "wait", "wait"),
     # A poll that finished delivered something; a cancelled one only waited.
     ("run_command", {"CommandLine": "gh run watch 7"}, "DONE", "wait", "event"),
