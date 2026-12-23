@@ -1893,7 +1893,7 @@ FOREIGN = "33333333-3333-4333-8333-333333333333"
 
 
 def parse_named(tmp_path, stem: str, sids: list[str], batch_lines: int,
-                untimed: tuple[int, ...] = ()) -> MemStore:
+                untimed: tuple[int, ...] = (), *, state: dict | None = None) -> MemStore:
     path = tmp_path / f"{stem}.jsonl"
     path.write_text("".join(
         json.dumps({"type": "user", "sessionId": sid, "uuid": f"u-name-{n}",
@@ -1903,7 +1903,7 @@ def parse_named(tmp_path, stem: str, sids: list[str], batch_lines: int,
     store = MemStore()
     ctx_file = FileContext(str(path), f"claude-test/projects/-p/{stem}.jsonl", "claude-test",
                            "claude", "test", None, "main")
-    run_file(ClaudeParser, ctx_file, store, batch_lines=batch_lines)
+    run_file(ClaudeParser, ctx_file, store, batch_lines=batch_lines, state=state)
     return store
 
 
@@ -1938,6 +1938,35 @@ def test_fork_file_links_once_a_matching_record_has_a_timestamp(tmp_path, batch_
     assert links(store) == {(FORK_STEM, FORK_ORIGIN, "other", "sessionId_mismatch")}
     assert [r["ts"] for r in store.rows("session_continuation")] == [
         datetime(2026, 12, 1, 10, 0, 1, tzinfo=UTC)]
+
+
+@pytest.mark.parametrize("batch_lines", [1, 5000])
+@pytest.mark.parametrize("stem, intervening_sid, unrelated_sid", [
+    (SID, SID, FORK_ORIGIN),
+    (FORK_STEM, FORK_ORIGIN, SID),
+])
+def test_session_mismatch_links_once_on_later_timestamped_record(
+    tmp_path, batch_lines, stem, intervening_sid, unrelated_sid,
+):
+    store = parse_named(tmp_path, stem,
+                        [FOREIGN, intervening_sid, unrelated_sid, FOREIGN, FOREIGN, FOREIGN, unrelated_sid],
+                        batch_lines, untimed=(0, 3))
+    assert mismatches(store) == [1]
+    expected = {FOREIGN: datetime(2026, 12, 1, 10, 0, 4, tzinfo=UTC)}
+    if stem == FORK_STEM:
+        expected[FORK_ORIGIN] = datetime(2026, 12, 1, 10, 0, 1, tzinfo=UTC)
+    assert links(store) == {(stem, parent, "other", "sessionId_mismatch") for parent in expected}, (
+        "missing or incorrect continuation for the first mismatch"
+    )
+    assert {row["parent_uid"]: row["ts"] for row in store.rows("session_continuation")} == expected
+
+
+def test_session_mismatch_checkpoint_without_parent_does_not_guess(tmp_path):
+    # Older checkpoints record whether the two latches fired, but not which foreign ID was seen.
+    store = parse_named(tmp_path, FORK_STEM, [FOREIGN, FORK_ORIGIN], 1,
+                        state={"mismatch": True, "fork_linked": True})
+    assert mismatches(store) == []
+    assert links(store) == set()
 
 
 @pytest.mark.parametrize("stem", [
