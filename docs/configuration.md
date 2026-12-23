@@ -120,7 +120,7 @@ There are no implicit repository or home scan roots. The collector connects as a
 
 ## Embeddings
 
-Embeddings are off by default. When you enable them, `agent-history embed` sends message chunks to an external `/v1/embeddings` endpoint, and hybrid search sends your query text there.
+Embeddings are off by default. When you enable them, `agent-history embed` sends message chunks to an external `/v1/embeddings` endpoint. Query embedding uses the provider selected below.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -134,6 +134,10 @@ Embeddings are off by default. When you enable them, `agent-history embed` sends
 | `headers` | none | Extra request headers, as a table of strings. |
 
 The table is `[embedding]`. [Privacy and redaction](privacy.md) lists what is sent.
+
+For CLI `search`, `summaries` and `rules --similar`, a non-empty `AGENT_HISTORY_EMBED_ENV` selects its legacy provider file even when `[embedding]` is enabled. Otherwise, the CLI uses `[embedding]` when enabled. MCP searches use `[embedding]` when enabled, and the legacy file only when it is disabled. A missing or unusable legacy file does not make the CLI try `[embedding]`. A provider failure does not switch to another provider.
+
+Query embedding requests have a 3 second timeout. Configured providers must return a finite vector with exactly `1024` dimensions. The legacy provider uses the first `1024` dimensions and needs at least that many. If a request fails or returns an invalid vector, search falls back to BM25; `rules --similar` skips similarity narrowing.
 
 ## Enrichment
 
@@ -225,7 +229,7 @@ A root session whose first human prompt is automation gets `ah.session.launch_ki
 | `AGENT_HISTORY_INGEST_ENV` | `collect` | A file of PG variables for the `ah_ingest` role, used when no connection string is configured. |
 | `AGENT_HISTORY_MACHINE` | `collect` | Machine name. Overrides `collector.machine`. |
 | `AGENT_HISTORY_LITELLM_DSN` | `[litellm]` | Spend-log database connection string. |
-| `AGENT_HISTORY_EMBED_ENV` | legacy query embedding | A file that selects the legacy query-embedding provider. See [Privacy and redaction](privacy.md). |
+| `AGENT_HISTORY_EMBED_ENV` | legacy query embedding | Path to the legacy query-embedding provider file. See [Embeddings](#embeddings) for provider selection. |
 | `OTEL_*` | indexer and workers | Standard OpenTelemetry exporter settings. See [Telemetry and dashboards](telemetry.md). |
 
 ## Compose variables
