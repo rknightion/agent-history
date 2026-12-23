@@ -73,18 +73,18 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     ), located AS (
         -- Strip only a literal cd prefix, before masking quoted substitutions.
         SELECT body, regexp_replace(body,
-            $re$^(?:tools\.)?\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")[ \t]*(?:&&|;|\n)\s*(?=\S)$re$, '') AS command
+            $re$^(?:tools\.)?\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")(?:[ \t]|\\\n)*(?:&&|;|\n)(?:\s|\\\n)*(?=\S)$re$, '') AS command
         FROM bodies
     ), masked AS (
         -- Keep the path markers from eff_status_re inside quotes, not commands or separators.
-        -- Match word-start comments in the same pass, before splitting on separators.
-        SELECT shell, commented OR body <> command AS normalised FROM located CROSS JOIN LATERAL (
+        -- Remove comments and unquoted continuations before splitting on separators.
+        SELECT shell, discarded OR body <> command AS normalised FROM located CROSS JOIN LATERAL (
             SELECT string_agg(COALESCE(chunk[1], chunk[4], regexp_replace(chunk[2],
                        '(actions/runs|check-runs|pulls|state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)|.',
                        '\1_', 'g')), '' ORDER BY pos) AS shell,
-                   bool_or(chunk[3] IS NOT NULL) AS commented
+                   bool_or(chunk[3] IS NOT NULL) AS discarded
             FROM regexp_matches(command,
-                $re$([^'"\\#]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.#?)|((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|(.)$re$, 'g')
+                $re$([^'"\\#]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\[^\n]#?)|((?:^tools\.|(?<![^\s;|&()]))#[^\n]*|\\\n)|(.)$re$, 'g')
                 WITH ORDINALITY AS tokens(chunk, pos)
         ) AS masked_body
     ), pipelines AS (
@@ -147,7 +147,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                            THEN COALESCE(args ->> 'cmd', args ->> 'command', args ->> 'script', '')
                            ELSE input_text END AS command FROM n),
     e AS (SELECT c.*, ah.eff_cls_exec(command) AS exec_class,
-                 $re$^\s*sleep|;\s*sleep|until |while |^\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")[ \t]*(?:&&|;|\n)\s*sleep$re$ AS sleep_re
+                 $re$(?:^|;)(?:\s|\\\n)*sleep|until |while |^\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")(?:[ \t]|\\\n)*(?:&&|;|\n)(?:\s|\\\n)*sleep$re$ AS sleep_re
           FROM c)
     SELECT CASE
         WHEN agent = 'pi' THEN ah.eff_pi_result(tool_name, input_text, result_json)

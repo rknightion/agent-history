@@ -90,13 +90,14 @@ _SHELL_BODY = re.compile(
 # masking quotes so command substitutions and redirections remain work.
 _CD_PREFIX = re.compile(
     r"""^(?:tools\.)?\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")"""
-    r"[ \t]*(?:&&|;|\n)\s*(?=\S)"
+    r"(?:[ \t]|\\\n)*(?:&&|;|\n)(?:\s|\\\n)*(?=\S)"
 )
-_SLEEP_POLL = re.compile(r"^\s*sleep|;\s*sleep|until |while |" + _CD_PREFIX.pattern + "sleep")
+_SLEEP_POLL = re.compile(r"(?:^|;)(?:\s|\\\n)*sleep|until |while |" + _CD_PREFIX.pattern + "sleep")
 # Only a hash starting a shell word introduces a comment. Match it alongside
 # quoted and escaped text so quotes inside a comment cannot hide the next line.
+# Drop unquoted line continuations with comments, not as argument placeholders.
 _SHELL_MASK = re.compile(
-    r"""((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|'[^']*'|"(?:[^"\\]|\\.)*"|\\.#?""", re.DOTALL
+    r"""((?:^tools\.|(?<![^\s;|&()]))#[^\n]*|\\\n)|'[^']*'|"(?:[^"\\]|\\.)*"|\\.#?""", re.DOTALL
 )
 _POLL_LOOP = re.compile(
     r"\b(?:until\b.{0,200}?\bdo\b|while\b.{0,200}?\bsleep\b).*?\bdone\b", re.DOTALL
