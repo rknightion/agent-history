@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_history.efficiency import _compound_trigger, classify_agy
+from agent_history.efficiency import _SLEEP_POLL, _compound_trigger, classify_agy
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
 
@@ -301,7 +301,7 @@ EFFICIENCY_POLL_TARGETS = (
     ("ci", re.compile(r"gh run (watch|view)|gh pr checks|check-runs|actions/runs")),
     ("coderabbit", re.compile(r"coderabbit")),
     ("review_harness", re.compile(r"xreview|claude -p|claude --print|codex exec")),
-    ("sleep", re.compile(r"^\s*sleep|;\s*sleep|until |while ")),
+    ("sleep", _SLEEP_POLL),
     (
         "gate",
         re.compile(

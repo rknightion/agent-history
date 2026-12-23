@@ -70,15 +70,20 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     ), bodies AS (
         SELECT regexp_replace(c, $re$^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*\Z$re$, '\2') AS body
         FROM shells
+    ), located AS (
+        -- Strip only a literal cd prefix, before masking quoted substitutions.
+        SELECT body, regexp_replace(body,
+            $re$^(?:tools\.)?\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")[ \t]*(?:&&|;|\n)\s*(?=\S)$re$, '') AS command
+        FROM bodies
     ), masked AS (
         -- Keep the path markers from eff_status_re inside quotes, not commands or separators.
         -- Match word-start comments in the same pass, before splitting on separators.
-        SELECT shell, commented FROM bodies CROSS JOIN LATERAL (
+        SELECT shell, commented OR body <> command AS normalised FROM located CROSS JOIN LATERAL (
             SELECT string_agg(COALESCE(chunk[1], chunk[4], regexp_replace(chunk[2],
                        '(actions/runs|check-runs|pulls|state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)|.',
                        '\1_', 'g')), '' ORDER BY pos) AS shell,
                    bool_or(chunk[3] IS NOT NULL) AS commented
-            FROM regexp_matches(body,
+            FROM regexp_matches(command,
                 $re$([^'"\\#]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.#?)|((?:^tools\.|(?<![^\s;|&()]))#[^\n]*)|(.)$re$, 'g')
                 WITH ORDINALITY AS tokens(chunk, pos)
         ) AS masked_body
@@ -101,7 +106,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE
         WHEN t IS NULL OR t = '' THEN 'noop'
         WHEN (t ~ wait_re OR t ~ ah.eff_status_re())
-             AND (SELECT count(*) > 1 OR (count(*) = 1 AND EXISTS (SELECT FROM masked WHERE commented)) FROM parts) THEN
+             AND (SELECT count(*) > 1 OR (count(*) = 1 AND EXISTS (SELECT FROM masked WHERE normalised)) FROM parts) THEN
             (SELECT CASE WHEN bool_or(writes OR (part !~ wait_re AND part !~ ah.eff_status_re())) THEN 'work'
                          WHEN bool_or(part ~ wait_re) THEN 'wait' ELSE 'status' END FROM parts WHERE writes OR NOT output_filter)
         WHEN strpos(t, 'tools.') = 0 AND strpos(t, '$') = 0 AND length(t) < 80 THEN 'noop'
@@ -141,7 +146,9 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     c AS (SELECT n.*, CASE WHEN pg_input_is_valid(input_text, 'jsonb')
                            THEN COALESCE(args ->> 'cmd', args ->> 'command', args ->> 'script', '')
                            ELSE input_text END AS command FROM n),
-    e AS (SELECT c.*, ah.eff_cls_exec(command) AS exec_class FROM c)
+    e AS (SELECT c.*, ah.eff_cls_exec(command) AS exec_class,
+                 $re$^\s*sleep|;\s*sleep|until |while |^\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")[ \t]*(?:&&|;|\n)\s*sleep$re$ AS sleep_re
+          FROM c)
     SELECT CASE
         WHEN agent = 'pi' THEN ah.eff_pi_result(tool_name, input_text, result_json)
         WHEN agent = 'codex' THEN CASE
@@ -175,7 +182,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
             WHEN agent = 'opencode' AND tool = 'shell' THEN CASE
                 WHEN ah.eff_truthy(args -> 'background') THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN
-                    CASE WHEN lower(COALESCE(args ->> 'command', '')) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                    CASE WHEN lower(COALESCE(args ->> 'command', '')) ~ sleep_re
                          THEN 'wait'
                          WHEN ah.eff_truthy(result -> 'metadata' -> 'timeout') THEN 'wait' ELSE 'event' END
                 ELSE ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) END
@@ -194,7 +201,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                 WHEN result ->> 'status' = 'RUNNING' THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
                                                       THEN args ->> 'CommandLine' ELSE '' END) = 'wait' THEN
-                    CASE WHEN lower(args ->> 'CommandLine') ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                    CASE WHEN lower(args ->> 'CommandLine') ~ sleep_re
                          THEN 'wait'
                          WHEN result ->> 'status' = 'CANCELED' THEN 'wait' ELSE 'event' END
                 ELSE ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'CommandLine') = 'string'
@@ -202,7 +209,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
             WHEN tool = 'Bash' THEN CASE
                 WHEN ah.eff_truthy(args -> 'run_in_background') THEN 'work'
                 WHEN ah.eff_cls_exec('tools.' || COALESCE(args ->> 'command', '')) = 'wait' THEN
-                    CASE WHEN lower(COALESCE(args ->> 'command', '')) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                    CASE WHEN lower(COALESCE(args ->> 'command', '')) ~ sleep_re
                          THEN 'wait'
                          WHEN ah.eff_truthy(result -> 'interrupted') OR ah.eff_truthy(result -> 'timedOutAfterMs')
                                    OR ah.eff_truthy(result -> 'backgroundTaskId') THEN 'wait' ELSE 'event' END

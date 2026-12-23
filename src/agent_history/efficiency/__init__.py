@@ -86,6 +86,13 @@ def _object(value: Any) -> dict[str, Any]:
 _SHELL_BODY = re.compile(
     r"""^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*$""", re.DOTALL
 )
+# Only a literal directory followed by another command is setup. Match before
+# masking quotes so command substitutions and redirections remain work.
+_CD_PREFIX = re.compile(
+    r"""^(?:tools\.)?\s*cd[ \t]+(?:--[ \t]+)?(?:[\w./~+-]+|'[^']+'|"[^"$`\\]+")"""
+    r"[ \t]*(?:&&|;|\n)\s*(?=\S)"
+)
+_SLEEP_POLL = re.compile(r"^\s*sleep|;\s*sleep|until |while |" + _CD_PREFIX.pattern + "sleep")
 # Only a hash starting a shell word introduces a comment. Match it alongside
 # quoted and escaped text so quotes inside a comment cannot hide the next line.
 _SHELL_MASK = re.compile(
@@ -116,12 +123,12 @@ def _compound_trigger(text: str, commands: list[str]) -> str | None:
         return None  # Code-mode statements, not a shell list.
     if not (_WAIT.search(text) or _STATUS.search(text)):
         return None
-    commented = False
+    normalised = False
 
     def mask(match: re.Match[str]) -> str:
-        nonlocal commented
+        nonlocal normalised
         if match[1]:
-            commented = True
+            normalised = True
             return ""
         return _QUOTED_PATH.sub(r"\1_", match[0])
 
@@ -130,15 +137,17 @@ def _compound_trigger(text: str, commands: list[str]) -> str | None:
         if commands:
             command = command.replace(r"\"", '"')
         body = _SHELL_BODY.fullmatch(command)
-        shell = _SHELL_MASK.sub(mask, body[2] if body else command)
+        command, selected = _CD_PREFIX.subn("", body[2] if body else command)
+        normalised = normalised or bool(selected)
+        shell = _SHELL_MASK.sub(mask, command)
         shell = _POLL_LOOP.sub("sleep 1", shell)
         # A filter only inherits the producer's class after a pipe, never after ||.
         for pipeline in _LIST_SEPARATOR.split(shell):
             parts.extend(
                 (part, index > 0) for index, part in enumerate(pipeline.split("|")) if part.strip()
             )
-    # Do not fall back to matching the original comment if only one command remains.
-    if not parts or (len(parts) == 1 and not commented):
+    # Do not fall back to matching discarded text if only one command remains.
+    if not parts or (len(parts) == 1 and not normalised):
         return None
     waiting = False
     for part, piped in parts:
@@ -190,7 +199,7 @@ def classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str
         kind = classify_exec("tools." + command)
         if kind != "wait":
             return kind
-        if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+        if _SLEEP_POLL.search(command.lower()):
             return "wait"
         return "wait" if output.get("status") == "CANCELED" else "event"
     return None
@@ -271,7 +280,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             kind = classify_exec("tools." + command)
             if kind != "wait":
                 return kind
-            if re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+            if _SLEEP_POLL.search(command.lower()):
                 return "wait"
             metadata = output.get("metadata")
             return "wait" if isinstance(metadata, dict) and metadata.get("timeout") else "event"
@@ -295,7 +304,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                 return "work"
             kind = classify_exec("tools." + str(args.get("command") or ""))
             command = str(args.get("command") or "")
-            if kind == "wait" and re.search(r"^\s*sleep|;\s*sleep|until |while ", command.lower()):
+            if kind == "wait" and _SLEEP_POLL.search(command.lower()):
                 return "wait"
             return (
                 "event"
