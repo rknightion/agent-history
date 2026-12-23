@@ -45,6 +45,8 @@ Metrics come from collectors that run inside the periodic indexer (`index --ever
 
 Collection starts only when the `otel` extra is installed and a metrics endpoint is set. A one-shot `index` never collects. Set `[exporter] state_dir` to a writable directory: it holds the counter offsets and efficiency state that keep counters correct across restarts. If collection cannot start, the indexer keeps indexing, prints `metric collection disabled (config)` and emits a `telemetry.configuration.invalid` log. The `agent-history-metrics-stale` alert rule catches a collection that is absent or no longer completes runs.
 
+If a metric instrument cannot be registered, export keeps the last successfully published snapshot, or has no samples if none has been published. The indexer retries registration when the instrument appears in a later collection and publishes the current snapshot once all its instruments are registered. The failure emits `telemetry.export.failed` when log export is enabled.
+
 By default the collectors are `archive`, `catalogue`, `runs`, `efficiency` and `self`. Of these, `efficiency` reads transcript contents from the configured sources to classify model calls. Archive collection reads file metadata and receipts, and catalogue collection reads database aggregates. Neither reads transcript content. To run without the `efficiency` collector, set `[exporter] collectors` explicitly, for example `["archive", "catalogue", "self"]`.
 
 The catalogue collector runs its cheap sections on every refresh. The table-scanning sections (sources, lag, parse issues, links, embedding counts and loop health) recompute only when a table they read has changed, at most once every 60 seconds, and in any case after 15 minutes. A value can lag a committed change by about a minute, and by 15 minutes at worst.
@@ -94,7 +96,7 @@ Logs are a small set of fixed events, not a copy of the worker output. Each has 
 | `worker.pass.failed` | ERROR | A pass failed. |
 | `outbound.call.failed` | ERROR | An outbound call failed, with a bounded category and any HTTP status. |
 | `telemetry.configuration.invalid` | WARN | The telemetry or collection configuration is invalid. |
-| `telemetry.export.failed` | ERROR | A metric family could not be exported. |
+| `telemetry.export.failed` | ERROR | A metric family was rejected or metric publication failed. |
 
 Worker console output still goes to standard output and error. It is not duplicated into OTLP.
 
