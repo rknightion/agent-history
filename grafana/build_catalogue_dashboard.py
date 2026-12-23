@@ -127,6 +127,7 @@ PUBLIC_REPOS = [
     "rknightion/meraki-dashboard-exporter",
     "rknightion/meraki-dashboard-ha",
     "rknightion/mq-exporter-dist",
+    "rknightion/openbao-plugin-secrets-cloudflare",
     "rknightion/openbao-plugin-secrets-github",
     "rknightion/openbao-plugin-secrets-grafana",
     "rknightion/opentelemetry-demo",
