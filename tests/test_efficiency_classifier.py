@@ -18,8 +18,22 @@ COMMENT_CASES = [
     ("git status -- ${#path}; just check", "work"),
 ]
 
+PIPELINE_CASES = [
+    ("git status | head -20", "status"),
+    ("ps aux | grep worker", "status"),
+    ("sleep 2; git status | head -20", "wait"),
+    ('cat "state-result" | grep "sleep 2" | head -1 # poll', "status"),
+    ("git status | grep 'sleep 2'", "status"),
+    ("git status || head -20", "work"),
+    ("git status; grep worker", "work"),
+    ("git status | tee snapshot | head -1", "work"),
+    ("git status | head -20 > snapshot", "work"),
+    ("just check | head -20; git status", "work"),
+    ("git status | head -20 && just check", "work"),
+]
+
 COMPOUND_CASES = [
-    *(("tools." + command, expected) for command, expected in COMMENT_CASES),
+    *(("tools." + command, expected) for command, expected in COMMENT_CASES + PIPELINE_CASES),
     ("git status && just check", "work"),
     ('{"cmd": "sleep 2; just check"}', "work"),
     ("tools.wait({}); text(r)", "wait"),
@@ -55,6 +69,11 @@ def test_compound_exec(command, expected):
 
 @pytest.mark.parametrize("command,expected", COMMENT_CASES)
 def test_bash_comments(command, expected):
+    assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
+
+
+@pytest.mark.parametrize("command,expected", PIPELINE_CASES)
+def test_bash_pipelines(command, expected):
     assert classify_tool_result("claude", "Bash", {"command": command}, {}) == expected
 
 
