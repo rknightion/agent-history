@@ -1,3 +1,3 @@
 """agent-history: a ParadeDB catalogue of Claude Code, Codex and pi agent transcripts."""
 
-__version__ = "0.30.2"
+__version__ = "0.30.3"
