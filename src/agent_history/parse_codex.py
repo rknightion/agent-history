@@ -142,6 +142,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any, TypedDict, cast
 
+from ._time_bounds import TimeBounds
 from .common import (
     BOUNDED_STATE_SECONDS,
     artifact_kind,
@@ -543,10 +544,8 @@ class CodexParser:
         self.s.update(state or {})
         self._types: dict[tuple[str, str], tuple[int, str | None, datetime | None]] = {}
         self._unknown: dict[str, int] = {}
-        self._first: datetime | None = None
-        self._last: datetime | None = None
-        self._first_human: datetime | None = None
-        self._last_human: datetime | None = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         self._touched = False
 
     # --- protocol -----------------------------------------------------------------------------
@@ -648,10 +647,11 @@ class CodexParser:
             rows.append(ParseIssueRow(offset, "unknown_type", None, detail))
         self._types, self._unknown = {}, {}
         if key is not None and self._touched:
-            rows.append(SessionRow(session=key, first_event_at=self._first, last_event_at=self._last,
-                                   first_human_at=self._first_human, last_human_at=self._last_human,
+            rows.append(SessionRow(session=key, first_event_at=self._events.first, last_event_at=self._events.last,
+                                   first_human_at=self._humans.first, last_human_at=self._humans.last,
                                    inherited_skipped=self.s["inherited"]))
-        self._first = self._last = self._first_human = self._last_human = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         self._touched = False
         rows.extend(self._prune())
         return rows
@@ -694,18 +694,7 @@ class CodexParser:
         self._touched = True
         if ts is None:
             return
-        if self._first is None or ts < self._first:
-            self._first = ts
-        if self._last is None or ts > self._last:
-            self._last = ts
-
-    def _human(self, ts: datetime | None) -> None:
-        if ts is None:
-            return
-        if self._first_human is None or ts < self._first_human:
-            self._first_human = ts
-        if self._last_human is None or ts > self._last_human:
-            self._last_human = ts
+        self._events.include(ts)
 
     def _skip(self, rtype: str, ptype: str, payload: dict[str, Any]) -> None:
         """A replayed record: count it and keep the running token total as the fork baseline."""
@@ -1130,8 +1119,8 @@ class CodexParser:
             )
         if human:
             origin = prompt_origin(human)
-            if origin != "automation":
-                self._human(ts)
+            if origin != "automation" and ts is not None:
+                self._humans.include(ts)
             if origin not in ("launch_message", "automation") and (skill or SKILL_INVOKE_RE.match(human)):
                 origin = "skill"
             rows.append(

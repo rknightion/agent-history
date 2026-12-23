@@ -25,6 +25,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
 from typing import Any, ClassVar
 
+from ._time_bounds import TimeBounds
 from .common import (
     BOUNDED_STATE_SECONDS,
     artifact_kind,
@@ -793,8 +794,7 @@ class _Base:
         self.s: dict[str, Any] = {"sid": None, "last_iso": None}
         self.s.update(state or {})
         self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
-        self._first: datetime | None = None
-        self._last: datetime | None = None
+        self._events = TimeBounds()
         self._touched = False
 
     def state(self) -> dict[str, Any]:
@@ -818,10 +818,7 @@ class _Base:
         if ts is None:
             return
         self._touched = True
-        if self._first is None or ts < self._first:
-            self._first = ts
-        if self._last is None or ts > self._last:
-            self._last = ts
+        self._events.include(ts)
 
     def _envelope(
         self, record: dict[str, Any], pos: LinePos
@@ -1053,8 +1050,7 @@ class OpenCodeParser(_Base):
             ("mcp_pending", []),
         ):
             self.s.setdefault(name, default)
-        self._first_human: datetime | None = None
-        self._last_human: datetime | None = None
+        self._humans = TimeBounds()
         self._prev: list[Any] | None = None
         self._mark: tuple[str | None, str | None] | None = None
 
@@ -1114,13 +1110,14 @@ class OpenCodeParser(_Base):
             rows.append(
                 SessionRow(
                     session=self._key(),
-                    first_event_at=self._first,
-                    last_event_at=self._last,
-                    first_human_at=self._first_human,
-                    last_human_at=self._last_human,
+                    first_event_at=self._events.first,
+                    last_event_at=self._events.last,
+                    first_human_at=self._humans.first,
+                    last_human_at=self._humans.last,
                 )
             )
-        self._first = self._last = self._first_human = self._last_human = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         self._touched = False
         self._prune()
         return rows
@@ -1148,12 +1145,6 @@ class OpenCodeParser(_Base):
                 : len(spawns) - SPAWNS_MAX
             ]:
                 del spawns[child]
-
-    def _human(self, ts: datetime) -> None:
-        if self._first_human is None or ts < self._first_human:
-            self._first_human = ts
-        if self._last_human is None or ts > self._last_human:
-            self._last_human = ts
 
     def _msg(
         self,
@@ -1351,7 +1342,7 @@ class OpenCodeParser(_Base):
         else:
             origin = prompt_origin(text)
             if origin != "automation":
-                self._human(ts)
+                self._humans.include(ts)
             rows.append(
                 self._msg(
                     mid,
