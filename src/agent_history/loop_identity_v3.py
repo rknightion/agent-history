@@ -17,6 +17,8 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import _loop_identity_store
+
 CLOSEOUT_HEADER = re.compile(
     r"# Closeout: ([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?) (loop[0-9]+) · Charter: ([0-9a-f]{64})"
 )
@@ -599,24 +601,10 @@ def refresh_completion(conn, projected: Mapping[str, Projection] | None = None) 
 
 def refresh_identity(conn, projected: Mapping[str, Projection] | None = None) -> None:
     """Compatibility: goal_sha256 holds the v3 charter digest, not a new redundant column."""
-    from .loops import REPO_FALLBACK_SQL
-
     if projected is None:
         projected = projections(conn)
     for uid, value in projected.items():
         fields = value.fields
-        conn.execute(
-            "UPDATE ah.loops l SET repo=v.repo,loop=%s,goal_sha256=%s "
-            "FROM (SELECT COALESCE(%s," + REPO_FALLBACK_SQL + ") AS repo) v "
-            "WHERE l.launch_uid=%s AND (l.repo,l.loop,l.goal_sha256) IS DISTINCT FROM "
-            "(v.repo,%s,%s)",
-            (
-                fields["loop"],
-                fields["goal_sha256"],
-                fields["repo"],
-                uid,
-                uid,
-                fields["loop"],
-                fields["goal_sha256"],
-            ),
+        _loop_identity_store.write_identity(
+            conn, uid, repo=fields["repo"], loop=fields["loop"], goal_sha256=fields["goal_sha256"]
         )

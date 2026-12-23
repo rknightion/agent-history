@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from . import _loop_identity_store
 from .loop_identity_v3 import (
     EMPTY_ALIASES_SHA,
     ORIGIN,
@@ -588,20 +589,14 @@ def refresh_completion(conn, projected: Mapping[str, RunProjection]) -> None:
 
 def refresh_identity(conn, projected: Mapping[str, RunProjection]) -> None:
     """Repository and run name for projected runs; the checkout fallback fills an unknown repository."""
-    from .loops import REPO_FALLBACK_SQL
-
     for uid, value in projected.items():
         name = conn.execute(
             "SELECT goal_path FROM ah.loop_run WHERE launch_uid=%s", (uid,)
         ).fetchone()
         place = document(name[0]) if name else None
         label = place[1] if place else None
-        conn.execute(
-            "UPDATE ah.loops l SET repo=v.repo,loop=%s,goal_sha256=NULL "
-            "FROM (SELECT COALESCE(%s," + REPO_FALLBACK_SQL + ") AS repo) v "
-            "WHERE l.launch_uid=%s AND (l.repo,l.loop,l.goal_sha256) IS DISTINCT FROM "
-            "(v.repo,%s,NULL)",
-            (label, value.repo, uid, uid, label),
+        _loop_identity_store.write_identity(
+            conn, uid, repo=value.repo, loop=label, goal_sha256=None
         )
 
 
