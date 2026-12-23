@@ -31,8 +31,6 @@ from .common import (
     as_int,
     as_str,
     cmd_verb,
-    git_event_extras,
-    git_from_output,
     git_ops_from_command,
     json_size,
     linked_paths,
@@ -40,6 +38,7 @@ from .common import (
     prompt_origin,
     ssh_target,
 )
+from .git_events import shell_git_event_rows
 from .model import (
     ArtifactRow,
     AttachmentRow,
@@ -47,7 +46,6 @@ from .model import (
     ContinuationRow,
     FileContext,
     FileTouchRow,
-    GitEventRow,
     LinePos,
     LlmCallRow,
     MessageRow,
@@ -1006,87 +1004,25 @@ class _Base:
                     detail={"hash": part["hash"]} if part.get("hash") else None,
                 )
             )
-        if name in SHELL_TOOLS and settled:
+        if name in SHELL_TOOLS and settled and outcome.get("outcome") == "ok":
+            shell_args = _obj(args)
+            cwd = (
+                as_str(shell_args.get("workdir"))
+                or as_str(shell_args.get("cwd"))
+                or self.s.get("cwd")
+            )
+            command = as_str(shell_args.get("command")) or ""
             rows.extend(
-                self._git(
-                    call_id,
-                    _obj(args),
-                    output or "",
-                    outcome.get("outcome") == "ok",
-                    ended or ts,
-                    pos,
-                    turn,
-                )
-            )
-        return rows
-
-    def _git(
-        self,
-        call_id: str,
-        args: dict[str, Any],
-        output: str,
-        ok: bool,
-        ts: datetime,
-        pos: LinePos,
-        turn: str | None,
-    ) -> list[Row]:
-        """The same commit and push extraction as a Claude Bash call: output lines, then the command."""
-        if not ok:
-            return []
-        key = self._key()
-        cwd = as_str(args.get("workdir")) or as_str(args.get("cwd")) or self.s.get("cwd")
-        rows: list[Row] = []
-        commits, pushes = git_from_output(output)
-        command = as_str(args.get("command")) or ""
-        op = "cherry_pick" if "cherry-pick" in command else "commit"
-        for branch, sha in commits:
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:commit:{sha[:7]}",
-                    key,
-                    ts,
-                    op,
-                    "output_regex",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
-                    branch,
-                    sha[:12],
-                )
-            )
-        for _old, new, _src, dst in pushes:
-            branch = dst.removeprefix("refs/heads/")
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:push:{branch}",
-                    key,
-                    ts,
-                    "push",
-                    "output_regex",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
-                    branch,
-                    new[:12],
-                )
-            )
-        for extra, n in git_event_extras(git_ops_from_command(command), len(commits), len(pushes)):
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:{'push' if extra == 'push' else 'commit'}:cmd{n}",
-                    key,
-                    ts,
-                    extra,
-                    "command",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
+                shell_git_event_rows(
+                    session=key,
+                    call_uid=call_id,
+                    ts=ended or ts,
+                    byte_offset=pos.byte_offset,
+                    turn_key=turn,
+                    cwd=cwd,
+                    output=output or "",
+                    ops=git_ops_from_command(command),
+                    output_commit_op="cherry_pick" if "cherry-pick" in command else "commit",
                 )
             )
         return rows

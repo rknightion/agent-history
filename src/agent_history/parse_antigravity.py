@@ -32,8 +32,6 @@ from .common import (
     as_int,
     as_str,
     cmd_verb,
-    git_event_extras,
-    git_from_output,
     git_ops_from_command,
     json_size,
     linked_paths,
@@ -41,6 +39,7 @@ from .common import (
     prompt_origin,
     ssh_target,
 )
+from .git_events import shell_git_event_rows
 from .model import UPDATE as LATEST
 from .model import (
     ArtifactRow,
@@ -49,7 +48,6 @@ from .model import (
     ContinuationRow,
     FileContext,
     FileTouchRow,
-    GitEventRow,
     LinePos,
     LlmCallRow,
     MessageRow,
@@ -933,71 +931,17 @@ class AntigravityParser:
                         )
                     )
         if name in SHELL_TOOLS and outcome == "ok":
-            rows.extend(self._git(call_id, step, output, ops, ts, pos, turn))
-        return rows
-
-    def _git(
-        self,
-        call_id: str,
-        step: dict[str, Any],
-        output: str,
-        ops: list[str],
-        ts: datetime,
-        pos: LinePos,
-        turn: str | None,
-    ) -> list[Row]:
-        """The same commit and push extraction as a Claude Bash call: output lines, then the command."""
-        cwd = self._cwd()
-        rows: list[Row] = []
-        commits, pushes = git_from_output(output)
-        for branch, sha in commits:
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:commit:{sha[:7]}",
-                    self.key,
-                    ts,
-                    "commit",
-                    "output_regex",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
-                    branch,
-                    sha[:12],
-                )
-            )
-        for _old, new, _src, dst in pushes:
-            branch = dst.removeprefix("refs/heads/")
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:push:{branch}",
-                    self.key,
-                    ts,
-                    "push",
-                    "output_regex",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
-                    branch,
-                    new[:12],
-                )
-            )
-        for extra, n in git_event_extras(ops, len(commits), len(pushes)):
-            rows.append(
-                GitEventRow(
-                    AGENT,
-                    f"{call_id}:{'push' if extra == 'push' else 'commit'}:cmd{n}",
-                    self.key,
-                    ts,
-                    extra,
-                    "command",
-                    pos.byte_offset,
-                    turn,
-                    call_id,
-                    cwd,
+            rows.extend(
+                shell_git_event_rows(
+                    session=self.key,
+                    call_uid=call_id,
+                    ts=ts,
+                    byte_offset=pos.byte_offset,
+                    turn_key=turn,
+                    cwd=self._cwd(),
+                    output=output,
+                    ops=ops,
+                    output_commit_op="commit",
                 )
             )
         return rows
