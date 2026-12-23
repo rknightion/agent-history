@@ -1,5 +1,7 @@
 ---
 description: Reference for the agent-history configuration file, connection settings, environment variables and Compose variables, with every key's default.
+kind: reference
+reader: operator
 ---
 
 # Configuration

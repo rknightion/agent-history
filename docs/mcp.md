@@ -1,5 +1,7 @@
 ---
 description: Run the read-only agent-history MCP server over stdio, register it with an agent, and see each tool, its arguments, its limits and its database role checks.
+kind: reference
+reader: integrator
 ---
 
 # MCP server
