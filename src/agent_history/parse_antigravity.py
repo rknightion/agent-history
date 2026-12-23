@@ -27,6 +27,7 @@ from pathlib import PurePosixPath
 from typing import Any, ClassVar
 from urllib.parse import unquote, urlparse
 
+from ._time_bounds import TimeBounds
 from .common import (
     artifact_kind,
     as_int,
@@ -268,10 +269,8 @@ class AntigravityParser:
         self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
         self._touched = False
         self._fork_seen: tuple[int, datetime | None] | None = None
-        self._first: datetime | None = None
-        self._last: datetime | None = None
-        self._first_human: datetime | None = None
-        self._last_human: datetime | None = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
 
     # --- protocol -----------------------------------------------------------------------------
 
@@ -359,14 +358,18 @@ class AntigravityParser:
                     cli_version_last=self.s["version"],
                     entrypoint="antigravity",
                     model_provider=model_provider(self.s["model"]),
-                    first_event_at=self._first,
-                    last_event_at=self._last,
-                    first_human_at=self._first_human,
-                    last_human_at=self._last_human,
+                    first_event_at=self._events.first,
+                    last_event_at=self._events.last,
+                    first_human_at=self._humans.first,
+                    last_human_at=self._humans.last,
                 )
             )
             if not self.reparse and self.fork_origin is not None and not self.s["fork_linked"]:
-                when = self._first or (self._fork_seen[1] if self._fork_seen else None) or fallback
+                when = (
+                    self._events.first
+                    or (self._fork_seen[1] if self._fork_seen else None)
+                    or fallback
+                )
                 if when is not None:
                     fork_offset = self._fork_seen[0] if self._fork_seen else 0
                     rows.append(
@@ -384,7 +387,8 @@ class AntigravityParser:
                     self.s["fork_linked"] = True
         self._touched = False
         self._fork_seen = None
-        self._first = self._last = self._first_human = self._last_human = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         return rows
 
     # --- helpers ------------------------------------------------------------------------------
@@ -406,18 +410,6 @@ class AntigravityParser:
             self._types[(kind, sub)] = (1, ",".join(sorted(body.keys())), ts)
         else:
             self._types[(kind, sub)] = (entry[0] + 1, entry[1], ts or entry[2])
-
-    def _seen(self, ts: datetime) -> None:
-        if self._first is None or ts < self._first:
-            self._first = ts
-        if self._last is None or ts > self._last:
-            self._last = ts
-
-    def _human(self, ts: datetime) -> None:
-        if self._first_human is None or ts < self._first_human:
-            self._first_human = ts
-        if self._last_human is None or ts > self._last_human:
-            self._last_human = ts
 
     def _msg(
         self,
@@ -495,7 +487,7 @@ class AntigravityParser:
             )
             return rows
         self.s["last_iso"] = max(self.s["last_iso"] or "", ts.isoformat())
-        self._seen(ts)
+        self._events.include(ts)
         uid = f"{self.sid}:{index}"
         if index == 0 and kind == "SYSTEM_MESSAGE":
             parsed = parse_message(step.get("content"))
@@ -560,7 +552,7 @@ class AntigravityParser:
         text = match.group(1) if match else content
         origin = prompt_origin(text)
         if origin != "automation":
-            self._human(ts)
+            self._humans.include(ts)
         self._open_turn(rows, uid, "human", ts, pos)
         rows.append(
             self._msg(uid, ts, "user", "human_prompt", text, pos, "USER_INPUT", origin=origin)

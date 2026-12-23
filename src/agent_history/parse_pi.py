@@ -100,6 +100,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+from ._time_bounds import TimeBounds
 from .common import (
     BOUNDED_STATE_SECONDS,
     artifact_kind,
@@ -534,10 +535,8 @@ class PiParser:
         self.lin = lineage(ctx.rel_path)
         self._types: dict[tuple[str, str], tuple[int, str, datetime | None]] = {}
         self._unknown: dict[str, int] = {}
-        self._first: datetime | None = None
-        self._last: datetime | None = None
-        self._first_human: datetime | None = None
-        self._last_human: datetime | None = None
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         self._touched = False
 
     # --- protocol -----------------------------------------------------------------------------
@@ -653,9 +652,10 @@ class PiParser:
         self._types, self._unknown = {}, {}
         key = self._key()
         if key is not None and self._touched:
-            rows.append(SessionRow(session=key, first_event_at=self._first, last_event_at=self._last,
-                                   first_human_at=self._first_human, last_human_at=self._last_human))
-        self._first = self._last = self._first_human = self._last_human = None
+            rows.append(SessionRow(session=key, first_event_at=self._events.first, last_event_at=self._events.last,
+                                   first_human_at=self._humans.first, last_human_at=self._humans.last))
+        self._events = TimeBounds()
+        self._humans = TimeBounds()
         self._touched = False
         rows.extend(self._prune())
         return rows
@@ -678,16 +678,7 @@ class PiParser:
 
     def _seen(self, ts: datetime) -> None:
         self._touched = True
-        if self._first is None or ts < self._first:
-            self._first = ts
-        if self._last is None or ts > self._last:
-            self._last = ts
-
-    def _human(self, ts: datetime) -> None:
-        if self._first_human is None or ts < self._first_human:
-            self._first_human = ts
-        if self._last_human is None or ts > self._last_human:
-            self._last_human = ts
+        self._events.include(ts)
 
     def _prune(self) -> list[Row]:
         rows: list[Row] = []
@@ -832,7 +823,7 @@ class PiParser:
         else:
             if human or not injections:
                 if prompt_origin(human) != "automation":
-                    self._human(ts)
+                    self._humans.include(ts)
                 rows.append(
                     self._msg(
                         uid,
