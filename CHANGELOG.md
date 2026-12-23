@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.30.2](https://github.com/rknightion/agent-history/compare/v0.30.1...v0.30.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **dashboards:** keep openbao-plugin-secrets-grafana readable in presentation mode ([#470](https://github.com/rknightion/agent-history/issues/470)) ([8f97287](https://github.com/rknightion/agent-history/commit/8f97287a5c221b1d0557b49d22e585d1a145712d))
+* price the bare deepseek-flash model id ([#456](https://github.com/rknightion/agent-history/issues/456)) ([408545f](https://github.com/rknightion/agent-history/commit/408545fa0d8275770ce40d63094aaeaf8b65b957))
+* **pricing:** price gemini-helium-high ([#449](https://github.com/rknightion/agent-history/issues/449)) ([640f46c](https://github.com/rknightion/agent-history/commit/640f46c878168baed2cfee7e19c1297c2bca9b3e))
+* show similar-prompt rates in rules --similar ([#455](https://github.com/rknightion/agent-history/issues/455)) ([6aecc9a](https://github.com/rknightion/agent-history/commit/6aecc9a4cb1402e167dee144c693c08bdcbd2b72))
+
+
+### Documentation
+
+* add the documentation review rule to AGENTS.md ([#462](https://github.com/rknightion/agent-history/issues/462)) ([b00e1f1](https://github.com/rknightion/agent-history/commit/b00e1f18539cf3fe2f8470b3bfc10dbe98212603))
+* refresh documentation for changes since 65abc45582c4 ([#471](https://github.com/rknightion/agent-history/issues/471)) ([f1b89a8](https://github.com/rknightion/agent-history/commit/f1b89a8bd95c7a376756572f8fe90cdde90d13a3))
+* refresh documentation for changes since f1129664fc40 ([#458](https://github.com/rknightion/agent-history/issues/458)) ([65abc45](https://github.com/rknightion/agent-history/commit/65abc45582c40368ce6c07824a301dc887953d2c))
+* refresh documentation for changes since v0.30.1 ([#451](https://github.com/rknightion/agent-history/issues/451)) ([f112966](https://github.com/rknightion/agent-history/commit/f1129664fc40de6863bdad107b7b27cfdce9a838))
+
 ## [0.30.1](https://github.com/rknightion/agent-history/compare/v0.30.0...v0.30.1) (2026-12-22)
 
 
