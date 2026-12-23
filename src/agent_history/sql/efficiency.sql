@@ -70,10 +70,18 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     ), bodies AS (
         SELECT regexp_replace(c, $re$^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*\Z$re$, '\2') AS body
         FROM shells
+    ), masked AS (
+        -- Keep the path markers from eff_status_re inside quotes, not commands or separators.
+        SELECT (SELECT string_agg(COALESCE(chunk[1], chunk[3], regexp_replace(chunk[2],
+                    '(actions/runs|check-runs|pulls|state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)|.',
+                    '\1_', 'g')), '' ORDER BY pos)
+                FROM regexp_matches(body, $re$([^'"\\]+)|('[^']*'|"(?:[^"\\]|\\.)*"|\\.)|(.)$re$, 'g')
+                     WITH ORDINALITY AS tokens(chunk, pos)) AS shell
+        FROM bodies
     ), parts AS (
-        -- Like Python, protect quoted arguments and treat each retry loop as a single wait.
-        SELECT part FROM bodies CROSS JOIN LATERAL regexp_split_to_table(
-            regexp_replace(regexp_replace(body, $re$'[^']*'|"(?:[^"\\]|\\.)*"|\\.$re$, '_', 'g'),
+        -- Treat each retry loop as a single wait.
+        SELECT part FROM masked CROSS JOIN LATERAL regexp_split_to_table(
+            regexp_replace(shell,
                 '\y(?:until\y.{0,200}?\ydo\y|while\y.{0,200}?\ysleep\y).*?\ydone\y', 'sleep 1', 'g'),
             '&&|[;|\n]') part WHERE part ~ '\S'
     ), rules AS (

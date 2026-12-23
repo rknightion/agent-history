@@ -17,10 +17,12 @@ _WAIT = re.compile(
     r"|gh run watch|--watch\b|\buntil\b[^\n]{0,200}\bdo\b|while [^\n]{0,200}sleep|timeout \d+ .*(tail -f|wait)",
     re.DOTALL,
 )
+_API_PATH = r"actions/runs|check-runs|pulls"
+_FILE_PATH = r"state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d"
 _STATUS = re.compile(
-    r"gh (run|pr) (view|list|checks|status)|gh api [^\n]*(actions/runs|check-runs|pulls)"
+    rf"gh (run|pr) (view|list|checks|status)|gh api [^\n]*({_API_PATH})"
     r"|git (fetch|log|status|rev-parse|ls-remote|worktree list)|backlog task (list|view)|list_agents"
-    r"|\b(cat|tail|head|sed -n|wc)\b[^\n]{0,160}(state-|report-|outcomes-|\.notified|\.claim|lane|loop\d|wave\d)"
+    rf"|\b(cat|tail|head|sed -n|wc)\b[^\n]{{0,160}}({_FILE_PATH})"
     r"|\bps\b|pgrep|curr_time",
     re.DOTALL,
 )
@@ -82,10 +84,14 @@ def _object(value: Any) -> dict[str, Any]:
 # Match shell lists, not separators in arguments. Keep retry loops as one poll,
 # but inspect commands after `done`. Never evaluate command text.
 _SHELL_BODY = re.compile(
-    r"""^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*$""", re.S
+    r"""^\s*(?:tools\.)?(?:/bin/)?(?:bash|sh|zsh)\s+-\w*c\s+(['"])(.*)\1\s*$""", re.DOTALL
 )
-_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.S)
-_POLL_LOOP = re.compile(r"\b(?:until\b.{0,200}?\bdo\b|while\b.{0,200}?\bsleep\b).*?\bdone\b", re.S)
+_QUOTED = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.DOTALL)
+_POLL_LOOP = re.compile(
+    r"\b(?:until\b.{0,200}?\bdo\b|while\b.{0,200}?\bsleep\b).*?\bdone\b", re.DOTALL
+)
+# Only path markers are meaningful inside quoted arguments, not verbs or operators.
+_QUOTED_PATH = re.compile(rf"({_API_PATH}|{_FILE_PATH})|.", re.DOTALL)
 _SEPARATOR = re.compile(r"&&|[;|\n]")
 
 
@@ -105,7 +111,7 @@ def _compound_trigger(text: str, commands: list[str]) -> str | None:
         if commands:
             command = command.replace(r"\"", '"')
         body = _SHELL_BODY.fullmatch(command)
-        shell = _QUOTED.sub("_", body[2] if body else command)
+        shell = _QUOTED.sub(lambda m: _QUOTED_PATH.sub(r"\1_", m[0]), body[2] if body else command)
         shell = _POLL_LOOP.sub("sleep 1", shell)
         parts.extend(part for part in _SEPARATOR.split(shell) if part.strip())
     if len(parts) < 2:
