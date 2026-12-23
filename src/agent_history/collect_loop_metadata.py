@@ -16,13 +16,11 @@ import hashlib
 import os
 import re
 import stat
-import subprocess
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .collect_git import GIT_ENV, parse_remote
+from . import collect_loop_common
 from .loop_identity_run import AUTHORITY, CLOSEOUT, declared_protocol, qualified, run_name
 from .loop_identity_v3 import CLOSEOUT_HEADER
 
@@ -129,30 +127,6 @@ class Changed(OSError):
 
 def _version(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def _origin(repo: Path) -> str | None:
-    """Use only an explicitly configured origin URL, never a checkout basename."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(repo), "remote", "get-url", "origin"],
-            check=False,
-            capture_output=True,
-            text=True,
-            env=GIT_ENV,
-            timeout=30,
-            errors="replace",
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    remote = parse_remote(result.stdout.strip()) if result.returncode == 0 else None
-    return f"{remote[1]}/{remote[2]}" if remote else None
-
-
-def _utc(ns: int) -> datetime:
-    return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(
-        microseconds=ns % 1_000_000_000 // 1000
-    )
 
 
 def _parents(repo: Path, repo_fd: int, codex_fd: int, root: tuple, parent: tuple) -> None:
@@ -271,7 +245,7 @@ def _snapshot(
         "kind": kind,
         "sha256": digest.hexdigest(),
         "line1": line1,
-        "file_mtime": _utc(before.st_mtime_ns),
+        "file_mtime": collect_loop_common.utc_from_ns(before.st_mtime_ns),
         "repo_origin": origin,
         "landed_count": landed,
         "parked_count": parked,
@@ -338,7 +312,7 @@ def metadata(
                 return  # A configured repository need not have loop documents.
             try:
                 parent = _version(os.fstat(codex_fd))
-                origin = _origin(repo)
+                origin = collect_loop_common.repo_origin(repo)
                 for name in sorted(os.listdir(codex_fd)):
                     if run_name(name):
                         yield from _run_folder(

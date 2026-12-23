@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_history import collect_git, collect_receipts, loops
+from agent_history import collect_git, collect_loop_common, collect_receipts, loops
 
 
 @pytest.mark.parametrize("state_source", ["regular", "file-link", "directory-link"])
@@ -226,10 +226,8 @@ runpy.run_path(cli, run_name="__main__")
 
 
 def test_mtime_keeps_microsecond_precision():
-    from agent_history import collect_receipts
-
     # 1_800_000_000.123457 s: a float of nanoseconds / 1e9 rounds the last microsecond here.
-    assert collect_receipts._utc(1_800_000_000_123_457_999).microsecond == 123457
+    assert collect_loop_common.utc_from_ns(1_800_000_000_123_457_999).microsecond == 123457
 
 
 def test_a_fifo_named_like_a_receipt_or_target_is_skipped_not_waited_on(tmp_path):
@@ -279,7 +277,7 @@ def test_state_collection_preserves_complete_bytes_and_only_exact_names(tmp_path
         "state-synthetic-loopx.jsonl",
     ):
         (repo / "codex" / name).write_text(content)
-    monkeypatch.setattr(collect_receipts, "_origin", lambda _: "example/project")
+    monkeypatch.setattr(collect_loop_common, "repo_origin", lambda _: "example/project")
     rows = list(collect_receipts.states(repo, "synthetic-mac"))
     assert len(rows) == 1
     assert rows[0]["content"] == content
