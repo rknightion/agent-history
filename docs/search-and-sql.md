@@ -10,7 +10,7 @@ This page covers the read side of agent-history: the commands that search and re
 
 ## The reader commands
 
-The reader commands run SQL through `psql`, so install the `psql` client on the machine where you run them. They connect with `AGENT_HISTORY_READER_DSN` or `reader_dsn` (see [Configuration](configuration.md#connections)), open the session read-only and cap each statement at 60 seconds.
+The reader commands run SQL through `psql`, so install the `psql` client on the machine where you run them. They connect with `AGENT_HISTORY_READER_DSN` or `reader_dsn` (see [Configuration](configuration.md#connections)), open the session read-only and cap each statement at 60 seconds. Query embeddings do not require the optional MCP dependency.
 
 The application container has no `psql`. From the Compose template, use `bm25-search` and `efficiency`, which connect directly:
 

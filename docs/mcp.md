@@ -96,4 +96,4 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 
 With embeddings configured, `search` in `hybrid` mode and `search_summaries` send the raw query, up to 12000 characters and without redaction, to the embeddings endpoint. `mode="bm25"` sends nothing. Both tools use BM25 if no query vector can be built. If a search with a vector hits the database statement timeout, the tool retries once with BM25 under the same scope. The response header notes the fallback.
 
-Setting `AGENT_HISTORY_EMBED_ENV` also enables a legacy query-embedding provider, even when `[embedding]` is disabled. See [Privacy and redaction](privacy.md).
+The MCP server can also use a legacy query-embedding provider. See [Configuration](configuration.md#embeddings) for provider selection and [Privacy and redaction](privacy.md) for what is sent.
