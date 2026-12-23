@@ -52,7 +52,9 @@ def search_boundary(monkeypatch, tmp_path):
                 vector[0] = float("nan")
             return io.BytesIO(json.dumps({"data": [{"embedding": vector}]}).encode())
 
-        def use_legacy(self, *, configured_enabled):
+        def use_legacy(self, *, configured_enabled, invalid_utf8=False):
+            if invalid_utf8:
+                legacy.write_bytes(legacy.read_bytes() + b"# \xff\n")
             monkeypatch.setenv("AGENT_HISTORY_EMBED_ENV", str(legacy))
             enabled = "true" if configured_enabled else "false"
             config.write_text(settings + f"enabled={enabled}\n")
@@ -143,6 +145,18 @@ def test_query_search_falls_back_to_bm25(search_boundary, caller, failure, capsy
     assert "BM25" in note
     assert search_boundary.search(caller, "--mode", "bm25")[0] is None
     assert search_boundary.request is None
+
+
+@pytest.mark.parametrize("caller", ["search", "summaries", "mcp-search", "mcp-summaries"])
+def test_query_search_falls_back_with_invalid_legacy_config(search_boundary, caller, capsys):
+    is_mcp = caller.startswith("mcp-")
+    # The explicit file overrides even enabled TOML settings in the CLI, but not in MCP.
+    search_boundary.use_legacy(configured_enabled=not is_mcp, invalid_utf8=True)
+    vector, _, result = search_boundary.search(caller)
+    assert vector is None
+    assert search_boundary.request is None
+    note = result if is_mcp else capsys.readouterr().err
+    assert "BM25" in note
 
 
 def test_reader_query_vector_passes_timeout_to_configured_provider(search_boundary):

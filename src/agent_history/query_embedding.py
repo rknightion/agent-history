@@ -32,7 +32,7 @@ def _load_embed_env() -> dict[str, str] | None:
             if "=" in line and not line.lstrip().startswith("#"):
                 key, value = line.split("=", 1)
                 env[key.strip()] = value.strip().strip("'\"")
-    except OSError:
+    except OSError, UnicodeDecodeError:
         return None
     return env
 
