@@ -39,13 +39,12 @@ from typing import Any, cast
 
 import psycopg
 
-from . import embed_telemetry, telemetry, vocab
+from . import embed_telemetry, locks, telemetry, vocab
 from .drain import stop_requested
 from .embed import FAILURE_REASONS, ProviderError, failure_reason, redact, scrub_spans
 from .enrich_prompt import SUMMARY_V1
-from .load import ADVISORY_LOCK
 
-ENRICH_LOCK = ADVISORY_LOCK + 3
+ENRICH_LOCK = locks.ADVISORY_LOCK + 3
 PROMPT_VERSION = "summary-v1"
 PROMPT = SUMMARY_V1
 USER_AGENT = "agent-history-enrich/1"
@@ -1048,9 +1047,9 @@ def gate(conn: psycopg.Connection) -> str | None:
     if not _scalar(conn.execute("SELECT pg_try_advisory_lock(%s)", (ENRICH_LOCK,))):
         conn.commit()
         return "enrich_running"
-    busy = not _scalar(conn.execute("SELECT pg_try_advisory_lock(%s)", (ADVISORY_LOCK,)))
+    busy = not _scalar(conn.execute("SELECT pg_try_advisory_lock(%s)", (locks.ADVISORY_LOCK,)))
     if not busy:
-        conn.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK,))
+        conn.execute("SELECT pg_advisory_unlock(%s)", (locks.ADVISORY_LOCK,))
     # CONTRACT.md: the rebuild marker is honoured at any age (no expiry, unlike the embedder's).
     rebuilding = conn.execute("SELECT 1 FROM ah.meta WHERE key = 'rebuild_in_progress'").fetchone()
     conn.commit()
