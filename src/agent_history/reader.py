@@ -493,8 +493,13 @@ def narrow_rule_similarity(
             variables,
         )[0]
         n, turns = int(row["n"]), int(row["turns"])
-        floor = "at least " if n >= SIMILAR_CAP else ""
-        rate = f"{floor}{n * 100 / turns:.1f} per 100" if turns else "no rate"
+        capped = n >= SIMILAR_CAP
+        floor = "at least " if capped else ""
+        if turns:
+            per_100 = (n * 1000 // turns) / 10 if capped else n * 100 / turns
+            rate = f"{floor}{per_100:.1f} per 100"
+        else:
+            rate = "no rate"
         sides.append(f"{side}={floor}{n} of {turns} human turns ({rate})")
         if side == "after":
             covered = float(row["days"])
