@@ -109,10 +109,38 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     WITH a AS (SELECT ah.eff_object(input_text) args, ah.eff_object(result_json) result),
     n AS (SELECT CASE WHEN agent = 'codex' THEN regexp_replace(tool_name, '^.*[.]', '') ELSE tool_name END tool,
                  args, result FROM a),
-    c AS (SELECT n.*, CASE WHEN pg_input_is_valid(input_text, 'jsonb')
-                           THEN COALESCE(args ->> 'cmd', args ->> 'command', args ->> 'script', '')
-                           ELSE input_text END AS command FROM n),
-    e AS (SELECT c.*, ah.eff_cls_exec(command) AS exec_class FROM c)
+    c AS (SELECT n.*, CASE WHEN pg_input_is_valid(input_text, 'jsonb') THEN
+                               CASE
+                                   WHEN jsonb_typeof(args -> 'cmd') = 'string' AND (args ->> 'cmd') <> ''
+                                       THEN args ->> 'cmd'
+                                   WHEN jsonb_typeof(args -> 'command') = 'string' AND (args ->> 'command') <> ''
+                                       THEN args ->> 'command'
+                                   WHEN jsonb_typeof(args -> 'command') = 'array' THEN
+                                       CASE
+                                           WHEN jsonb_array_length(args -> 'command') = 0 THEN
+                                               CASE WHEN jsonb_typeof(args -> 'script') = 'string'
+                                                         AND (args ->> 'script') <> ''
+                                                    THEN args ->> 'script' ELSE '' END
+                                           WHEN jsonb_array_length(args -> 'command') >= 3
+                                                AND jsonb_typeof(args -> 'command' -> 0) = 'string'
+                                                AND (args -> 'command' ->> 0) ~ '(^|/)(ba|z)?sh$'
+                                                AND jsonb_typeof(args -> 'command' -> 1) = 'string'
+                                                AND (args -> 'command' ->> 1) IN ('-c', '-lc')
+                                                AND jsonb_typeof(args -> 'command' -> 2) = 'string'
+                                           THEN args -> 'command' ->> 2
+                                           ELSE COALESCE((SELECT string_agg(elem #>> '{}', ' ' ORDER BY ord)
+                                                          FROM jsonb_array_elements(args -> 'command')
+                                                              WITH ORDINALITY AS t(elem, ord)
+                                                          WHERE jsonb_typeof(elem) = 'string'), '')
+                                       END
+                                   WHEN jsonb_typeof(args -> 'script') = 'string' AND (args ->> 'script') <> ''
+                                       THEN args ->> 'script'
+                                   ELSE ''
+                               END
+                           ELSE COALESCE(input_text, '') END AS command FROM n),
+    e AS (SELECT c.*, ah.eff_cls_exec(CASE WHEN agent = 'codex' AND tool IN ('exec_command', 'shell')
+                                           THEN 'tools.' || command
+                                           ELSE command END) AS exec_class FROM c)
     SELECT CASE
         WHEN agent = 'pi' THEN ah.eff_pi_result(tool_name, input_text, result_json)
         WHEN agent = 'codex' THEN CASE
@@ -125,6 +153,9 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
             WHEN tool IN ('request_user_input', 'request_user_input_async') THEN 'human'
             WHEN tool IN ('exec', 'exec_command', 'js', 'run', 'shell', 'write_stdin') THEN
                 CASE WHEN exec_class <> 'wait' THEN exec_class
+                WHEN tool IN ('exec_command', 'shell')
+                     AND lower(command) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                     THEN 'wait'
                 WHEN command ~ 'tools[.]sleep|setTimeout' THEN 'wait'
                 WHEN result_json ~ 'Process exited with code -?[0-9]+|"?exit_code"?[[:space:]]*:[[:space:]]*-?[0-9]+'
                      THEN 'event' ELSE 'wait' END

@@ -20,11 +20,13 @@ from agent_history.efficiency import (
     CLAUDE_TOOL_CLASSES,
     CODEX_EXEC_TOOLS,
     CODEX_PROCESS_EXIT,
+    CODEX_SHELL_TOOLS,
     CODEX_TOOL_CLASSES,
     CODEX_WAIT_FINISHED,
     ELAPSED_WAIT_COMMAND,
     classify_agy,
     classify_exec,
+    codex_exec_command,
 )
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
@@ -2076,13 +2078,18 @@ class EfficiencyParser:
                 else payload.get("arguments")
             )
             text = text if isinstance(text, str) else json.dumps(text)
-            cls = classify_exec(text)
+            shell_command = codex_exec_command(text) if name in CODEX_SHELL_TOOLS else None
+            cls = classify_exec("tools." + shell_command if shell_command is not None else text)
             poll, process, yield_ms = self.codex_empty_stdin(name, text)
             commands = EFFICIENCY_TARGET_CMD.findall(text)
-            if commands and not poll:
+            if shell_command:
+                start_target = efficiency_poll_target(shell_command)
+            elif commands and not poll:
                 start_target = efficiency_poll_target(commands[0])
             if cls == "wait":
-                if poll:
+                if shell_command is not None:
+                    target = efficiency_poll_target(shell_command)
+                elif poll:
                     target = self.s["procs"].get(process, "other") if process else "other"
                     request = ("write_stdin", yield_ms)
                 elif "wait_agent" in text:

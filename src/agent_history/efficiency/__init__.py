@@ -37,6 +37,7 @@ ELAPSED_WAIT_COMMAND = re.compile(r"^\s*sleep|;\s*sleep|until |while ")
 CODEX_PROCESS_EXIT = re.compile(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
 CODEX_WAIT_FINISHED = re.compile(r'"?timed_out"?\s*:\s*false')
 CODEX_EXEC_TOOLS = frozenset({"exec", "exec_command", "js", "run", "shell", "write_stdin"})
+CODEX_SHELL_TOOLS = frozenset({"exec_command", "shell"})
 CODEX_TOOL_CLASSES = {
     "wait": "wait",
     "wait_agent": "wait",
@@ -88,6 +89,42 @@ def _object(value: Any) -> dict[str, Any]:
         except ValueError:
             return {}
     return value if isinstance(value, dict) else {}
+
+
+def _codex_process_exited(output: dict[str, Any], result: Any) -> bool:
+    code = output.get("exit_code")
+    if isinstance(code, int) and not isinstance(code, bool):
+        return True
+    return bool(CODEX_PROCESS_EXIT.search(str(result)))
+
+
+def codex_exec_command(arguments: Any) -> str:
+    """Extract the shell or code-mode command text from Codex tool arguments."""
+    if isinstance(arguments, str):
+        try:
+            decoded = json.loads(arguments)
+        except ValueError:
+            return arguments
+        args = decoded if isinstance(decoded, dict) else {}
+    elif isinstance(arguments, dict):
+        args = arguments
+    else:
+        return ""
+    for key in ("cmd", "command", "script"):
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            return value
+        if key == "command" and isinstance(value, list) and value:
+            if (
+                len(value) >= 3
+                and isinstance(value[0], str)
+                and value[0].rsplit("/", 1)[-1] in ("bash", "sh", "zsh")
+                and value[1] in ("-c", "-lc")
+                and isinstance(value[2], str)
+            ):
+                return value[2]
+            return " ".join(word for word in value if isinstance(word, str))
+    return ""
 
 
 def classify_exec(text: str) -> str:
@@ -166,20 +203,20 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
                     if output.get("timed_out") is False or CODEX_WAIT_FINISHED.search(str(result))
                     else "wait"
                 )
-            return "event" if CODEX_PROCESS_EXIT.search(str(result)) else "wait"
+            return "event" if _codex_process_exited(output, result) else "wait"
         if kind:
             return kind
         if tool in CODEX_EXEC_TOOLS:
-            command = args.get("cmd") or args.get("command") or args.get("script") or ""
-            if isinstance(arguments, str) and not args:
-                command = arguments
-            kind = classify_exec(str(command))
+            command = codex_exec_command(arguments)
+            is_shell = tool in CODEX_SHELL_TOOLS
+            kind = classify_exec("tools." + command if is_shell else command)
             if (
                 kind == "wait"
-                and "tools.sleep" not in str(command)
-                and "setTimeout" not in str(command)
+                and not (is_shell and ELAPSED_WAIT_COMMAND.search(command.lower()))
+                and "tools.sleep" not in command
+                and "setTimeout" not in command
             ):
-                return "event" if CODEX_PROCESS_EXIT.search(str(result)) else "wait"
+                return "event" if _codex_process_exited(output, result) else "wait"
             return kind
         return "work"
     if claude_family(agent):
