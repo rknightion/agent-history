@@ -51,7 +51,7 @@ By default the collectors are `archive`, `catalogue`, `runs`, `efficiency` and `
 
 The catalogue collector runs its cheap sections on every refresh. The table-scanning sections (sources, lag, parse issues, links, embedding counts and loop health) recompute only when a table they read has changed, at most once every 60 seconds, and in any case after 15 minutes. A value can lag a committed change by about a minute, and by 15 minutes at worst.
 
-Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness.
+Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness. Stored counters are not reclassified when the [classification rules](search-and-sql.md#the-efficiency-classifier) change; new records use the current rules.
 
 ## Services
 
