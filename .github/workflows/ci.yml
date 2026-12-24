@@ -113,7 +113,7 @@ jobs:
       contents: read
       pull-requests: read # the pull request merged by this push
       checks: read # that pull request's check runs
-    uses: rknightion/.github/.github/workflows/changes.yml@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+    uses: rknightion/.github/.github/workflows/changes.yml@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
     with:
       tested-check: |
         ci-success
@@ -134,15 +134,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/docs-check@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-just@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - name: Set up Python for the shared leak scanner
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-uv@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - run: uv sync --locked
       - name: Confirm both interpreters are the pinned version
         run: |
@@ -180,9 +180,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-just@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-uv@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - run: uv sync --locked
       - name: just pg-test
         env:
@@ -201,7 +201,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-just@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
       - name: just alerts-test
         run: just alerts-test
 
@@ -280,7 +280,7 @@ jobs:
     name: secret-scan
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/secret-scan.yml@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+    uses: rknightion/.github/.github/workflows/secret-scan.yml@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
   # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
@@ -288,7 +288,7 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+    uses: rknightion/.github/.github/workflows/actionlint.yml@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
   zizmor:
     name: zizmor
@@ -296,7 +296,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+    uses: rknightion/.github/.github/workflows/zizmor.yml@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
   ci-success:
     name: ci-success
