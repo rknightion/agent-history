@@ -2987,3 +2987,43 @@ def test_pi_subagent_status_result_remains_a_status_trigger(tmp_path: Path):
         start - 10,
     )
     assert delta(parser, "agent_efficiency_llm_calls_total", "\tstatus\t") == 1
+
+
+def test_codex_shell_tool_triggers_and_code_mode_noop(eff: Harness):
+    b = eff.baseline + 500
+    shell_call = codex(
+        b + 7,
+        "response_item",
+        {
+            "type": "function_call",
+            "name": "shell",
+            "call_id": "s3",
+            "arguments": json.dumps({"command": ["bash", "-lc", "git status"]}),
+        },
+    )
+    eff.codex_file(
+        "rollout-codex-shell.jsonl",
+        [
+            codex_meta(b, "codex-shell"),
+            *(exec_fn(b + 1, "s1", "git status && just check"), fn_out(b + 2, "s1", exited(0))),
+            record(b + 3),
+            *(exec_fn(b + 4, "s2", "just check"), fn_out(b + 5, "s2", exited(0))),
+            record(b + 6),
+            *(shell_call, fn_out(b + 8, "s3", exited(0))),
+            record(b + 9),
+            *(exec_js(b + 10, "s4", "1 + 1"), js_out(b + 11, "s4", "2")),
+            record(b + 12),
+        ],
+    )
+    samples = eff.collect(eff.now)
+    fixed = {"agent": "codex", "namespace": CODEX, "role": "solo"}
+    assert select(samples, "agent_efficiency_llm_calls_total", **fixed) == {
+        key(trigger="work"): 2,
+        key(trigger="status"): 1,
+        key(trigger="noop"): 1,
+    }
+    assert select(samples, "agent_efficiency_tool_calls_total", **fixed) == {
+        key(**{"class": "work"}): 2,
+        key(**{"class": "status"}): 1,
+        key(**{"class": "noop"}): 1,
+    }

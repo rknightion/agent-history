@@ -35,13 +35,16 @@ SHELL_CASES = [
 
 @pytest.mark.parametrize("command,expected", SHELL_CASES)
 def test_shell_list_trigger(command, expected):
-    for agent, name, key in [
-        ("pi", "bash", "command"),
-        ("claude", "Bash", "command"),
-        ("opencode", "shell", "command"),
-        ("antigravity", "run_command", "CommandLine"),
+    for agent, name, args in [
+        ("pi", "bash", {"command": command}),
+        ("claude", "Bash", {"command": command}),
+        ("opencode", "shell", {"command": command}),
+        ("antigravity", "run_command", {"CommandLine": command}),
+        ("codex", "exec_command", {"cmd": command}),
+        ("codex", "shell", {"command": command}),
+        ("codex", "shell", {"command": ["bash", "-lc", command]}),
     ]:
-        assert classify_tool_result(agent, name, {key: command}, {}) == expected, agent
+        assert classify_tool_result(agent, name, args, {}) == expected, (agent, name)
 
 
 def test_exec_trigger_rules():
@@ -68,6 +71,22 @@ def test_tool_result_across_harnesses():
     assert classify_tool_result("codex", "wait_agent", {}, {"timed_out": True}) == "wait"
     assert classify_tool_result("codex", "wait_agent", {}, {"timed_out": False}) == "event"
     assert classify_tool_result("codex", "spawn_agent", {}, {}) == "orchestrate"
+    assert classify_tool_result("codex", "exec_command", {"cmd": "just check"}, {}) == "work"
+    assert classify_tool_result("codex", "exec_command", {"cmd": "git status"}, {}) == "status"
+    assert (
+        classify_tool_result("codex", "exec_command", {"cmd": "sleep 60"}, {"exit_code": 0})
+        == "wait"
+    )
+    assert (
+        classify_tool_result("codex", "exec_command", {"cmd": "gh run watch 7"}, {"exit_code": 0})
+        == "event"
+    )
+    assert classify_tool_result("codex", "exec", "1 + 1", {}) == "noop"
+    assert classify_tool_result("codex", "js", "1 + 1", {}) == "noop"
+    assert (
+        classify_tool_result("codex", "exec", 'tools.exec({cmd:"git status; just check"})', {})
+        == "status"
+    )
     assert (
         classify_tool_result("claude", "TaskOutput", {}, {"task": {"status": "running"}}) == "wait"
     )
