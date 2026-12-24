@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.30.5](https://github.com/rknightion/agent-history/compare/v0.30.4...v0.30.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **efficiency:** classify Codex shell tool commands consistently in Python and SQL ([#509](https://github.com/rknightion/agent-history/issues/509)) ([a6b726e](https://github.com/rknightion/agent-history/commit/a6b726e2a5650069f79cf72c5fbdc12bbfd5440e))
+* **reader:** round capped similar-prompt rates down to avoid overstating lower bound ([#511](https://github.com/rknightion/agent-history/issues/511)) ([fecba9f](https://github.com/rknightion/agent-history/commit/fecba9f553723092d4e2b0566b81a099a6d9198a))
+
+
+### Documentation
+
+* refresh documentation for changes since 13d6cb5409c2 ([#504](https://github.com/rknightion/agent-history/issues/504)) ([ae86bab](https://github.com/rknightion/agent-history/commit/ae86bab28e0b6e60255b30820cb9e75350318b39))
+
 ## [0.30.4](https://github.com/rknightion/agent-history/compare/v0.30.3...v0.30.4) (2026-12-23)
 
 
