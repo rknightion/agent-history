@@ -134,3 +134,13 @@ def test_similar_says_at_least_at_the_cap_and_shows_a_short_window(monkeypatch, 
     assert "before=at least 5000 of 20000 human turns (at least 25.0 per 100)" in out
     assert "after=0 of 0 human turns (no rate)" in out
     assert "after window covers 3.5 of 14 days" in out
+
+
+def test_similar_capped_rate_rounds_down_lower_bound(monkeypatch, capsys):
+    out = similar_output(
+        monkeypatch,
+        capsys,
+        {"before": (5000, 8_000_000, 14.0), "after": (5000, 30_000, 14.0)},
+    )
+    assert "before=at least 5000 of 8000000 human turns (at least 0.0 per 100)" in out
+    assert "after=at least 5000 of 30000 human turns (at least 16.6 per 100)" in out
