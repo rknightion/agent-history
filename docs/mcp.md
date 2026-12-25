@@ -91,7 +91,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 - `sql` returns at most 200 rows and cuts any cell at 2000 characters. It does not filter by namespace, so add `namespace = ANY(...)` yourself.
 - `session` returns at most 300 rows per call; pass `offset` and `limit` (1 to 300) to page through long timelines, and `kinds` to filter by timeline kind. The response header states the returned row range and the total matching rows.
 - Other tools that return a list cap it at 300 rows.
-- Without `session_uid`, `efficiency` classifies only the most recently active sessions that fit within a tool-call budget from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
+- Without `session_uid`, `efficiency` uses the [bounded recent-session selection](search-and-sql.md#the-efficiency-classifier). The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
 - A query that runs longer than 30 seconds is cancelled.
 
 ### Hybrid search and your query text

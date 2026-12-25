@@ -40,6 +40,8 @@ To upgrade:
 2. Run `docker compose run --rm indexer init`. Any `index` or `init` run applies pending migrations. `init` prints `applied` or `unchanged`.
 3. Restart the workers: `docker compose up -d` (add `--profile embed` or `--profile enrich` if you run those optional workers).
 
+Include the relevant profiles when restarting optional workers after an upgrade. Without them, a worker that is stopped will not start with the default Compose services.
+
 Migrations do not enrich historical rows on their own. When a release adds a field that the parsers now record, you must re-parse retained transcripts with a [rebuild](#rebuild-the-catalogue) before you rely on it for old sessions. The same is true for exact per-call efficiency ordering.
 
 Check the [changelog](https://github.com/rknightion/agent-history/blob/main/CHANGELOG.md) for what each release changed.
@@ -92,6 +94,8 @@ While a rebuild is running or has failed, a marker is set in `ah.meta` (`rebuild
 - A lock file stops two runs overlapping; a second prints `{"ok": false, "error": "already_running"}`.
 - It fetches each repository's remote default branch before reading git objects. It changes remote-tracking refs, never the working tree.
 - For CI data it needs an authenticated `gh` command-line client. A failed Actions request is reported against its repository and does not stop the others.
+
+Repository fetch and CI queries share a pool of at most six workers. Database writes and repository results remain in discovery order. The JSON summary includes `step_s` totals for `fetch`, `git_log`, `ci_query`, `backlog` and `off_branch`, in seconds rounded to three decimal places. Concurrent step totals can exceed the run's elapsed `duration_s`.
 
 The collector stores git subjects, file paths, repository slugs and workflow names verbatim, and a few counts from loop closeout files. See [Privacy and redaction](privacy.md).
 
