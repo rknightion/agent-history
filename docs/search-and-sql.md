@@ -96,7 +96,7 @@ Shell classification uses heuristics. For foreground shell calls from Claude Cod
 
 A root whose calls are mostly `wait` and `status` is polling instead of waiting on events.
 
-Pass `--session UID` to limit it to one session, `--agent-id` for a sub-agent, `--calls` for one row per call, `--context` to choose the namespaces and `--json` for JSON.
+Pass `--session UID` to limit it to one session, `--agent-id` for a sub-agent, `--calls` for one row per call, `--context` to choose the namespaces and `--json` for JSON. Without `--session`, `agent-history efficiency` classifies only the most recently active sessions in the selected namespaces that fit within a tool-call budget from `ah.session_rollup.tool_calls` (skipping any single session that exceeds the budget on its own), ranks those by call count, and prints the session count, oldest activity covered and any skipped oversized sessions to standard error. Pass `--session UID` to inspect any other session.
 
 Exact per-call ordering needs result offsets and Claude record origins that a rebuild populates. Older rows without them cannot establish same-millisecond ordering. A rebuild cannot recover transcripts that an agent has already deleted. See [Operations](operations.md#rebuild-the-catalogue).
 

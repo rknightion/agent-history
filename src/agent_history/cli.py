@@ -702,11 +702,31 @@ def _dispatch(args, parser, argv, reader_commands):
                     "FROM ah.efficiency_calls(%s, %s, %s) e ORDER BY e.session_uid, e.agent_id, e.ts, e.response_id",
                     (namespaces, args.session, args.agent_id if args.session else None),
                 )
-            else:
+            elif args.session is not None:
                 cur = conn.execute(
                     "SELECT * FROM ah.efficiency(%s, %s, %s)",
-                    (namespaces, args.session, args.agent_id if args.session else None),
+                    (namespaces, args.session, args.agent_id),
                 )
+            else:
+                from psycopg.rows import dict_row
+
+                from .efficiency.summary import bounded_efficiency_summary
+
+                with conn.cursor(row_factory=dict_row) as summary_cur:
+                    summary_rows, coverage = bounded_efficiency_summary(
+                        summary_cur, namespaces, None
+                    )
+                columns = list(summary_rows[0].keys()) if summary_rows else []
+                _print_rows(
+                    [tuple(row[col] for col in columns) for row in summary_rows],
+                    columns,
+                    args.json or args.format == "json",
+                )
+                print(
+                    f"agent-history: efficiency: {coverage.note(session_arg='--session')}",
+                    file=sys.stderr,
+                )
+                return 0
             rows = cur.fetchall()
             _print_rows(rows, [d.name for d in cur.description], args.json or args.format == "json")
             return 0

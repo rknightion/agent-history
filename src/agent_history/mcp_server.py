@@ -35,6 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from psycopg.rows import dict_row
 
 from .config import ConfigError, load_config
+from .efficiency.summary import bounded_efficiency_summary
 from .query_embedding import default_vector_weight, query_vector
 
 DURATION = re.compile(r"^(\d+)([hdw])$")
@@ -480,12 +481,23 @@ def efficiency_impl(
             "cache_read, output FROM ah.efficiency_calls(%s, %s, %s) ORDER BY ts, byte_offset",
             (ns, session_uid, agent_id),
         )
-    else:
+        return _header(ctx, ns) + "\n" + _json(rows)
+    if session_uid is not None:
         rows = _run(
             "SELECT * FROM ah.efficiency(%s, %s, %s) ORDER BY calls DESC LIMIT 200",
             (ns, session_uid, agent_id),
         )
-    return _header(ctx, ns) + "\n" + _json(rows)
+        return _header(ctx, ns) + "\n" + _json(rows)
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'")
+            rows, coverage = bounded_efficiency_summary(cur, ns, agent_id)
+    except psycopg.Error as exc:
+        raise ToolError(f"query failed: {exc}") from exc
+    finally:
+        conn.close()
+    return _header(ctx, ns, coverage.note(session_arg="session_uid")) + "\n" + _json(rows)
 
 
 @mcp.tool()
@@ -498,8 +510,11 @@ def efficiency(
 ) -> str:
     """How sessions spent their model calls: each call attributed to what triggered it (user, model,
     work, status, wait, event, noop, orchestrate, agent_msg). A root that polls shows a high share of
-    wait and status calls. calls=true lists every call of one session. `namespaces` (for example a pi
-    namespace outside the context) overrides the context's namespace list."""
+    wait and status calls. Without session_uid, summarises only the most recently active sessions
+    within a tool-call budget (the response header names the coverage and any skipped oversized
+    sessions); pass session_uid to inspect any other session. calls=true lists every call of one
+    session. `namespaces` (for example a pi namespace outside the context) overrides the context's
+    namespace list."""
     return efficiency_impl(session_uid, agent_id, calls, namespaces or context)
 
 
