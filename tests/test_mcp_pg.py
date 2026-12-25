@@ -212,7 +212,6 @@ def test_headers_say_when_no_context_filter_was_applied(loaded):
         loaded.why_impl(sha),
         loaded.touched_impl("%"),
         loaded.loops_impl(5),
-        loaded.session_impl(uid, ""),
         loaded.task_impl("synthetic-task"),
         loaded.sql_impl("SELECT 1 AS n"),
         loaded.schema_impl("session"),
@@ -222,9 +221,20 @@ def test_headers_say_when_no_context_filter_was_applied(loaded):
         loaded.why_impl(sha, "local"),
         loaded.touched_impl("%", "local"),
         loaded.loops_impl(5, "local"),
-        loaded.session_impl(uid, "", "local"),
     ):
         assert out.partition("\n")[0] == SCOPED
+    unscoped_session = loaded.session_impl(uid, "")
+    unscoped_header, _, unscoped_body = unscoped_session.partition("\n")
+    unscoped_n = len(json.loads(unscoped_body))
+    assert unscoped_n > 0
+    assert unscoped_header == f"[context=all (unscoped) rows 1-{unscoped_n} of {unscoped_n}]"
+    scoped_session = loaded.session_impl(uid, "", "local")
+    scoped_header, _, scoped_body = scoped_session.partition("\n")
+    assert len(json.loads(scoped_body)) == unscoped_n
+    assert (
+        scoped_header
+        == f"[context=local namespaces=claude-local,codex-local,pi-local rows 1-{unscoped_n} of {unscoped_n}]"
+    )
     rows = json.loads(loaded.why_impl(sha).partition("\n")[2])
     expected = loaded._run("SELECT * FROM ah.why(%s)", (sha,))
     assert rows and rows == json.loads(json.dumps(expected, default=str))
@@ -337,18 +347,22 @@ def long_timeline_session(reader, tmp_path, monkeypatch):
             + ", ".join(f"ah.{t}" for t in (*load.DATA_TABLES, "session_manual_tag"))
             + " RESTART IDENTITY CASCADE"
         )
-        source_id = conn.execute(
+        source_row = conn.execute(
             "INSERT INTO ah.source_file "
             "(rel_path, namespace, agent, profile, file_role, tier, status) "
             "VALUES ('paging/session.jsonl', 'pi-local', 'pi', 'local', 'main', 'hot', 'indexed') "
             "RETURNING id"
-        ).fetchone()[0]
-        session_id = conn.execute(
+        ).fetchone()
+        assert source_row is not None
+        source_id = source_row[0]
+        session_row = conn.execute(
             "INSERT INTO ah.session "
             "(agent, session_uid, agent_id, is_stub, namespace, profile) "
             "VALUES ('pi', %s, '', false, 'pi-local', 'local') RETURNING id",
             (uid,),
-        ).fetchone()[0]
+        ).fetchone()
+        assert session_row is not None
+        session_id = session_row[0]
 
         for tag in ("beta:paging", "alpha:paging"):
             conn.execute(
