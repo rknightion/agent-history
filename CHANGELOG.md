@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.31.0](https://github.com/rknightion/agent-history/compare/v0.30.5...v0.31.0) (2026-12-25)
+
+
+### Features
+
+* **mcp:** add offset, limit and kinds paging to session tool ([#528](https://github.com/rknightion/agent-history/issues/528)) ([80144bf](https://github.com/rknightion/agent-history/commit/80144bfd4f261a61c455ba8ff0572483fd5807bf))
+* **telemetry:** add named spans for index post-pass and embed candidate steps ([#525](https://github.com/rknightion/agent-history/issues/525)) ([778fb8f](https://github.com/rknightion/agent-history/commit/778fb8fe704e86b1028048fa123beb7d85bca560))
+
+
+### Bug Fixes
+
+* **cli:** send sql text to the server as one command ([#529](https://github.com/rknightion/agent-history/issues/529)) ([b942e7c](https://github.com/rknightion/agent-history/commit/b942e7cdebe35ddd6600f1cd0f89486df5bc13ec))
+* **efficiency,search,model:** bound unscoped efficiency summaries, unify vector weight, and drop unused model symbols ([#526](https://github.com/rknightion/agent-history/issues/526)) ([d0218fa](https://github.com/rknightion/agent-history/commit/d0218fa67d6364e7ea8e8cb65e4b68660e02630e))
+* **efficiency:** recognise native Antigravity/OpenCode lanes and Orca members in root gauges ([#527](https://github.com/rknightion/agent-history/issues/527)) ([d0fba74](https://github.com/rknightion/agent-history/commit/d0fba741b96c3347795b9ebc4348370bda561698))
+* **parser:** recognise Antigravity step response_id ([#517](https://github.com/rknightion/agent-history/issues/517)) ([4316978](https://github.com/rknightion/agent-history/commit/431697874ee02fc70d78e1c70cef33a9a433aa35))
+* **quickstart,dashboards:** profile optional compose workers, use bm25-search, and link archive dashboard ([#522](https://github.com/rknightion/agent-history/issues/522)) ([6574168](https://github.com/rknightion/agent-history/commit/65741686805a4b75b499032c3a8b379e45f540ce))
+
+
+### Performance Improvements
+
+* **collect:** parallelise git fetch and CI queries with per-step timings ([#524](https://github.com/rknightion/agent-history/issues/524)) ([d29b0dc](https://github.com/rknightion/agent-history/commit/d29b0dc1dac576cfbc0e06fd8287ea3b7f49e5d9))
+* **metrics:** cache cold archive walks, index counter keys, and skip unchanged efficiency saves ([#520](https://github.com/rknightion/agent-history/issues/520)) ([f996505](https://github.com/rknightion/agent-history/commit/f9965053205708cbfed9ac947a8cfbb4bc4a8e80))
+* **schema:** add partial index on ah.request_progress (session_id, response_id) ([#523](https://github.com/rknightion/agent-history/issues/523)) ([714a4fd](https://github.com/rknightion/agent-history/commit/714a4fdbaf9e8c9690d087f8743d1ceac473a926))
+
+
+### Documentation
+
+* refresh documentation for changes since 7790561ca124 ([#518](https://github.com/rknightion/agent-history/issues/518)) ([9cc702e](https://github.com/rknightion/agent-history/commit/9cc702eb3b19731da2f0ef002f0a42d9ec139c4e))
+* refresh documentation for changes since ae86bab28e0b ([#514](https://github.com/rknightion/agent-history/issues/514)) ([7790561](https://github.com/rknightion/agent-history/commit/7790561ca124da2c7885355891846130d15ae669))
+
 ## [0.30.5](https://github.com/rknightion/agent-history/compare/v0.30.4...v0.30.5) (2026-12-24)
 
 
