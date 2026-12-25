@@ -460,8 +460,8 @@ includes `search_summaries` and `task`, retains explicit `namespaces` overrides,
 `efficiency`. The existing plain-reader role checks and single-statement SQL guard remain in force.
 Contexts are search scopes, not access-control boundaries. For compatibility, `session`, `why`,
 `touched`, `loops` and `task` keep the reader's unscoped defaults; an explicit `context` on the
-first four opts into context filtering. Without one, their response header says
-`[context=all (unscoped)]`, as it does for `sql` and `schema`. The optional legacy embedding adapters
+first four opts into context filtering. Without one, their response header starts with
+`[context=all (unscoped)` (with `session` adding its row range and total), as it does for `sql` and `schema`. The optional legacy embedding adapters
 read `AGENT_HISTORY_EMBED_ENV`; OpenAI/Cohere gateway routes require `EMBED_BASE_URL` alongside
 `EMBED_PROVIDER`, `EMBED_MODEL` and `CF_AIG_TOKEN`. Workers AI also reads `CF_ACCOUNT_ID` and optional
 `CF_AIG_GATEWAY_ID`. Otherwise query embedding uses `[embedding]` from the public config.

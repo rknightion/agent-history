@@ -212,7 +212,6 @@ def test_headers_say_when_no_context_filter_was_applied(loaded):
         loaded.why_impl(sha),
         loaded.touched_impl("%"),
         loaded.loops_impl(5),
-        loaded.session_impl(uid, ""),
         loaded.task_impl("synthetic-task"),
         loaded.sql_impl("SELECT 1 AS n"),
         loaded.schema_impl("session"),
@@ -222,9 +221,20 @@ def test_headers_say_when_no_context_filter_was_applied(loaded):
         loaded.why_impl(sha, "local"),
         loaded.touched_impl("%", "local"),
         loaded.loops_impl(5, "local"),
-        loaded.session_impl(uid, "", "local"),
     ):
         assert out.partition("\n")[0] == SCOPED
+    unscoped_session = loaded.session_impl(uid, "")
+    unscoped_header, _, unscoped_body = unscoped_session.partition("\n")
+    unscoped_n = len(json.loads(unscoped_body))
+    assert unscoped_n > 0
+    assert unscoped_header == f"[context=all (unscoped) rows 1-{unscoped_n} of {unscoped_n}]"
+    scoped_session = loaded.session_impl(uid, "", "local")
+    scoped_header, _, scoped_body = scoped_session.partition("\n")
+    assert len(json.loads(scoped_body)) == unscoped_n
+    assert (
+        scoped_header
+        == f"[context=local namespaces=claude-local,codex-local,pi-local rows 1-{unscoped_n} of {unscoped_n}]"
+    )
     rows = json.loads(loaded.why_impl(sha).partition("\n")[2])
     expected = loaded._run("SELECT * FROM ah.why(%s)", (sha,))
     assert rows and rows == json.loads(json.dumps(expected, default=str))
@@ -316,3 +326,177 @@ def test_efficiency_summary_bounds_recent_sessions_and_preserves_single_session(
     assert oldest_iso in captured.err
     assert "1 oversized session skipped" in captured.err
     assert "--session" in captured.err
+
+
+@pytest.fixture
+def long_timeline_session(reader, tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    uid = "22222222-2222-4222-8222-222222222222"
+    base_ts = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
+    expected_tags: list[dict[str, str | None]] = []
+    expected_timed: list[tuple[datetime, str, str]] = []
+
+    config = tmp_path / "paging.toml"
+    config.write_text('[contexts]\nclaude = ["claude-local"]\npi = ["pi-local"]\n')
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(config))
+
+    with load.connect(DSN) as conn:
+        conn.execute(
+            "TRUNCATE "
+            + ", ".join(f"ah.{t}" for t in (*load.DATA_TABLES, "session_manual_tag"))
+            + " RESTART IDENTITY CASCADE"
+        )
+        source_row = conn.execute(
+            "INSERT INTO ah.source_file "
+            "(rel_path, namespace, agent, profile, file_role, tier, status) "
+            "VALUES ('paging/session.jsonl', 'pi-local', 'pi', 'local', 'main', 'hot', 'indexed') "
+            "RETURNING id"
+        ).fetchone()
+        assert source_row is not None
+        source_id = source_row[0]
+        session_row = conn.execute(
+            "INSERT INTO ah.session "
+            "(agent, session_uid, agent_id, is_stub, namespace, profile) "
+            "VALUES ('pi', %s, '', false, 'pi-local', 'local') RETURNING id",
+            (uid,),
+        ).fetchone()
+        assert session_row is not None
+        session_id = session_row[0]
+
+        for tag in ("beta:paging", "alpha:paging"):
+            conn.execute(
+                "INSERT INTO ah.session_manual_tag (agent, session_uid, agent_id, tag) "
+                "VALUES ('pi', %s, '', %s)",
+                (uid, tag),
+            )
+            expected_tags.append({"ts": None, "kind": "tag", "detail": f"{tag} manual"})
+
+        # Build 450 timed rows (452 total with tags): include equal-timestamp clusters that
+        # straddle both the 150-row and 300-row page boundaries so unstable ordering fails.
+        for idx in range(450):
+            if 144 <= idx < 160:
+                ts = base_ts + timedelta(seconds=150)
+            elif 294 <= idx < 310:
+                ts = base_ts + timedelta(seconds=300)
+            else:
+                ts = base_ts + timedelta(seconds=idx)
+
+            slot = idx % 9
+            if slot == 0:
+                text = f"prompt-{idx:03d}"
+                conn.execute(
+                    "INSERT INTO ah.message "
+                    "(agent, event_uid, session_id, namespace, profile, ts, role, message_class, "
+                    "text, content_sha256, source_id, byte_offset, byte_length) "
+                    "VALUES ('pi', %s, %s, 'pi-local', 'local', %s, 'user', 'human_prompt', "
+                    "%s, %s, %s, %s, %s)",
+                    (f"ev-{idx}", session_id, ts, text, f"sha-{idx}", source_id, idx * 10, 10),
+                )
+                expected_timed.append((ts, "human_prompt", text))
+            elif slot in (1, 2, 3):
+                text = f"reply-{idx:03d}"
+                conn.execute(
+                    "INSERT INTO ah.message "
+                    "(agent, event_uid, session_id, namespace, profile, ts, role, message_class, "
+                    "text, content_sha256, source_id, byte_offset, byte_length) "
+                    "VALUES ('pi', %s, %s, 'pi-local', 'local', %s, 'assistant', 'assistant_text', "
+                    "%s, %s, %s, %s, %s)",
+                    (f"ev-{idx}", session_id, ts, text, f"sha-{idx}", source_id, idx * 10, 10),
+                )
+                expected_timed.append((ts, "assistant_text", text))
+            elif slot in (4, 5, 6, 7):
+                tool_name = f"tool_{idx:03d}"
+                conn.execute(
+                    "INSERT INTO ah.tool_call "
+                    "(agent, call_uid, session_id, tool_name, started_at, duration_ms, outcome, "
+                    "source_id, byte_offset) "
+                    "VALUES ('pi', %s, %s, %s, %s, %s, 'ok', %s, %s)",
+                    (f"call-{idx}", session_id, tool_name, ts, idx, source_id, idx * 10),
+                )
+                expected_timed.append((ts, "tool", f"{tool_name} ok {idx}ms"))
+            else:
+                conn.execute(
+                    "INSERT INTO ah.turn "
+                    "(session_id, turn_key, origin, started_at, duration_ms, status, model, source_id) "
+                    "VALUES (%s, %s, 'user', %s, %s, 'completed', %s, %s)",
+                    (session_id, f"turn-{idx}", ts, idx, f"model-{idx:03d}", source_id),
+                )
+                expected_timed.append((ts, "turn", f"user model-{idx:03d} completed {idx}ms"))
+        conn.commit()
+
+    expected_tags.sort(key=lambda r: str(r["detail"]))
+    expected_timed.sort(key=lambda r: (r[0], r[1], r[2]))
+    expected = expected_tags + [
+        {"ts": str(ts), "kind": kind, "detail": detail} for ts, kind, detail in expected_timed
+    ]
+    return uid, expected
+
+
+def test_session_timeline_paging_and_header_across_pages(long_timeline_session):
+    uid, expected = long_timeline_session
+    total = len(expected)
+    assert total == 452
+
+    # AC5: With no new arguments, the first 300 rows are returned with range and total in the header.
+    default_out = mcp_server.session(uid)
+    default_header, _, default_body = default_out.partition("\n")
+    assert default_header == f"[context=all (unscoped) rows 1-300 of {total}]"
+    assert json.loads(default_body) == expected[:300]
+
+    # AC1 + AC2: Successive offsets walk every row once with no gap or duplicate across >400 rows.
+    collected: list[dict[str, str | None]] = []
+    for offset, expected_range in (
+        (0, f"rows 1-150 of {total}"),
+        (150, f"rows 151-300 of {total}"),
+        (300, f"rows 301-450 of {total}"),
+        (450, f"rows 451-{total} of {total}"),
+    ):
+        out = mcp_server.session(uid, "", offset=offset, limit=150)
+        header, _, body = out.partition("\n")
+        assert header == f"[context=all (unscoped) {expected_range}]"
+        collected.extend(json.loads(body))
+    assert collected == expected
+
+    # Limit above 300 is capped at 300; offset past the end reports 0 rows with the real total.
+    capped_out = mcp_server.session(uid, "", offset=0, limit=500)
+    capped_header, _, capped_body = capped_out.partition("\n")
+    assert capped_header == f"[context=all (unscoped) rows 1-300 of {total}]"
+    assert json.loads(capped_body) == expected[:300]
+
+    past_out = mcp_server.session(uid, "", offset=total + 10, limit=50)
+    past_header, _, past_body = past_out.partition("\n")
+    assert past_header == f"[context=all (unscoped) rows 0 of {total}]"
+    assert json.loads(past_body) == []
+
+
+def test_session_timeline_paging_kinds_filter_and_context_guard(long_timeline_session):
+    uid, expected = long_timeline_session
+    expected_human = [r for r in expected if r["kind"] == "human_prompt"]
+    assert len(expected_human) == 50
+
+    # AC3: kinds=["human_prompt"] returns only matching rows with the filtered total in the header.
+    filtered_out = mcp_server.session(uid, "", kinds=["human_prompt"])
+    filtered_header, _, filtered_body = filtered_out.partition("\n")
+    assert (
+        filtered_header
+        == f"[context=all (unscoped) rows 1-{len(expected_human)} of {len(expected_human)}]"
+    )
+    assert json.loads(filtered_body) == expected_human
+
+    paged_filtered = mcp_server.session(uid, "", offset=20, limit=15, kinds=["human_prompt"])
+    pf_header, _, pf_body = paged_filtered.partition("\n")
+    assert pf_header == f"[context=all (unscoped) rows 21-35 of {len(expected_human)}]"
+    assert json.loads(pf_body) == expected_human[20:35]
+
+    # AC4: Context check still rejects a session outside the context and allows its own context.
+    with pytest.raises(mcp_server.ToolError, match="no session"):
+        mcp_server.session(uid, "", context="claude", offset=0, limit=50, kinds=["human_prompt"])
+
+    scoped_out = mcp_server.session(uid, "", context="pi", offset=300, limit=200)
+    scoped_header, _, scoped_body = scoped_out.partition("\n")
+    assert (
+        scoped_header
+        == f"[context=pi namespaces=pi-local rows 301-{len(expected)} of {len(expected)}]"
+    )
+    assert json.loads(scoped_body) == expected[300:]

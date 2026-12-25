@@ -356,31 +356,107 @@ def _in_context(rows: list[dict[str, Any]], ns: list[str]) -> list[dict[str, Any
     return [r for r in rows if r.get("namespace") is None or r.get("namespace") in ns]
 
 
-def session_impl(session_uid: str, agent_id: str, context: str | None = None) -> str:
+SESSION_TIMELINE_SCAN_LIMIT = 2_147_483_647
+SESSION_PAGE_LIMIT = 300
+SESSION_EXCERPT_LIMIT = 200
+SESSION_TIMELINE_SQL: LiteralString = """
+WITH timeline AS MATERIALIZED (
+    SELECT ts, kind, detail
+    FROM ah.session_timeline(%s, %s, %s, %s)
+    WHERE (%s::text[] IS NULL OR kind = ANY(%s::text[]))
+),
+ordered AS (
+    SELECT ts, kind, detail,
+           row_number() OVER (
+               ORDER BY kind IS DISTINCT FROM 'tag',
+                        CASE WHEN kind = 'tag' THEN detail END NULLS LAST,
+                        ts NULLS LAST,
+                        kind NULLS LAST,
+                        detail NULLS LAST
+           ) AS _ord
+    FROM timeline
+),
+total AS (
+    SELECT count(*) AS total FROM timeline
+),
+paged AS (
+    SELECT ts, kind, detail, _ord
+    FROM ordered
+    ORDER BY _ord
+    OFFSET %s LIMIT %s
+)
+SELECT t.total, p.ts, p.kind, p.detail, p._ord
+FROM total t
+LEFT JOIN paged p ON true
+ORDER BY p._ord
+"""
+
+
+def _session_page_note(offset: int, returned: int, total: int) -> str:
+    if returned == 0:
+        return f"rows 0 of {total}"
+    return f"rows {offset + 1}-{offset + returned} of {total}"
+
+
+def session_impl(
+    session_uid: str,
+    agent_id: str,
+    context: str | None = None,
+    offset: int = 0,
+    limit: int = SESSION_PAGE_LIMIT,
+    kinds: list[str] | None = None,
+) -> str:
     ns, ctx = _ns(context)
-    if context is None:
-        rows = _run(
-            "SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200)
+    if context is not None:
+        found = _run(
+            "SELECT namespace FROM ah.session WHERE session_uid = %s AND agent_id = %s AND NOT is_stub",
+            (session_uid, agent_id),
         )
-        return UNSCOPED + "\n" + _json(rows)
-    found = _run(
-        "SELECT namespace FROM ah.session WHERE session_uid = %s AND agent_id = %s AND NOT is_stub",
-        (session_uid, agent_id),
+        if not found or found[0]["namespace"] not in ns:
+            raise ToolError(f"no session {session_uid!r} in context {ctx!r}")
+    off = max(0, int(offset))
+    lim = _clamp(limit, 1, SESSION_PAGE_LIMIT)
+    kind_filter = None if kinds is None else [k.strip() for k in kinds]
+    raw = _run(
+        SESSION_TIMELINE_SQL,
+        (
+            session_uid,
+            agent_id,
+            SESSION_TIMELINE_SCAN_LIMIT,
+            SESSION_EXCERPT_LIMIT,
+            kind_filter,
+            kind_filter,
+            off,
+            lim,
+        ),
     )
-    if not found or found[0]["namespace"] not in ns:
-        raise ToolError(f"no session {session_uid!r} in context {ctx!r}")
-    rows = _run(
-        "SELECT * FROM ah.session_timeline(%s, %s, %s, %s)", (session_uid, agent_id, 400, 200)
-    )
-    return _header(ctx, ns) + "\n" + _json(rows)
+    total = int(raw[0]["total"]) if raw else 0
+    rows = [
+        {"ts": r["ts"], "kind": r["kind"], "detail": r["detail"]}
+        for r in raw
+        if r["_ord"] is not None
+    ]
+    note = _session_page_note(off, len(rows), total)
+    header = _header("all (unscoped)", note=note) if context is None else _header(ctx, ns, note)
+    return header + "\n" + _json(rows)
 
 
 @mcp.tool()
-def session(session_uid: str, agent_id: str = "", context: str | None = None) -> str:
+def session(
+    session_uid: str,
+    agent_id: str = "",
+    context: str | None = None,
+    offset: int = 0,
+    limit: int = SESSION_PAGE_LIMIT,
+    kinds: list[str] | None = None,
+) -> str:
     """Structural timeline of one session: its tags first (kind 'tag': tag, source manual or decisions,
     and a Decisions probability), then turns, bounded message excerpts, tool calls (name, outcome,
-    duration), sub-agent spawns, compactions and git events. agent_id '' is the main thread."""
-    return session_impl(session_uid, agent_id, context)
+    duration), sub-agent spawns, compactions and git events. agent_id '' is the main thread.
+    Use `offset` (default 0) and `limit` (1 to 300, default 300) to page through long sessions, and
+    `kinds` (e.g. ['human_prompt', 'tool']) to keep only matching timeline kinds. The response header
+    states the row range returned and the total matching rows."""
+    return session_impl(session_uid, agent_id, context, offset, limit, kinds)
 
 
 def why_impl(sha: str, context: str | None = None) -> str:

@@ -63,7 +63,7 @@ Search tools read the namespaces of one configured context. A tool takes a `cont
 
 The first line of every response names what was searched, or says that it is unscoped. A scoped example is `[context=default namespaces=claude-local,codex-local]`. A note after it says when a search fell back to BM25.
 
-Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `loops` and `task` tools keep unscoped defaults. For the first four, an explicit `context` opts into filtering. When no context filter is applied, and for `sql` and `schema`, the first line is `[context=all (unscoped)]`.
+Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `loops` and `task` tools keep unscoped defaults. For the first four, an explicit `context` opts into filtering. When no context filter is applied, and for `sql` and `schema`, the first line starts with `[context=all (unscoped)` (`[context=all (unscoped)]` for the other tools, and `[context=all (unscoped) rows ... of ...]` for `session`).
 
 ## Tools
 
@@ -71,7 +71,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 | --- | --- | --- |
 | `search` | `query`; `mode` (`hybrid` or `bm25`, default `hybrid`); `since`; `limit` (default 20, 1 to 200); `context`; `namespaces`; `automation` | Prompts, replies, sub-agent briefs and reports, and compaction summaries that match a phrase. |
 | `find_sessions` | `query`; `context`; `namespaces`; `automation`; `tag` | Up to 10 sessions. A sub-agent hit carries its `root_session_uid`, the session to resume. It needs a query or a tag. |
-| `session` | `session_uid`; `agent_id` (default `""`, the main thread); `context` | A structural timeline: tags first, then turns, bounded message excerpts, tool calls, sub-agent spawns, compactions and git events. |
+| `session` | `session_uid`; `agent_id` (default `""`, the main thread); `context`; `offset` (default `0`); `limit` (default `300`, 1 to 300); `kinds` (optional list of timeline kinds, e.g. `["human_prompt"]`) | A structural timeline in stable order: tags first, then turns, bounded message excerpts, tool calls, sub-agent spawns, compactions and git events, ordered by timestamp, kind and detail. The header states the row range returned and the total matching rows. |
 | `why` | `sha` (7 to 40 hex characters); `context` | The session and event that made a commit, the prompt or brief before it, and ingested `git_commit` rows. |
 | `touched` | `path` (a SQL `LIKE` pattern such as `%/load.py`); `context` | Up to 50 sessions that touched a file. |
 | `loops` | `limit` (default 20, 1 to 100); `context` | Recent fan-out loop runs: status, repository, lanes, sessions, tokens, tool calls and commits. |
@@ -89,6 +89,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 
 - `sql` runs exactly one statement. The server sends it with the extended protocol, so PostgreSQL rejects a second `;`-separated statement. Writes and DDL fail because the role is read-only.
 - `sql` returns at most 200 rows and cuts any cell at 2000 characters. It does not filter by namespace, so add `namespace = ANY(...)` yourself.
+- `session` returns at most 300 rows per call; pass `offset` and `limit` (1 to 300) to page through long timelines, and `kinds` to filter by timeline kind. The response header states the returned row range and the total matching rows.
 - Other tools that return a list cap it at 300 rows.
 - Without `session_uid`, `efficiency` classifies only the most recently active sessions that fit within a tool-call budget from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
 - A query that runs longer than 30 seconds is cancelled.

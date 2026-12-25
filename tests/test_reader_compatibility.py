@@ -312,9 +312,23 @@ def test_tools_list_contains_every_private_tool_and_public_efficiency():
 def test_legacy_provenance_tools_keep_unscoped_default_output(monkeypatch):
     monkeypatch.setattr(mcp_server, "_ns", lambda *a: (["claude-lab"], "lab"))
     row = {"namespace": "codex-other", "session_uid": "synthetic"}
-    monkeypatch.setattr(mcp_server, "_run", lambda *a: [row])
+    timeline_row = {"ts": None, "kind": "human_prompt", "detail": "synthetic"}
+    observed: list[str] = []
+
+    def run(statement, params=()):
+        observed.append(statement)
+        if "ah.session_timeline" in statement:
+            return [{**timeline_row, "total": 1, "_ord": 1}]
+        return [row]
+
+    monkeypatch.setattr(mcp_server, "_run", run)
+    session_result = mcp_server.session("synthetic")
+    session_header, session_body = session_result.split("\n", 1)
+    assert json.loads(session_body) == [timeline_row]
+    assert "namespaces=" not in session_header
+    assert "rows 1-1 of 1" in session_header
+    assert len(observed) == 1 and "FROM ah.session " not in observed[0]
     for result in (
-        mcp_server.session("synthetic"),
         mcp_server.why("abcdef1"),
         mcp_server.touched("%/example.py"),
         mcp_server.loops(),
