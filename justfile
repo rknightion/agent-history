@@ -77,7 +77,7 @@ pg-test shard="": typecheck-tools
     set -euo pipefail
     shard_args=()
     if [ -n "${1:-}" ]; then shard_args=(--shard "$1"); fi
-    {{ just_executable() }} _pg-pytest ${shard_args[@]+"${shard_args[@]}"} tests
+    {{ just_executable() }} --justfile "{{ justfile() }}" --working-directory "$(pwd)" _pg-pytest ${shard_args[@]+"${shard_args[@]}"} tests
 
 # Run one focused pytest path and -k selector for hosted red-proof runs, starting ParadeDB when needed
 [group('check')]
@@ -103,7 +103,7 @@ red-proof package run_pattern:
     trap 'rm -rf "$tmp"' EXIT
     report="$tmp/proof.xml"
     if [ "$needs_pg" = true ]; then
-        {{ just_executable() }} _pg-pytest "--junitxml=$report" -k "$run_pattern" -- "$package"
+        {{ just_executable() }} --justfile "{{ justfile() }}" --working-directory "$(pwd)" _pg-pytest "--junitxml=$report" -k "$run_pattern" -- "$package"
     else
         uv run --locked --group dev python -m pytest -q -rs "--junitxml=$report" -k "$run_pattern" -- "$package"
     fi

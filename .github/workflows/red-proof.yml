@@ -43,6 +43,19 @@ jobs:
             echo "::error::Expected a ref, a relative package or path and a test pattern"
             exit 1
           fi
+      - name: Check out proof runner from workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: _proof-runner
+          sparse-checkout: justfile
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Save proof runner outside workspace
+        shell: bash
+        run: |
+          cp _proof-runner/justfile "${RUNNER_TEMP}/red-proof.justfile"
+          rm -rf _proof-runner
       - name: Check out target ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,4 +69,4 @@ jobs:
         uses: rknightion/.github/.github/actions/setup-uv@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
       - run: uv sync --locked
       - name: Run selected tests
-        run: just red-proof "${PACKAGE}" "${PATTERN}"
+        run: just --justfile "${RUNNER_TEMP}/red-proof.justfile" --working-directory . red-proof "${PACKAGE}" "${PATTERN}"
