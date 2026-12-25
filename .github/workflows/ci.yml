@@ -13,10 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides whether the database tests can be skipped. Only a pull request from the release bot's own
-  # branch whose complete, verified file list is the release version bump (the version line of three
-  # files, plus the changelog) skips them; every other event or doubtful answer runs them. The version
-  # lines are checked in the diff itself, so a dependency bump that touches the same files still runs.
+  # Decides whether a release-please version bump lets the database tests skip (non-code pull
+  # requests are classified in `tested` below), and whether any image input changed. Only a pull
+  # request from the release bot's own branch whose complete, verified file list is the release
+  # version bump (the version line of three files, plus the changelog) sets pg=false; every other
+  # event or doubtful answer sets pg=true. The version lines are checked in the diff itself, so a
+  # dependency bump that touches the same files still runs.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -103,18 +105,29 @@ jobs:
           if [ "${touched}" = "false" ]; then decide false "no image input changed"; exit 0; fi
           decide true "an image input changed"
 
-  # On a push to main, says whether the merged pull request already tested this exact tree: it was up to
-  # date with main, the merged tree is its head's tree, and its ci-success and pg-test (1/4) checks passed.
-  # The database tests then skip. The other jobs always run.
-  # Any doubt or failure here runs them. Skipped on other events, so a pull request never waits for it.
+  # On pull requests, classifies non-code changes via changes.yml (app=false for docs-only
+  # Markdown, vended-only files, CHANGELOG.md-only or Renovate hub-workflow-pin-only bumps).
+  # On a push to main, says whether the merged pull request already tested this exact tree: it was
+  # up to date with main, the merged tree is its head's tree, and its ci-success and pg-test (1/4)
+  # checks passed. The database tests then skip. Any doubt or failure here runs them.
   tested:
-    if: github.event_name == 'push'
     permissions:
       contents: read
       pull-requests: read # the pull request merged by this push
       checks: read # that pull request's check runs
     uses: rknightion/.github/.github/workflows/changes.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
     with:
+      vended-paths: |
+        .agents/skills/**
+        .claude/skills/**
+        CONTRIBUTING.md
+        AGENTS.md
+        .github/docs-style.md
+        .github/pull_request_template.md
+        .github/privacy/sweep
+        .github/privacy/identifier-patterns.txt
+        .grafana/Dockerfile
+        .vended.json
       tested-check: |
         ci-success
         pg-test (1/4)
@@ -165,7 +178,7 @@ jobs:
   pg-test:
     name: pg-test (${{ matrix.shard }})
     needs: [changes, tested]
-    if: ${{ !cancelled() && needs.changes.outputs.pg != 'false' && needs.tested.outputs.tested_tree != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.pg != 'false' && needs.tested.outputs.app != 'false' && needs.tested.outputs.tested_tree != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -303,9 +316,11 @@ jobs:
     # Aggregate gate: the one name a ruleset needs to require. It runs even when a
     # leaf fails or is skipped, and fails unless every leaf succeeded. The pg-test shards count as one
     # result (success only when every shard succeeded). They may be skipped only on a pull request
-    # when the changes job succeeded and decided that only the release version bump changed, or on a push
-    # when the tested job succeeded and said the merged pull request already tested this tree. The image
-    # jobs may be skipped only when the changes job succeeded and said no image input changed.
+    # when the changes job succeeded and decided that only the release version bump changed, or when
+    # the tested job succeeded and decided app=false (docs-only, vended-only, changelog-only or
+    # Renovate hub-workflow-pin-only), or on a push when the tested job succeeded and said the merged
+    # pull request already tested this tree. The image jobs may be skipped only when the changes job
+    # succeeded and said no image input changed.
     if: ${{ always() }}
     needs: [changes, tested, check, pg-test, image, alerts-test, history-scans, secret-scan, actionlint, zizmor]
     runs-on: ubuntu-latest
@@ -314,9 +329,10 @@ jobs:
     steps:
       - name: Require every leaf job to have succeeded
         env:
-          NEEDS_RESULTS: ${{ needs.changes.result }} ${{ needs.check.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.secret-scan.result }} ${{ needs.zizmor.result }}
+          NEEDS_RESULTS: ${{ needs.changes.result }} ${{ needs.tested.result }} ${{ needs.check.result }} ${{ needs.alerts-test.result }} ${{ needs.history-scans.result }} ${{ needs.secret-scan.result }} ${{ needs.zizmor.result }}
           PG_RESULT: ${{ needs.pg-test.result }}
           PG_DECISION: ${{ needs.changes.outputs.pg }}
+          APP_DECISION: ${{ needs.tested.outputs.app }}
           TESTED: ${{ needs.tested.result }}
           TESTED_TREE: ${{ needs.tested.outputs.tested_tree }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
@@ -324,22 +340,22 @@ jobs:
           IMAGE_DECISION: ${{ needs.changes.outputs.image }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          echo "leaf results: ${NEEDS_RESULTS} pg-test: ${PG_RESULT} (changes decided pg=${PG_DECISION}) actionlint: ${ACTIONLINT_RESULT}"
+          echo "leaf results: ${NEEDS_RESULTS} pg-test: ${PG_RESULT} (changes pg=${PG_DECISION}, tested app=${APP_DECISION}, tested_tree=${TESTED_TREE}) actionlint: ${ACTIONLINT_RESULT}"
           for result in ${NEEDS_RESULTS}; do
             if [ "${result}" != "success" ]; then
               echo "a required job finished as ${result}" >&2
               exit 1
             fi
           done
-          # Every pg-test shard must have succeeded. The whole matrix may be skipped in two cases: a pull
-          # request whose changes job succeeded (checked above) and decided pg=false, or a push whose
-          # tested job succeeded and said the merged pull request already tested this tree.
+          # Every pg-test shard must have succeeded. The whole matrix may be skipped in two pull request
+          # cases (changes succeeded and decided pg=false, or tested succeeded and decided app=false), or
+          # on a push when tested succeeded and said tested_tree=true.
           may_skip=false
-          if [ "${EVENT_NAME}" = "pull_request" ] && [ "${PG_DECISION}" = "false" ]; then may_skip=true; fi
+          if [ "${EVENT_NAME}" = "pull_request" ] && { [ "${PG_DECISION}" = "false" ] || { [ "${TESTED}" = "success" ] && [ "${APP_DECISION}" = "false" ]; }; }; then may_skip=true; fi
           if [ "${EVENT_NAME}" = "push" ] && [ "${TESTED}" = "success" ] && [ "${TESTED_TREE}" = "true" ]; then may_skip=true; fi
           if [ "${PG_RESULT}" != "success" ]; then
             if [ "${PG_RESULT}" != "skipped" ] || [ "${may_skip}" != "true" ]; then
-              echo "pg-test finished as ${PG_RESULT} (changes decided pg=${PG_DECISION}, event ${EVENT_NAME})" >&2
+              echo "pg-test finished as ${PG_RESULT} (changes pg=${PG_DECISION}, tested app=${APP_DECISION}, event ${EVENT_NAME})" >&2
               exit 1
             fi
           fi

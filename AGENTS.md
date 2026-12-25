@@ -48,8 +48,16 @@ test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
 ## Task interface
 
 `just check` is the gate before every commit. `just ci` adds the database tests and needs Docker.
+`just docs-check` runs the pinned docs link and front-matter check locally (kept outside `just check`
+so CI does not run it twice).
 Repository utilities use locked uv with Python 3.15. The `check` job and every `pg-test` shard run
 `just typecheck-tools`. That recipe checks the utilities, not the application or test suite.
+
+Focused hosted red proof (runs `just red-proof`, starting ParadeDB when the selected path needs it):
+
+```sh
+gh workflow run red-proof.yml -f ref="$sha" -f package="$test_file" -f run_pattern="$pattern"
+```
 
 ## Sharded database tests
 
@@ -63,12 +71,21 @@ Changing the shard count means editing the matrix in `.github/workflows/ci.yml`;
 whole matrix. A database test must set up what it needs and clean up what it seeds: a shard runs only its
 own files, so state left by a test in another file is not there.
 
-The `changes` job skips the shards only for a pull request from `release-please--branches--main` in this
-repository whose complete file list is the release version bump: `.release-please-manifest.json`,
-`CHANGELOG.md`, `pyproject.toml`, `src/agent_history/__init__.py` and `uv.lock`, with every changed line outside the
-changelog a `version = "x.y.z"`-style line. Anything else, or any doubt, runs the shards. On a push to main the
-`tested` job skips them when the merged pull request already passed `ci-success` and the shards on the same tree.
-`ci-success` accepts a skipped `pg-test` only in those two cases.
+On pull requests, `pg-test` skips the shards when either:
+
+- the `changes` job verifies a `release-please--branches--main` release version bump in this
+  repository (`.release-please-manifest.json`, `CHANGELOG.md`, `pyproject.toml`,
+  `src/agent_history/__init__.py` and `uv.lock`, with every changed line outside the changelog a
+  `version = "x.y.z"`-style line); or
+- the `tested` job (`rknightion/.github` `changes.yml` with `vended-paths`) outputs `app=false`
+  (documentation-only Markdown at the root or under `docs/`, vended-only files, `CHANGELOG.md`-only,
+  or Renovate hub reusable workflow pin-only bumps).
+
+Workflow-only pull requests and anything else, or any doubt, run the shards; `just check` (including
+non-database tests that parse `docs/otel-design.md`) always runs. On a push to `main`, the `tested`
+job skips them when `tested_tree=true` (the merged pull request already passed `ci-success` and
+`pg-test (1/4)` on the same tree). `ci-success` accepts a skipped `pg-test` only in those cases, with
+an explicit verdict and never on a failed or empty classification.
 
 ## Image build check
 
@@ -112,7 +129,7 @@ id into a file, commit message or pull request.
 ## CI security audit
 
 `.github/workflows/ci.yml` calls the shared `rknightion/.github/.github/workflows/zizmor.yml`
-reusable, pinned to `f32275a4a7641f34db5cb005d270db961b54a680` (v1.25.3). The caller grants
+reusable, pinned by commit SHA. The caller grants
 `security-events: write`, `contents: read` and `actions: read` for its SARIF upload. Code Scanning
 and SARIF upload are available for this public repository without enabling a paid private-repository
 security feature. Keep the pinned reusable and the failing audit gate; do not bypass the audit or
