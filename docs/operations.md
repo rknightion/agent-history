@@ -15,8 +15,8 @@ The Compose template runs the workers from one image. Each runs one pass, sleeps
 | Service | Command | Default interval | Starts |
 | --- | --- | --- | --- |
 | `indexer` | `index --every 60` | `INDEX_INTERVAL_SECONDS`, 60 seconds | With `docker compose up -d indexer`. It also hosts the metric collection. |
-| `embedder` | `embed --every 60` | `EMBED_INTERVAL_SECONDS`, 60 seconds | When you start it. Needs `[embedding] enabled = true`. |
-| `enricher` | `enrich --every 300` | `ENRICH_INTERVAL_SECONDS`, 300 seconds | When you start it. Needs `[enrich] enabled = true`. |
+| `embedder` | `embed --every 60` | `EMBED_INTERVAL_SECONDS`, 60 seconds | With `docker compose --profile embed up -d embedder`. Needs `[embedding] enabled = true`. |
+| `enricher` | `enrich --every 300` | `ENRICH_INTERVAL_SECONDS`, 300 seconds | With `docker compose --profile enrich up -d enricher`. Needs `[enrich] enabled = true`. |
 
 The services run as user `10001` with a read-only root file system and a temporary `/tmp`. The transcripts and configuration are mounted read-only. The `state` volume at `/state` holds the collectors' state, and must be writable by the indexer.
 
@@ -38,7 +38,7 @@ To upgrade:
 
 1. Pull the new checkout or image and rebuild it: `docker compose build`.
 2. Run `docker compose run --rm indexer init`. Any `index` or `init` run applies pending migrations. `init` prints `applied` or `unchanged`.
-3. Restart the workers: `docker compose up -d`.
+3. Restart the workers: `docker compose up -d` (add `--profile embed` or `--profile enrich` if you run those optional workers).
 
 Migrations do not enrich historical rows on their own. When a release adds a field that the parsers now record, you must re-parse retained transcripts with a [rebuild](#rebuild-the-catalogue) before you rely on it for old sessions. The same is true for exact per-call efficiency ordering.
 

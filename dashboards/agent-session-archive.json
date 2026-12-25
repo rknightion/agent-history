@@ -14913,7 +14913,20 @@
         ]
       }
     },
-    "links": [],
+    "links": [
+      {
+        "asDropdown": false,
+        "icon": "external link",
+        "includeVars": false,
+        "keepTime": true,
+        "tags": [],
+        "targetBlank": false,
+        "title": "Agent History Catalogue",
+        "tooltip": "ParadeDB catalogue overview, sessions, loops, tools and efficiency",
+        "type": "link",
+        "url": "/d/agent-history"
+      }
+    ],
     "liveNow": false,
     "preload": false,
     "tags": [
