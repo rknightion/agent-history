@@ -143,7 +143,7 @@ Each entry is upserted as active. A row the file no longer lists is deactivated,
 
 ## Run SQL
 
-`agent-history sql "<statement>"` runs one read-only statement, and `agent-history schema` lists tables, views and functions. The [MCP server](mcp.md) offers the same through its `sql` and `schema` tools.
+`agent-history sql "<statement>"` runs read-only SQL directly on the server. Several semicolon-separated statements are allowed, psql backslash commands are not, and a failed query exits with status 1. `agent-history schema` lists tables, views and functions. The [MCP server](mcp.md) offers `sql` (limited to one read-only statement) and `schema` tools.
 
 The search and report commands are SQL functions you can call yourself:
 
