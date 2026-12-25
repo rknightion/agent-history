@@ -477,35 +477,38 @@ def _ensure_message_queue(conn: psycopg.Connection, model: str) -> None:
 
 def _items(conn: psycopg.Connection, model: str, lim: int) -> list[Item]:
     items: list[Item] = []
-    for mid, csha, ns, sid, ts, cls, cwd, text in conn.execute(
-            MESSAGE_SQL, {"classes": list(EMBED_CLASSES), "model": model, "lim": lim}):
-        if not eligible(text):
-            items.append(Item("message", mid, csha, ns, sid, ts, []))  # marker: nothing to embed
-            continue
-        spans = scrub_spans(text)
-        pieces = []
-        for s, e in chunk_spans(text, spans):
-            inp = build_input(cls, cwd, ns, text, spans, s, e)
-            pieces.append((s, e, inp, sha(inp)))
-        items.append(Item("message", mid, csha, ns, sid, ts, pieces))
-    for sid_, rev, ns, sess, ts, project, text in conn.execute(SUMMARY_SQL, {"model": model, "lim": lim}):
-        if not eligible(text):
-            items.append(Item("summary", sid_, rev, ns, sess, ts, []))  # marker: nothing to embed
-            continue
-        spans = scrub_spans(text)
-        pieces = []
-        for s, e in chunk_spans(text, spans):
-            inp = header("session_summary", project, ns) + redact(text[s:e], spans, s)
-            pieces.append((s, e, inp, sha(inp)))
-        items.append(Item("summary", sid_, rev, ns, sess, ts, pieces))
-    for kind, sql in ERROR_SQL.items():
-        for ref, esha, ns, sess, ts, tool, cwd, text, cls in conn.execute(sql, {"model": model, "lim": lim}):
+    with telemetry.operation("embed.candidates.message"):
+        for mid, csha, ns, sid, ts, cls, cwd, text in conn.execute(
+                MESSAGE_SQL, {"classes": list(EMBED_CLASSES), "model": model, "lim": lim}):
+            if not eligible(text):
+                items.append(Item("message", mid, csha, ns, sid, ts, []))  # marker: nothing to embed
+                continue
             spans = scrub_spans(text)
             pieces = []
-            for s_, e in chunk_spans(text, spans):
-                inp = error_header(tool, cls, cwd, ns) + redact(text[s_:e], spans, s_)
-                pieces.append((s_, e, inp, sha(inp)))
-            items.append(Item(kind, ref, esha, ns, sess, ts, pieces))
+            for s, e in chunk_spans(text, spans):
+                inp = build_input(cls, cwd, ns, text, spans, s, e)
+                pieces.append((s, e, inp, sha(inp)))
+            items.append(Item("message", mid, csha, ns, sid, ts, pieces))
+    with telemetry.operation("embed.candidates.summary"):
+        for sid_, rev, ns, sess, ts, project, text in conn.execute(SUMMARY_SQL, {"model": model, "lim": lim}):
+            if not eligible(text):
+                items.append(Item("summary", sid_, rev, ns, sess, ts, []))  # marker: nothing to embed
+                continue
+            spans = scrub_spans(text)
+            pieces = []
+            for s, e in chunk_spans(text, spans):
+                inp = header("session_summary", project, ns) + redact(text[s:e], spans, s)
+                pieces.append((s, e, inp, sha(inp)))
+            items.append(Item("summary", sid_, rev, ns, sess, ts, pieces))
+    for kind, sql in ERROR_SQL.items():
+        with telemetry.operation(f"embed.candidates.{kind}"):
+            for ref, esha, ns, sess, ts, tool, cwd, text, cls in conn.execute(sql, {"model": model, "lim": lim}):
+                spans = scrub_spans(text)
+                pieces = []
+                for s_, e in chunk_spans(text, spans):
+                    inp = error_header(tool, cls, cwd, ns) + redact(text[s_:e], spans, s_)
+                    pieces.append((s_, e, inp, sha(inp)))
+                items.append(Item(kind, ref, esha, ns, sess, ts, pieces))
     conn.rollback()
     return items
 

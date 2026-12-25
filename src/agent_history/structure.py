@@ -18,7 +18,7 @@ from typing import LiteralString
 
 import psycopg
 
-from . import run_refusals
+from . import run_refusals, telemetry
 
 # --- repos -----------------------------------------------------------------------------------
 
@@ -978,8 +978,9 @@ SESSION_EMBED_BATCH = 20_000
 
 def session_embeddings(conn: psycopg.Connection) -> dict[str, int]:
     """Refresh session vectors whose chunk set changed (the embedder adds chunks between refreshes)."""
-    cur = conn.execute(SESSION_EMBED_SQL, {"batch": SESSION_EMBED_BATCH})
-    return {"session_embeddings": cur.rowcount or 0}
+    with telemetry.operation("postpass.session_embeddings"):
+        cur = conn.execute(SESSION_EMBED_SQL, {"batch": SESSION_EMBED_BATCH})
+        return {"session_embeddings": cur.rowcount or 0}
 
 
 def prepare_errors(conn: psycopg.Connection) -> None:
@@ -1015,38 +1016,53 @@ def prepare_errors(conn: psycopg.Connection) -> None:
 
 
 def classify_errors(conn: psycopg.Connection) -> None:
-    conn.execute("DROP TABLE IF EXISTS error_now")
-    conn.execute("CREATE TEMP TABLE error_now ON COMMIT DROP AS "
-                 "SELECT q.* FROM ah.error_classification_pending q JOIN dirty_now d USING(session_id)")
-    conn.execute("ANALYZE error_now")
-    for statement in ERROR_SQL:
-        conn.execute(statement)
-    run_refusals.project_pending(conn)
-    conn.execute("DELETE FROM ah.error_classification_pending q USING error_now n "
-                 "WHERE q.row_type=n.row_type AND q.row_id=n.row_id AND q.generation=n.generation")
+    with telemetry.operation("postpass.classify_errors"):
+        conn.execute("DROP TABLE IF EXISTS error_now")
+        conn.execute(
+            "CREATE TEMP TABLE error_now ON COMMIT DROP AS "
+            "SELECT q.* FROM ah.error_classification_pending q JOIN dirty_now d USING(session_id)"
+        )
+        conn.execute("ANALYZE error_now")
+        for statement in ERROR_SQL:
+            conn.execute(statement)
+        run_refusals.project_pending(conn)
+        conn.execute(
+            "DELETE FROM ah.error_classification_pending q USING error_now n "
+            "WHERE q.row_type=n.row_type AND q.row_id=n.row_id AND q.generation=n.generation"
+        )
 
 
 def sync_repos(conn: psycopg.Connection) -> None:
     """Discover new checkout roots, enrich repository slugs and link dirty sessions and file touches."""
-    for statement in REPO_SQL:
-        conn.execute(statement)
+    with telemetry.operation("postpass.sync_repos"):
+        for statement in REPO_SQL:
+            conn.execute(statement)
 
 
 def run(conn: psycopg.Connection, refresh_id: int, *, include_repos: bool = True) -> dict[str, int]:
     if include_repos:
         sync_repos(conn)
-    for statement in CONTINUATION_SQL + SEQ_SQL:
-        conn.execute(statement)
-    conn.execute(FIRST_PROMPT_SQL)
+    with telemetry.operation("postpass.continuations"):
+        for statement in CONTINUATION_SQL:
+            conn.execute(statement)
+    with telemetry.operation("postpass.sequence_order"):
+        for statement in SEQ_SQL:
+            conn.execute(statement)
+    with telemetry.operation("postpass.first_prompt"):
+        conn.execute(FIRST_PROMPT_SQL)
     classify_errors(conn)
-    conn.execute(ROLLUP_V4_SQL)
-    for statement in ORCH_SQL:
-        conn.execute(statement)
-    changed = [row[0] for row in conn.execute(ORCH_APPLY_SQL)]
-    orca_changed = _refresh_orca_ids(conn)
+    with telemetry.operation("postpass.rollup_v4"):
+        conn.execute(ROLLUP_V4_SQL)
+    with telemetry.operation("postpass.orchestration"):
+        for statement in ORCH_SQL:
+            conn.execute(statement)
+        changed = [row[0] for row in conn.execute(ORCH_APPLY_SQL)]
+    with telemetry.operation("postpass.orca_ids"):
+        orca_changed = _refresh_orca_ids(conn)
     orch_notify = sorted(set(changed) | set(orca_changed))
-    for statement in CHANGE_SQL:
-        conn.execute(statement, {"rid": refresh_id, "orch": orch_notify})
+    with telemetry.operation("postpass.change_feed"):
+        for statement in CHANGE_SQL:
+            conn.execute(statement, {"rid": refresh_id, "orch": orch_notify})
     result = {"orchestration_changed": len(changed)}
     result.update(session_embeddings(conn))
     return result

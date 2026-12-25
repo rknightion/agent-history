@@ -83,6 +83,8 @@ Each pass is one internal span. A pass ends before the worker sleeps, so no span
 
 Span attributes are limited to an allowlist: `agent_history.outcome` (`success`, `skipped` or `error`), `agent_history.skip_reason`, `error.type`, `agent_history.config_key` (the fixed key of a failed configuration), integer counts such as files, lines, rows and errors, and a duration. A failed span has status `ERROR` with no description.
 
+`postpass.pass` also emits fixed `postpass.*` internal child spans for each post-pass step, and `embed.pass` emits fixed `embed.candidates.*` internal child spans for candidate selection. None of them record SQL statement text or row content.
+
 Embedding and enrichment requests also emit client spans and the GenAI histograms `gen_ai.client.operation.duration` and `gen_ai.client.token.usage`, using the released OpenTelemetry GenAI conventions. They record the model identifier, the provider as `openai-compatible`, token usage when the response states it, and the outcome. They never record input text, vectors, response bodies, headers or URLs. The enricher also counts `agent_history.enrich.steps` and `agent_history.enrich.cost`.
 
 ## Logs

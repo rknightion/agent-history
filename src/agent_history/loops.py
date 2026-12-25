@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import _loop_identity_store, loop_identity_run, loop_v3_state
+from . import _loop_identity_store, loop_identity_run, loop_v3_state, telemetry
 from .common import MAX_SHELL_TEXT
 from .loop_launch import REPORT_HEADER, identity_fields, parse_launch, report_lane_counts
 from .model import CLAUDE_FAMILY
@@ -418,63 +418,79 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
     """
     from .loop_identity_v3 import projections
 
-    v3_projected = projections(conn)
-    finished = _refresh_completion_receipts(conn, v3_projected)
-    retracted_survivors = _retract_authority_rewrites(conn)
-    retracted_uids = [row[0] for row in retracted_survivors]
-    # Run-folder runs are finished by their own closeout before lifecycle status.
-    run_projected = loop_identity_run.projections(conn, also=retracted_uids)
-    loop_identity_run.refresh_completion(conn, run_projected)
-    executors = _refresh_executor_runs(conn, run_projected)
-    executor_set = set(executors)
-    for uid, loop_id, root_id, launch_ts in retracted_survivors:
-        if uid not in executor_set:
-            value = run_projected.get(uid)
-            _tag_tree(conn, loop_id, root_id, launch_ts, (value.end or value.following) if value else None)
-    detached = _retract_late_orca_lanes(conn, list(run_projected))
-    result = conn.execute("""
-        INSERT INTO ah.loops (launch_uid, status, launch_ts, end_ts, observed_at)
-        SELECT l.launch_uid,
-               CASE WHEN l.end_evidence IN ('completion_receipt', 'next_launch', 'report_write', 'closeout')
-                    AND l.end_ts IS NOT NULL
-                    THEN 'finished'
-                    WHEN greatest(s.last_event_at, l.launch_ts) >= now() - interval '24 hours'
-                    THEN 'running' ELSE 'stale' END,
-               l.launch_ts,
-               CASE WHEN l.end_evidence IN ('completion_receipt', 'next_launch', 'report_write', 'closeout')
-                    AND l.end_ts IS NOT NULL
-                    THEN l.end_ts
-                    WHEN greatest(s.last_event_at, l.launch_ts) >= now() - interval '24 hours'
-                    THEN NULL ELSE greatest(s.last_event_at, l.launch_ts) END,
-               now()
-        FROM ah.loop_run l LEFT JOIN LATERAL (
-            SELECT max(last_event_at) AS last_event_at FROM ah.session
-            WHERE id = l.root_session_id OR (loop_run_id = l.id AND loop_link_method = 'relaunch')
-        ) s ON true
-        WHERE l.launch_ts IS NOT NULL
-        ON CONFLICT (launch_uid) DO UPDATE SET status = EXCLUDED.status,
-            launch_ts = EXCLUDED.launch_ts, end_ts = EXCLUDED.end_ts,
-            observed_at = EXCLUDED.observed_at
-    """)
-    count = result.rowcount
-    from .loop_v3_status import refresh as refresh_status
+    with telemetry.operation("postpass.loops_refresh_live"):
+        with telemetry.operation("postpass.loops_v3_projections"):
+            v3_projected = projections(conn)
+            finished = _refresh_completion_receipts(conn, v3_projected)
+            retracted_survivors = _retract_authority_rewrites(conn)
+            retracted_uids = [row[0] for row in retracted_survivors]
+        with telemetry.operation("postpass.loops_run_projections"):
+            # Run-folder runs are finished by their own closeout before lifecycle status.
+            run_projected = loop_identity_run.projections(conn, also=retracted_uids)
+            loop_identity_run.refresh_completion(conn, run_projected)
+            executors = _refresh_executor_runs(conn, run_projected)
+            executor_set = set(executors)
+            for uid, loop_id, root_id, launch_ts in retracted_survivors:
+                if uid not in executor_set:
+                    value = run_projected.get(uid)
+                    _tag_tree(
+                        conn,
+                        loop_id,
+                        root_id,
+                        launch_ts,
+                        (value.end or value.following) if value else None,
+                    )
+            detached = _retract_late_orca_lanes(conn, list(run_projected))
+        with telemetry.operation("postpass.loops_lifecycle"):
+            result = conn.execute("""
+                INSERT INTO ah.loops (launch_uid, status, launch_ts, end_ts, observed_at)
+                SELECT l.launch_uid,
+                       CASE WHEN l.end_evidence IN ('completion_receipt', 'next_launch', 'report_write', 'closeout')
+                            AND l.end_ts IS NOT NULL
+                            THEN 'finished'
+                            WHEN greatest(s.last_event_at, l.launch_ts) >= now() - interval '24 hours'
+                            THEN 'running' ELSE 'stale' END,
+                       l.launch_ts,
+                       CASE WHEN l.end_evidence IN ('completion_receipt', 'next_launch', 'report_write', 'closeout')
+                            AND l.end_ts IS NOT NULL
+                            THEN l.end_ts
+                            WHEN greatest(s.last_event_at, l.launch_ts) >= now() - interval '24 hours'
+                            THEN NULL ELSE greatest(s.last_event_at, l.launch_ts) END,
+                       now()
+                FROM ah.loop_run l LEFT JOIN LATERAL (
+                    SELECT max(last_event_at) AS last_event_at FROM ah.session
+                    WHERE id = l.root_session_id OR (loop_run_id = l.id AND loop_link_method = 'relaunch')
+                ) s ON true
+                WHERE l.launch_ts IS NOT NULL
+                ON CONFLICT (launch_uid) DO UPDATE SET status = EXCLUDED.status,
+                    launch_ts = EXCLUDED.launch_ts, end_ts = EXCLUDED.end_ts,
+                    observed_at = EXCLUDED.observed_at
+            """)
+            count = result.rowcount
+            from .loop_v3_status import refresh as refresh_status
 
-    refresh_status(conn)
-    _refresh_identity(conn, finished, v3_projected)
-    loop_identity_run.refresh_identity(conn, run_projected)
-    loop_identity_run.refresh_protocol(conn)
-    conn.execute("""
-        UPDATE ah.loops live SET loop=split_part(l.goal_path, '/', -2)
-        FROM ah.loop_run l WHERE l.mode='batch' AND l.launch_uid=live.launch_uid
-        AND live.loop IS DISTINCT FROM split_part(l.goal_path, '/', -2)
-    """)
-    _loop_identity_store.refresh_repo_fallback(conn)
-    _refresh_progress(
-        conn, list(previous_loops) + executors + detached + retracted_uids + _refresh_lane_returns(conn)
-    )
-    _refresh_state_counts(conn)
-    conn.execute("UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL")
-    return {"live_loops": count}
+            refresh_status(conn)
+        with telemetry.operation("postpass.loops_identity"):
+            _refresh_identity(conn, finished, v3_projected)
+            loop_identity_run.refresh_identity(conn, run_projected)
+            loop_identity_run.refresh_protocol(conn)
+            conn.execute("""
+                UPDATE ah.loops live SET loop=split_part(l.goal_path, '/', -2)
+                FROM ah.loop_run l WHERE l.mode='batch' AND l.launch_uid=live.launch_uid
+                AND live.loop IS DISTINCT FROM split_part(l.goal_path, '/', -2)
+            """)
+            _loop_identity_store.refresh_repo_fallback(conn)
+        with telemetry.operation("postpass.loops_progress"):
+            lane_returns = _refresh_lane_returns(conn)
+            _refresh_progress(
+                conn, list(previous_loops) + executors + detached + retracted_uids + lane_returns
+            )
+        with telemetry.operation("postpass.loops_state_counts"):
+            _refresh_state_counts(conn)
+            conn.execute(
+                "UPDATE ah.loops SET waiting_until=NULL WHERE status='finished' AND waiting_until IS NOT NULL"
+            )
+        return {"live_loops": count}
 
 
 COMPLETION_SQL = """
@@ -1003,53 +1019,54 @@ def _refresh_trailer_lands(conn: psycopg.Connection, state_qualified: list[str])
     Collector slugs lose exactly their first component; host is not part of loop identity.
     No commits, or any matching commit with uncollected trailers, means unknown, not zero.
     """
-    conn.execute(
-        """
-        WITH target AS (
-            SELECT l.launch_uid, r.id, r.root_session_id, l.repo, l.launch_ts,
-                   least(l.end_ts, (
-                       SELECT min(n.launch_ts) FROM ah.loop_run n
-                       WHERE n.launch_ts > l.launch_ts AND n.mode IS DISTINCT FROM 'run'
-                         AND (n.root_session_id = r.root_session_id OR
-                              (r.report_path IS NOT NULL AND n.report_path = r.report_path))
-                   )) AS cutoff
-            FROM ah.loops l JOIN ah.loop_run r USING (launch_uid)
-            WHERE r.mode = 'v3' AND NOT (l.launch_uid = ANY(%s))
-              AND NOT EXISTS (
-                  SELECT 1 FROM ah.loop_run n WHERE n.id <> r.id AND n.launch_ts = l.launch_ts
-                    AND n.mode IS DISTINCT FROM 'run' AND (n.root_session_id = r.root_session_id OR
-                         (r.report_path IS NOT NULL AND n.report_path = r.report_path))
-              )
-        ), repos AS (
-            SELECT launch_uid, ah.canonical_repo(repo) AS repo FROM target
-            WHERE repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-            UNION
-            SELECT t.launch_uid, ah.canonical_repo(ah.remote_slug(g.remote_url))
-            FROM target t JOIN ah.session s ON s.id = t.root_session_id OR s.loop_run_id = t.id
-            JOIN ah.git_event g ON g.session_id = s.id
-            WHERE g.ts >= t.launch_ts AND g.ts < COALESCE(t.cutoff, 'infinity')
-              AND ah.remote_slug(g.remote_url) ~ '^[^/]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-        ), observed AS (
-            SELECT t.launch_uid, c.task_ids FROM target t JOIN repos p USING (launch_uid)
-            JOIN ah.git_commit c ON ah.canonical_repo(c.repo_slug) = p.repo
-            WHERE c.on_default AND c.committed_at >= t.launch_ts
-              AND c.committed_at < COALESCE(t.cutoff, 'infinity')
-        ), counted AS (
-            -- Neutral `loop<N>-<lane>` aliases on public commits are not tasks: the consuming private
-            -- commit names each delivered task. Rows collected before the collector dropped them
-            -- still carry them, so exclude them here too.
-            SELECT o.launch_uid,
-                   CASE WHEN NOT bool_or(o.task_ids IS NULL) THEN
-                       count(DISTINCT task) FILTER (WHERE task !~* '^loop[0-9]+-') END AS n
-            FROM observed o LEFT JOIN LATERAL unnest(o.task_ids) AS task ON true
-            GROUP BY o.launch_uid
+    with telemetry.operation("postpass.loops_trailer_lands"):
+        conn.execute(
+            """
+            WITH target AS (
+                SELECT l.launch_uid, r.id, r.root_session_id, l.repo, l.launch_ts,
+                       least(l.end_ts, (
+                           SELECT min(n.launch_ts) FROM ah.loop_run n
+                           WHERE n.launch_ts > l.launch_ts AND n.mode IS DISTINCT FROM 'run'
+                             AND (n.root_session_id = r.root_session_id OR
+                                  (r.report_path IS NOT NULL AND n.report_path = r.report_path))
+                       )) AS cutoff
+                FROM ah.loops l JOIN ah.loop_run r USING (launch_uid)
+                WHERE r.mode = 'v3' AND NOT (l.launch_uid = ANY(%s))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ah.loop_run n WHERE n.id <> r.id AND n.launch_ts = l.launch_ts
+                        AND n.mode IS DISTINCT FROM 'run' AND (n.root_session_id = r.root_session_id OR
+                             (r.report_path IS NOT NULL AND n.report_path = r.report_path))
+                  )
+            ), repos AS (
+                SELECT launch_uid, ah.canonical_repo(repo) AS repo FROM target
+                WHERE repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+                UNION
+                SELECT t.launch_uid, ah.canonical_repo(ah.remote_slug(g.remote_url))
+                FROM target t JOIN ah.session s ON s.id = t.root_session_id OR s.loop_run_id = t.id
+                JOIN ah.git_event g ON g.session_id = s.id
+                WHERE g.ts >= t.launch_ts AND g.ts < COALESCE(t.cutoff, 'infinity')
+                  AND ah.remote_slug(g.remote_url) ~ '^[^/]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+            ), observed AS (
+                SELECT t.launch_uid, c.task_ids FROM target t JOIN repos p USING (launch_uid)
+                JOIN ah.git_commit c ON ah.canonical_repo(c.repo_slug) = p.repo
+                WHERE c.on_default AND c.committed_at >= t.launch_ts
+                  AND c.committed_at < COALESCE(t.cutoff, 'infinity')
+            ), counted AS (
+                -- Neutral `loop<N>-<lane>` aliases on public commits are not tasks: the consuming private
+                -- commit names each delivered task. Rows collected before the collector dropped them
+                -- still carry them, so exclude them here too.
+                SELECT o.launch_uid,
+                       CASE WHEN NOT bool_or(o.task_ids IS NULL) THEN
+                           count(DISTINCT task) FILTER (WHERE task !~* '^loop[0-9]+-') END AS n
+                FROM observed o LEFT JOIN LATERAL unnest(o.task_ids) AS task ON true
+                GROUP BY o.launch_uid
+            )
+            UPDATE ah.loops l SET tasks_landed = c.n
+            FROM target t LEFT JOIN counted c USING (launch_uid)
+            WHERE l.launch_uid = t.launch_uid AND l.tasks_landed IS DISTINCT FROM c.n
+            """,
+            (state_qualified,),
         )
-        UPDATE ah.loops l SET tasks_landed = c.n
-        FROM target t LEFT JOIN counted c USING (launch_uid)
-        WHERE l.launch_uid = t.launch_uid AND l.tasks_landed IS DISTINCT FROM c.n
-        """,
-        (state_qualified,),
-    )
 
 
 # Frozen loop-state v1 validate_event schema, from public bin/loop-state.
@@ -2002,55 +2019,56 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
     separate from the root also needs the same checkout and a run-specific worker branch.
     Some task-only dispatches have no task/run pair: require the root's own output in that case.
     """
-    rows = conn.execute("""
-        WITH windows AS MATERIALIZED (
-            SELECT l.id, l.root_session_id, l.launch_ts, l.end_ts, r.profile, r.cwd,
-                   split_part(l.goal_path, '/', -2) AS folder
-            FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
-            WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
-        ), candidates AS (
-            SELECT s.id AS worker, w.id AS loop_id
-            FROM windows w JOIN ah.session s
-              ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.end_ts
-             AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
-             AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
-             AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
-            LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=s.orca_task_id
-            LEFT JOIN ah.session c ON c.id=tr.source_session_id
-            CROSS JOIN LATERAL (
-                SELECT m.text FROM ah.message m WHERE m.session_id=s.id
-                AND m.message_class IN ('human_prompt','queued_prompt')
-                ORDER BY m.seq NULLS LAST,m.ts,m.event_uid LIMIT 1
-            ) brief
-            WHERE brief.text ~ ('(^|[^[:alnum:]_.-])' || w.folder || '/')
-              AND brief.text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)')
-              AND NOT EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=s.id)
-              AND (c.id=w.root_session_id
-                   OR (c.id<>s.id AND NOT c.is_subagent AND c.profile=w.profile AND c.cwd=w.cwd
-                       AND s.first_event_at BETWEEN c.first_event_at AND c.last_event_at
-                       AND starts_with(s.git_branch,w.folder || '/'))
-                   OR (tr.source_session_id IS NULL AND EXISTS (
-                       SELECT 1 FROM ah.tool_io i WHERE i.session_id=w.root_session_id
-                         AND i.ts>=w.launch_ts AND i.ts<w.end_ts
-                         AND i.output_text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)'))))
-        ), owned AS (
-            SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1
-        )
-        UPDATE ah.session s SET loop_run_id=o.loop_id, loop_link_method='orca'
-        FROM owned o JOIN ah.loop_run l ON l.id=o.loop_id WHERE s.id=o.worker
-        RETURNING s.id, l.id, l.launch_uid
-    """).fetchall()
-    # A worker may finish on a later refresh, after the first task ID was linked.
-    rows.extend(conn.execute(
-        "SELECT s.id, l.id, l.launch_uid FROM dirty_now d JOIN ah.session s ON d.session_id=s.id "
-        "JOIN ah.loop_run l ON l.id=s.loop_run_id WHERE s.loop_link_method='orca' "
-        "AND NOT s.id=ANY(%s)",
-        ([r[0] for r in rows],),
-    ).fetchall())
-    for sid, loop_id, _ in rows:
-        _lane(conn, loop_id, sid, "orca")
-    if rows:
-        _refresh_progress(conn, [uid for _, _, uid in rows])
+    with telemetry.operation("postpass.loops_refresh_orca_lanes"):
+        rows = conn.execute("""
+            WITH windows AS MATERIALIZED (
+                SELECT l.id, l.root_session_id, l.launch_ts, l.end_ts, r.profile, r.cwd,
+                       split_part(l.goal_path, '/', -2) AS folder
+                FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
+                WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
+            ), candidates AS (
+                SELECT s.id AS worker, w.id AS loop_id
+                FROM windows w JOIN ah.session s
+                  ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.end_ts
+                 AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
+                 AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
+                 AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
+                LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=s.orca_task_id
+                LEFT JOIN ah.session c ON c.id=tr.source_session_id
+                CROSS JOIN LATERAL (
+                    SELECT m.text FROM ah.message m WHERE m.session_id=s.id
+                    AND m.message_class IN ('human_prompt','queued_prompt')
+                    ORDER BY m.seq NULLS LAST,m.ts,m.event_uid LIMIT 1
+                ) brief
+                WHERE brief.text ~ ('(^|[^[:alnum:]_.-])' || w.folder || '/')
+                  AND brief.text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)')
+                  AND NOT EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=s.id)
+                  AND (c.id=w.root_session_id
+                       OR (c.id<>s.id AND NOT c.is_subagent AND c.profile=w.profile AND c.cwd=w.cwd
+                           AND s.first_event_at BETWEEN c.first_event_at AND c.last_event_at
+                           AND starts_with(s.git_branch,w.folder || '/'))
+                       OR (tr.source_session_id IS NULL AND EXISTS (
+                           SELECT 1 FROM ah.tool_io i WHERE i.session_id=w.root_session_id
+                             AND i.ts>=w.launch_ts AND i.ts<w.end_ts
+                             AND i.output_text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)'))))
+            ), owned AS (
+                SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1
+            )
+            UPDATE ah.session s SET loop_run_id=o.loop_id, loop_link_method='orca'
+            FROM owned o JOIN ah.loop_run l ON l.id=o.loop_id WHERE s.id=o.worker
+            RETURNING s.id, l.id, l.launch_uid
+        """).fetchall()
+        # A worker may finish on a later refresh, after the first task ID was linked.
+        rows.extend(conn.execute(
+            "SELECT s.id, l.id, l.launch_uid FROM dirty_now d JOIN ah.session s ON d.session_id=s.id "
+            "JOIN ah.loop_run l ON l.id=s.loop_run_id WHERE s.loop_link_method='orca' "
+            "AND NOT s.id=ANY(%s)",
+            ([r[0] for r in rows],),
+        ).fetchall())
+        for sid, loop_id, _ in rows:
+            _lane(conn, loop_id, sid, "orca")
+        if rows:
+            _refresh_progress(conn, [uid for _, _, uid in rows])
 
 
 def _tag_batches(conn: psycopg.Connection, roots: list[int]) -> int:

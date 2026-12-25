@@ -1942,30 +1942,31 @@ def task_refs(conn: psycopg.Connection) -> str:
     re-derives task_ref from the stored mentions. Returns "full" for a message rescan, else
     "incremental".
     """
-    prefixes, tasks = _one_row(
-        conn.execute(
-            "SELECT md5(COALESCE((SELECT string_agg(prefix || ':' || COALESCE(zero_pad, 0), ',' ORDER BY prefix) "
-            "FROM ah.task_prefix), '')), md5(COALESCE((SELECT string_agg(task_key, ',' ORDER BY task_key) "
-            "FROM ah.backlog_task WHERE status IS DISTINCT FROM 'removed'), ''))")
-    )
-    stored = dict(conn.execute(
-        "SELECT key, value FROM ah.meta WHERE key IN ('task_mention_hash', 'task_ref_hash')").fetchall())
-    dirty = "(SELECT session_id FROM dirty_now)"
-    if stored.get("task_mention_hash") != prefixes:
-        conn.execute("DELETE FROM ah.task_mention")
-        conn.execute(TASK_MENTION_SQL.format(sessions="(SELECT id AS session_id FROM ah.session WHERE NOT is_stub)"))
-        scope, mode = "(SELECT id FROM ah.session)", "full"
-    else:
-        conn.execute("DELETE FROM ah.task_mention WHERE session_id IN " + dirty)
-        conn.execute(TASK_MENTION_SQL.format(sessions="dirty_now"))
-        scope = "(SELECT id FROM ah.session)" if stored.get("task_ref_hash") != tasks else dirty
-        mode = "incremental"
-    for statement in TASK_REF_SYNC_SQL:
-        conn.execute(statement.format(scope=scope))
-    for key, value in (("task_mention_hash", prefixes), ("task_ref_hash", tasks)):
-        conn.execute("INSERT INTO ah.meta VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                     (key, value))
-    return mode
+    with telemetry.operation("postpass.task_refs"):
+        prefixes, tasks = _one_row(
+            conn.execute(
+                "SELECT md5(COALESCE((SELECT string_agg(prefix || ':' || COALESCE(zero_pad, 0), ',' ORDER BY prefix) "
+                "FROM ah.task_prefix), '')), md5(COALESCE((SELECT string_agg(task_key, ',' ORDER BY task_key) "
+                "FROM ah.backlog_task WHERE status IS DISTINCT FROM 'removed'), ''))")
+        )
+        stored = dict(conn.execute(
+            "SELECT key, value FROM ah.meta WHERE key IN ('task_mention_hash', 'task_ref_hash')").fetchall())
+        dirty = "(SELECT session_id FROM dirty_now)"
+        if stored.get("task_mention_hash") != prefixes:
+            conn.execute("DELETE FROM ah.task_mention")
+            conn.execute(TASK_MENTION_SQL.format(sessions="(SELECT id AS session_id FROM ah.session WHERE NOT is_stub)"))
+            scope, mode = "(SELECT id FROM ah.session)", "full"
+        else:
+            conn.execute("DELETE FROM ah.task_mention WHERE session_id IN " + dirty)
+            conn.execute(TASK_MENTION_SQL.format(sessions="dirty_now"))
+            scope = "(SELECT id FROM ah.session)" if stored.get("task_ref_hash") != tasks else dirty
+            mode = "incremental"
+        for statement in TASK_REF_SYNC_SQL:
+            conn.execute(statement.format(scope=scope))
+        for key, value in (("task_mention_hash", prefixes), ("task_ref_hash", tasks)):
+            conn.execute("INSERT INTO ah.meta VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                         (key, value))
+        return mode
 
 
 def _queue_pi_lane_usage_owners(conn: psycopg.Connection) -> None:
@@ -2079,53 +2080,62 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
         standalone = refresh_id is None
         if refresh_id is None:
             refresh_id = new_refresh(conn, "refresh")
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS")
-        conn.execute("INSERT INTO dirty_now SELECT session_id FROM ah.dirty_session ON CONFLICT DO NOTHING")
-        structure.prepare_errors(conn)
-        result["repl_context_backfill"] = _backfill_repl_context(conn)
+        with telemetry.operation("postpass.dirty_queue"):
+            conn.execute(
+                "CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS"
+            )
+            conn.execute("INSERT INTO dirty_now SELECT session_id FROM ah.dirty_session ON CONFLICT DO NOTHING")
+        with telemetry.operation("postpass.prepare_errors"):
+            structure.prepare_errors(conn)
+        with telemetry.operation("postpass.repl_context_backfill"):
+            result["repl_context_backfill"] = _backfill_repl_context(conn)
         # Artifact copies can arrive after the child JSONL. Their run/response evidence can
         # resolve an existing child without a further transcript append, so enqueue those
         # children and parents before the ordinary dirty-session early return.
-        conn.execute("""
-            WITH matched AS (
-                SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type
-                FROM ah.pi_run_response e
-                JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
-                JOIN ah.session c ON c.id = l.session_id
-                WHERE c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
-                GROUP BY e.run_id
-                HAVING count(DISTINCT l.session_id) = 1 AND count(DISTINCT e.agent_type) <= 1
-            ), pending AS (
-                SELECT DISTINCT c.id AS child_id, c.parent_session_id
-                FROM matched m JOIN ah.session c ON c.id = m.child_id
-                WHERE (c.agent_type IS NULL AND m.agent_type IS NOT NULL AND EXISTS (
-                       SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
-                         AND s.child_session_id = c.id
-                         AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id)
-                         AND (s.requested_type IS NULL OR s.requested_type = m.agent_type)))
-                   OR EXISTS (
-                       SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
-                         AND s.parent_session_id = c.parent_session_id
-                         AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id)
-                         AND s.child_session_id IS NULL
-                         AND (s.requested_type IS NULL OR m.agent_type IS NULL
-                              OR s.requested_type = m.agent_type))
-                   OR NOT EXISTS (
-                       SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
-                         AND s.parent_session_id = c.parent_session_id
-                         AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id))
-            )
-            INSERT INTO dirty_now (session_id)
-            SELECT child_id FROM pending
-            UNION SELECT parent_session_id FROM pending WHERE parent_session_id IS NOT NULL
-            ON CONFLICT DO NOTHING
-        """)
+        with telemetry.operation("postpass.pi_run_response_enqueue"):
+            conn.execute("""
+                WITH matched AS (
+                    SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type
+                    FROM ah.pi_run_response e
+                    JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
+                    JOIN ah.session c ON c.id = l.session_id
+                    WHERE c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
+                    GROUP BY e.run_id
+                    HAVING count(DISTINCT l.session_id) = 1 AND count(DISTINCT e.agent_type) <= 1
+                ), pending AS (
+                    SELECT DISTINCT c.id AS child_id, c.parent_session_id
+                    FROM matched m JOIN ah.session c ON c.id = m.child_id
+                    WHERE (c.agent_type IS NULL AND m.agent_type IS NOT NULL AND EXISTS (
+                           SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
+                             AND s.child_session_id = c.id
+                             AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id)
+                             AND (s.requested_type IS NULL OR s.requested_type = m.agent_type)))
+                       OR EXISTS (
+                           SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
+                             AND s.parent_session_id = c.parent_session_id
+                             AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id)
+                             AND s.child_session_id IS NULL
+                             AND (s.requested_type IS NULL OR m.agent_type IS NULL
+                                  OR s.requested_type = m.agent_type))
+                       OR NOT EXISTS (
+                           SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
+                             AND s.parent_session_id = c.parent_session_id
+                             AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id))
+                )
+                INSERT INTO dirty_now (session_id)
+                SELECT child_id FROM pending
+                UNION SELECT parent_session_id FROM pending WHERE parent_session_id IS NOT NULL
+                ON CONFLICT DO NOTHING
+            """)
         # Repair historical loop/lane projections in bounded transactional batches.
-        loops.enqueue_backfill(conn)
-        loops.retract_unproven_relaunches(conn)
+        with telemetry.operation("postpass.loops_backfill"):
+            loops.enqueue_backfill(conn)
+        with telemetry.operation("postpass.loops_retract_relaunches"):
+            loops.retract_unproven_relaunches(conn)
         # Retract disproven relaunch projections before resolving physical lineage; valid
         # relaunch roots retain their existing orchestration-root projection in the chain.
-        _link_pi_lineage(conn)
+        with telemetry.operation("postpass.link_pi_lineage"):
+            _link_pi_lineage(conn)
         dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:
@@ -2138,24 +2148,32 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
             if standalone:
                 finish_refresh(conn, refresh_id, True)
             return result
-        loops.repair_pi_spawns(conn)
-        _link_native_lineage(conn)
-        for statement in LINK_SQL:
-            conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
-        _queue_pi_lane_usage_owners(conn)
-        conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
+        with telemetry.operation("postpass.loops_repair_pi_spawns"):
+            loops.repair_pi_spawns(conn)
+        with telemetry.operation("postpass.link_native_lineage"):
+            _link_native_lineage(conn)
+        with telemetry.operation("postpass.link_sessions"):
+            for statement in LINK_SQL:
+                conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
+        with telemetry.operation("postpass.queue_pi_lane_usage_owners"):
+            _queue_pi_lane_usage_owners(conn)
+        with telemetry.operation("postpass.session_rollup"):
+            conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
         result["task_refs"] = task_refs(conn)
         previous_loops = [row[0] for row in conn.execute("""
             SELECT DISTINCT l.launch_uid FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
             JOIN ah.loop_run l ON l.id = s.loop_run_id WHERE s.agent = 'pi'
         """)]
         structure.sync_repos(conn)
-        result.update(loops.run(conn))
+        with telemetry.operation("postpass.loops_run"):
+            result.update(loops.run(conn))
         result.update(loops.refresh_live(conn, previous_loops))
-        guard_codes.project_pending(conn)
+        with telemetry.operation("postpass.guard_codes"):
+            guard_codes.project_pending(conn)
         result.update(structure.run(conn, refresh_id, include_repos=False))
         loops.refresh_orca_lanes(conn)
-        conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
+        with telemetry.operation("postpass.clear_dirty"):
+            conn.execute("DELETE FROM ah.dirty_session d USING dirty_now n WHERE d.session_id = n.session_id")
         if standalone:
             finish_refresh(conn, refresh_id, True)
     return result

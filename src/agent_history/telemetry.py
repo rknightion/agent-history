@@ -78,6 +78,13 @@ _COUNTS = frozenset(
         "deterministic",
         "failed_steps",
         "deferred",
+        "dirty_sessions",
+        "live_loops",
+        "session_embeddings",
+        "orchestration_changed",
+        "loop_roots",
+        "launches",
+        "repl_context_backfill",
     }
 )
 _SERVICES = frozenset(
