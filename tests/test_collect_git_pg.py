@@ -680,3 +680,136 @@ def test_off_branch_audit_requires_successful_fetch_and_non_dry_run(
         (info["slug"], side),
     ).fetchone() == (2,)
     clean.rollback()
+
+
+def test_concurrent_pool_matches_serial_stored_rows_skipped_and_errors(
+    clean,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    import threading
+    import time
+
+    from agent_history import collect_git as C
+
+    def init_repo(name: str, remote: str, prefix: str | None = None) -> object:
+        path = tmp_path / name
+        path.mkdir(parents=True, exist_ok=True)
+        git(path, "init", "-q", "-b", "main")
+        git(path, "remote", "add", "origin", remote)
+        (path / "readme.txt").write_text(f"{name}\n")
+        git(path, "add", "readme.txt")
+        git(path, "commit", "-q", "-m", f"init {name}", "-m", "Task: EX-0001")
+        if prefix:
+            tasks = path / "backlog" / "tasks"
+            tasks.mkdir(parents=True)
+            (path / "backlog" / "config.yml").write_text(f"task_prefix: {prefix}\n")
+            task = tasks / f"{prefix.lower()}-1 - Item.md"
+            task.write_text(f"---\nid: {prefix}-1\ntitle: Item\nstatus: To Do\n---\n")
+            git(path, "add", "-A")
+            git(path, "commit", "-q", "-m", f"add {prefix}-1")
+            task.write_text(f"---\nid: {prefix}-1\ntitle: Item\nstatus: Done\n---\n")
+            git(path, "commit", "-q", "-am", f"done {prefix}-1")
+        return path
+
+    alpha = init_repo("alpha", "https://github.com/example-org/alpha.git", prefix="EX")
+    alpha_dup = init_repo("alpha-dup", "https://github.com/example-org/alpha.git", prefix="EX")
+    beta = init_repo("beta", "https://github.com/example-org/beta.git", prefix="EX")
+    gamma = init_repo("gamma", "https://github.com/example-org/gamma.git", prefix="GM")
+    other = init_repo("other", "https://github.com/someone-else/other.git")
+    forked = init_repo("forked", "https://github.com/example-org/forked.git")
+    linked = tmp_path / "linked"
+    git(gamma, "worktree", "add", "-q", str(linked), "-b", "side")
+    repos = [alpha, alpha_dup, beta, gamma, other, forked, linked]
+
+    monkeypatch.setattr(C, "ALLOWED_OWNERS", {("github.com", "example-org")})
+    monkeypatch.setattr(C, "ALLOWED_REPOS", set())
+    monkeypatch.setattr(C, "GITHUB_OWNERS", ["example-org"])
+    monkeypatch.setattr(C, "OWNER_IDENTITIES", {OWNER})
+    monkeypatch.setattr(C, "repo_roots", lambda: repos)
+    monkeypatch.setattr(C, "github_forks", lambda: {"github.com/example-org/forked"})
+
+    def fake_outbound(name, argv, **kwargs):
+        if name == "git.fetch":
+            if str(alpha) in argv and str(alpha_dup) not in argv:
+                time.sleep(0.1)
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        if name == "github.list_runs":
+            owner_name = argv[argv.index("-R") + 1]
+            if owner_name == "example-org/beta":
+                return subprocess.CompletedProcess(argv, 1, "", "HTTP 404: Not Found")
+            run_id = 101 if owner_name == "example-org/alpha" else 202
+            return subprocess.CompletedProcess(
+                argv,
+                0,
+                f'[{{"databaseId":{run_id},"headSha":"abc","workflowName":"ci","event":"push",'
+                f'"status":"completed","conclusion":"success","attempt":1,'
+                f'"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:01Z"}}]',
+                "",
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(C, "_outbound_run", fake_outbound)
+
+    def snapshot_tables():
+        return {
+            "git_commit": clean.execute(
+                "SELECT repo_slug, sha, context, committed_at, author_is_owner, subject, "
+                "task_ids, parent_count, files_changed, insertions, deletions, reverts_sha, on_default "
+                "FROM ah.git_commit ORDER BY repo_slug, sha"
+            ).fetchall(),
+            "git_commit_file": clean.execute(
+                "SELECT repo_slug, sha, path, change, old_path, insertions, deletions "
+                "FROM ah.git_commit_file ORDER BY repo_slug, sha, path"
+            ).fetchall(),
+            "ci_run": clean.execute(
+                "SELECT run_id, repo_slug, context, head_sha, workflow, event, status, "
+                "conclusion, attempt, created_at, updated_at FROM ah.ci_run ORDER BY run_id"
+            ).fetchall(),
+            "task_prefix": clean.execute(
+                "SELECT prefix, repo_slug, context, zero_pad FROM ah.task_prefix ORDER BY prefix"
+            ).fetchall(),
+            "backlog_task": clean.execute(
+                "SELECT task_key, repo_slug, context, title, status, priority, labels, "
+                "project, created_at, updated_at FROM ah.backlog_task ORDER BY task_key"
+            ).fetchall(),
+            "backlog_done_event": clean.execute(
+                "SELECT repo_slug, task_key, sha, context, done_at, from_status "
+                "FROM ah.backlog_done_event ORDER BY repo_slug, task_key, sha"
+            ).fetchall(),
+        }
+
+    def run_once(pool_size: int | None):
+        clean.rollback()
+        clean.execute(
+            "TRUNCATE ah.git_commit, ah.git_commit_file, ah.collector_mutation_audit, "
+            "ah.ci_run, ah.backlog_done_event, ah.backlog_done_scan, ah.backlog_task, ah.task_prefix "
+            "RESTART IDENTITY CASCADE"
+        )
+        clean.commit()
+        if pool_size is not None and hasattr(C, "POOL_SIZE"):
+            monkeypatch.setattr(C, "POOL_SIZE", pool_size)
+        collector = C.Collector(clean, False, time.monotonic() + 60)
+        main_thread = threading.current_thread()
+        real_scalar = collector.scalar
+        real_write = collector.write
+
+        def checked_scalar(*args, **kwargs):
+            assert threading.current_thread() is main_thread
+            return real_scalar(*args, **kwargs)
+
+        def checked_write(*args, **kwargs):
+            assert threading.current_thread() is main_thread
+            return real_write(*args, **kwargs)
+
+        monkeypatch.setattr(collector, "scalar", checked_scalar)
+        monkeypatch.setattr(collector, "write", checked_write)
+        collector.repositories()
+        return collector.repos, collector.skipped, collector.errors, snapshot_tables()
+
+    try:
+        serial = run_once(1)
+        concurrent = run_once(6)
+        assert concurrent == serial
+    finally:
+        clean.rollback()

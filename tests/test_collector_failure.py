@@ -299,18 +299,25 @@ def fail_opaque(*args, **kwargs):
 
 
 def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_path):
+    import threading
+
     roots = [tmp_path / name for name in ("broken", "healthy")]
     bad, good = (f"github.com/example/{root.name}" for root in roots)
     steps = ("git_commit", "git_commit_file", "ci_run", "backlog")
     events = []
+    event_lock = threading.Lock()
+    main_thread = threading.current_thread()
     conn = Connection()
     collector = C.Collector(conn, True, time.monotonic() + 30)
 
     def rollback():
-        events.append(("rollback", len(collector.errors)))
+        assert threading.current_thread() is main_thread
+        with event_lock:
+            events.append(("rollback", len(collector.errors)))
 
     def step(slug, name):
-        events.append((slug, name))
+        with event_lock:
+            events.append((slug, name))
         if slug == bad:
             fail_opaque()
         return []
@@ -335,17 +342,19 @@ def test_opaque_repo_step_errors_roll_back_before_continuing(monkeypatch, tmp_pa
     assert collector.errors == [
         {"repo": bad, "step": name, "error": "OpaqueCollectorError"} for name in steps
     ]
-    assert events == [
+    assert [e for e in events if e[1] != "ci_run"] == [
         (bad, "git_commit"),
         ("rollback", 0),
         (bad, "git_commit_file"),
         ("rollback", 1),
-        (bad, "ci_run"),
         ("rollback", 2),
         (bad, "backlog"),
         ("rollback", 3),
-        *((good, name) for name in steps),
+        (good, "git_commit"),
+        (good, "git_commit_file"),
+        (good, "backlog"),
     ]
+    assert {(bad, "ci_run"), (good, "ci_run")} <= set(events)
 
 
 def test_opaque_home_errors_skip_failed_snapshot_and_continue(monkeypatch, tmp_path):
@@ -449,6 +458,13 @@ def test_opaque_observation_and_run_failures_have_bounded_summaries(
         "dry_run": False,
         "loop_checkout_observation": "unavailable",
         "warnings": [],
+        "step_s": {
+            "fetch": 0.0,
+            "git_log": 0.0,
+            "ci_query": 0.0,
+            "backlog": 0.0,
+            "off_branch": 0.0,
+        },
     }
     if fatal:
         expected.update(error="OpaqueCollectorError")
