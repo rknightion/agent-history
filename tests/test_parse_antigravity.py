@@ -280,6 +280,24 @@ def test_step_error_code_is_recognised_and_not_stored(tmp_path):
     assert "SYNTHETIC_ERROR_CODE" not in repr(store.tables)
 
 
+def test_step_response_id_is_recognised_and_not_stored(tmp_path):
+    c = ag.ROOT
+    records = [
+        ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
+        ag.step(
+            c,
+            1,
+            "PLANNER_RESPONSE",
+            "MODEL",
+            content="synthetic reply",
+            response_id="synthetic-response-0001",
+        ),
+    ]
+    store = parse(ag.write(tmp_path, c, records))
+    assert issues(store) == []
+    assert "synthetic-response-0001" not in repr(store.tables)
+
+
 def test_step_gap_is_reported(tmp_path):
     c = ag.ROOT
     records = [

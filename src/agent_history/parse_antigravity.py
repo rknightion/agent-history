@@ -130,6 +130,7 @@ STEP_FIELDS = {
     "output_tokens",
     "error",
     "error_code",  # recognised only: nothing is stored from it
+    "response_id",  # recognised only: nothing is stored from it
     "media",
     "exit_code",
 }
