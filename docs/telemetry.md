@@ -49,6 +49,8 @@ If a metric instrument cannot be registered, export keeps the last successfully 
 
 By default the collectors are `archive`, `catalogue`, `runs`, `efficiency` and `self`. Of these, `efficiency` reads transcript contents from the configured sources to classify model calls. Archive collection reads file metadata and receipts, and catalogue collection reads database aggregates. Neither reads transcript content. To run without the `efficiency` collector, set `[exporter] collectors` explicitly, for example `["archive", "catalogue", "self"]`.
 
+The archive collector can reuse cold-tier and `.versions` file scans for up to 300 seconds. A change to the newest recognised receipt or the newest entry in the receipt directory invalidates the cache sooner. Unavailable roots or incomplete scans are not cached. Otherwise, cold file and version metrics may not reflect filesystem changes until the next scan.
+
 The catalogue collector runs its cheap sections on every refresh. The table-scanning sections (sources, lag, parse issues, links, embedding counts and loop health) recompute only when a table they read has changed, at most once every 60 seconds, and in any case after 15 minutes. A value can lag a committed change by about a minute, and by 15 minutes at worst.
 
 Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness. Stored counters are not reclassified when the [classification rules](search-and-sql.md#the-efficiency-classifier) change; new records use the current rules.
@@ -83,7 +85,7 @@ Each pass is one internal span. A pass ends before the worker sleeps, so no span
 
 Span attributes are limited to an allowlist: `agent_history.outcome` (`success`, `skipped` or `error`), `agent_history.skip_reason`, `error.type`, `agent_history.config_key` (the fixed key of a failed configuration), integer counts such as files, lines, rows and errors, and a duration. A failed span has status `ERROR` with no description.
 
-`postpass.pass` also emits fixed `postpass.*` internal child spans for each post-pass step, and `embed.pass` emits fixed `embed.candidates.*` internal child spans for candidate selection. None of them record SQL statement text or row content.
+`postpass.pass` also emits fixed `postpass.*` internal child spans for each post-pass step, and `embed.pass` emits `embed.candidates.message`, `embed.candidates.summary`, `embed.candidates.tool_call` and `embed.candidates.tool_op` internal child spans for candidate selection. None of them record SQL statement text or row content. Post-pass result counts can include `dirty_sessions`, `live_loops`, `session_embeddings`, `orchestration_changed`, `loop_roots`, `launches` and `repl_context_backfill`.
 
 Embedding and enrichment requests also emit client spans and the GenAI histograms `gen_ai.client.operation.duration` and `gen_ai.client.token.usage`, using the released OpenTelemetry GenAI conventions. They record the model identifier, the provider as `openai-compatible`, token usage when the response states it, and the outcome. They never record input text, vectors, response bodies, headers or URLs. The enricher also counts `agent_history.enrich.steps` and `agent_history.enrich.cost`.
 
@@ -149,6 +151,8 @@ These describe the latest run, not lifetime totals.
 
 Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
 
+The idle-worker and stalled-loop gauges associate native OpenCode and Antigravity lanes with their roots. Catalogue-linked Orca members count as children of their owning root rather than separate roots. An active Orca member prevents its root being counted as idle; an in-flight member also prevents a stall.
+
 ### Label values
 
 A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an [explicit list of public model identifiers](https://github.com/rknightion/agent-history/blob/main/src/agent_history/metrics/collection.py), including `deepseek-flash`, `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
@@ -167,6 +171,8 @@ The repository holds two generated Grafana dashboards in [`dashboards/`](https:/
 | `agent-session-archive.json` | `agent-session-archive` | A Prometheus data source chosen by the `datasource` variable (default `grafanacloud-prom`), `grafanacloud-logs` and `grafanacloud-traces`. Health, capacity, worker pipeline, embedding and enrichment, and efficiency. |
 
 Create data sources with these names, or change the constants at the top of the generator scripts and regenerate the files. Point the PostgreSQL data source at the `ah_reader` role, not the writer.
+
+The archive dashboard links to the catalogue dashboard and keeps the selected time range.
 
 The archive dashboard's enrichment panels show estimated step counts by outcome and estimated list-price cost by step over the preceding hour. A session can have several steps or attempts. Enrichment cost is separate from agent session usage. Configure metric export for the enricher as well as the indexer; these panels select `job="agent-history-enrich"`.
 

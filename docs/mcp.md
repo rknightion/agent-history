@@ -90,7 +90,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 - `sql` runs exactly one statement. The server sends it with the extended protocol, so PostgreSQL rejects a second `;`-separated statement. Writes and DDL fail because the role is read-only.
 - `sql` returns at most 200 rows and cuts any cell at 2000 characters. It does not filter by namespace, so add `namespace = ANY(...)` yourself.
 - Other tools that return a list cap it at 300 rows.
-- Without `session_uid`, `efficiency` classifies only the most recently active sessions that fit within a tool-call budget from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
+- Without `session_uid`, `efficiency` uses the [bounded recent-session selection](search-and-sql.md#the-efficiency-classifier). The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
 - A query that runs longer than 30 seconds is cancelled.
 
 ### Hybrid search and your query text

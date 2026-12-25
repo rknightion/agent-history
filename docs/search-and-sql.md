@@ -36,7 +36,7 @@ agent-history --format csv search "flaky test" --mode bm25 --since 7d
 | `--limit` | Hits to return. The default is 20. |
 | `--class` | Restrict to a message class. Repeatable. |
 | `--automation include|exclude|only` | Filter on sessions launched by automation. The default keeps every session. |
-| `--w-vec` | Override the vector weight in hybrid ranking. The default is 0.35 for short or identifier-shaped queries and 0.7 otherwise. |
+| `--w-vec` | Override the vector weight in hybrid ranking. The default is 0.35 for queries of at most three words or containing `_`, `.`, `/`, `::`, `--`, a lowercase-to-uppercase transition, or adjacent letters and digits. Otherwise it is 0.7. The MCP search tools use the same default. |
 | `--all`, `--ns NAMESPACE` | Search every namespace, or only the named ones. Without them the configured context decides. |
 
 If no query vector can be built, `search` prints `vector search unavailable ... falling back to BM25` to standard error and runs as BM25. Vector search needs [embeddings](configuration.md#embeddings) to be configured.
@@ -96,7 +96,7 @@ Shell classification uses heuristics. For foreground shell calls from Claude Cod
 
 A root whose calls are mostly `wait` and `status` is polling instead of waiting on events.
 
-Pass `--session UID` to limit it to one session, `--agent-id` for a sub-agent, `--calls` for one row per call, `--context` to choose the namespaces and `--json` for JSON. Without `--session`, `agent-history efficiency` classifies only the most recently active sessions in the selected namespaces that fit within a tool-call budget from `ah.session_rollup.tool_calls` (skipping any single session that exceeds the budget on its own), ranks those by call count, and prints the session count, oldest activity covered and any skipped oversized sessions to standard error. Pass `--session UID` to inspect any other session.
+Pass `--session UID` to limit it to one session, `--agent-id` for a sub-agent, `--calls` for one row per call, `--context` to choose the namespaces and `--json` for JSON. Without `--session`, `agent-history efficiency` considers at most 200 of the most recently active non-stub sessions with model calls in the selected namespaces. It selects them within a budget of 4000 tool calls from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. It stops when the next session would exceed the remaining budget, ranks the selected sessions by call count, and prints the session count, oldest activity covered and any skipped oversized sessions to standard error. Pass `--session UID` to inspect any other session. The MCP `efficiency` tool uses the same selection.
 
 Exact per-call ordering needs result offsets and Claude record origins that a rebuild populates. Older rows without them cannot establish same-millisecond ordering. A rebuild cannot recover transcripts that an agent has already deleted. See [Operations](operations.md#rebuild-the-catalogue).
 
