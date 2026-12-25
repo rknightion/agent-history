@@ -280,7 +280,9 @@ def since_sql(value: str | None) -> str | None:
     return f"now() - interval '{int(m.group(1))} {unit}'"
 
 
-def run(sql: str, variables: dict[str, str], fmt: str = "aligned") -> int:
+def run(
+    sql: str, variables: dict[str, str], fmt: str = "aligned", *, as_command: bool = False
+) -> int:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-P", "pager=off"]
     if fmt == "csv":
         cmd.append("--csv")
@@ -291,6 +293,14 @@ def run(sql: str, variables: dict[str, str], fmt: str = "aligned") -> int:
         cmd += ["-x"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
+    if as_command:
+        return subprocess.run(
+            [*cmd, "-c", sql],
+            stdin=subprocess.DEVNULL,
+            text=True,
+            env=load_env(),
+            check=False,
+        ).returncode
     return subprocess.run(cmd, input=sql, text=True, env=load_env(), check=False).returncode
 
 
@@ -1937,7 +1947,14 @@ def execute(args) -> int:
             fmt,
         )
     if args.cmd == "sql":
-        return run(args.statement, {}, fmt)
+        if args.statement.lstrip().startswith("\\"):
+            print(
+                "agent-history: sql takes SQL statements, not psql backslash commands "
+                "(use agent-history schema to list tables, views and functions)",
+                file=sys.stderr,
+            )
+            return 2
+        return run(args.statement, {}, fmt, as_command=True)
     return 2
 
 
