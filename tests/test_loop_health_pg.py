@@ -15,11 +15,11 @@ from scratch_catalogue import scratch_conn as conn  # noqa: F401 - pytest fixtur
 from test_loop_identity_pg import clean  # noqa: F401 - cleanup uses the locally bound conn fixture
 from test_otlp_bridge import receiver  # noqa: F401 - loopback OTLP, never a real endpoint
 
-from agent_history import telemetry
+from agent_history import load, telemetry
 from agent_history.metrics import otlp, otlp_parity
 from agent_history.metrics.catalogue import CatalogueCollector
 from agent_history.metrics.collection import Collection, State
-from agent_history.metrics.loop_health import PREFIX, QUERY
+from agent_history.metrics.loop_health import DEPENDENCY_QUERY, PREFIX, QUERY
 from agent_history.metrics.self import SelfCollector
 
 AT = datetime(2030, 1, 1, tzinfo=UTC)
@@ -408,3 +408,127 @@ def test_completed_health_ignores_unrelated_writes_but_tracks_scoped_changes(cle
     assert latest[PREFIX + "root_messages"][0].value == 1
     clean.execute("DELETE FROM ah.meta WHERE key IN ('unrelated_counter','git_repo_aliases')")
     clean.commit()
+
+
+PROGRESS_INDEX = "request_progress_session_response_idx"
+PROGRESS_MIGRATION = "088_request_progress_session_response_idx.sql"
+
+
+def _plan_nodes(node):
+    nodes = [node]
+    for child in node.get("Plans", ()):
+        nodes.extend(_plan_nodes(child))
+    return nodes
+
+
+def _progress_index_definition(connection):
+    return connection.execute(
+        "SELECT i.indisvalid, array_agg(a.attname ORDER BY k.ord), pg_get_expr(i.indpred, i.indrelid) "
+        "FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid "
+        "JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) ON true "
+        "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum "
+        "WHERE c.relname = %s AND c.relnamespace = 'ah'::regnamespace "
+        "AND i.indrelid = 'ah.request_progress'::regclass "
+        "GROUP BY i.indisvalid, i.indpred, i.indrelid",
+        (PROGRESS_INDEX,),
+    ).fetchone()
+
+
+def test_progress_lookup_uses_session_response_index(clean):  # noqa: F811
+    """Both loop-health queries must probe ah.request_progress by (session_id, response_id), not scan the session."""
+    root, _, source = seed(clean)
+    # Seed enough progress rows in one session (ended + null-response active rows) so the planner
+    # prefers the partial (session_id, response_id) index over request_progress_pkey under default settings.
+    clean.execute(
+        "INSERT INTO ah.request_progress (session_id,request_uid,source_id,byte_offset,namespace,started_at,"
+        "written_at,state,producer_version,provenance,ended_at,response_id) "
+        "SELECT %s,'req-' || n,%s,n,'pi-test',%s + make_interval(secs => (n %% 500)),"
+        "%s + make_interval(secs => (n %% 500) + 1),"
+        "CASE WHEN n <= 1500 THEN 'ended' ELSE 'active' END,1,'loopPiProgress.v1',"
+        "CASE WHEN n <= 1500 THEN %s + make_interval(secs => (n %% 500) + 1) END,"
+        "CASE WHEN n <= 1500 THEN 'resp-' || n END "
+        "FROM generate_series(1, 2000) AS n",
+        (root, source, AT, AT, AT),
+    )
+    clean.execute(
+        "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,source_id,byte_offset) "
+        "SELECT 'pi','resp-' || n,%s,%s + make_interval(secs => (n %% 500) + 1),%s,n "
+        "FROM generate_series(1, 50) AS n",
+        (root, AT, source),
+    )
+    for table in ("loops", "loop_run", "session", "llm_call", "request_progress"):
+        clean.execute(f"ANALYZE ah.{table}")
+    clean.commit()
+
+    def assert_uses_progress_index(label, sql):
+        plan = clean.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + sql).fetchone()[0][0]["Plan"]
+        scans = [n for n in _plan_nodes(plan) if n.get("Relation Name") == "request_progress"]
+        assert scans, f"{label} plan did not scan ah.request_progress: {plan}"
+        used_indexes = set()
+        discarded = 0
+        for scan in scans:
+            assert scan["Node Type"] != "Seq Scan", f"{label} used Seq Scan on ah.request_progress: {scan}"
+            if scan["Node Type"] == "Bitmap Heap Scan":
+                child_indexes = {
+                    child.get("Index Name")
+                    for child in _plan_nodes(scan)
+                    if child.get("Node Type") == "Bitmap Index Scan"
+                }
+                used_indexes.update(child_indexes)
+            else:
+                used_indexes.add(scan.get("Index Name"))
+            discarded += (
+                scan.get("Rows Removed by Filter", 0) + scan.get("Rows Removed by Index Recheck", 0)
+            ) * scan.get("Actual Loops", 1)
+        assert used_indexes == {PROGRESS_INDEX}, (
+            f"{label} scanned ah.request_progress via {sorted(str(i) for i in used_indexes)}, expected {PROGRESS_INDEX}"
+        )
+        assert discarded == 0, f"{label} discarded {discarded} ah.request_progress rows by filter"
+
+    assert_uses_progress_index("loop_health QUERY", QUERY)
+    assert_uses_progress_index("loop_health DEPENDENCY_QUERY", DEPENDENCY_QUERY)
+
+    row = clean.execute(QUERY).fetchone()
+    assert row is not None and row[4] == 50 and row[5] == 50
+    deps = clean.execute(DEPENDENCY_QUERY).fetchone()[0]
+    assert len(deps["progress"]) == 50
+
+
+def test_request_progress_response_index_upgrade_and_replay(clean):  # noqa: F811
+    """Fresh init, upgrade from a pre-088 ledger over populated rows, and DDL replay leave the partial index valid."""
+    expected_cols = ["session_id", "response_id"]
+
+    def check_present():
+        defn = _progress_index_definition(clean)
+        assert defn is not None, f"{PROGRESS_INDEX} is missing on ah.request_progress"
+        valid, cols, predicate = defn
+        assert valid is True
+        assert cols == expected_cols
+        assert predicate == "(response_id IS NOT NULL)"
+        assert clean.execute(
+            "SELECT count(*) FROM ah.meta WHERE key = %s", ("migration:" + PROGRESS_MIGRATION,)
+        ).fetchone() == (1,)
+
+    check_present()
+    root, _, source = seed(clean)
+    call(clean, root, source, "pre-upgrade-ended", 10, 20)
+    clean.execute(
+        "INSERT INTO ah.request_progress (session_id,request_uid,source_id,byte_offset,namespace,started_at,"
+        "written_at,state,producer_version,provenance) "
+        "VALUES (%s,'pre-upgrade-active',%s,1,'pi-test',%s,%s,'active',1,'loopPiProgress.v1')",
+        (root, source, AT + timedelta(seconds=30), AT + timedelta(seconds=31)),
+    )
+    try:
+        clean.execute(f"DROP INDEX ah.{PROGRESS_INDEX}")
+        clean.execute("DELETE FROM ah.meta WHERE key = %s", ("migration:" + PROGRESS_MIGRATION,))
+        clean.commit()
+        assert _progress_index_definition(clean) is None
+        assert load.apply_schema(clean, force=True)
+        check_present()
+        clean.execute((load.SQL_DIR / "migrations" / PROGRESS_MIGRATION).read_text())
+        clean.commit()
+        check_present()
+    finally:
+        clean.rollback()
+        load.apply_schema(clean, force=True)
+        clean.commit()
