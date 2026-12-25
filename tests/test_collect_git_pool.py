@@ -275,3 +275,84 @@ time.sleep(6)
     assert len(recorded) == 3
     for pid in recorded:
         assert not _pid_alive(pid), f"subprocess {pid} survived deadline"
+
+
+def test_pool_workers_propagate_caller_tracing_context(tmp_path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("opentelemetry.sdk")
+    from opentelemetry.sdk._logs import LoggerProvider
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from agent_history import telemetry
+
+    repo = _make_repo(tmp_path / "widget", "https://github.com/example-org/widget.git")
+    monkeypatch.setattr(C, "ALLOWED_OWNERS", {("github.com", "example-org")})
+    monkeypatch.setattr(C, "ALLOWED_REPOS", set())
+    monkeypatch.setattr(C, "GITHUB_OWNERS", ["example-org"])
+    monkeypatch.setattr(C, "repo_roots", lambda: [repo])
+    monkeypatch.setattr(C, "github_forks", set)
+
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if "fetch" in argv:
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        if argv[:3] == ["gh", "run", "list"]:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 500: Internal Server Error")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(C.subprocess, "run", fake_run)
+
+    span_exporter = InMemorySpanExporter()
+    tracer_provider = TracerProvider(shutdown_on_exit=False)
+    tracer_provider.add_span_processor(SimpleSpanProcessor(span_exporter))
+
+    log_exporter = InMemoryLogRecordExporter()
+    logger_provider = LoggerProvider(shutdown_on_exit=False)
+    logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
+
+    telemetry.shutdown()
+    telemetry._active = telemetry.Telemetry(
+        "agent-history-collect",
+        [tracer_provider, logger_provider],
+        trace=tracer_provider.get_tracer("agent_history"),
+        logger=logger_provider.get_logger("agent_history"),
+    )
+    try:
+        collector = C.Collector(None, True, time.monotonic() + 30)
+        with telemetry.pass_span("collect.pass") as pass_result:
+            root_ctx = pass_result.span.get_span_context()
+            collector.repositories()
+    finally:
+        telemetry.shutdown()
+
+    spans = span_exporter.get_finished_spans()
+    worker_spans = [s for s in spans if s.name in {"git.fetch", "github.list_runs"}]
+    assert {s.name for s in worker_spans} == {"git.fetch", "github.list_runs"}
+    for span in worker_spans:
+        assert span.context is not None
+        assert span.context.trace_id == root_ctx.trace_id
+        assert span.parent is not None
+        assert span.parent.span_id == root_ctx.span_id
+
+    git_read_spans = [s for s in spans if s.name == "git.read"]
+    assert git_read_spans
+    for span in git_read_spans:
+        assert span.context is not None
+        assert span.context.trace_id == root_ctx.trace_id
+        assert span.parent is not None
+        assert span.parent.span_id == root_ctx.span_id
+
+    ci_span = next(s for s in worker_spans if s.name == "github.list_runs")
+    ci_logs = [
+        r.log_record
+        for r in log_exporter.get_finished_logs()
+        if r.log_record.body == "outbound.call.failed"
+    ]
+    assert len(ci_logs) == 1
+    assert ci_logs[0].trace_id == root_ctx.trace_id
+    assert ci_logs[0].span_id == ci_span.context.span_id

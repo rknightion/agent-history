@@ -1907,6 +1907,7 @@ class Collector:
         self.repos = 0
         self._step_lock = threading.Lock()
         self.step_s: dict[str, float] = {k: 0.0 for k in STEP_KEYS}
+        self._ci_getter: Callable[[], list[dict[str, Any]]] | None = None
 
     def add_step_time(self, step: str, elapsed: float) -> None:
         with self._step_lock:
@@ -1978,77 +1979,78 @@ class Collector:
 
             def worker() -> None:
                 nonlocal next_classify_idx, next_slug_idx
-                token = _CURRENT_RUN.set(ctrl)
-                try:
-                    while True:
-                        with cond:
-                            if stop or ctrl.cancel_event.is_set():
-                                return
-                            if ci_queue:
-                                idx, slug = ci_queue.popleft()
-                                kind = "ci"
-                            elif next_classify_idx < len(repos):
-                                idx = next_classify_idx
-                                next_classify_idx += 1
-                                kind = "classify"
-                            elif next_slug_idx < len(repos):
-                                cond.wait(timeout=0.05)
-                                continue
-                            else:
-                                return
-                        if kind == "classify":
-                            t0 = time.monotonic()
-                            err: BaseException | None = None
-                            info: dict[str, Any] | None = None
-                            reason: str | None = None
-                            try:
-                                info, reason = classify_repo(repos[idx], forks)
-                            except Deadline:
-                                return
-                            except RuntimeError, subprocess.TimeoutExpired, OSError:
-                                reason = "git_error"
-                            except BaseException as exc:  # noqa: BLE001 - Propagate unexpected error on main thread.
-                                err = exc
-                            fetch_dt = time.monotonic() - t0
-                            with cond:
-                                classified[idx] = (info, reason, fetch_dt, err)
-                                while next_slug_idx in classified:
-                                    c_info, c_reason, c_dt, c_err = classified.pop(next_slug_idx)
-                                    if c_err is not None:
-                                        repo_plan[next_slug_idx] = ("error", c_err, c_dt)
-                                    elif c_reason:
-                                        repo_plan[next_slug_idx] = ("skip", c_reason, c_dt)
-                                    else:
-                                        assert c_info is not None
-                                        if c_info["slug"] in slugs_seen:
-                                            repo_plan[next_slug_idx] = ("dup", None, c_dt)
-                                        else:
-                                            slugs_seen.add(c_info["slug"])
-                                            if slug_host(c_info["slug"]) == GITHUB_HOST:
-                                                ci_queue.append((next_slug_idx, c_info["slug"]))
-                                            repo_plan[next_slug_idx] = ("collect", c_info, c_dt)
-                                    next_slug_idx += 1
-                                cond.notify_all()
+                while True:
+                    with cond:
+                        if stop or ctrl.cancel_event.is_set():
+                            return
+                        if ci_queue:
+                            idx, slug = ci_queue.popleft()
+                            kind = "ci"
+                        elif next_classify_idx < len(repos):
+                            idx = next_classify_idx
+                            next_classify_idx += 1
+                            kind = "classify"
+                        elif next_slug_idx < len(repos):
+                            cond.wait(timeout=0.05)
+                            continue
                         else:
-                            t0 = time.monotonic()
-                            rows: list[dict[str, Any]] | None = None
-                            ci_err: BaseException | None = None
-                            try:
-                                rows = ci_runs(slug)
-                            except Deadline:
-                                return
-                            except BaseException as exc:  # noqa: BLE001 - Handled in discovery order on main thread.
-                                ci_err = exc
-                            ci_dt = time.monotonic() - t0
-                            with cond:
-                                ci_done[idx] = (rows, ci_err, ci_dt)
-                                cond.notify_all()
-                finally:
-                    _CURRENT_RUN.reset(token)
+                            return
+                    if kind == "classify":
+                        t0 = time.monotonic()
+                        err: BaseException | None = None
+                        info: dict[str, Any] | None = None
+                        reason: str | None = None
+                        try:
+                            info, reason = classify_repo(repos[idx], forks)
+                        except Deadline:
+                            return
+                        except RuntimeError, subprocess.TimeoutExpired, OSError:
+                            reason = "git_error"
+                        except BaseException as exc:  # noqa: BLE001 - Propagate unexpected error on main thread.
+                            err = exc
+                        fetch_dt = time.monotonic() - t0
+                        with cond:
+                            classified[idx] = (info, reason, fetch_dt, err)
+                            while next_slug_idx in classified:
+                                c_info, c_reason, c_dt, c_err = classified.pop(next_slug_idx)
+                                if c_err is not None:
+                                    repo_plan[next_slug_idx] = ("error", c_err, c_dt)
+                                elif c_reason:
+                                    repo_plan[next_slug_idx] = ("skip", c_reason, c_dt)
+                                else:
+                                    assert c_info is not None
+                                    if c_info["slug"] in slugs_seen:
+                                        repo_plan[next_slug_idx] = ("dup", None, c_dt)
+                                    else:
+                                        slugs_seen.add(c_info["slug"])
+                                        if slug_host(c_info["slug"]) == GITHUB_HOST:
+                                            ci_queue.append((next_slug_idx, c_info["slug"]))
+                                        repo_plan[next_slug_idx] = ("collect", c_info, c_dt)
+                                next_slug_idx += 1
+                            cond.notify_all()
+                    else:
+                        t0 = time.monotonic()
+                        rows: list[dict[str, Any]] | None = None
+                        ci_err: BaseException | None = None
+                        try:
+                            rows = ci_runs(slug)
+                        except Deadline:
+                            return
+                        except BaseException as exc:  # noqa: BLE001 - Handled in discovery order on main thread.
+                            ci_err = exc
+                        ci_dt = time.monotonic() - t0
+                        with cond:
+                            ci_done[idx] = (rows, ci_err, ci_dt)
+                            cond.notify_all()
 
             worker_count = min(max(1, POOL_SIZE), len(repos))
             workers = [
-                threading.Thread(target=worker, name=f"collect-git-pool-{i}", daemon=True)
+                threading.Thread(
+                    target=contextvars.copy_context().run,
+                    args=(worker,),
+                    name=f"collect-git-pool-{i}",
+                    daemon=True,
+                )
                 for i in range(worker_count)
             ]
             for thread in workers:
@@ -2087,12 +2089,15 @@ class Collector:
                         self.skipped.append({"repo": repo.name, "reason": "duplicate_slug"})
                         continue
                     self.repos += 1
-                    ci_getter = (
+                    self._ci_getter = (
                         (lambda i=idx: get_ci_for(i))
                         if slug_host(payload["slug"]) == GITHUB_HOST
                         else None
                     )
-                    self.one_repo(payload, prefixes_seen, get_ci=ci_getter)
+                    try:
+                        self.one_repo(payload, prefixes_seen)
+                    finally:
+                        self._ci_getter = None
             except BaseException:
                 aborted = True
                 raise
@@ -2105,12 +2110,7 @@ class Collector:
                 for thread in workers:
                     thread.join()
 
-    def one_repo(
-        self,
-        info: dict[str, Any],
-        prefixes_seen: dict[str, str],
-        get_ci: Callable[[], list[dict[str, Any]]] | None = None,
-    ) -> None:
+    def one_repo(self, info: dict[str, Any], prefixes_seen: dict[str, str]) -> None:
         slug = info["slug"]
         days = None
         try:
@@ -2146,9 +2146,10 @@ class Collector:
             )
         self.check_time()
         if slug_host(slug) == GITHUB_HOST:
+            ci_getter = self._ci_getter
             try:
-                if get_ci is not None:
-                    ci_rows = get_ci()
+                if ci_getter is not None:
+                    ci_rows = ci_getter()
                 else:
                     t0 = time.monotonic()
                     try:
