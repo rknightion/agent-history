@@ -7,6 +7,7 @@ and permission command verbs, not command text. Run once with --dry-run to inspe
 from __future__ import annotations
 
 import argparse
+import contextvars
 import fcntl
 import hashlib
 import json
@@ -19,8 +20,10 @@ import sys
 import threading
 import time
 import tomllib
-from collections.abc import Iterable
+from collections import deque
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, LiteralString, cast
@@ -78,8 +81,96 @@ TASK_FILE = re.compile(r"^([A-Za-z]+-\d+(?:\.\d+)*) - ")
 GIT_ENV = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 
+POOL_SIZE = 6
+STEP_KEYS = ("fetch", "git_log", "ci_query", "backlog", "off_branch")
+
+
 class Deadline(Exception):
     pass
+
+
+@dataclass
+class _RunControl:
+    deadline: float
+    cancel_event: threading.Event
+
+
+_CURRENT_RUN: contextvars.ContextVar[_RunControl | None] = contextvars.ContextVar(
+    "collect_git_run", default=None
+)
+_ACTIVE_PROCS_LOCK = threading.Lock()
+_ACTIVE_PROCS: dict[int, subprocess.Popen[Any]] = {}
+
+
+@contextmanager
+def _run_control(deadline: float):
+    existing = _CURRENT_RUN.get()
+    if existing is not None:
+        yield existing
+        return
+    ctrl = _RunControl(deadline=deadline, cancel_event=threading.Event())
+    token = _CURRENT_RUN.set(ctrl)
+    try:
+        yield ctrl
+    finally:
+        _CURRENT_RUN.reset(token)
+
+
+def _kill_process_tree(proc: subprocess.Popen[Any], sig: int) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, sig)
+        else:
+            proc.send_signal(sig)
+    except ProcessLookupError, PermissionError, OSError:
+        try:
+            if sig == signal.SIGKILL:
+                proc.kill()
+            else:
+                proc.terminate()
+        except OSError:
+            pass
+
+
+def _terminate_run_procs(ctrl: _RunControl) -> None:
+    with _ACTIVE_PROCS_LOCK:
+        ctrl.cancel_event.set()
+        procs = list(_ACTIVE_PROCS.values())
+    if not procs:
+        return
+    for proc in procs:
+        _kill_process_tree(proc, signal.SIGTERM)
+    wait_until = time.monotonic() + 0.3
+    while time.monotonic() < wait_until:
+        with _ACTIVE_PROCS_LOCK:
+            remaining = [p for p in _ACTIVE_PROCS.values() if p.poll() is None]
+        if not remaining:
+            break
+        time.sleep(0.02)
+    with _ACTIVE_PROCS_LOCK:
+        remaining = list(_ACTIVE_PROCS.values())
+    for proc in remaining:
+        _kill_process_tree(proc, signal.SIGKILL)
+
+
+def _kill_active_procs_from_signal() -> None:
+    pids: list[int] = []
+    for _ in range(3):
+        try:
+            pids = list(_ACTIVE_PROCS)
+            break
+        except RuntimeError:
+            pids = []
+    for pid in pids:
+        try:
+            if os.name == "posix":
+                os.killpg(pid, signal.SIGKILL)
+            else:
+                os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 # --------------------------------------------------------------------------------------------
@@ -525,9 +616,94 @@ def permission_row(line: str) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------------------------
 
 
+def _run_subprocess(
+    cmd: list[str],
+    *,
+    check: bool = False,
+    input: bytes | str | None = None,
+    capture_output: bool = False,
+    text: bool = False,
+    env: dict[str, str] | None = None,
+    timeout: float | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess[Any]:
+    ctrl = _CURRENT_RUN.get()
+    if ctrl is not None and (ctrl.cancel_event.is_set() or time.monotonic() > ctrl.deadline):
+        raise Deadline()
+    if getattr(subprocess.run, "__module__", None) != "subprocess":
+        return subprocess.run(
+            cmd,
+            check=check,
+            input=input,
+            capture_output=capture_output,
+            text=text,
+            env=env,
+            timeout=timeout,
+            errors=errors,
+        )
+    effective_timeout = timeout
+    if ctrl is not None:
+        remaining = max(0.0, ctrl.deadline - time.monotonic())
+        effective_timeout = (
+            remaining if effective_timeout is None else min(effective_timeout, remaining)
+        )
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture_output else None,
+        stderr=subprocess.PIPE if capture_output else None,
+        text=text,
+        env=env,
+        errors=errors,
+        start_new_session=(os.name == "posix"),
+    )
+    cancelled = False
+    with _ACTIVE_PROCS_LOCK:
+        if ctrl is not None and ctrl.cancel_event.is_set():
+            cancelled = True
+        else:
+            _ACTIVE_PROCS[proc.pid] = proc
+    if cancelled:
+        _kill_process_tree(proc, signal.SIGKILL)
+        proc.wait()
+        raise Deadline()
+    try:
+        try:
+            stdout, stderr = proc.communicate(input=input, timeout=effective_timeout)
+        except subprocess.TimeoutExpired:
+            _kill_process_tree(proc, signal.SIGTERM)
+            try:
+                proc.communicate(timeout=0.3)
+            except subprocess.TimeoutExpired:
+                _kill_process_tree(proc, signal.SIGKILL)
+                try:
+                    proc.communicate(timeout=1)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            if ctrl is not None and (
+                ctrl.cancel_event.is_set() or time.monotonic() > ctrl.deadline
+            ):
+                raise Deadline() from None
+            raise
+        if ctrl is not None and ctrl.cancel_event.is_set():
+            raise Deadline()
+    finally:
+        try:
+            if proc.poll() is None:
+                _kill_process_tree(proc, signal.SIGKILL)
+                proc.wait()
+        finally:
+            with _ACTIVE_PROCS_LOCK:
+                _ACTIVE_PROCS.pop(proc.pid, None)
+    if check and proc.returncode != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
 def _outbound_run(name, *args, check=False, **kwargs):
     with telemetry.operation(name, client=True) as span:
-        result = subprocess.run(*args, check=check, **kwargs)
+        result = _run_subprocess(*args, check=check, **kwargs)
         span.set_attribute("process.exit.code", result.returncode)
         if result.returncode:
             span.set_attributes({"agent_history.outcome": "error", "error.type": "status"})
@@ -540,7 +716,7 @@ def _outbound_run(name, *args, check=False, **kwargs):
 
 def git(repo: Path, *args: str, timeout: int = 60, check: bool = True) -> str:
     with telemetry.operation("git.read") as span:
-        result = subprocess.run(
+        result = _run_subprocess(
             ["git", "-C", str(repo), *args],
             check=False,
             capture_output=True,
@@ -835,7 +1011,7 @@ def off_branch(repo: Path, sha: str, ref: str) -> bool:
     if shallow_boundary(repo):
         return False
     if (
-        subprocess.run(
+        _run_subprocess(
             ["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
             check=False,
             capture_output=True,
@@ -846,7 +1022,7 @@ def off_branch(repo: Path, sha: str, ref: str) -> bool:
     ):
         return False
     return (
-        subprocess.run(
+        _run_subprocess(
             ["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, ref],
             check=False,
             capture_output=True,
@@ -1089,7 +1265,7 @@ def cat_files(repo: Path, specs: list[str]) -> dict[str, str]:
     """Blob text for many '<rev>:<path>' specs through one `git cat-file --batch`."""
     if not specs:
         return {}
-    proc = subprocess.run(
+    proc = _run_subprocess(
         ["git", "-C", str(repo), "cat-file", "--batch"],
         check=False,
         input=("\n".join(specs) + "\n").encode(),
@@ -1729,6 +1905,12 @@ class Collector:
         self.skipped: list[dict[str, str]] = []
         self.errors: list[dict[str, str | int]] = []
         self.repos = 0
+        self._step_lock = threading.Lock()
+        self.step_s: dict[str, float] = {k: 0.0 for k in STEP_KEYS}
+
+    def add_step_time(self, step: str, elapsed: float) -> None:
+        with self._step_lock:
+            self.step_s[step] += max(0.0, elapsed)
 
     def rollback(self) -> None:
         if self.conn is not None:
@@ -1771,52 +1953,192 @@ class Collector:
 
     # -- repositories ------------------------------------------------------------------------
     def repositories(self) -> None:
-        forks = github_forks()
-        if forks is None:
-            self.errors.append(
-                {"step": "github", "error": "gh_unavailable"}
-            )  # every github.com repo skipped
-        prefixes_seen: dict[str, str] = {}
-        slugs_seen: set[str] = set()
-        for repo in repo_roots():
+        with _run_control(self.deadline) as ctrl:
+            forks = github_forks()
+            if forks is None:
+                self.errors.append(
+                    {"step": "github", "error": "gh_unavailable"}
+                )  # every github.com repo skipped
+            repos = repo_roots()
+            if not repos:
+                return
             self.check_time()
-            try:
-                info, reason = classify_repo(repo, forks)
-            except RuntimeError, subprocess.TimeoutExpired, OSError:
-                info, reason = None, "git_error"
-            if reason:
-                if reason != "not_git":
-                    self.skipped.append({"repo": repo.name, "reason": reason})
-                continue
-            assert (
-                info is not None
-            )  # classify_repo supplies a skip reason for every missing checkout.
-            if info["slug"] in slugs_seen:
-                self.skipped.append({"repo": repo.name, "reason": "duplicate_slug"})
-                continue
-            slugs_seen.add(info["slug"])
-            self.repos += 1
-            self.one_repo(info, prefixes_seen)
+            prefixes_seen: dict[str, str] = {}
+            cond = threading.Condition()
+            next_classify_idx = 0
+            classified: dict[
+                int, tuple[dict[str, Any] | None, str | None, float, BaseException | None]
+            ] = {}
+            next_slug_idx = 0
+            slugs_seen: set[str] = set()
+            ci_queue: deque[tuple[int, str]] = deque()
+            ci_done: dict[int, tuple[list[dict[str, Any]] | None, BaseException | None, float]] = {}
+            repo_plan: dict[int, tuple[str, Any, float]] = {}
+            stop = False
 
-    def one_repo(self, info: dict[str, Any], prefixes_seen: dict[str, str]) -> None:
+            def worker() -> None:
+                nonlocal next_classify_idx, next_slug_idx
+                token = _CURRENT_RUN.set(ctrl)
+                try:
+                    while True:
+                        with cond:
+                            if stop or ctrl.cancel_event.is_set():
+                                return
+                            if ci_queue:
+                                idx, slug = ci_queue.popleft()
+                                kind = "ci"
+                            elif next_classify_idx < len(repos):
+                                idx = next_classify_idx
+                                next_classify_idx += 1
+                                kind = "classify"
+                            elif next_slug_idx < len(repos):
+                                cond.wait(timeout=0.05)
+                                continue
+                            else:
+                                return
+                        if kind == "classify":
+                            t0 = time.monotonic()
+                            err: BaseException | None = None
+                            info: dict[str, Any] | None = None
+                            reason: str | None = None
+                            try:
+                                info, reason = classify_repo(repos[idx], forks)
+                            except Deadline:
+                                return
+                            except RuntimeError, subprocess.TimeoutExpired, OSError:
+                                reason = "git_error"
+                            except BaseException as exc:  # noqa: BLE001 - Propagate unexpected error on main thread.
+                                err = exc
+                            fetch_dt = time.monotonic() - t0
+                            with cond:
+                                classified[idx] = (info, reason, fetch_dt, err)
+                                while next_slug_idx in classified:
+                                    c_info, c_reason, c_dt, c_err = classified.pop(next_slug_idx)
+                                    if c_err is not None:
+                                        repo_plan[next_slug_idx] = ("error", c_err, c_dt)
+                                    elif c_reason:
+                                        repo_plan[next_slug_idx] = ("skip", c_reason, c_dt)
+                                    else:
+                                        assert c_info is not None
+                                        if c_info["slug"] in slugs_seen:
+                                            repo_plan[next_slug_idx] = ("dup", None, c_dt)
+                                        else:
+                                            slugs_seen.add(c_info["slug"])
+                                            if slug_host(c_info["slug"]) == GITHUB_HOST:
+                                                ci_queue.append((next_slug_idx, c_info["slug"]))
+                                            repo_plan[next_slug_idx] = ("collect", c_info, c_dt)
+                                    next_slug_idx += 1
+                                cond.notify_all()
+                        else:
+                            t0 = time.monotonic()
+                            rows: list[dict[str, Any]] | None = None
+                            ci_err: BaseException | None = None
+                            try:
+                                rows = ci_runs(slug)
+                            except Deadline:
+                                return
+                            except BaseException as exc:  # noqa: BLE001 - Handled in discovery order on main thread.
+                                ci_err = exc
+                            ci_dt = time.monotonic() - t0
+                            with cond:
+                                ci_done[idx] = (rows, ci_err, ci_dt)
+                                cond.notify_all()
+                finally:
+                    _CURRENT_RUN.reset(token)
+
+            worker_count = min(max(1, POOL_SIZE), len(repos))
+            workers = [
+                threading.Thread(target=worker, name=f"collect-git-pool-{i}", daemon=True)
+                for i in range(worker_count)
+            ]
+            for thread in workers:
+                thread.start()
+
+            def get_ci_for(repo_idx: int) -> list[dict[str, Any]]:
+                with cond:
+                    while repo_idx not in ci_done:
+                        self.check_time()
+                        remaining = max(0.0, min(0.05, self.deadline - time.monotonic()))
+                        cond.wait(timeout=remaining)
+                    ci_rows, ci_err, ci_dt = ci_done.pop(repo_idx)
+                self.add_step_time("ci_query", ci_dt)
+                if ci_err is not None:
+                    raise ci_err
+                assert ci_rows is not None
+                return ci_rows
+
+            aborted = False
+            try:
+                for idx, repo in enumerate(repos):
+                    with cond:
+                        while idx not in repo_plan:
+                            self.check_time()
+                            remaining = max(0.0, min(0.05, self.deadline - time.monotonic()))
+                            cond.wait(timeout=remaining)
+                        action, payload, fetch_dt = repo_plan.pop(idx)
+                    self.add_step_time("fetch", fetch_dt)
+                    if action == "error":
+                        raise payload
+                    if action == "skip":
+                        if payload != "not_git":
+                            self.skipped.append({"repo": repo.name, "reason": payload})
+                        continue
+                    if action == "dup":
+                        self.skipped.append({"repo": repo.name, "reason": "duplicate_slug"})
+                        continue
+                    self.repos += 1
+                    ci_getter = (
+                        (lambda i=idx: get_ci_for(i))
+                        if slug_host(payload["slug"]) == GITHUB_HOST
+                        else None
+                    )
+                    self.one_repo(payload, prefixes_seen, get_ci=ci_getter)
+            except BaseException:
+                aborted = True
+                raise
+            finally:
+                with cond:
+                    stop = True
+                    cond.notify_all()
+                if aborted:
+                    _terminate_run_procs(ctrl)
+                for thread in workers:
+                    thread.join()
+
+    def one_repo(
+        self,
+        info: dict[str, Any],
+        prefixes_seen: dict[str, str],
+        get_ci: Callable[[], list[dict[str, Any]]] | None = None,
+    ) -> None:
         slug = info["slug"]
         days = None
         try:
             known = self.scalar("SELECT 1 FROM ah.git_commit WHERE repo_slug = %s LIMIT 1", (slug,))
             days = self.rescan_days or (RESCAN_DAYS if known else FIRST_RUN_DAYS)
-            rows = git_commits(info, days)
+            t0 = time.monotonic()
+            try:
+                rows = git_commits(info, days)
+            finally:
+                self.add_step_time("git_log", time.monotonic() - t0)
             self.write("git_commit", GIT_COLS, ["repo_slug", "sha"], rows)
             # The branch union includes extra-only commits. They are observed but not on the
             # default branch, so they must remain candidates for audited off-default demotion.
             self._reconcile_off_branch(
                 info, "git_commit", days, [r["sha"] for r in rows if r["on_default"]]
             )
+        except Deadline:
+            self.rollback()
+            raise
         except Exception as error:  # noqa: BLE001 - Roll back any commit-step failure and continue the repo.
             self.rollback()
             self.errors.append({"repo": slug, "step": "git_commit", "error": type(error).__name__})
         self.check_time()
         try:
             self._git_commit_files(info, days if days is not None else RESCAN_DAYS)
+        except Deadline:
+            self.rollback()
+            raise
         except Exception as error:  # noqa: BLE001 - A file-step failure must not stop CI or tracker collection.
             self.rollback()
             self.errors.append(
@@ -1825,7 +2147,18 @@ class Collector:
         self.check_time()
         if slug_host(slug) == GITHUB_HOST:
             try:
-                self.write("ci_run", CI_COLS, ["run_id"], ci_runs(slug))
+                if get_ci is not None:
+                    ci_rows = get_ci()
+                else:
+                    t0 = time.monotonic()
+                    try:
+                        ci_rows = ci_runs(slug)
+                    finally:
+                        self.add_step_time("ci_query", time.monotonic() - t0)
+                self.write("ci_run", CI_COLS, ["run_id"], ci_rows)
+            except Deadline:
+                self.rollback()
+                raise
             except Exception as error:  # noqa: BLE001 - Query and write failures are step errors, not CI results.
                 self.rollback()
                 failure: dict[str, str | int] = {
@@ -1837,11 +2170,19 @@ class Collector:
                     failure.update(reason=error.reason, exit=error.exit_code)
                 self.errors.append(failure)
         self.check_time()
+        t0 = time.monotonic()
+        off_before = self.step_s["off_branch"]
         try:
             self._backlog(info, prefixes_seen)
+        except Deadline:
+            self.rollback()
+            raise
         except Exception as error:  # noqa: BLE001 - Roll back any tracker-step failure before the next repo.
             self.rollback()
             self.errors.append({"repo": slug, "step": "backlog", "error": type(error).__name__})
+        finally:
+            off_delta = self.step_s["off_branch"] - off_before
+            self.add_step_time("backlog", max(0.0, (time.monotonic() - t0) - off_delta))
 
     def _reconcile_off_branch(
         self, info: dict[str, Any], table: str, days: int, observed: list[str]
@@ -1849,6 +2190,15 @@ class Collector:
         """Audit the existing off-default UPDATE or DELETE before it runs, in the same transaction."""
         if self.dry_run or not info["fetched"]:
             return
+        t0 = time.monotonic()
+        try:
+            self._reconcile_off_branch_inner(info, table, days, observed)
+        finally:
+            self.add_step_time("off_branch", time.monotonic() - t0)
+
+    def _reconcile_off_branch_inner(
+        self, info: dict[str, Any], table: str, days: int, observed: list[str]
+    ) -> None:
         from psycopg import sql
         from psycopg.types.json import Jsonb
 
@@ -1946,11 +2296,16 @@ class Collector:
                 )
                 if oldest is not None:
                     file_days = max(file_days, (datetime.now(UTC) - oldest).days + 1)
+        t0 = time.monotonic()
+        try:
+            file_rows = git_commit_files(info, file_days)
+        finally:
+            self.add_step_time("git_log", time.monotonic() - t0)
         self.write(
             "git_commit_file",
             GIT_FILE_COLS,
             ["repo_slug", "sha", "path"],
-            git_commit_files(info, file_days),
+            file_rows,
         )
 
     def _backlog(self, info: dict[str, Any], prefixes_seen: dict[str, str]) -> None:
@@ -2022,6 +2377,8 @@ class Collector:
                     dict(r, machine=machine, home=home_label, namespace=namespace)
                     for r in features(home)
                 ]
+            except Deadline:
+                raise
             except Exception as error:  # noqa: BLE001 - Feature read failures must not stop permissions or later homes.
                 self.errors.append(
                     {"home": home_label, "step": "installed_feature", "error": type(error).__name__}
@@ -2030,6 +2387,9 @@ class Collector:
             if rows is not None:
                 try:
                     self.snapshot(machine, home_label, rows)
+                except Deadline:
+                    self.rollback()
+                    raise
                 except Exception as error:  # noqa: BLE001 - Roll back any snapshot write failure and keep scanning.
                     self.rollback()
                     self.errors.append(
@@ -2046,6 +2406,9 @@ class Collector:
                         for r in permission_rows(home)
                     ]
                     self.write("permission_log", PERM_COLS, ["machine", "home", "line_hash"], perms)
+                except Deadline:
+                    self.rollback()
+                    raise
                 except Exception as error:  # noqa: BLE001 - Permission read or write failure must not stop later homes.
                     self.rollback()
                     self.errors.append(
@@ -2221,6 +2584,7 @@ def _collector_alarm():
     remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
 
     def on_alarm(signum, frame):  # the hard bound: never let launchd accumulate a hung run
+        _kill_active_procs_from_signal()
         print(
             json.dumps({"ok": False, "error": "runtime_limit", "limit_s": RUNTIME_LIMIT_S + 60}),
             flush=True,
@@ -2283,6 +2647,7 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 "dry_run": args.dry_run,
                 "loop_checkout_observation": "unavailable",
                 "warnings": [],
+                "step_s": dict.fromkeys(STEP_KEYS, 0.0),
             }
             conn = None
             try:
@@ -2297,21 +2662,27 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                 )
                 if observation_error:
                     collector.errors.append({"step": "loop_checkout", "error": observation_error})
-                try:
-                    from .collect_receipts import collect as collect_receipts
+                with _run_control(collector.deadline) as ctrl:
+                    try:
+                        from .collect_receipts import collect as collect_receipts
 
-                    collect_receipts(
-                        collector, metadata_roots(check_time=collector.check_time), machine
-                    )
-                    collector.repositories()
-                    collector.homes(machine, hostname)
-                except Deadline:
-                    summary.update(ok=False, error="deadline")
+                        collect_receipts(
+                            collector, metadata_roots(check_time=collector.check_time), machine
+                        )
+                        collector.repositories()
+                        collector.homes(machine, hostname)
+                    except Deadline:
+                        _terminate_run_procs(ctrl)
+                        summary.update(ok=False, error="deadline")
+                    except BaseException:
+                        _terminate_run_procs(ctrl)
+                        raise
                 summary.update(
                     repos=collector.repos,
                     tables=collector.counts,
                     skipped=collector.skipped,
                     errors=collector.errors,
+                    step_s={k: round(v, 3) for k, v in collector.step_s.items()},
                 )
                 if any(e.get("error") == "gh_unavailable" for e in collector.errors):
                     summary["ok"] = (
