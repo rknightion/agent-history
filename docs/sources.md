@@ -68,7 +68,7 @@ The parser recognises `session_asset` in schema records and `session_v2.doorbell
 
 An `antigravity-` namespace holds one append-only file per conversation: `projects/<encoded-cwd>/<conversationId>.agy.jsonl`. A diverged fork is stored beside it as `<conversationId>.fork-<machine>-<12 hex>.agy.jsonl`, with the machine segment optional. The repository does not include the capture that writes them. The older Claude-shaped files of the retired converter are parsed only until a raw file supersedes them. See the [Antigravity section of the contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md#antigravity-raw-transcripts).
 
-The parser recognises the step field `error_code` without recording a parse issue, but does not store its value.
+The parser recognises the step fields `error_code` and `response_id` without recording a parse issue, but does not store their values.
 
 ## Incremental indexing
 
@@ -76,7 +76,7 @@ The parser recognises the step field `error_code` without recording a parse issu
 
 A record that cannot be read, or a record, message or field type that the parser does not know, is recorded as a parse issue with a kind such as `unknown_type` or `unknown_field`. It does not stop indexing. The catalogue collector reports parse issues by kind in `agent_history_parse_issues_total` (see [Telemetry and dashboards](telemetry.md)).
 
-Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
+Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` and `response_id` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
 
 ## Namespaces and machines
 
