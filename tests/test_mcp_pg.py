@@ -241,3 +241,78 @@ def test_global_format_json_matches_the_json_flag(loaded, capsys, command):
     assert cli.main(["--format", "json", *command, "--context", "local"]) == 0
     assert capsys.readouterr().out == flag
     assert json.loads(flag)
+
+
+def test_efficiency_summary_bounds_recent_sessions_and_preserves_single_session(loaded, capsys):
+    from datetime import timedelta
+
+    from agent_history import cli
+
+    with load.connect(DSN) as conn:
+        sessions = conn.execute(
+            "SELECT s.id, s.namespace, s.session_uid, s.agent_id "
+            "FROM ah.session s JOIN ah.session_rollup r ON r.session_id = s.id "
+            "WHERE s.namespace = ANY(%s) AND NOT s.is_stub AND COALESCE(r.llm_calls, 0) > 0 "
+            "ORDER BY s.id",
+            (["claude-local", "codex-local", "pi-local"],),
+        ).fetchall()
+        assert len(sessions) >= 3
+        oversized = sessions[0]
+        covered = sessions[1:]
+        base_ts = datetime(2026, 6, 1, 10, 15, 0, tzinfo=UTC)
+        conn.execute(
+            "UPDATE ah.session SET last_event_at = %s WHERE id = %s",
+            (base_ts + timedelta(days=len(covered) + 1), oversized[0]),
+        )
+        conn.execute(
+            "UPDATE ah.session_rollup SET tool_calls = 100000 WHERE session_id = %s",
+            (oversized[0],),
+        )
+        for offset, row in enumerate(covered):
+            conn.execute(
+                "UPDATE ah.session SET last_event_at = %s WHERE id = %s",
+                (base_ts + timedelta(hours=offset), row[0]),
+            )
+            conn.execute(
+                "UPDATE ah.session_rollup SET tool_calls = 5 WHERE session_id = %s",
+                (row[0],),
+            )
+        conn.commit()
+
+    oldest_iso = "2026-06-01T10:15:00Z"
+    single_expected = loaded._run(
+        "SELECT * FROM ah.efficiency(%s, %s, %s)",
+        ([oversized[1]], oversized[2], oversized[3]),
+    )
+
+    out = loaded.efficiency_impl(None, None, False, "local")
+    header, _, body = out.partition("\n")
+    rows = json.loads(body)
+
+    returned_keys = {(r["session_uid"], r["agent_id"]) for r in rows}
+    assert (oversized[2], oversized[3]) not in returned_keys
+    assert len(rows) == len(covered)
+    for row in rows:
+        exact = loaded._run(
+            "SELECT * FROM ah.efficiency(%s, %s, %s)",
+            ([row["namespace"]], row["session_uid"], row["agent_id"]),
+        )
+        assert [row] == json.loads(json.dumps(exact, default=str))
+
+    assert f"recent {len(covered)} sessions" in header
+    assert oldest_iso in header
+    assert "1 oversized session skipped" in header
+    assert "session_uid" in header
+
+    single_out = loaded.efficiency_impl(oversized[2], oversized[3], False, "local")
+    single_header, _, single_body = single_out.partition("\n")
+    assert single_header == SCOPED
+    assert json.loads(single_body) == json.loads(json.dumps(single_expected, default=str))
+
+    assert cli.main(["efficiency", "--context", "local", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == rows
+    assert f"recent {len(covered)} sessions" in captured.err
+    assert oldest_iso in captured.err
+    assert "1 oversized session skipped" in captured.err
+    assert "--session" in captured.err
