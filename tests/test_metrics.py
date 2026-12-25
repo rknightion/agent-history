@@ -721,3 +721,62 @@ def test_render_decodes_each_counter_key_at_most_once(tmp_path, monkeypatch):
 
     assert actual == expected
     assert decodes <= initial_keys
+
+
+def test_archive_transient_walk_oserror_is_not_cached(tmp_path, monkeypatch):
+    from agent_history.metrics import archive as archive_module
+
+    def by_labels(family):
+        return {s.labels: s.value for s in family.samples}
+
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    (hot / "pi-personal").mkdir(parents=True)
+    (hot / "pi-personal" / "one.jsonl").write_bytes(b"hot")
+    (cold / "pi-personal").mkdir(parents=True)
+    (cold / "pi-personal" / "one.jsonl").write_bytes(b"cold")
+    (cold / ".versions" / "snap-1").mkdir(parents=True)
+    (cold / ".versions" / "snap-1" / "old.jsonl").write_bytes(b"ver")
+    receipts = cold / ".archive-receipts"
+    receipts.mkdir()
+    (receipts / "20260920T000000.000Z.json").write_text('{"jsonl_files":1,"jsonl_bytes":4}\n')
+
+    clock = [1000.0]
+    monkeypatch.setattr(archive_module.time, "monotonic", lambda: clock[0])
+
+    real_scandir = archive_module.os.scandir
+    fail_paths = {str(cold / "pi-personal"), str(cold / ".versions" / "snap-1")}
+    walks: list[str] = []
+
+    def spy_scandir(path):
+        target = str(path)
+        if target in fail_paths:
+            raise OSError("transient nfs error")
+        if target == str(cold / "pi-personal"):
+            walks.append("cold")
+        elif target == str(cold / ".versions"):
+            walks.append("versions")
+        return real_scandir(path)
+
+    monkeypatch.setattr(archive_module.os, "scandir", spy_scandir)
+
+    collector = ArchiveCollector(hot, cold, None, None)
+    partial = {f.name: f for f in collector.collect()}
+    assert collector.section_health["storage"][1] is False
+    assert collector.section_health["archive"][1] is False
+    assert by_labels(partial["agent_sessions_archive_files"])[(("tier", "cold"),)] == 0
+    assert partial["agent_sessions_archive_version_files"].samples[0].value == 0
+
+    # After the transient error clears, neither incomplete walk was cached.
+    fail_paths.clear()
+    walks.clear()
+    clock[0] += 15.0
+    recovered = {f.name: f for f in collector.collect()}
+    assert by_labels(recovered["agent_sessions_archive_files"])[(("tier", "cold"),)] == 1
+    assert recovered["agent_sessions_archive_version_files"].samples[0].value == 1
+    assert "cold" in walks and "versions" in walks
+
+    # The now-complete walks are cached on the following scrape.
+    walks.clear()
+    clock[0] += 15.0
+    collector.collect()
+    assert walks == []

@@ -57,7 +57,7 @@ def _receipt_marker(cold: Path | None) -> tuple[str | None, str | None] | None:
                     if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
                         continue
                 except OSError:
-                    continue
+                    return None
                 name = entry.name
                 if newest_any is None or name > newest_any:
                     newest_any = name
@@ -66,20 +66,6 @@ def _receipt_marker(cold: Path | None) -> tuple[str | None, str | None] | None:
         return (newest_archived, newest_any)
     except OSError:
         return None
-
-
-def _scan_namespaces(root: Path | None) -> frozenset[str]:
-    if root is None or not root.is_dir():
-        return frozenset()
-    found: set[str] = set()
-    with os.scandir(root) as entries:
-        for entry in entries:
-            try:
-                if not entry.is_symlink() and NAMESPACE.fullmatch(entry.name) and entry.is_dir():
-                    found.add(entry.name)
-            except FileNotFoundError, PermissionError:
-                continue
-    return frozenset(found)
 
 
 def family(name: str, help_text: str, values: list[tuple[dict[str, str], float]]) -> Family:
@@ -202,7 +188,14 @@ def _bounded_scan_jsonl(top, prefix, prune, budget):
             budget.fail("filesystem")
 
 
-def scan_jsonl(top: str, prefix: str = "", prune: frozenset[str] = frozenset(), *, budget=None):
+def scan_jsonl(
+    top: str,
+    prefix: str = "",
+    prune: frozenset[str] = frozenset(),
+    *,
+    budget=None,
+    on_error: Callable[[], None] | None = None,
+):
     """Yield (relative path, lstat) for every regular, non-symlink `*.jsonl` file below `top`.
 
     Never follows a symlink and skips directories named in `prune` at any depth. An unreadable
@@ -219,6 +212,8 @@ def scan_jsonl(top: str, prefix: str = "", prune: frozenset[str] = frozenset(), 
         try:
             entries = list(os.scandir(folder))
         except OSError:
+            if on_error is not None:
+                on_error()
             continue
         for entry in entries:
             try:
@@ -230,14 +225,25 @@ def scan_jsonl(top: str, prefix: str = "", prune: frozenset[str] = frozenset(), 
                     if S_ISREG(stat.st_mode):
                         yield rel + entry.name, stat
             except OSError:  # An active transcript can vanish between the directory and file reads.
+                if on_error is not None:
+                    on_error()
                 continue
 
 
-def walk_jsonl(root: Path | None, *, exclude_admin: bool = False) -> dict[str, tuple[int, int]]:
-    files = {}
+def _walk_jsonl(
+    root: Path | None, *, exclude_admin: bool = False
+) -> tuple[dict[str, tuple[int, int]], frozenset[str], bool]:
+    files: dict[str, tuple[int, int]] = {}
+    namespaces: set[str] = set()
+    complete = True
     if root is None or root.is_symlink() or not root.is_dir():
-        return files
+        return files, frozenset(), True
     prune = ADMIN_DIRS if exclude_admin else frozenset()
+
+    def mark_incomplete() -> None:
+        nonlocal complete
+        complete = False
+
     for entry in sorted(os.scandir(root), key=lambda e: e.name):
         try:
             if entry.is_symlink():
@@ -253,11 +259,17 @@ def walk_jsonl(root: Path | None, *, exclude_admin: bool = False) -> dict[str, t
                 continue
             if not NAMESPACE.fullmatch(entry.name) or not entry.is_dir():
                 continue
-        except FileNotFoundError, PermissionError:
+            namespaces.add(entry.name)
+        except OSError:
+            complete = False
             continue
-        for rel, stat in scan_jsonl(entry.path, entry.name + "/", prune):
+        for rel, stat in scan_jsonl(entry.path, entry.name + "/", prune, on_error=mark_incomplete):
             files[rel] = (stat.st_size, stat.st_mtime_ns)
-    return files
+    return files, frozenset(namespaces), complete
+
+
+def walk_jsonl(root: Path | None, *, exclude_admin: bool = False) -> dict[str, tuple[int, int]]:
+    return _walk_jsonl(root, exclude_admin=exclude_admin)[0]
 
 
 def nfs_mounted(path: Path | None) -> bool:
@@ -365,11 +377,10 @@ class ArchiveCollector:
                         tier_namespaces.update(cache.namespaces)
                     else:
                         self._cold_cache = None
-                        files = walk_jsonl(root, exclude_admin=True)
-                        cold_namespaces = _scan_namespaces(root)
+                        files, cold_namespaces, complete = _walk_jsonl(root, exclude_admin=True)
                         by_tier[tier] = files
                         tier_namespaces.update(cold_namespaces)
-                        if marker is not None:
+                        if marker is not None and complete:
                             self._cold_cache = _ColdCache(
                                 root=root,
                                 monotonic=now,
@@ -378,8 +389,9 @@ class ArchiveCollector:
                                 namespaces=cold_namespaces,
                             )
             else:
-                by_tier[tier] = walk_jsonl(root, exclude_admin=False)
-                tier_namespaces.update(_scan_namespaces(root))
+                files, hot_namespaces, _ = _walk_jsonl(root, exclude_admin=False)
+                by_tier[tier] = files
+                tier_namespaces.update(hot_namespaces)
         result.extend(
             (
                 family(
@@ -563,12 +575,24 @@ class ArchiveCollector:
                 newest = vcache.newest
             else:
                 self._versions_cache = None
-                snapshots = sum(p.is_dir() and not p.is_symlink() for p in versions.iterdir())
-                for _rel, stat in scan_jsonl(str(versions)):
+                versions_complete = True
+
+                def mark_versions_incomplete() -> None:
+                    nonlocal versions_complete
+                    versions_complete = False
+
+                snapshots = 0
+                for p in versions.iterdir():
+                    try:
+                        if p.is_dir() and not p.is_symlink():
+                            snapshots += 1
+                    except OSError:
+                        versions_complete = False
+                for _rel, stat in scan_jsonl(str(versions), on_error=mark_versions_incomplete):
                     version_files += 1
                     version_bytes += stat.st_size
                     newest = max(newest, stat.st_mtime)
-                if marker is not None:
+                if marker is not None and versions_complete:
                     self._versions_cache = _VersionsCache(
                         root=versions,
                         monotonic=now,
