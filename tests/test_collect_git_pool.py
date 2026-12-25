@@ -356,3 +356,79 @@ def test_pool_workers_propagate_caller_tracing_context(tmp_path, monkeypatch):
     assert len(ci_logs) == 1
     assert ci_logs[0].trace_id == root_ctx.trace_id
     assert ci_logs[0].span_id == ci_span.context.span_id
+
+
+def test_sigterm_ignoring_descendant_is_killed_after_leader_exits(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    descendant_code = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(10)"
+    )
+
+    # 1. Timeout path: leader exits on SIGTERM while a descendant ignores SIGTERM (both kept-open and closed pipes).
+    for close_pipes in (False, True):
+        pid_file = tmp_path / f"timeout-pids-{int(close_pipes)}.txt"
+        leader_script = tmp_path / f"leader-{int(close_pipes)}.py"
+        stdio = (
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL"
+            if close_pipes
+            else ""
+        )
+        leader_script.write_text(
+            f"""import os, subprocess, sys, time
+child = subprocess.Popen([{sys.executable!r}, "-c", {descendant_code!r}], {stdio})
+with open({str(pid_file)!r}, "w") as fh:
+    fh.write(f"{{os.getpid()}}\\n{{child.pid}}\\n")
+    fh.flush()
+time.sleep(10)
+"""
+        )
+        with pytest.raises(subprocess.TimeoutExpired):
+            C._run_subprocess(
+                [sys.executable, str(leader_script)], capture_output=True, timeout=0.2
+            )
+        pids = [int(line) for line in pid_file.read_text().splitlines() if line.strip()]
+        assert len(pids) == 2
+        for pid in pids:
+            assert not _pid_alive(pid), f"timeout descendant {pid} survived leader exit"
+
+    # 2. Deadline cancellation path: GIT_SSH_COMMAND leader exits on SIGTERM while descendant ignores SIGTERM.
+    repo = _make_repo(tmp_path / "widget", "ssh://github.com/example-org/widget.git")
+    cfg = _write_config(tmp_path, [repo], ["github.com/example-org"])
+    dl_pids = tmp_path / "deadline-pids.txt"
+    ssh_helper = tmp_path / "ssh_sigterm_leader.py"
+    ssh_helper.write_text(
+        f"""#!{sys.executable}
+import os, subprocess, sys, time
+child = subprocess.Popen(
+    [{sys.executable!r}, "-c", {descendant_code!r}],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
+)
+with open({str(dl_pids)!r}, "w") as fh:
+    fh.write(f"{{os.getppid()}}\\n{{os.getpid()}}\\n{{child.pid}}\\n")
+    fh.flush()
+time.sleep(10)
+"""
+    )
+    ssh_helper.chmod(ssh_helper.stat().st_mode | stat.S_IXUSR)
+
+    monkeypatch.setattr(C, "RUNTIME_LIMIT_S", 1)
+    monkeypatch.setattr(C, "github_forks", set)
+    monkeypatch.setattr(C, "GIT_ENV", {**C.GIT_ENV, "GIT_SSH_COMMAND": str(ssh_helper)})
+
+    started = time.monotonic()
+    rc = C.main(["--dry-run", "--config", str(cfg)])
+    elapsed = time.monotonic() - started
+
+    assert rc == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["ok"] is False
+    assert summary["error"] == "deadline"
+    assert elapsed < 3.0
+
+    recorded = [int(line) for line in dl_pids.read_text().splitlines() if line.strip()]
+    assert len(recorded) == 3
+    for pid in recorded:
+        assert not _pid_alive(pid), f"deadline descendant {pid} survived leader exit"

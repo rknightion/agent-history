@@ -116,15 +116,45 @@ def _run_control(deadline: float):
         _CURRENT_RUN.reset(token)
 
 
+def _pgid_alive(pgid: int) -> bool:
+    if os.name != "posix":
+        return False
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError, OSError:
+        return True
+
+
+def _proc_or_group_alive(proc: subprocess.Popen[Any]) -> bool:
+    if proc.poll() is None:
+        return True
+    return _pgid_alive(proc.pid)
+
+
 def _kill_process_tree(proc: subprocess.Popen[Any], sig: int) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError, OSError:
+            if proc.poll() is None:
+                try:
+                    if sig == signal.SIGKILL:
+                        proc.kill()
+                    else:
+                        proc.terminate()
+                except OSError:
+                    pass
+        return
     if proc.poll() is not None:
         return
     try:
-        if os.name == "posix":
-            os.killpg(proc.pid, sig)
-        else:
-            proc.send_signal(sig)
-    except ProcessLookupError, PermissionError, OSError:
+        proc.send_signal(sig)
+    except OSError:
         try:
             if sig == signal.SIGKILL:
                 proc.kill()
@@ -145,7 +175,7 @@ def _terminate_run_procs(ctrl: _RunControl) -> None:
     wait_until = time.monotonic() + 0.3
     while time.monotonic() < wait_until:
         with _ACTIVE_PROCS_LOCK:
-            remaining = [p for p in _ACTIVE_PROCS.values() if p.poll() is None]
+            remaining = [p for p in _ACTIVE_PROCS.values() if _proc_or_group_alive(p)]
         if not remaining:
             break
         time.sleep(0.02)
@@ -681,18 +711,25 @@ def _run_subprocess(
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+            else:
+                if _pgid_alive(proc.pid):
+                    _kill_process_tree(proc, signal.SIGKILL)
             if ctrl is not None and (
                 ctrl.cancel_event.is_set() or time.monotonic() > ctrl.deadline
             ):
                 raise Deadline() from None
             raise
         if ctrl is not None and ctrl.cancel_event.is_set():
+            if _pgid_alive(proc.pid):
+                _kill_process_tree(proc, signal.SIGKILL)
             raise Deadline()
     finally:
         try:
             if proc.poll() is None:
                 _kill_process_tree(proc, signal.SIGKILL)
                 proc.wait()
+            elif ctrl is not None and ctrl.cancel_event.is_set() and _pgid_alive(proc.pid):
+                _kill_process_tree(proc, signal.SIGKILL)
         finally:
             with _ACTIVE_PROCS_LOCK:
                 _ACTIVE_PROCS.pop(proc.pid, None)
