@@ -2,7 +2,9 @@
 
 import json
 import subprocess
+from datetime import UTC, datetime
 
+import opencode_native as oc
 import pytest
 
 from agent_history.config import parse_config
@@ -282,6 +284,141 @@ def test_a_native_lane_file_is_in_flight_for_the_root_it_names(namespace, suffix
     files = {f"{namespace}/projects/-x/{ROOT}{suffix}": root}
     assert stalled(files) == 1
     assert stalled({**files, f"{namespace}/projects/-y/{CHILD}{suffix}": lane}) == 0
+
+
+@pytest.mark.parametrize("agent", ["antigravity", "opencode"])
+def test_active_native_lane_clears_idle_worker_gauge(tmp_path, monkeypatch, agent):
+    now = datetime(2026, 1, 1, 0, 1, 0, tzinfo=UTC).timestamp()
+    monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now)
+    namespace = f"{agent}-local"
+    home = tmp_path / "home"
+    state = tmp_path / "state"
+    state.mkdir()
+    config = parse_config(
+        {
+            "sources": {namespace: str(home)},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 100000},
+        }
+    )
+
+    if agent == "antigravity":
+        write(
+            home / f"projects/-x/{ROOT}.agy.jsonl",
+            lines(
+                step(
+                    ROOT,
+                    0,
+                    "USER_INPUT",
+                    source="USER_EXPLICIT",
+                    second=10,
+                    content="<USER_REQUEST>\nContract: loop-v5.5\ngo\n</USER_REQUEST>",
+                ),
+                step(
+                    ROOT,
+                    1,
+                    "PLANNER_RESPONSE",
+                    second=20,
+                    model="m-one",
+                    input_tokens=10,
+                    output_tokens=1,
+                    tool_calls=[
+                        {"name": "invoke_subagent", "args": {"Prompt": "go", "TypeName": "worker"}}
+                    ],
+                ),
+            ),
+        )
+        lane_path = home / f"projects/-y/{CHILD}.agy.jsonl"
+        lane_text = lines(
+            step(
+                CHILD,
+                0,
+                "SYSTEM_MESSAGE",
+                source="SYSTEM",
+                second=30,
+                content=f"sender={ROOT}\nDo the task",
+            ),
+            step(
+                CHILD,
+                1,
+                "PLANNER_RESPONSE",
+                second=40,
+                model="m-one",
+                input_tokens=5,
+                output_tokens=1,
+                tool_calls=[{"name": "read_file", "args": {"Path": "/tmp/a"}}],
+            ),
+        )
+    else:
+        ms = int((now - 50) * 1000)
+        write(
+            home / f"projects/-x/{ROOT}.v2.jsonl",
+            lines(
+                oc.session(ROOT, ms),
+                oc.user(ROOT, "u1", ms + 1000, "Contract: loop-v5.5\ngo"),
+                oc.assistant(
+                    ROOT,
+                    "a1",
+                    ms + 2000,
+                    [oc.tool(0, "c1", "subagent", ms + 2000, input={"agent": "worker"})],
+                    tokens=oc.tokens(10, 1),
+                    finish=None,
+                ),
+            ),
+        )
+        lane_path = home / f"projects/-y/{CHILD}.v2.jsonl"
+        lane_text = lines(
+            oc.session(CHILD, ms + 3000, parent=ROOT),
+            oc.user(CHILD, "u1", ms + 4000, "Do the task"),
+            oc.assistant(
+                CHILD,
+                "a1",
+                ms + 5000,
+                [oc.tool(0, "c1", "shell", ms + 5000, status="running", input={"command": "ls"})],
+                tokens=oc.tokens(5, 1),
+                finish=None,
+            ),
+        )
+
+    before = EfficiencyCollector(config, state).collect()
+    assert (
+        value(
+            before,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent=agent,
+            namespace=namespace,
+        )
+        == 1
+    )
+    assert (
+        value(
+            before,
+            "agent_efficiency_roots_without_lanes",
+            agent=agent,
+            namespace=namespace,
+        )
+        == 1
+    )
+
+    write(lane_path, lane_text)
+    after = EfficiencyCollector(config, state).collect()
+    assert (
+        value(
+            after,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent=agent,
+            namespace=namespace,
+        )
+        == 0
+    )
+    assert (
+        value(
+            after,
+            "agent_efficiency_roots_without_lanes",
+            agent=agent,
+            namespace=namespace,
+        )
+        == 0
+    )
 
 
 def test_a_legacy_file_is_superseded_only_by_a_raw_sibling_in_its_namespace(tmp_path):
