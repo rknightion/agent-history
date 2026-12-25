@@ -2581,6 +2581,367 @@ def test_loop_series_are_pruned_after_retention(looped: LoopedHarness):
     assert samples[("agent_efficiency_loop_labels", frozenset())] == 0
 
 
+def _agy_step(
+    conversation: str,
+    index: int,
+    kind: str,
+    ts: float,
+    *,
+    source: str = "MODEL",
+    status: str = "DONE",
+    **fields: object,
+) -> str:
+    return (
+        json.dumps(
+            {
+                "format": "agy.raw.v1",
+                "record": "step",
+                "key": str(index),
+                "uuid": "synthetic",
+                "capturedAt": iso(ts),
+                "conversationId": conversation,
+                "step": {
+                    "step_index": index,
+                    "source": source,
+                    "type": kind,
+                    "status": status,
+                    "created_at": iso(ts),
+                    **fields,
+                },
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+
+
+def _write_agy_root(h: LoopedHarness, uid: str, start: float, call_ts: float) -> Path:
+    path = h.hot / "antigravity-local" / "projects" / "-example-project" / f"{uid}.agy.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(
+            [
+                _agy_step(
+                    uid,
+                    0,
+                    "USER_INPUT",
+                    start,
+                    source="USER_EXPLICIT",
+                    content="<USER_REQUEST>\ngo\n</USER_REQUEST>",
+                ),
+                _agy_step(
+                    uid,
+                    1,
+                    "PLANNER_RESPONSE",
+                    call_ts,
+                    model="m-one",
+                    input_tokens=10,
+                    output_tokens=1,
+                    tool_calls=[
+                        {"name": "run_command", "args": {"CommandLine": "orca worker status"}}
+                    ],
+                ),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("worker_agent", ["codex", "antigravity"])
+def test_orca_member_clears_idle_and_stalled_gauges_for_its_root(
+    looped: LoopedHarness, worker_agent: str
+):
+    now = looped.now
+    root_uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    worker_uid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    _write_agy_root(looped, root_uid, now - 120, now - 60)
+    root_rows = [
+        (
+            "antigravity",
+            root_uid,
+            "",
+            "example-repo",
+            None,
+            "loop",
+            16,
+            now - 150,
+            None,
+            None,
+            "v5.5",
+        )
+    ]
+
+    # Without any lane, the live root counts in both gauges.
+    before = looped.collect(now, loop_rows=(root_rows, []))
+    assert (
+        value(
+            before,
+            "agent_efficiency_roots_without_lanes",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP16,
+        )
+        == 1
+    )
+    assert (
+        value(
+            before,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP16,
+        )
+        == 1
+    )
+
+    if worker_agent == "codex":
+        worker_path = looped.codex_file(
+            "rollout-orca-worker.jsonl",
+            [
+                codex_meta(now - 90, worker_uid),
+                codex(now - 85, "event_msg", {"type": "task_started"}),
+                record(now - 30, worker_uid),
+            ],
+        )
+        finish_line = codex(now - 10, "event_msg", {"type": "task_complete"})
+        worker_ns = CODEX
+    else:
+        worker_path = (
+            looped.hot
+            / "antigravity-local"
+            / "projects"
+            / "-other-project"
+            / f"{worker_uid}.agy.jsonl"
+        )
+        worker_path.parent.mkdir(parents=True, exist_ok=True)
+        worker_path.write_text(
+            "".join(
+                [
+                    _agy_step(
+                        worker_uid,
+                        0,
+                        "USER_INPUT",
+                        now - 90,
+                        source="USER_EXPLICIT",
+                        content="<USER_REQUEST>\nDo the task\n</USER_REQUEST>",
+                    ),
+                    _agy_step(
+                        worker_uid,
+                        1,
+                        "PLANNER_RESPONSE",
+                        now - 30,
+                        model="m-one",
+                        input_tokens=5,
+                        output_tokens=1,
+                        tool_calls=[{"name": "read_file", "args": {"Path": "/tmp/a"}}],
+                    ),
+                ]
+            ),
+            encoding="utf-8",
+        )
+        finish_line = _agy_step(worker_uid, 2, "GENERIC", now - 20, content="ok") + _agy_step(
+            worker_uid,
+            3,
+            "PLANNER_RESPONSE",
+            now - 10,
+            model="m-one",
+            input_tokens=5,
+            output_tokens=1,
+        )
+        worker_ns = "antigravity-local"
+
+    member_rows = [
+        (
+            worker_agent,
+            worker_uid,
+            "",
+            "example-repo",
+            None,
+            "loop",
+            16,
+            now - 150,
+            "orca",
+            "antigravity",
+            root_uid,
+            "",
+        )
+    ]
+    active = looped.collect(now, loop_rows=(root_rows, member_rows))
+    assert (
+        value(
+            active,
+            "agent_efficiency_llm_calls_total",
+            agent=worker_agent,
+            namespace=worker_ns,
+            role="solo",
+            trigger="user",
+            loop=LOOP16,
+        )
+        == 1
+    )
+    assert (
+        value(
+            active,
+            "agent_efficiency_roots_without_lanes",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP16,
+        )
+        == 0
+    )
+    assert (
+        value(
+            active,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP16,
+        )
+        == 0
+    )
+
+    # Once the Orca worker finishes its turn, the live root counts as stalled again.
+    with worker_path.open("a", encoding="utf-8") as handle:
+        handle.write(finish_line)
+    finished = looped.collect(now, loop_rows=(root_rows, member_rows))
+    assert (
+        value(
+            finished,
+            "agent_efficiency_roots_without_lanes",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP16,
+        )
+        == 1
+    )
+
+
+def test_orca_member_does_not_hide_a_second_stalled_root_sharing_the_loop_label(
+    looped: LoopedHarness,
+):
+    now = looped.now
+    launch = now - 150
+    shared_loop = loop_label_value("example-repo", None, "run", None, launch)
+    root_busy = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    root_stalled = "22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    root_other = "33333333-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    worker_uid = "44444444-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+    _write_agy_root(looped, root_busy, now - 120, now - 60)
+    _write_agy_root(looped, root_stalled, now - 120, now - 60)
+    _write_agy_root(looped, root_other, now - 120, now - 60)
+    looped.codex_file(
+        "rollout-orca-shared.jsonl",
+        [
+            codex_meta(now - 90, worker_uid),
+            codex(now - 85, "event_msg", {"type": "task_started"}),
+            record(now - 30, worker_uid),
+        ],
+    )
+    roots = [
+        (
+            "antigravity",
+            root_busy,
+            "",
+            "example-repo",
+            None,
+            "run",
+            None,
+            launch,
+            None,
+            None,
+            "v5.5",
+        ),
+        (
+            "antigravity",
+            root_stalled,
+            "",
+            "example-repo",
+            None,
+            "run",
+            None,
+            launch,
+            None,
+            None,
+            "v5.5",
+        ),
+        (
+            "antigravity",
+            root_other,
+            "",
+            "example-repo",
+            None,
+            "loop",
+            17,
+            launch,
+            None,
+            None,
+            "v5.5",
+        ),
+    ]
+    members = [
+        (
+            "codex",
+            worker_uid,
+            "",
+            "example-repo",
+            None,
+            "run",
+            None,
+            launch,
+            "orca",
+            "antigravity",
+            root_busy,
+            "",
+        )
+    ]
+
+    samples = looped.collect(now, loop_rows=(roots, members))
+    # root_busy is covered by its Orca worker; root_stalled shares the same loop label and must still count.
+    assert (
+        value(
+            samples,
+            "agent_efficiency_roots_without_lanes",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=shared_loop,
+        )
+        == 1
+    )
+    assert (
+        value(
+            samples,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=shared_loop,
+        )
+        == 1
+    )
+    # root_other on a separate loop label with no lanes still counts too.
+    assert (
+        value(
+            samples,
+            "agent_efficiency_roots_without_lanes",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP17,
+        )
+        == 1
+    )
+    assert (
+        value(
+            samples,
+            "agent_efficiency_active_roots_with_idle_workers",
+            agent="antigravity",
+            namespace="antigravity-local",
+            loop=LOOP17,
+        )
+        == 1
+    )
+
+
 # -- pi -------------------------------------------------------------------------------------------------
 
 PI = "pi-local"

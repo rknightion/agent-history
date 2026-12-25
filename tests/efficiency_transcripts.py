@@ -266,7 +266,16 @@ class _Connection:
 
     def execute(self, sql):
         rows = self.results.pop(0)
-        if "r.root_session_id" in sql:
+        if "s.loop_link_method" in sql:
+            # Mirror LOOP_MEMBERS_SQL's link-method filter and optional root-key columns.
+            filtered = [
+                row for row in rows if len(row) <= 8 or row[8] is None or f"'{row[8]}'" in sql
+            ]
+            if "rs.session_uid" in sql:
+                rows = [(*row, None, None, None, None)[:12] for row in filtered]
+            else:
+                rows = [row[:8] for row in filtered]
+        elif "r.root_session_id" in sql:
             # A root row may end with the run's declared protocol; answer it only when it is selected.
             width = 11 if "r.protocol" in sql else 10
             rows = [(*row, None)[:width] for row in rows]

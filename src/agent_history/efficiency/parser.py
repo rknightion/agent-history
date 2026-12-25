@@ -11,7 +11,7 @@ import json
 import math
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -354,7 +354,7 @@ EFFICIENCY_CLAUDE_MARKERS = (
 # - a loop root is attributed per event time: [launch_ts, end) of each ah.loop_run it roots,
 #   where end is the next launch or the report write; a loop that has neither and whose root was
 #   live when the map was fetched stays open;
-# - a lane (ah.session.loop_link_method lineage|heuristic) carries its loop for its whole life;
+# - a lane (ah.session.loop_link_method lineage|heuristic|orca) carries its loop for its whole life;
 # - a thread unknown to the catalogue inherits its parent thread's attribution, so a new lane is
 #   attributed before the catalogue's five-minute refresh has seen it;
 # - everything else, and everything while no loop map is available, is `none`.
@@ -377,9 +377,11 @@ LOOP_ROOTS_SQL = (
 )
 LOOP_MEMBERS_SQL = (
     "SELECT s.agent, s.session_uid, s.agent_id, r.repo_slug, r.campaign_slug, r.naming, r.loop_number, "
-    "extract(epoch FROM r.launch_ts)::float8 "
+    "extract(epoch FROM r.launch_ts)::float8, s.loop_link_method, "
+    "rs.agent, rs.session_uid, rs.agent_id "
     "FROM ah.session s JOIN ah.loop_run r ON r.id = s.loop_run_id "
-    "WHERE s.loop_link_method IN ('lineage', 'heuristic') AND r.launch_ts IS NOT NULL "
+    "LEFT JOIN ah.session rs ON rs.id = r.root_session_id "
+    "WHERE s.loop_link_method IN ('lineage', 'heuristic', 'orca') AND r.launch_ts IS NOT NULL "
     f"AND COALESCE(r.end_ts, r.launch_ts) >= now() - interval '{LOOP_LOOKBACK_DAYS} days'"
 )
 
@@ -446,14 +448,22 @@ def build_loop_map(
         )
     for spans in windows.values():
         spans.sort(key=lambda span: span[0])
-    lanes = {
-        loop_session_key(agent, uid, agent_id): loop_label_value(
-            repo, campaign, naming, number, launch
-        )
-        for agent, uid, agent_id, repo, campaign, naming, number, launch in members
-        if launch is not None
-    }
-    return {"fetched": fetched, "roots": dict(windows), "members": lanes}
+    lanes: dict[str, str] = {}
+    orca_roots: dict[str, str] = {}
+    for member in members:
+        row = tuple(member)
+        agent, uid, agent_id, repo, campaign, naming, number, launch = row[:8]
+        if launch is None:
+            continue
+        member_key = loop_session_key(agent, uid, agent_id)
+        lanes[member_key] = loop_label_value(repo, campaign, naming, number, launch)
+        method = row[8] if len(row) > 8 else None
+        if method == "orca" and len(row) >= 12 and row[9] and row[10]:
+            orca_roots[member_key] = loop_session_key(row[9], row[10], row[11])
+    data: dict[str, Any] = {"fetched": fetched, "roots": dict(windows), "members": lanes}
+    if orca_roots:
+        data["orca_roots"] = orca_roots
+    return data
 
 
 class LoopMap:
@@ -463,6 +473,12 @@ class LoopMap:
         data = data if isinstance(data, dict) else {}
         self.roots: dict[str, list[list[Any]]] = _as_object(data.get("roots"))
         self.members: dict[str, str] = _as_object(data.get("members"))
+        self.orca_roots: dict[str, str] = _as_object(data.get("orca_roots"))
+
+    def orca_root(self, key: str | None) -> str | None:
+        """Catalogue natural key of the loop root owning an Orca member, or None."""
+        owner = self.orca_roots.get(key) if key else None
+        return owner if isinstance(owner, str) else None
 
     def label(self, key: str | None, parent: str | None, ts: float | None) -> str:
         for candidate in (key, parent):
@@ -2203,13 +2219,13 @@ class EfficiencyParser:
         if ts is not None:
             self.tick(ts)
         event_ts = ts if ts is not None else s["last"]
-        if (
-            s["role"] == "solo"
-            and s["tid"]
-            and self.run.loops.label(loop_session_key("pi", s["tid"], ""), None, event_ts)
-            != LOOP_NONE
-        ):
-            s["role"] = "root"
+        if s["role"] == "solo" and s["tid"]:
+            session_key = loop_session_key("pi", s["tid"], "")
+            if (
+                self.run.loops.orca_root(session_key) is None
+                and self.run.loops.label(session_key, None, event_ts) != LOOP_NONE
+            ):
+                s["role"] = "root"
         s["quiet"] = efficiency_quiet_record("pi", record, s.get("quiet"))
         if kind == "model_change":
             model = record.get("modelId")
@@ -2465,13 +2481,13 @@ class EfficiencyParser:
         if ts is not None:
             self.tick(ts)
         event_ts = ts if ts is not None else s["last"]
-        if (
-            s["role"] == "solo"
-            and s["tid"]
-            and self.run.loops.label(loop_session_key("opencode", s["tid"], ""), None, event_ts)
-            != LOOP_NONE
-        ):
-            s["role"] = "root"
+        if s["role"] == "solo" and s["tid"]:
+            session_key = loop_session_key("opencode", s["tid"], "")
+            if (
+                self.run.loops.orca_root(session_key) is None
+                and self.run.loops.label(session_key, None, event_ts) != LOOP_NONE
+            ):
+                s["role"] = "root"
         mtype = message.get("type")
         if mtype == "user":
             if s["role"] != "worker":
@@ -2620,13 +2636,13 @@ class EfficiencyParser:
         if ts is not None:
             self.tick(ts)
         event_ts = ts if ts is not None else s["last"]
-        if (
-            s["role"] == "solo"
-            and s["tid"]
-            and self.run.loops.label(loop_session_key("antigravity", s["tid"], ""), None, event_ts)
-            != LOOP_NONE
-        ):
-            s["role"] = "root"
+        if s["role"] == "solo" and s["tid"]:
+            session_key = loop_session_key("antigravity", s["tid"], "")
+            if (
+                self.run.loops.orca_root(session_key) is None
+                and self.run.loops.label(session_key, None, event_ts) != LOOP_NONE
+            ):
+                s["role"] = "root"
         if step.get("status") == "CANCELED":
             self.turn_error(event_ts, "aborted")
             s["in_task"] = False
@@ -3185,6 +3201,42 @@ def efficiency_quantile(values: list[Any], quantile: float) -> Any:
     return ordered[max(0, math.ceil(quantile * len(ordered)) - 1)]
 
 
+def _efficiency_thread_parents(
+    files: Mapping[str, Mapping[str, Any]],
+) -> dict[tuple[str, str], str | None]:
+    parents: dict[tuple[str, str], str | None] = {}
+    for relative, file_state in files.items():
+        tid = file_state.get("tid")
+        if tid:
+            parents[(relative.split("/", 1)[0], tid)] = file_state.get("parent")
+    return parents
+
+
+def efficiency_root_key(
+    relative: str,
+    file_state: Mapping[str, Any],
+    parents: Mapping[tuple[str, str], str | None],
+) -> tuple[str, str] | None:
+    """Stable root identifier shared by a root transcript and all of its native lanes."""
+    namespace = relative.split("/", 1)[0]
+    if namespace.startswith("pi-"):
+        root = pi_format().lineage(relative).get("root") or file_state.get("tid")
+        return (namespace, root) if root else None
+    if namespace.startswith(CLAUDE_NAMESPACES) and "/subagents/" in relative:
+        return (namespace, relative.rsplit("/subagents/", 1)[0] + ".jsonl")
+    thread = file_state.get("parent") or file_state.get("tid")
+    if thread:
+        for _ in range(8):
+            parent = parents.get((namespace, thread))
+            if not parent:
+                return (namespace, thread)
+            thread = parent
+        return (namespace, thread)
+    if namespace.startswith(CLAUDE_NAMESPACES):
+        return (namespace, relative)
+    return None
+
+
 def efficiency_emit(
     metrics: Any, state: dict[str, Any], now: float, run: EfficiencyRun | None = None
 ) -> None:
@@ -3265,42 +3317,41 @@ def efficiency_emit(
     active_after = now - EFFICIENCY_ACTIVE_SECONDS
     active: dict[tuple[str, str, str], int] = defaultdict(int)
     namespaces = {relative.split("/", 1)[0] for relative in files}
-    codex_parent: dict[str, str | None] = {}
+    parents = _efficiency_thread_parents(files)
     active_files: set[str] = set()
     for relative, file_state in files.items():
-        if file_state.get("tid"):
-            codex_parent[file_state["tid"]] = file_state.get("parent")
         if file_state.get("last_call") is not None and file_state["last_call"] >= active_after:
             active_files.add(relative)
             loop = loop_of(relative, file_state, file_state.get("last"))
             active[(relative.split("/", 1)[0], file_state["role"], loop)] += 1
 
-    def root_key(relative: str, file_state: dict[str, Any]) -> str | None:
-        if relative.startswith("pi-"):
-            return pi_format().lineage(relative).get("root")
-        if relative.split("/", 1)[0].startswith(CLAUDE_NAMESPACES):
-            if "/subagents/" in relative:
-                return relative.rsplit("/subagents/", 1)[0] + ".jsonl"
-            return relative
-        thread = file_state.get("tid")
-        for _ in range(8):
-            parent = codex_parent.get(thread) if thread else None
-            if not parent:
-                return thread
-            thread = parent
-        return thread
+    def orca_root_of(relative: str, file_state: dict[str, Any]) -> str | None:
+        session_key, parent_key = efficiency_session_keys(relative, file_state)
+        return run.loops.orca_root(session_key) or run.loops.orca_root(parent_key)
 
-    busy_roots: set[str] = set()
+    busy_roots: set[tuple[str, str]] = set()
+    busy_sessions: set[str] = set()
     for relative in active_files:
         file_state = files[relative]
         if file_state["role"] == "worker":
-            key = root_key(relative, file_state)
-            if key:
+            key = efficiency_root_key(relative, file_state, parents)
+            if key is not None:
                 busy_roots.add(key)
+        owner = orca_root_of(relative, file_state)
+        if owner is not None:
+            busy_sessions.add(owner)
     idle_roots: dict[tuple[str, str], int] = defaultdict(int)
     for relative in active_files:
         file_state = files[relative]
-        if file_state["role"] == "root" and root_key(relative, file_state) not in busy_roots:
+        if file_state["role"] != "root":
+            continue
+        session_key = efficiency_session_keys(relative, file_state)[0]
+        if run.loops.orca_root(session_key) is not None:
+            continue
+        if (
+            efficiency_root_key(relative, file_state, parents) not in busy_roots
+            and session_key not in busy_sessions
+        ):
             idle_roots[
                 (relative.split("/", 1)[0], loop_of(relative, file_state, file_state.get("last")))
             ] += 1
@@ -3334,7 +3385,9 @@ def efficiency_emit(
     def concluded(relative: str, file_state: dict[str, Any], ts: float | None) -> bool:
         return run.loops.concluded(efficiency_session_keys(relative, file_state)[0], ts)
 
-    efficiency_emit_stalls(metrics, files, namespaces, now, loop_of, concluded, run.protocol_label)
+    efficiency_emit_stalls(
+        metrics, files, namespaces, now, loop_of, concluded, run.protocol_label, orca_root_of
+    )
 
     windows: dict[tuple[str, str, str], list[int]] = defaultdict(list)
     fills: dict[tuple[str, str, str], list[float]] = defaultdict(list)
@@ -3399,6 +3452,7 @@ def efficiency_emit_stalls(
     protocol_of: Callable[
         [str, dict[str, Any], float | None], str
     ] = lambda relative, file_state, ts: file_state.get("proto") or "none",
+    orca_root_of: Callable[[str, dict[str, Any]], str | None] = lambda relative, file_state: None,
 ) -> None:
     """Stalled-loop gauges: live spawning loop roots with no child task in flight, and for how long.
 
@@ -3407,38 +3461,34 @@ def efficiency_emit_stalls(
     loop has concluded: the owner talking to it afterwards is a conversation, not a stall. A human message
     restarts the clock, so a root the owner is steering counts from that message rather than its last lane.
     """
+    parents = _efficiency_thread_parents(files)
     roots: dict[str, dict[str, Any]] = {}
-    by_thread: dict[tuple[str, str], str] = {}
+    root_by_key: dict[tuple[str, str], str] = {}
+    root_by_session: dict[str, str] = {}
     for relative, file_state in files.items():
-        if file_state.get("role") == "root" and protocol_of(
-            relative, file_state, file_state.get("last")
-        ) in EFFICIENCY_PROTOCOLS - {"none"}:
+        if (
+            file_state.get("role") == "root"
+            and orca_root_of(relative, file_state) is None
+            and protocol_of(relative, file_state, file_state.get("last"))
+            in EFFICIENCY_PROTOCOLS - {"none"}
+        ):
             roots[relative] = file_state
-            namespace = relative.split("/", 1)[0]
-            thread = (
-                pi_format().lineage(relative).get("root") if namespace.startswith("pi-") else None
-            )
-            thread = thread or file_state.get("tid")
-            if thread:
-                by_thread[(namespace, thread)] = relative
+            key = efficiency_root_key(relative, file_state, parents)
+            if key is not None:
+                root_by_key[key] = relative
+            session_key = efficiency_session_keys(relative, file_state)[0]
+            if session_key is not None:
+                root_by_session[session_key] = relative
     children: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for relative, file_state in files.items():
-        if file_state.get("role") != "worker":
-            continue
-        namespace = relative.split("/", 1)[0]
-        if namespace.startswith(CLAUDE_NAMESPACES):
-            parent = (
-                relative.rsplit("/subagents/", 1)[0] + ".jsonl"
-                if "/subagents/" in relative
-                # A native OpenCode or raw Antigravity lane is a sibling file naming its parent.
-                else by_thread.get((namespace, file_state.get("parent")))
-            )
-        elif namespace.startswith("pi-"):
-            # A pi lane records no parent id; its path under the root's run directory names the root.
-            parent = by_thread.get((namespace, pi_format().lineage(relative).get("root")))
-        else:
-            parent = by_thread.get((namespace, file_state.get("parent")))
-        if parent in roots:
+        parent = None
+        if file_state.get("role") == "worker":
+            key = efficiency_root_key(relative, file_state, parents)
+            parent = root_by_key.get(key) if key is not None else None
+        if parent is None:
+            owner = orca_root_of(relative, file_state)
+            parent = root_by_session.get(owner) if owner is not None else None
+        if parent in roots and parent != relative:
             children[parent].append(file_state)
 
     stalled: dict[tuple[str, str], int] = defaultdict(int)
