@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 
 from . import query_embedding
+from .query_embedding import default_vector_weight
 
 ENV_FILE = Path(os.environ["AGENT_HISTORY_ENV"]) if os.environ.get("AGENT_HISTORY_ENV") else None
 PSQL = next(
@@ -42,8 +43,6 @@ DURATION = re.compile(r"^(\d+)([hdw])$")
 
 # --- query-time embedding (search/summaries/rules --similar) --------------------------------------
 
-IDENTIFIER_LIKE = re.compile(r"[_./]|::|--|[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]")
-
 
 def query_vector(text: str, timeout: float = 3.0) -> str | None:
     """The CLI's explicit environment file takes precedence over TOML embedding settings."""
@@ -51,13 +50,6 @@ def query_vector(text: str, timeout: float = 3.0) -> str | None:
 
     embedding = None if os.environ.get("AGENT_HISTORY_EMBED_ENV") else load_config().embedding
     return query_embedding.query_vector(text, timeout, embedding=embedding)
-
-
-def default_vector_weight(q: str) -> float:
-    """0.35 for short/identifier-shaped (keyword-style) queries, 0.7 otherwise (bake-off result)."""
-    if len(q.split()) <= 3 or IDENTIFIER_LIKE.search(q):
-        return 0.35
-    return 0.7
 
 
 def resolve_vector(q: str, mode: str | None) -> tuple[str | None, str]:

@@ -35,7 +35,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from psycopg.rows import dict_row
 
 from .config import ConfigError, load_config
-from .query_embedding import query_vector
+from .query_embedding import default_vector_weight, query_vector
 
 DURATION = re.compile(r"^(\d+)([hdw])$")
 STATEMENT_TIMEOUT = "30s"
@@ -76,20 +76,6 @@ def _header(ctx: str, namespaces: list[str] | None = None, note: str = "") -> st
     if note:
         parts.append(note)
     return "[" + " ".join(parts) + "]"
-
-
-def _identifier_like(word: str) -> bool:
-    if re.search(r"[_./\-:]|\d", word):
-        return True
-    return any(c.isupper() for c in word[1:]) and any(c.islower() for c in word)
-
-
-def _w_vec(query: str) -> float:
-    """Vector weight for hybrid search: lower for short or identifier-like queries (paths, shas)."""
-    words = query.split()
-    if len(words) <= 3 or any(_identifier_like(w) for w in words):
-        return 0.35
-    return 0.7
 
 
 def _parse_when(value: str | None) -> datetime | None:
@@ -300,7 +286,7 @@ def search_impl(
         "round(score::numeric, 3) AS score, bm25_rank, vec_rank, snippet, cwd, title "
         f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})"
     )
-    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + (
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), default_vector_weight(query)) + (
         (automation,) if extra else ()
     )
     rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
@@ -590,7 +576,7 @@ def search_summaries_impl(
         "classification, project, title, objective, snippet, round(score::numeric, 3) AS score, "
         "bm25_rank, vec_rank, cwd FROM ah.hybrid_search_summaries(%s, %s::halfvec, %s, %s, %s::integer, %s::real)"
     )
-    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query))
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), default_vector_weight(query))
     rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
     return _header(ctx, ns, note) + "\n" + _json(rows)
 
