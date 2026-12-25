@@ -21,11 +21,10 @@ Rules every parser must follow:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import Field, dataclass, fields
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar
 
 # Agents whose transcripts use the Claude Code line shape. The older Claude-shaped files of antigravity-* and
 # opencode-* namespaces reuse the Claude parser; their native files have their own (parse_opencode, parse_antigravity).
@@ -832,33 +831,12 @@ class RecordTypeRow(Row):
     cli_version: str | None = None
 
 
-ALL_ROWS: tuple[type[Row], ...] = (
-    SessionRow, TurnRow, MessageRow, LlmCallRow, RequestProgressRow, RequestRecoveryRow, RequestIncidentRow,
-    ToolCallRow, ToolOpRow, SubagentSpawnRow,
-    HookEventRow, CompactionRow, GitEventRow, ArtifactRow, SessionEventRow, RateLimitRow,
-    CostStateRow, ToolIoRow, AttachmentRow, FileTouchRow, ContinuationRow, ParseIssueRow, RecordTypeRow,
-)
-
-
-class Parser(Protocol):
-    """One instance per (file, refresh). The loader reads whole lines from the saved offset,
-    JSON-decodes them (decode failures become ParseIssueRow without calling the parser), and
-    calls `line` for each record. After each batch the loader persists `state()` together with
-    the offset in the same transaction, then resumes a later run with that state.
-
-    `state()` must be JSON-serialisable and bounded (drop entries older than 24 h of transcript
-    time). It is the only memory carried between batches and runs.
-    """
-
-    def __init__(self, ctx: FileContext, state: dict[str, Any]) -> None: ...
-
-    def line(self, record: dict[str, Any], pos: LinePos) -> Iterable[Row]: ...
-
-    def flush(self) -> Iterable[Row]:
-        """Called at the end of every batch; emit buffered rows (e.g. RecordTypeRow counts)."""
-        ...
-
-    def state(self) -> dict[str, Any]: ...
+# Parser contract: one instance per (file, refresh), constructed as Parser(ctx, state).
+# - line(record, pos) yields Row instances for each JSON-decoded line from the saved offset
+#   (decode failures become ParseIssueRow without calling the parser).
+# - flush() yields any buffered rows at the end of every batch (e.g. RecordTypeRow counts).
+# - state() returns a JSON-serialisable, bounded dict (drop entries older than 24 h of
+#   transcript time), persisted with the offset in the same transaction and passed back on resume.
 
 
 PARSER_VERSION_CLAUDE = "10"
