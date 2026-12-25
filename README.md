@@ -106,7 +106,7 @@ docker compose config --quiet              # validate required environment and m
 docker compose up -d db
 docker compose run --build --rm indexer init
 docker compose run --rm indexer index      # configured read-only /transcripts sources
-docker compose run --rm indexer search "flaky test"
+docker compose run --rm indexer bm25-search "flaky test"
 docker compose run --rm indexer efficiency
 docker compose up -d indexer
 ```
@@ -116,7 +116,7 @@ indexer repeats every 60 seconds by default, and BM25 indexes are created after 
 When replaying retained pi sessions, it updates tool exit outcomes without clearing previously
 indexed model service tiers. A result with no recorded outcome evidence stays unknown rather than
 being marked successful.
-Embeddings are off by default; do not start the embedder unless you have explicitly configured and
+Embeddings are off by default; do not start the embedder (`--profile embed`) unless you have explicitly configured and
 approved an embeddings endpoint. This is a local deployment template, not evidence of a live
 cutover or successful deployment.
 
@@ -254,8 +254,8 @@ The exact shape is in [CONTRACT.md](CONTRACT.md).
 ## Metrics
 
 The container image runs two periodic processes from the same image: `index --every 60` indexes the
-configured sources and `embed --every 60` processes pending chunks. A third, `enrich --every 300`,
-writes summaries and tags once `[enrich]` is enabled. Set the three database
+configured sources and `embed --every 60` (`--profile embed`) processes pending chunks. A third,
+`enrich --every 300` (`--profile enrich`), writes summaries and tags once `[enrich]` is enabled. Set the three database
 passwords, writer and reader DSNs, `TRANSCRIPTS_ROOT` and `AGENT_HISTORY_CONFIG_FILE` in your
 environment before running `docker compose -f compose.yml up --build`. Never store passwords in the
 compose file.

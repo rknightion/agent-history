@@ -87,10 +87,10 @@ docker compose up -d indexer
 
 The `indexer` service runs `index --every 60`. It also hosts the metric collection when OpenTelemetry is configured. See [Telemetry and dashboards](telemetry.md).
 
-The template defines two more services that you start only when you need them:
+The template defines two more services under Compose profiles that you start only when you need them:
 
-- `embedder` runs `embed --every 60`. Do not start it until you have set `[embedding] enabled = true` and approved the embeddings endpoint. The Compose file does not pass a provider API key to the containers, so also supply the key your `api_key_env` names, or point `api_key_file` at a file the container can read.
-- `enricher` runs `enrich --every 300`. Start it only once `[enrich] enabled = true`. A disabled pass exits with status 2, which the periodic loop reports as a failure.
+- `embedder` (`--profile embed`) runs `embed --every 60`. Do not start it until you have set `[embedding] enabled = true` and approved the embeddings endpoint, for example with `docker compose --profile embed up -d embedder`. The Compose file does not pass a provider API key to the containers, so also supply the key your `api_key_env` names, or point `api_key_file` at a file the container can read.
+- `enricher` (`--profile enrich`) runs `enrich --every 300`. Start it only once `[enrich] enabled = true`, for example with `docker compose --profile enrich up -d enricher`. A disabled pass exits with status 2, which the periodic loop reports as a failure.
 
 Both send transcript text to an external endpoint. [Privacy and redaction](privacy.md) lists exactly what.
 

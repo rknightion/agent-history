@@ -2048,7 +2048,20 @@ def build() -> dict[str, Any]:
             "editable": True,
             "elements": d.elements,
             "layout": {"kind": "TabsLayout", "spec": {"tabs": d.tabs}},
-            "links": [],
+            "links": [
+                {
+                    "title": "Agent History Catalogue",
+                    "type": "link",
+                    "icon": "external link",
+                    "tooltip": "ParadeDB catalogue overview, sessions, loops, tools and efficiency",
+                    "url": "/d/agent-history",
+                    "tags": [],
+                    "asDropdown": False,
+                    "targetBlank": False,
+                    "includeVars": False,
+                    "keepTime": True,
+                }
+            ],
             "liveNow": False,
             "preload": False,
             "tags": ["agents", "archive", "backup", "camden", "efficiency"],
