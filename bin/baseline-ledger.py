@@ -116,6 +116,8 @@ REPLAYED = (
     "086_pi_resume_accounting.sql",
     # Adds ah.compaction method and checkpoint columns and classifies the retained pi rows.
     "087_compaction_method.sql",
+    # Partial index on ah.request_progress (session_id, response_id) for loop-health lookups.
+    "088_request_progress_session_response_idx.sql",
 )
 
 
