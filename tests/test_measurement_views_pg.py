@@ -201,17 +201,23 @@ def test_efficiency_loop_map_reads_the_declared_protocol(clean):
     """The collector treats a failing map query as no map, so run its SQL against the real schema."""
     db = clean
     now = datetime.now(UTC)
-    loop(db, protocol="v5.5")
+    _, run = loop(db, protocol="v5.5")
+    worker = session(db, "measure-orca", agent="codex", loop_id=run)
+    db.execute("UPDATE ah.session SET loop_link_method = 'orca' WHERE id = %s", (worker,))
     db.execute(
         "UPDATE ah.loop_run SET launch_ts = %s, end_ts = NULL, end_evidence = NULL",
         (now - timedelta(hours=1),),
     )
     db.commit()
     rows = db.execute(rules.LOOP_ROOTS_SQL).fetchall()
-    loops = rules.LoopMap(rules.build_loop_map(rows, [], now.timestamp()))
+    members = db.execute(rules.LOOP_MEMBERS_SQL).fetchall()
+    loops = rules.LoopMap(rules.build_loop_map(rows, members, now.timestamp()))
     key = rules.loop_session_key("claude", "measure-root", "")
+    worker_key = rules.loop_session_key("codex", "measure-orca", "")
     assert loops.protocol(key, now.timestamp()) == "v5.5"
     assert loops.protocol(key, (now - timedelta(hours=2)).timestamp()) is None
+    assert loops.label(worker_key, None, now.timestamp()) != rules.LOOP_NONE
+    assert loops.orca_root(worker_key) == key
 
 
 def test_loop_summary_closeout_time_and_active_time(clean):
