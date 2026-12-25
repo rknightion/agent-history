@@ -523,3 +523,85 @@ def test_transcript_sources_match_legacy_plus_opt_in_workflow_agents(tmp_path: P
     assert tracked(workflow_transcripts=False) == 3
     with pytest.raises(ConfigError, match="workflow_transcripts must be true or false"):
         parse_config({"efficiency": {"workflow_transcripts": "yes"}})
+
+
+def test_unchanged_efficiency_state_is_not_rewritten(tmp_path: Path, monkeypatch):
+    from agent_history.metrics import efficiency as efficiency_module
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now.timestamp() + 100)
+    source = tmp_path / "pi" / "sessions" / "synthetic"
+    source.mkdir(parents=True)
+    transcript = source / "test.jsonl"
+
+    def line(record):
+        return json.dumps(record, separators=(",", ":")) + "\n"
+
+    prompt = line(
+        {
+            "type": "message",
+            "timestamp": now.isoformat(),
+            "message": {"role": "user", "content": "hello"},
+        }
+    )
+    call = line(
+        {
+            "type": "message",
+            "timestamp": (now + timedelta(seconds=1)).isoformat(),
+            "message": {
+                "role": "assistant",
+                "model": "test-model",
+                "usage": {"input": 10, "output": 3},
+                "content": [],
+            },
+        }
+    )
+    transcript.write_text(
+        line({"type": "session", "id": "synthetic", "timestamp": now.isoformat()}) + prompt + call
+    )
+    config = parse_config(
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"baseline_ts": 0, "first_parse_days": 1000},
+        }
+    )
+    state_dir = tmp_path / "state"
+    collector = EfficiencyCollector(config, state_dir)
+    first = collector.collect()
+    assert (state_dir / "efficiency-state.json").exists()
+
+    replaces = 0
+    real_replace = efficiency_module.os.replace
+
+    def spy_replace(src, dst):
+        nonlocal replaces
+        replaces += 1
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(efficiency_module.os, "replace", spy_replace)
+    second = collector.collect()
+    restarted = EfficiencyCollector(config, state_dir).collect()
+    assert replaces == 0
+    assert second == first
+    assert restarted == first
+
+    with transcript.open("a") as output:
+        output.write(prompt + call)
+    updated = collector.collect()
+    assert replaces == 1
+    assert (
+        value(
+            updated,
+            "agent_efficiency_llm_calls_total",
+            agent="pi",
+            namespace="pi-local",
+            role="solo",
+            trigger="user",
+            loop="none",
+        )
+        == 2
+    )
+
+    unchanged_again = collector.collect()
+    assert replaces == 1
+    assert unchanged_again == updated

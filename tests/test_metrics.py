@@ -465,3 +465,259 @@ def test_render_batches_counter_state_saves(tmp_path, monkeypatch):
     assert saves == 1
     exposition([], state, retired_loops={"agent_example_total": {"loop0", "loop1"}})
     assert saves == 2
+
+
+def test_archive_caches_cold_and_versions_walks_until_age_or_new_receipt(tmp_path, monkeypatch):
+    from agent_history.metrics import archive as archive_module
+
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    (hot / "pi-personal").mkdir(parents=True)
+    (hot / "pi-personal" / "one.jsonl").write_bytes(b"hot")
+    (cold / "pi-personal").mkdir(parents=True)
+    (cold / "pi-personal" / "one.jsonl").write_bytes(b"cold")
+    (cold / ".versions" / "snap-1").mkdir(parents=True)
+    (cold / ".versions" / "snap-1" / "old.jsonl").write_bytes(b"ver")
+    receipts = cold / ".archive-receipts"
+    receipts.mkdir()
+    (receipts / "20260920T000000.000Z.json").write_text('{"jsonl_files":1,"jsonl_bytes":4}\n')
+
+    clock = [1000.0]
+    monkeypatch.setattr(archive_module.time, "monotonic", lambda: clock[0])
+
+    walks: list[str] = []
+    statvfs_calls: list[str] = []
+    real_scandir = archive_module.os.scandir
+    real_statvfs = archive_module.os.statvfs
+
+    def spy_scandir(path):
+        target = str(path)
+        if target == str(hot / "pi-personal"):
+            walks.append("hot")
+        elif target == str(cold / "pi-personal"):
+            walks.append("cold")
+        elif target == str(cold / ".versions"):
+            walks.append("versions")
+        return real_scandir(path)
+
+    def spy_statvfs(path):
+        if str(path) == str(cold):
+            statvfs_calls.append("cold")
+        return real_statvfs(path)
+
+    monkeypatch.setattr(archive_module.os, "scandir", spy_scandir)
+    monkeypatch.setattr(archive_module.os, "statvfs", spy_statvfs)
+
+    collector = ArchiveCollector(hot, cold, None, None)
+    collector.collect()
+    assert "hot" in walks and "cold" in walks and "versions" in walks
+    assert len(statvfs_calls) == 1
+
+    # Within cache age and with the same receipt: hot and statvfs still run, cold and .versions do not.
+    walks.clear()
+    clock[0] += 15.0
+    collector.collect()
+    assert walks == ["hot"]
+    assert len(statvfs_calls) == 2
+
+    # Past cache age (5 minutes): cold and .versions are walked again.
+    walks.clear()
+    clock[0] += 300.0
+    collector.collect()
+    assert "hot" in walks and "cold" in walks and "versions" in walks
+    assert len(statvfs_calls) == 3
+
+    # Within cache age, a new receipt invalidates the cache early.
+    walks.clear()
+    clock[0] += 15.0
+    (receipts / "20260920T000500.000Z.json").write_text('{"jsonl_files":1,"jsonl_bytes":4}\n')
+    collector.collect()
+    assert "hot" in walks and "cold" in walks and "versions" in walks
+    assert len(statvfs_calls) == 4
+
+
+def test_archive_unavailable_cold_root_drops_cache_and_publishes_no_cached_counts(
+    tmp_path, monkeypatch
+):
+    from agent_history.metrics import archive as archive_module
+
+    def by_labels(family):
+        return {s.labels: s.value for s in family.samples}
+
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    (hot / "pi-personal").mkdir(parents=True)
+    (hot / "pi-personal" / "one.jsonl").write_bytes(b"hot")
+    (cold / "pi-personal").mkdir(parents=True)
+    (cold / "pi-personal" / "one.jsonl").write_bytes(b"cold")
+    (cold / ".versions" / "snap-1").mkdir(parents=True)
+    (cold / ".versions" / "snap-1" / "old.jsonl").write_bytes(b"ver")
+    receipts = cold / ".archive-receipts"
+    receipts.mkdir()
+    (receipts / "20260920T000000.000Z.json").write_text('{"jsonl_files":1,"jsonl_bytes":4}\n')
+
+    clock = [1000.0]
+    monkeypatch.setattr(archive_module.time, "monotonic", lambda: clock[0])
+
+    collector = ArchiveCollector(hot, cold, None, None)
+    initial = {f.name: f for f in collector.collect()}
+    assert by_labels(initial["agent_sessions_archive_files"])[(("tier", "cold"),)] == 1
+
+    # Cold root becomes unavailable within the cache window: no cached cold counts are published.
+    away = tmp_path / "cold-away"
+    cold.rename(away)
+    clock[0] += 15.0
+    unavailable = {f.name: f for f in collector.collect()}
+    assert by_labels(unavailable["agent_sessions_storage_root_available"])[(("tier", "cold"),)] == 0
+    assert by_labels(unavailable["agent_sessions_archive_available"])[(("tier", "cold"),)] == 0
+    assert by_labels(unavailable["agent_sessions_archive_files"])[(("tier", "cold"),)] == 0
+    assert by_labels(unavailable["agent_sessions_archive_bytes"])[(("tier", "cold"),)] == 0
+    cold_storage_files = [
+        s.value
+        for s in unavailable["agent_sessions_storage_files"].samples
+        if ("tier", "cold") in s.labels
+    ]
+    assert all(v == 0 for v in cold_storage_files)
+    assert unavailable["agent_sessions_archive_version_snapshots"].samples[0].value == 0
+    assert unavailable["agent_sessions_archive_version_files"].samples[0].value == 0
+    assert unavailable["agent_sessions_archive_version_bytes"].samples[0].value == 0
+    assert unavailable["agent_sessions_archive_receipts"].samples[0].value == 0
+    assert unavailable["agent_history_cold_tier_available"].samples[0].value == 0
+    assert unavailable["agent_sessions_archive_pending_files"].samples[0].value == 1
+
+    # Restoring the cold root after unavailability does not reuse the pre-unmount cache.
+    (away / "pi-personal" / "two.jsonl").write_bytes(b"more")
+    (away / ".versions" / "snap-2").mkdir()
+    away.rename(cold)
+    clock[0] += 15.0
+    restored = {f.name: f for f in collector.collect()}
+    assert by_labels(restored["agent_sessions_archive_files"])[(("tier", "cold"),)] == 2
+    assert restored["agent_sessions_archive_version_snapshots"].samples[0].value == 2
+
+    # A failing storage check/walk also drops the cache.
+    (cold / "pi-personal" / "three.jsonl").write_bytes(b"new")
+    real_statvfs = archive_module.os.statvfs
+    fail_cold = [True]
+
+    def failing_statvfs(path):
+        if fail_cold[0] and str(path) == str(cold):
+            raise OSError("synthetic cold failure")
+        return real_statvfs(path)
+
+    monkeypatch.setattr(archive_module.os, "statvfs", failing_statvfs)
+    clock[0] += 15.0
+    collector.collect()
+    assert collector.section_health["storage"][1] is True
+
+    fail_cold[0] = False
+    clock[0] += 15.0
+    recovered = {f.name: f for f in collector.collect()}
+    assert by_labels(recovered["agent_sessions_archive_files"])[(("tier", "cold"),)] == 3
+
+
+def test_archive_cached_and_uncached_families_match(tmp_path, monkeypatch):
+    from agent_history.metrics import archive as archive_module
+
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    incoming, conflicts = tmp_path / "incoming", tmp_path / "conflicts"
+    (hot / "pi-personal").mkdir(parents=True)
+    (hot / "pi-personal" / "one.jsonl").write_bytes(b"hot-one")
+    (hot / "pi-personal" / "note.txt").write_text("ignored")
+    (cold / "pi-personal").mkdir(parents=True)
+    (cold / "pi-personal" / "one.jsonl").write_bytes(b"cold")
+    (cold / "claude-local" / "sub").mkdir(parents=True)
+    (cold / "claude-local" / "sub" / "two.jsonl").write_bytes(b"two")
+    (cold / "codex-empty").mkdir()
+    (cold / "root.jsonl").write_bytes(b"root")
+    (cold / ".versions" / "snap-1").mkdir(parents=True)
+    (cold / ".versions" / "snap-1" / "v.jsonl").write_bytes(b"version")
+    receipts = cold / ".archive-receipts"
+    receipts.mkdir()
+    (receipts / "20260920T000000.000Z.json").write_text('{"jsonl_files":3,"jsonl_bytes":12}\n')
+    (receipts / "retired-20260921T000000.000Z.json").write_text('{"archived_at":"x"}\n')
+    incoming.mkdir()
+    (incoming / "in.jsonl").write_bytes(b"in")
+    conflicts.mkdir()
+
+    clock = [1000.0]
+    monkeypatch.setattr(archive_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(archive_module.time, "time", lambda: 1790000000.0)
+
+    collector = ArchiveCollector(
+        hot,
+        cold,
+        incoming,
+        conflicts,
+        retention_days=90,
+        namespaces=("pi-personal", "codex-configured"),
+    )
+    uncached = collector.collect()
+    clock[0] += 15.0
+    cached = collector.collect()
+    fresh = ArchiveCollector(
+        hot,
+        cold,
+        incoming,
+        conflicts,
+        retention_days=90,
+        namespaces=("pi-personal", "codex-configured"),
+    ).collect()
+    assert cached == uncached
+    assert cached == fresh
+
+
+def test_render_decodes_each_counter_key_at_most_once(tmp_path, monkeypatch):
+    from agent_history.metrics import collection as collection_module
+    from agent_history.metrics.collection import render
+
+    families = [
+        Family(
+            f"agent_example_{idx}_total",
+            "counter",
+            "Example.",
+            tuple(Sample((("loop", f"loop{n}"),), idx + n + 1) for n in range(6)),
+        )
+        for idx in range(5)
+    ]
+    families.append(
+        Family(
+            "agent_example_latency_seconds",
+            "histogram",
+            "Latency.",
+            (
+                Sample((("le", "1"), ("loop", "loop1")), 1, "agent_example_latency_seconds_bucket"),
+                Sample(
+                    (("le", "+Inf"), ("loop", "loop1")), 1, "agent_example_latency_seconds_bucket"
+                ),
+                Sample((("loop", "loop1"),), 0.5, "agent_example_latency_seconds_sum"),
+                Sample((("loop", "loop1"),), 1, "agent_example_latency_seconds_count"),
+            ),
+        )
+    )
+    seed_dir = tmp_path / "seed"
+    render(families, State(seed_dir))
+    counters_json = (seed_dir / "counters.json").read_text()
+
+    expected_dir = tmp_path / "expected"
+    expected_dir.mkdir()
+    (expected_dir / "counters.json").write_text(counters_json)
+    actual_dir = tmp_path / "actual"
+    actual_dir.mkdir()
+    (actual_dir / "counters.json").write_text(counters_json)
+
+    retired = {f"agent_example_{idx}_total": {"loop0"} for idx in range(5)}
+    expected = render(families, State(expected_dir), retired_loops=retired)
+
+    actual_state = State(actual_dir)
+    initial_keys = len(actual_state.counters)
+    decodes = 0
+    real_loads = collection_module.json.loads
+
+    def counting_loads(payload, *args, **kwargs):
+        nonlocal decodes
+        decodes += 1
+        return real_loads(payload, *args, **kwargs)
+
+    monkeypatch.setattr(collection_module.json, "loads", counting_loads)
+    actual = render(families, actual_state, retired_loops=retired)
+
+    assert actual == expected
+    assert decodes <= initial_keys
