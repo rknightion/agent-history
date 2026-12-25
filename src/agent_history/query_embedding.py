@@ -5,17 +5,27 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import urllib.request
 from contextlib import suppress
 from pathlib import Path
 
 from .config import DIMENSIONS, Embedding
 
-# Frozen instruction string for the workers_ai adapter -- must match agent_history/embed.py's
+# Frozen instruction string for the workers_ai adapter: must match agent_history/embed.py's
 # QUERY_INSTRUCTION exactly (same model family, so the same instruction prefix).
 QUERY_INSTRUCTION = (
     "Given a question about past AI coding-agent work, retrieve transcript passages that answer it"
 )
+
+IDENTIFIER_LIKE = re.compile(r"[_./]|::|--|[a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]")
+
+
+def default_vector_weight(query: str) -> float:
+    """0.35 for short or identifier-shaped queries, 0.7 otherwise (bake-off result)."""
+    if len(query.split()) <= 3 or IDENTIFIER_LIKE.search(query):
+        return 0.35
+    return 0.7
 
 
 def _load_embed_env() -> dict[str, str] | None:

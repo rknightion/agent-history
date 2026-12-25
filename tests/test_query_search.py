@@ -59,7 +59,7 @@ def search_boundary(monkeypatch, tmp_path):
             enabled = "true" if configured_enabled else "false"
             config.write_text(settings + f"enabled={enabled}\n")
 
-        def search(self, caller, *options):
+        def search(self, caller, *options, query=QUERY):
             self.request = None
             if caller.startswith("mcp-"):
                 from agent_history import mcp_server
@@ -70,10 +70,10 @@ def search_boundary(monkeypatch, tmp_path):
                 )
                 if caller == "mcp-search":
                     result = mcp_server.search(
-                        QUERY, namespaces=["claude-lab"], mode="bm25" if options else "hybrid"
+                        query, namespaces=["claude-lab"], mode="bm25" if options else "hybrid"
                     )
                 else:
-                    result = mcp_server.search_summaries(QUERY, namespaces=["claude-lab"])
+                    result = mcp_server.search_summaries(query, namespaces=["claude-lab"])
                 ((_, vector, _, _, _, weight),) = calls
                 return vector, weight, result
 
@@ -87,7 +87,7 @@ def search_boundary(monkeypatch, tmp_path):
 
             calls = []
             monkeypatch.setattr(subprocess, "run", psql)
-            args = ["--format", "csv", caller, QUERY, "--ns", "claude-lab", "--limit", "7"]
+            args = ["--format", "csv", caller, query, "--ns", "claude-lab", "--limit", "7"]
             assert cli.main([*args, *options]) == 0
             ((vector, statement),) = calls
             weight = re.search(r", 7, ([\d.]+)[,)]", statement)
@@ -116,7 +116,7 @@ def test_cli_search_without_mcp(search_boundary, monkeypatch):
 def test_query_search_provider_precedence_and_weights(search_boundary, caller):
     is_mcp = caller.startswith("mcp-")
     search_boundary.use_legacy(configured_enabled=True)
-    assert search_boundary.search(caller)[:2] == (VECTOR, 0.35 if is_mcp else 0.7)
+    assert search_boundary.search(caller)[:2] == (VECTOR, 0.7)
     url, body, timeout = search_boundary.request
     assert url == (CONFIGURED if is_mcp else LEGACY)
     assert body == {
@@ -128,8 +128,30 @@ def test_query_search_provider_precedence_and_weights(search_boundary, caller):
 
     search_boundary.use_legacy(configured_enabled=False)
     options = () if is_mcp else ("--w-vec", "0.92")
-    assert search_boundary.search(caller, *options)[:2] == (VECTOR, 0.35 if is_mcp else 0.92)
+    assert search_boundary.search(caller, *options)[:2] == (VECTOR, 0.7 if is_mcp else 0.92)
     assert search_boundary.request[0] == LEGACY
+
+
+@pytest.mark.parametrize("caller", ["search", "summaries", "mcp-search", "mcp-summaries"])
+@pytest.mark.parametrize(
+    ("query", "expected_weight"),
+    [
+        ("why did the read-only check fail", 0.7),
+        ("load.py", 0.35),
+        ("where is load.py used in indexing", 0.35),
+        ("a1b2c3d", 0.35),
+        ("what changed in commit a1b2c3d", 0.35),
+        ("HTTPServer2", 0.35),
+        ("how does HTTPServer2 handle keepalive connections", 0.35),
+        ("plain three words", 0.35),
+    ],
+)
+def test_default_vector_weight_matches_between_cli_and_mcp(
+    search_boundary, caller, query, expected_weight
+):
+    vector, weight, _ = search_boundary.search(caller, query=query)
+    assert vector == VECTOR
+    assert weight == expected_weight
 
 
 @pytest.mark.parametrize("caller", ["search", "mcp-search"])

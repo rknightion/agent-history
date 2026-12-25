@@ -35,7 +35,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from psycopg.rows import dict_row
 
 from .config import ConfigError, load_config
-from .query_embedding import query_vector
+from .efficiency.summary import bounded_efficiency_summary
+from .query_embedding import default_vector_weight, query_vector
 
 DURATION = re.compile(r"^(\d+)([hdw])$")
 STATEMENT_TIMEOUT = "30s"
@@ -76,20 +77,6 @@ def _header(ctx: str, namespaces: list[str] | None = None, note: str = "") -> st
     if note:
         parts.append(note)
     return "[" + " ".join(parts) + "]"
-
-
-def _identifier_like(word: str) -> bool:
-    if re.search(r"[_./\-:]|\d", word):
-        return True
-    return any(c.isupper() for c in word[1:]) and any(c.islower() for c in word)
-
-
-def _w_vec(query: str) -> float:
-    """Vector weight for hybrid search: lower for short or identifier-like queries (paths, shas)."""
-    words = query.split()
-    if len(words) <= 3 or any(_identifier_like(w) for w in words):
-        return 0.35
-    return 0.7
 
 
 def _parse_when(value: str | None) -> datetime | None:
@@ -300,7 +287,7 @@ def search_impl(
         "round(score::numeric, 3) AS score, bm25_rank, vec_rank, snippet, cwd, title "
         f"FROM ah.hybrid_search(%s, %s::halfvec, %s, %s, %s::integer, %s::real, ah.conversation_classes(){extra})"
     )
-    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query)) + (
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), default_vector_weight(query)) + (
         (automation,) if extra else ()
     )
     rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
@@ -494,12 +481,23 @@ def efficiency_impl(
             "cache_read, output FROM ah.efficiency_calls(%s, %s, %s) ORDER BY ts, byte_offset",
             (ns, session_uid, agent_id),
         )
-    else:
+        return _header(ctx, ns) + "\n" + _json(rows)
+    if session_uid is not None:
         rows = _run(
             "SELECT * FROM ah.efficiency(%s, %s, %s) ORDER BY calls DESC LIMIT 200",
             (ns, session_uid, agent_id),
         )
-    return _header(ctx, ns) + "\n" + _json(rows)
+        return _header(ctx, ns) + "\n" + _json(rows)
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'")
+            rows, coverage = bounded_efficiency_summary(cur, ns, agent_id)
+    except psycopg.Error as exc:
+        raise ToolError(f"query failed: {exc}") from exc
+    finally:
+        conn.close()
+    return _header(ctx, ns, coverage.note(session_arg="session_uid")) + "\n" + _json(rows)
 
 
 @mcp.tool()
@@ -512,8 +510,11 @@ def efficiency(
 ) -> str:
     """How sessions spent their model calls: each call attributed to what triggered it (user, model,
     work, status, wait, event, noop, orchestrate, agent_msg). A root that polls shows a high share of
-    wait and status calls. calls=true lists every call of one session. `namespaces` (for example a pi
-    namespace outside the context) overrides the context's namespace list."""
+    wait and status calls. Without session_uid, summarises only the most recently active sessions
+    within a tool-call budget (the response header names the coverage and any skipped oversized
+    sessions); pass session_uid to inspect any other session. calls=true lists every call of one
+    session. `namespaces` (for example a pi namespace outside the context) overrides the context's
+    namespace list."""
     return efficiency_impl(session_uid, agent_id, calls, namespaces or context)
 
 
@@ -590,7 +591,7 @@ def search_summaries_impl(
         "classification, project, title, objective, snippet, round(score::numeric, 3) AS score, "
         "bm25_rank, vec_rank, cwd FROM ah.hybrid_search_summaries(%s, %s::halfvec, %s, %s, %s::integer, %s::real)"
     )
-    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), _w_vec(query))
+    scope = (ns, _parse_when(since), _clamp(limit, 1, 200), default_vector_weight(query))
     rows, note = _run_hybrid_search(statement, query, qvec, scope, note=note)
     return _header(ctx, ns, note) + "\n" + _json(rows)
 

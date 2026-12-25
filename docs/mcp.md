@@ -77,7 +77,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 | `loops` | `limit` (default 20, 1 to 100); `context` | Recent fan-out loop runs: status, repository, lanes, sessions, tokens, tool calls and commits. |
 | `active_sessions` | `minutes` (default 15, 1 to 1440); `context`; `namespaces` | Root sessions with events in the last `minutes` minutes. |
 | `infra_actions` | `host`; `around`; `window` (default `2 hours`); `context`; `namespaces` | Agent-driven `ssh`, `scp` and `rsync` actions against one host around a time. |
-| `efficiency` | `session_uid`; `agent_id`; `calls` (default `false`); `context`; `namespaces` | How sessions spent their model calls, by trigger. With `calls` true, every call of one session. |
+| `efficiency` | `session_uid`; `agent_id`; `calls` (default `false`); `context`; `namespaces` | How sessions spent their model calls, by trigger. Without `session_uid`, summarises the most recently active sessions within a tool-call budget and names the coverage in the header; pass `session_uid` for any other session. With `calls` true, every call of one session. |
 | `search_summaries` | `query`; `since`; `limit` (default 20, 1 to 200); `namespaces`; `context` | Matches in session summary titles, objectives and narratives, with BM25 fallback. |
 | `task` | `task_key` | Effort, tokens, priced cost and commits attributed to one task key. |
 | `sql` | `query` | Rows from one read-only SQL statement. |
@@ -90,6 +90,7 @@ Contexts are search scopes, not permissions. The `session`, `why`, `touched`, `l
 - `sql` runs exactly one statement. The server sends it with the extended protocol, so PostgreSQL rejects a second `;`-separated statement. Writes and DDL fail because the role is read-only.
 - `sql` returns at most 200 rows and cuts any cell at 2000 characters. It does not filter by namespace, so add `namespace = ANY(...)` yourself.
 - Other tools that return a list cap it at 300 rows.
+- Without `session_uid`, `efficiency` classifies only the most recently active sessions that fit within a tool-call budget from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. The response header names the session count, oldest activity covered and any skipped oversized sessions; pass `session_uid` to inspect any other session.
 - A query that runs longer than 30 seconds is cancelled.
 
 ### Hybrid search and your query text
