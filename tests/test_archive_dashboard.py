@@ -253,6 +253,14 @@ def test_agent_changes_annotation_reads_the_grafana_tag(dashboard):
     assert not query["spec"]["matchAny"]
 
 
+def test_archive_dashboard_links_to_catalogue(dashboard):
+    links = dashboard["spec"]["links"]
+    matching = [link for link in links if link.get("url") == "/d/agent-history"]
+    assert len(matching) == 1
+    assert matching[0]["title"]
+    assert matching[0]["type"] == "link"
+
+
 def test_dashboards_describe_current_alerts_and_failure_semantics():
     import json
 
