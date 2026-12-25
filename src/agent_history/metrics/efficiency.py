@@ -175,7 +175,13 @@ class EfficiencyCollector:
     def collect(self) -> tuple[Family, ...]:
         now = time.time()
         path = self.state_dir / "efficiency-state.json"
+        existed = path.is_file()
         state = rules.read_efficiency_state(path, self.config.efficiency.baseline_ts)
+        before = (
+            json.dumps(state, sort_keys=True, separators=(",", ":"))
+            if existed and "retired_loops" in state
+            else None
+        )
         sources = self.inventory()
         retired = rules.efficiency_prune_loops(state, now)
         fresh_loop_map = None
@@ -273,7 +279,9 @@ class EfficiencyCollector:
             for metric, loops in retired.items()
             if loops - state["loops"].keys()
         }
-        _save(path, state)
+        after = json.dumps(state, sort_keys=True, separators=(",", ":"))
+        if after != before:
+            _save(path, state)
         rendered = _Series()
         rules.efficiency_emit(rendered, state, now, run)
         labels = {
@@ -321,11 +329,17 @@ class EfficiencyCollector:
         path = self.state_dir / "efficiency-state.json"
         state = rules.read_efficiency_state(path, self.config.efficiency.baseline_ts)
         pending = state.get("retired_loops", {})
+        changed = False
         for metric, loops in self.retired_loops.items():
-            remaining = set(pending.get(metric, ())) - loops
+            current = set(pending.get(metric, ()))
+            if not (current & loops):
+                continue
+            changed = True
+            remaining = current - loops
             if remaining:
                 pending[metric] = sorted(remaining)
             else:
                 pending.pop(metric, None)
-        _save(path, state)
+        if changed:
+            _save(path, state)
         self.retired_loops = {}

@@ -18,7 +18,68 @@ from .catalogue import gauge
 
 RECEIPT = re.compile(r"\d{8}T\d{6}\.\d+Z\.json\Z")
 NAMESPACE = re.compile(r"(pi|claude|codex)-[a-z0-9-]{1,48}\Z")
+COLD_CACHE_MAX_AGE_SECONDS = 300.0
 _DEFAULT_LABELS = MetricsLabels()
+
+
+@dataclass(frozen=True)
+class _ColdCache:
+    root: Path
+    monotonic: float
+    marker: tuple[str | None, str | None]
+    files: dict[str, tuple[int, int]]
+    namespaces: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _VersionsCache:
+    root: Path
+    monotonic: float
+    marker: tuple[str | None, str | None]
+    snapshots: int
+    files: int
+    bytes: int
+    newest: float
+
+
+def _receipt_marker(cold: Path | None) -> tuple[str | None, str | None] | None:
+    if cold is None:
+        return (None, None)
+    receipt_root = cold / ".archive-receipts"
+    try:
+        if receipt_root.is_symlink() or not receipt_root.is_dir():
+            return (None, None)
+        newest_archived: str | None = None
+        newest_any: str | None = None
+        with os.scandir(receipt_root) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                name = entry.name
+                if newest_any is None or name > newest_any:
+                    newest_any = name
+                if RECEIPT.fullmatch(name) and (newest_archived is None or name > newest_archived):
+                    newest_archived = name
+        return (newest_archived, newest_any)
+    except OSError:
+        return None
+
+
+def _scan_namespaces(root: Path | None) -> frozenset[str]:
+    if root is None or not root.is_dir():
+        return frozenset()
+    found: set[str] = set()
+    with os.scandir(root) as entries:
+        for entry in entries:
+            try:
+                if not entry.is_symlink() and NAMESPACE.fullmatch(entry.name) and entry.is_dir():
+                    found.add(entry.name)
+            except FileNotFoundError, PermissionError:
+                continue
+    return frozenset(found)
 
 
 def family(name: str, help_text: str, values: list[tuple[dict[str, str], float]]) -> Family:
@@ -235,6 +296,8 @@ class ArchiveCollector:
         self.namespaces = tuple(n for n in namespaces if NAMESPACE.fullmatch(n))
         self.labels = labels
         self.section_health: dict[str, tuple[float, bool]] = {}
+        self._cold_cache: _ColdCache | None = None
+        self._versions_cache: _VersionsCache | None = None
 
     def collect(self):
         result = []
@@ -246,6 +309,8 @@ class ArchiveCollector:
             result.extend(storage)
             failed = False
         except Exception:  # noqa: BLE001 - An opaque storage failure must not stop archive collection.
+            self._cold_cache = None
+            self._versions_cache = None
             failed = True
         self.section_health["storage"] = (time.monotonic() - started, failed)
         started = time.monotonic()
@@ -253,6 +318,7 @@ class ArchiveCollector:
             result.extend(self._archive(by_tier))
             failed = False
         except Exception:  # noqa: BLE001 - Keep storage metrics when archive collection fails opaquely.
+            self._versions_cache = None
             failed = True
         self.section_health["archive"] = (time.monotonic() - started, failed)
         return tuple(result)
@@ -263,6 +329,7 @@ class ArchiveCollector:
         result = []
         root_available, filesystem_bytes, filesystem_inodes = [], [], []
         by_tier = {}
+        tier_namespaces: set[str] = set()
         for tier, root in roots.items():
             available = bool(root and root.is_dir() and not root.is_symlink())
             root_available.append(({"tier": tier}, int(available)))
@@ -277,7 +344,42 @@ class ArchiveCollector:
                     filesystem_bytes.append(({"tier": tier, "kind": kind}, value))
                 for kind, value in {"total": stat.f_files, "free": stat.f_ffree}.items():
                     filesystem_inodes.append(({"tier": tier, "kind": kind}, value))
-            by_tier[tier] = walk_jsonl(root, exclude_admin=tier == "cold")
+            if tier == "cold":
+                if not available:
+                    self._cold_cache = None
+                    self._versions_cache = None
+                    by_tier[tier] = {}
+                else:
+                    assert root is not None
+                    now = time.monotonic()
+                    marker = _receipt_marker(root)
+                    cache = self._cold_cache
+                    if (
+                        cache is not None
+                        and cache.root == root
+                        and marker is not None
+                        and cache.marker == marker
+                        and 0 <= now - cache.monotonic < COLD_CACHE_MAX_AGE_SECONDS
+                    ):
+                        by_tier[tier] = cache.files
+                        tier_namespaces.update(cache.namespaces)
+                    else:
+                        self._cold_cache = None
+                        files = walk_jsonl(root, exclude_admin=True)
+                        cold_namespaces = _scan_namespaces(root)
+                        by_tier[tier] = files
+                        tier_namespaces.update(cold_namespaces)
+                        if marker is not None:
+                            self._cold_cache = _ColdCache(
+                                root=root,
+                                monotonic=now,
+                                marker=marker,
+                                files=files,
+                                namespaces=cold_namespaces,
+                            )
+            else:
+                by_tier[tier] = walk_jsonl(root, exclude_admin=False)
+                tier_namespaces.update(_scan_namespaces(root))
         result.extend(
             (
                 family(
@@ -303,13 +405,7 @@ class ArchiveCollector:
         namespaces = sorted(
             set(self.namespaces)
             | {path.split("/", 1)[0] for files in by_tier.values() for path in files if "/" in path}
-            | {
-                p.name
-                for root in roots.values()
-                if root and root.is_dir()
-                for p in root.iterdir()
-                if p.is_dir() and not p.is_symlink() and NAMESPACE.fullmatch(p.name)
-            }
+            | tier_namespaces
         )[:64]  # Hard cap even if an untrusted mount grows arbitrary namespace directories.
         for tier, files in by_tier.items():
             # One pass over the files, not one per namespace: a namespace name holds no "/".
@@ -446,15 +542,44 @@ class ArchiveCollector:
                         ),
                     )
                 )
-        versions = cold / ".versions" if cold else None
+        cold_available = bool(cold and cold.is_dir() and not cold.is_symlink())
+        versions = cold / ".versions" if cold_available else None
         snapshots = version_files = version_bytes = 0
         newest = 0.0
         if versions and versions.is_dir():
-            snapshots = sum(p.is_dir() and not p.is_symlink() for p in versions.iterdir())
-            for _rel, stat in scan_jsonl(str(versions)):
-                version_files += 1
-                version_bytes += stat.st_size
-                newest = max(newest, stat.st_mtime)
+            now = time.monotonic()
+            marker = _receipt_marker(cold)
+            vcache = self._versions_cache
+            if (
+                vcache is not None
+                and vcache.root == versions
+                and marker is not None
+                and vcache.marker == marker
+                and 0 <= now - vcache.monotonic < COLD_CACHE_MAX_AGE_SECONDS
+            ):
+                snapshots = vcache.snapshots
+                version_files = vcache.files
+                version_bytes = vcache.bytes
+                newest = vcache.newest
+            else:
+                self._versions_cache = None
+                snapshots = sum(p.is_dir() and not p.is_symlink() for p in versions.iterdir())
+                for _rel, stat in scan_jsonl(str(versions)):
+                    version_files += 1
+                    version_bytes += stat.st_size
+                    newest = max(newest, stat.st_mtime)
+                if marker is not None:
+                    self._versions_cache = _VersionsCache(
+                        root=versions,
+                        monotonic=now,
+                        marker=marker,
+                        snapshots=snapshots,
+                        files=version_files,
+                        bytes=version_bytes,
+                        newest=newest,
+                    )
+        else:
+            self._versions_cache = None
         result.extend(
             (
                 gauge(

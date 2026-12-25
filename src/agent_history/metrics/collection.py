@@ -159,6 +159,8 @@ class State:
         self.lock = threading.RLock()
         self._batch_depth = 0
         self._dirty = False
+        self._parsed: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {}
+        self._by_name: dict[str, set[str]] = {}
         try:
             self.counters = json.loads(self.file.read_text())
         except FileNotFoundError:
@@ -170,15 +172,30 @@ class State:
     def key(name: str, labels: tuple[tuple[str, str], ...]) -> str:
         return json.dumps([name, labels], separators=(",", ":"))
 
+    def _ensure_index(self) -> None:
+        if self._parsed.keys() == self.counters.keys():
+            return
+        for stale in self._parsed.keys() - self.counters.keys():
+            name, _ = self._parsed.pop(stale)
+            bucket = self._by_name.get(name)
+            if bucket is not None:
+                bucket.discard(stale)
+                if not bucket:
+                    del self._by_name[name]
+        for key in self.counters.keys() - self._parsed.keys():
+            name, raw_labels = json.loads(key)
+            labels = tuple((k, v) for k, v in raw_labels)
+            self._parsed[key] = (name, labels)
+            self._by_name.setdefault(name, set()).add(key)
+
     def public_samples(self, names: set[str]) -> tuple[Sample, ...]:
         with self.lock:
-            samples = []
-            for key, counter in self.counters.items():
-                name, labels = json.loads(key)
-                if name in names:
-                    samples.append(
-                        Sample(tuple(tuple(pair) for pair in labels), counter["value"], name)
-                    )
+            self._ensure_index()
+            samples = [
+                Sample(self._parsed[key][1], self.counters[key]["value"], name)
+                for name in names
+                for key in self._by_name.get(name, ())
+            ]
             # Retain already-counted sources even when absent from the current scrape.
             return _public_samples(tuple(samples), self.labels)
 
@@ -204,21 +221,30 @@ class State:
                 value = prev["value"] + raw
             if prev is None or prev["raw"] != raw:
                 self.counters[key] = {"raw": raw, "value": value}
+                if prev is None:
+                    self._parsed[key] = (name, labels)
+                    self._by_name.setdefault(name, set()).add(key)
                 self._persist()
             return value
 
     def forget_ended_loops(self, names: set[str], loops: set[str]) -> None:
         """Drop only loops positively retired by the collector's retention policy."""
         with self.lock:
+            self._ensure_index()
             ended = [
                 key
-                for key in self.counters
-                if (parsed := json.loads(key))[0] in names
-                and (loop := dict(tuple(pair) for pair in parsed[1]).get("loop")) is not None
-                and loop in loops
+                for name in names
+                for key in self._by_name.get(name, ())
+                if (loop := dict(self._parsed[key][1]).get("loop")) is not None and loop in loops
             ]
             for key in ended:
                 del self.counters[key]
+                name, _ = self._parsed.pop(key)
+                bucket = self._by_name.get(name)
+                if bucket is not None:
+                    bucket.discard(key)
+                    if not bucket:
+                        del self._by_name[name]
             if ended:
                 self._persist()
 
