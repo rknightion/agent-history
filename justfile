@@ -77,6 +77,55 @@ pg-test shard="": typecheck-tools
     set -euo pipefail
     shard_args=()
     if [ -n "${1:-}" ]; then shard_args=(--shard "$1"); fi
+    {{ just_executable() }} _pg-pytest ${shard_args[@]+"${shard_args[@]}"} tests
+
+# Run one focused pytest path and -k selector for hosted red-proof runs, starting ParadeDB when needed
+[group('check')]
+[positional-arguments]
+red-proof package run_pattern:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    package="$1"
+    run_pattern="$2"
+    if [ ! -e "$package" ]; then
+        echo "missing test path: $package" >&2
+        exit 1
+    fi
+    needs_pg=false
+    if [ -d "$package" ] && [ -n "$(find "$package" -name '*_pg.py' -print -quit)" ]; then
+        needs_pg=true
+    elif [[ "$package" == *_pg.py ]]; then
+        needs_pg=true
+    elif grep -rqE 'AGENT_HISTORY_TEST_DSN|scratch_conn|test_loop_identity_pg|pytest\.mark\.pg' "$package"; then
+        needs_pg=true
+    fi
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    report="$tmp/proof.xml"
+    if [ "$needs_pg" = true ]; then
+        {{ just_executable() }} _pg-pytest "--junitxml=$report" -k "$run_pattern" -- "$package"
+    else
+        uv run --locked --group dev python -m pytest -q -rs "--junitxml=$report" -k "$run_pattern" -- "$package"
+    fi
+    {{ python }} - "$report" <<'PY'
+    import sys
+    import xml.etree.ElementTree as ET
+
+    cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+    if not any(
+        case.find("skipped") is None
+        and case.find("failure") is None
+        and case.find("error") is None
+        for case in cases
+    ):
+        sys.exit("No selected test passed (none matched or all were skipped)")
+    PY
+
+[positional-arguments]
+[private]
+_pg-pytest *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
     name="agent-history-test-$$"
     admin="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
     writer="$({{ python }} -c 'import secrets; print(secrets.token_hex(16))')"
@@ -97,7 +146,25 @@ pg-test shard="": typecheck-tools
     AGENT_HISTORY_TEST_READER_DSN="postgresql://ah_reader:${reader}@${base}" \
     AGENT_HISTORY_TEST_ADMIN_DSN="postgresql://postgres:${admin}@${base}" \
     AGENT_HISTORY_CONFIG=/dev/null/absent \
-        uv run --locked --group dev python -m pytest -q -rs ${shard_args[@]+"${shard_args[@]}"} tests
+        uv run --locked --group dev python -m pytest -q -rs "$@"
+
+# Check docs/ page kinds and links using the docs-check pin in .github/workflows/ci.yml
+[group('check')]
+docs-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sha="$({{ python }} -c '
+    import re
+    from pathlib import Path
+    m = re.search(
+        r"uses:\s*rknightion/\.github/\.github/actions/docs-check@([0-9a-f]{40})\b",
+        Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
+    )
+    if not m:
+        raise SystemExit("docs-check pin not found in .github/workflows/ci.yml")
+    print(m.group(1))
+    ')"
+    uv run --no-config "https://raw.githubusercontent.com/rknightion/.github/${sha}/.github/actions/docs-check/docs_check.py"
 
 # Read-only natural-key readback after deployment. Supply the exact candidate schema_hash, not
 # a moving installed version; AGENT_HISTORY_READER_DSN stays in the environment, never argv.

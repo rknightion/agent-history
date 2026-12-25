@@ -1,0 +1,59 @@
+name: Focused red proof
+run-name: Proof of ${{ inputs.ref }} in ${{ inputs.package }} for ${{ inputs.run_pattern }}
+
+# Both halves of a proof are dispatched from the same default branch.
+# Keep the runs independent even when their selectors match.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Pushed branch, tag or commit to test
+        type: string
+        required: true
+      package:
+        description: Test file or directory relative to the repository root
+        type: string
+        required: true
+      run_pattern:
+        description: pytest -k expression
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  proof:
+    name: proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PACKAGE: ${{ inputs.package }}
+      PATTERN: ${{ inputs.run_pattern }}
+    steps:
+      - name: Check the selector
+        env:
+          TARGET: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          if [[ ! "$TARGET" =~ ^[[:alnum:]_][[:alnum:]_./-]*$ || "$TARGET" == *..* ||
+                ! "$PATTERN" =~ [^[:space:]] || "$PATTERN" == *$'\n'* || "$PATTERN" == *$'\r'* ||
+                ! "$PACKAGE" =~ ^[[:alnum:]_.][[:alnum:]_./-]*$ || "/$PACKAGE/" == */../* ]]; then
+            echo "::error::Expected a ref, a relative package or path and a test pattern"
+            exit 1
+          fi
+      - name: Check out target ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Record the tested commit
+        run: git rev-parse HEAD
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+      - name: Set up uv
+        uses: rknightion/.github/.github/actions/setup-uv@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+      - run: uv sync --locked
+      - name: Run selected tests
+        run: just red-proof "${PACKAGE}" "${PATTERN}"
