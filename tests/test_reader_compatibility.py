@@ -230,6 +230,62 @@ def test_reader_has_no_implicit_home_environment_file(tmp_path):
     assert "hidden-synthetic-catalogue" not in result.stdout + result.stderr
 
 
+def test_reader_sql_refuses_leading_backslash_without_starting_psql(monkeypatch, capsys, tmp_path):
+    for name in ("AGENT_HISTORY_READER_DSN", "AGENT_HISTORY_CONTEXT", "AGENT_HISTORY_EMBED_ENV"):
+        monkeypatch.delenv(name, raising=False)
+    config = tmp_path / "config.toml"
+    config.write_text('reader_dsn="dbname=synthetic"\n')
+    observed = []
+
+    def process(argv, **kwargs):
+        observed.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", process)
+    for fmt, statement in (
+        ("aligned", "\\echo hello"),
+        ("aligned", " \\echo hello"),
+        ("aligned", "\n\\echo hello"),
+        ("json", "\\echo hello"),
+    ):
+        status = cli.main(["--config", str(config), "--format", fmt, "sql", statement])
+        captured = capsys.readouterr()
+        assert status != 0
+        assert captured.out == ""
+        assert "agent-history schema" in captured.err
+        assert observed == []
+
+
+def test_reader_sql_uses_command_mode_and_formats_in_real_psql(capfd, tmp_path):
+    import pytest
+
+    dsn = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
+    if "agent_history_test" not in dsn:
+        pytest.skip("AGENT_HISTORY_TEST_DSN (a *_test database) not set")
+    config = tmp_path / "config.toml"
+    config.write_text("")
+
+    expected_formats = {
+        "aligned": " ?column? \n----------\n        1\n(1 row)\n\n",
+        "csv": "?column?\n1\n",
+        "json": '[{"?column?":1}]\n',
+        "expanded": "-[ RECORD 1 ]\n?column? | 1\n\n",
+    }
+    for fmt, expected in expected_formats.items():
+        status = cli.main(
+            ["--config", str(config), "--dsn", dsn, "--format", fmt, "sql", "select 1"]
+        )
+        captured = capfd.readouterr()
+        assert status == 0, (fmt, captured.err)
+        assert captured.out == expected, fmt
+
+    status = cli.main(["--config", str(config), "--dsn", dsn, "sql", "select 1;\n\\echo hello"])
+    captured = capfd.readouterr()
+    assert status != 0
+    assert "hello" not in captured.out
+    assert "syntax error" in captured.err.lower()
+
+
 def test_tools_list_contains_every_private_tool_and_public_efficiency():
     tools = asyncio.run(mcp_server.mcp.list_tools())
     names = {tool.name for tool in tools}
