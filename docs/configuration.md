@@ -162,11 +162,12 @@ The table is `[enrich]`. Unknown keys are refused. Load a vocabulary first with 
 
 ## Efficiency
 
-`[efficiency]` has one documented key.
+These settings are in `[efficiency]`.
 
-| Key | Default | Meaning |
+| Setting | Default | Meaning |
 | --- | --- | --- |
 | `workflow_transcripts` | `true` | Count Claude workflow agent transcripts in the efficiency counters. Set it to `false` to leave them out. Turning it back on adds their calls from that point. |
+| `loop_dsn` | none | Read-only catalogue connection string for loop attribution in efficiency metrics. The `ah_reader` role has the required access. See [Metric collection](telemetry.md#metric-collection) for cache and fallback behaviour. |
 
 ## LiteLLM usage
 
