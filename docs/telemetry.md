@@ -153,6 +153,8 @@ These describe the latest run, not lifetime totals.
 
 Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
 
+For a recognised elapsed shell wait, the poll result is `timed_out` even if the command exits. The target still reflects the command: `sleep 1 && gh run view 7` uses `target="ci"`. A Codex empty-input `write_stdin` poll inherits the process target when tracked, or uses `target="other"` otherwise. It reports `result="event"` when its result contains a process exit marker. See [The efficiency classifier](search-and-sql.md#the-efficiency-classifier) for the corresponding call triggers.
+
 For Claude Code, a `Poll` is counted as a sleep wait when it is the only block in its message and the sole pending call is a `REPL` containing only `await sleep(<positive integer>)`. Other `Poll` calls count as work. The sleep wait's poll metrics use `target="sleep"` and `result="timed_out"`; its duration comes from the observed call and result timestamps, not the requested sleep.
 
 The idle-worker and stalled-loop gauges associate native OpenCode and Antigravity lanes with their roots. Catalogue-linked Orca members count as children of their owning root rather than separate roots. An active Orca member prevents its root being counted as idle; an in-flight member also prevents a stall.
