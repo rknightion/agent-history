@@ -25,6 +25,7 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('gpt-daybreak-blue-latest', '2000-01-01',  4.00, 0.40,   5.00, NULL, 20.00, 'openai pricing 2026-09-25 (alias of gpt-5.6-sol)'),
     ('gpt-5.6-terra',            '2000-01-01',  2.00, 0.20,   2.50, NULL, 12.00, 'openai model page 2026-09-25'),
     ('gpt-5.6-luna',             '2000-01-01',  0.20, 0.02,   0.25, NULL,  1.20, 'openai model page 2026-09-25'),
+    ('codex-auto-review',        '2000-01-01',  0.20, 0.02,   0.25, NULL,  1.20, 'assumption 2026-12-26: no vendor price is published for this id (Codex Auto-review), priced as gpt-5.6-luna'),
     ('gpt-5.5',                  '2000-01-01',  5.00, 0.50,   NULL, NULL, 30.00, 'openai model page 2026-09-25'),
     ('claude-opus-5-6',          '2000-01-01',  4.00, 0.20,   5.00, 8.00, 20.00, 'anthropic pricing 2026-12-21'),
     ('claude-opus-5-5',          '2000-01-01',  4.00, 0.20,   5.00, 8.00, 20.00, 'anthropic pricing 2026-09-25'),

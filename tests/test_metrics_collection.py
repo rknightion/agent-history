@@ -76,6 +76,7 @@ def test_the_seed_names_the_models_it_prices():
         "gpt-6.2-sol",
         "gpt-6.2-sol-fast",
         "gpt-6.2-astra-fast",
+        "codex-auto-review",
     } | GEMINI_MODELS <= set(PRICED_MODELS)
 
 

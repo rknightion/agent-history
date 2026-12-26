@@ -45,6 +45,7 @@ PUBLIC_MODELS = frozenset(
         "gpt-daybreak-blue-latest",
         "gpt-5.6-terra",
         "gpt-5.6-luna",
+        "codex-auto-review",
         "gpt-5.5",
         "claude-opus-5-6",
         "claude-opus-5-5",
