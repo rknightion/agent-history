@@ -746,8 +746,8 @@ def tool_outcome(status: str | None, error: Any, metadata: Any) -> dict[str, Any
     """Outcome columns of a settled tool state, a nested call, or nothing for a pending one.
 
     error when the state is "error", metadata.error is true or metadata.exit is non-zero;
-    denied for a permission rejection, interrupted for an aborted call, timeout when the shell
-    recorded one. exit_code is metadata.exit whenever it is an integer.
+    denied for a permission rejection, interrupted for an aborted call or an "interrupted" state
+    (a Code Mode inner call), timeout when the shell recorded one. exit_code is metadata.exit whenever it is an integer.
     """
     if status in PENDING_STATES or status is None:
         return {}
@@ -763,6 +763,8 @@ def tool_outcome(status: str | None, error: Any, metadata: Any) -> dict[str, Any
             out.update(outcome="interrupted", is_error=True, interrupted=True)
         else:
             out.update(outcome="error", is_error=True)
+    elif status == "interrupted":
+        out.update(outcome="interrupted", is_error=True, interrupted=True)
     elif meta.get("timeout") is True:
         out.update(outcome="timeout", is_error=True, timed_out=True)
     elif meta.get("error") is True or (exit_code is not None and exit_code != 0):
