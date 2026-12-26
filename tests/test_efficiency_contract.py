@@ -47,6 +47,7 @@ from efficiency_transcripts import (
     Harness as TranscriptHarness,
 )
 
+from agent_history.efficiency import classify_tool_result
 from agent_history.efficiency.parser import (
     EFFICIENCY_BUDGET_CHECK_LINES,
     EFFICIENCY_LOOP_RETAIN_SECONDS,
@@ -422,6 +423,64 @@ def test_codex_elapsed_sleep_poll_can_deliver_process_exit(eff: Harness):
     got = wait_results(eff.collect(eff.now))
     assert got["polls"] == {("sleep", "timed_out"): 1, ("sleep", "event"): 1}
     assert got["calls"] == {"wait": 1, "event": 1}
+
+
+def test_codex_wait_parity_embedded_elapsed_command(eff: Harness):
+    b = eff.baseline + 500
+    elapsed = 'const r = await tools.exec_command({cmd: "sleep 1 && gh run view 7"}); text(r);'
+    watch = 'const r = await tools.exec_command({cmd: "gh run watch 7"}); text(r);'
+    result = {"exit_code": 0}
+    eff.codex_file(
+        "rollout-ci-cell.jsonl",
+        [
+            codex_meta(b, "ci-cell"),
+            exec_js(b + 1, "c1", elapsed),
+            js_out(b + 2, "c1", result),
+            record(b + 3),
+            exec_js(b + 4, "c2", watch),
+            js_out(b + 5, "c2", result),
+            record(b + 6),
+        ],
+    )
+    got = wait_results(eff.collect(eff.now))
+    assert got["polls"] == {("ci", "timed_out"): 1, ("ci", "event"): 1}
+    assert got["calls"] == {"wait": 1, "event": 1}
+    assert classify_tool_result("codex", "exec", elapsed, result) == "wait"
+    assert classify_tool_result("codex", "exec", watch, result) == "event"
+
+
+def test_codex_wait_parity_short_stdin_poll(eff: Harness):
+    b = eff.baseline + 500
+    eff.codex_file(
+        "rollout-short-stdin.jsonl",
+        [
+            codex_meta(b, "short-stdin"),
+            exec_fn(b + 1, "c1", "gh run watch 7"),
+            fn_out(b + 2, "c1", running(7)),
+            stdin_fn(b + 3, "c2", 7),
+            fn_out(b + 4, "c2", exited(0)),
+            record(b + 5),
+            exec_js(b + 6, "c3", "1 + 1"),
+            js_out(b + 7, "c3", "2"),
+            record(b + 8),
+        ],
+    )
+    samples = eff.collect(eff.now)
+    got = wait_results(samples)
+    assert got["polls"] == {("ci", "timed_out"): 1, ("ci", "event"): 1}
+    assert got["calls"] == {"event": 1}
+    assert total(samples, "agent_efficiency_llm_calls_total", trigger="noop") == 1
+    assert (
+        classify_tool_result("codex", "write_stdin", {"session_id": 7, "chars": ""}, {}) == "wait"
+    )
+    assert (
+        classify_tool_result("codex", "write_stdin", {"session_id": 7, "chars": ""}, exited(0))
+        == "event"
+    )
+    assert (
+        classify_tool_result("codex", "write_stdin", {"session_id": 7, "chars": "x"}, {}) == "noop"
+    )
+    assert classify_tool_result("codex", "exec", "1 + 1", {}) == "noop"
 
 
 def test_wait_agent_result_follows_timed_out_flag(eff: Harness):
