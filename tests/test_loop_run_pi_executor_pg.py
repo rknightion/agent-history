@@ -21,6 +21,8 @@ from test_loop_run_dialect_pg import (
     clean as _clean,
 )
 
+from agent_history import load
+
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
     not DSN or "agent_history_test" not in DSN, reason="scratch database not set"
@@ -424,6 +426,19 @@ def test_a_prepared_run_needs_lanes_and_a_qualified_collected_copy(clean, tmp_pa
     executor(tmp_path, prompt=LAUNCH, lanes=lanes)
     refresh(clean, tmp_path)
     assert run_state(clean) == []
+
+
+def test_a_copy_collected_after_the_transcript_still_starts_the_run(clean, tmp_path):
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+    collected(clean)
+    refresh(clean)  # no session changed since the last pass
+    ((_, root, _, _),) = run_state(clean)
+    assert root == session_id(clean, EXECUTOR)
+    # unchanged headers queue nothing further
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    clean.commit()
 
 
 def test_a_disagreeing_machine_copy_starts_no_run(clean, tmp_path):

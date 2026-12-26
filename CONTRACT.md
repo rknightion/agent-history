@@ -1196,8 +1196,9 @@ came earlier, names exactly one run folder and not the coordinator protocol, lan
 read, and every collected copy of the file has the qualified line 1 and the prompt's protocol. With no
 collected copy there is no run yet. A run on the same path, or one of the same folder name on the same
 root, takes precedence. When the write that created the folder is indexed later, the read's row is
-removed and the root takes over the written run as above. Migration `090_requeue_prepared_runs.sql` queues
-retained unlinked roots with such a prompt once.
+removed and the root takes over the written run as above. A pass that finds the collected `AUTHORITY.md`
+headers changed, or has no record of them, revisits every unlinked top-level session with such a prompt, so
+a copy collected after the transcript still starts the run.
 
 A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
 and profile. Its first human or queued prompt must name its own task ID and the exact run folder.

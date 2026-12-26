@@ -2227,6 +2227,41 @@ PREPARED_READS_SQL = """
 """
 
 
+PREPARED_MARKER = "loops_prepared_runs_v1"
+
+
+def enqueue_prepared_roots(conn: psycopg.Connection) -> None:
+    """Revisit unlinked launch sessions when the collected AUTHORITY.md headers change.
+
+    The header can be collected after the root's last transcript line, which marks no session. The first
+    pass has no marker, so it also covers the sessions an existing catalogue already holds.
+    """
+    digest = _one_row(
+        conn.execute(
+            "SELECT md5(COALESCE(string_agg(concat_ws(chr(31), machine, path, COALESCE(line1, ''), "
+            "COALESCE(protocol, '')), chr(30) ORDER BY machine, path), '')) "
+            "FROM ah.loop_run_metadata WHERE kind = 'authority'"
+        )
+    )[0]
+    saved = conn.execute("SELECT value FROM ah.meta WHERE key = %s", (PREPARED_MARKER,)).fetchone()
+    if saved and saved[0] == digest:
+        return
+    conn.execute(
+        r"""
+        INSERT INTO dirty_now (session_id)
+        SELECT DISTINCT s.id FROM ah.session s JOIN ah.message m ON m.session_id = s.id
+        WHERE m.message_class = 'human_prompt' AND m.text ~ '^\s*Run protocol v[0-9]'
+          AND s.loop_run_id IS NULL AND NOT s.is_stub AND NOT COALESCE(s.is_subagent, false)
+          AND (s.root_session_id IS NULL OR s.root_session_id = s.id)
+        ON CONFLICT DO NOTHING
+        """
+    )
+    conn.execute(
+        "INSERT INTO ah.meta (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        (PREPARED_MARKER, digest),
+    )
+
+
 def _tag_prepared_runs(conn: psycopg.Connection, roots: list[int]) -> int:
     """Runs whose folder no recorded write created: a planner's shell heredoc, or a file made by hand.
 

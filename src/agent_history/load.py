@@ -2146,6 +2146,8 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
                 UNION SELECT parent_session_id FROM pending WHERE parent_session_id IS NOT NULL
                 ON CONFLICT DO NOTHING
             """)
+        with telemetry.operation("postpass.loops_prepared_enqueue"):
+            loops.enqueue_prepared_roots(conn)
         dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:

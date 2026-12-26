@@ -440,6 +440,7 @@ def test_postpass_and_embed_step_spans_are_named_without_sql_or_content(
         "postpass.prepare_errors",
         "postpass.repl_context_backfill",
         "postpass.pi_run_response_enqueue",
+        "postpass.loops_prepared_enqueue",
         "postpass.loops_backfill",
         "postpass.loops_retract_relaunches",
         "postpass.link_pi_lineage",
