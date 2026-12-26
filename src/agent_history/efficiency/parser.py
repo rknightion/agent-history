@@ -2105,7 +2105,10 @@ class EfficiencyParser:
             if cls == "wait":
                 if shell_command is not None:
                     target = efficiency_poll_target(shell_command)
+                    if ELAPSED_WAIT_COMMAND.search(shell_command.lower()):
+                        rule = "sleep"
                 elif poll:
+                    # Inherit the process label, not the command's elapsed-wait rule.
                     target = self.s["procs"].get(process, "other") if process else "other"
                     request = ("write_stdin", yield_ms)
                 elif "wait_agent" in text:
@@ -2115,12 +2118,13 @@ class EfficiencyParser:
                     target = "cell"
                     request = ("cell_wait", efficiency_js_ms("cell_wait", text))
                 elif "tools.sleep" in text or "setTimeout" in text:
-                    target = "sleep"
+                    target, rule = "sleep", "sleep"
                     request = ("sleep", efficiency_js_ms("sleep", text))
                 else:
                     target = efficiency_poll_target(" ; ".join(commands))
-                if target == "sleep":
-                    rule = "sleep"
+                    # Keep the existing heuristic for shell commands embedded in a code cell.
+                    if target == "sleep":
+                        rule = "sleep"
             extra = self.codex_delivery_extra(name, text, commands)
             sites = len(EFFICIENCY_CELL_SPAWN.findall(text)) if "spawn_agent(" in text else 0
             if sites:
@@ -2284,7 +2288,7 @@ class EfficiencyParser:
                 cls = classify_exec("tools." + command)
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
                 kinds = efficiency_delivery_kinds(command)
                 if kinds:
@@ -2548,7 +2552,7 @@ class EfficiencyParser:
                 )
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
             elif name == "subagent":
                 cls = "orchestrate"
@@ -2862,7 +2866,7 @@ class EfficiencyParser:
                     cls = "work"
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
                 kinds = efficiency_delivery_kinds(command)
                 if kinds:
