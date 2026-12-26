@@ -40,6 +40,14 @@ NEW_RATES = {
     "gpt-6.1-terra": (Decimal("1.00"), Decimal("0.05"), Decimal("1.25"), None, Decimal("5.00")),
     "gpt-6.2-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
     "gpt-6.3-astra": (Decimal("8.00"), Decimal("0.40"), Decimal("10.00"), None, Decimal("40.00")),
+    "gpt-6.2-sol-fast": (Decimal("4.00"), Decimal("0.20"), Decimal("5.00"), None, Decimal("20.00")),
+    "gpt-6.2-astra-fast": (
+        Decimal("16.00"),
+        Decimal("0.80"),
+        Decimal("20.00"),
+        None,
+        Decimal("80.00"),
+    ),
     "claude-fable-5-2": (
         Decimal("8.00"),
         Decimal("0.20"),
@@ -48,7 +56,11 @@ NEW_RATES = {
         Decimal("40.00"),
     ),
 }
-SOURCE_DATES = {"gpt-6.3-astra": "2026-12-13"}
+SOURCE_DATES = {
+    "gpt-6.3-astra": "2026-12-13",
+    "gpt-6.2-sol-fast": "2026-12-03",
+    "gpt-6.2-astra-fast": "2026-12-03",
+}
 
 
 def insert_session(conn, model):

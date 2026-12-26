@@ -1,7 +1,9 @@
 -- Optional seed for ah.model_pricing (USD per million tokens): list prices as published on the
 -- date in each row's source, applied to all history (effective_from 2000-01-01). Add a newer
 -- effective_from row when a price changes. ah.cost_usd applies service tier adjustments to these
--- Standard rates. Estimates use short-context prices and omit long-context surcharges.
+-- rates, which are Standard rates except on the "-fast" model ids: those rows hold the Fast rates, for
+-- calls that carry the tier in the model id and no service tier. Estimates use short-context prices
+-- and omit long-context surcharges.
 -- Load with `agent-history seed-pricing`. A row that already exists is left as it is, so an
 -- operator's own price for a model is never replaced.
 
@@ -13,6 +15,8 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('gpt-6.2-astra',            '2000-01-01',  8.00, 0.40,  10.00, NULL, 40.00, 'openai pricing 2026-11-23 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),
     ('gpt-6-astra',              '2000-01-01', 10.00, 1.00,  12.50, NULL, 50.00, 'openai pricing 2026-09-25'),
     ('gpt-6.2-sol',              '2000-01-01',  2.00, 0.10,   2.50, NULL, 10.00, 'openai pricing 2026-11-23 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),
+    ('gpt-6.2-sol-fast',         '2000-01-01',  4.00, 0.20,   5.00, NULL, 20.00, 'openai pricing 2026-12-03 (developers.openai.com/api/docs/pricing, Fast, short context, 30-minute cache write)'),
+    ('gpt-6.2-astra-fast',       '2000-01-01', 16.00, 0.80,  20.00, NULL, 80.00, 'openai pricing 2026-12-03 (developers.openai.com/api/docs/pricing, Fast, short context, 30-minute cache write)'),
     ('gpt-6.1-terra',            '2000-01-01',  1.00, 0.05,   1.25, NULL,  5.00, 'openai pricing 2026-11-23 (developers.openai.com/api/docs/pricing, standard short context, 30-minute cache write)'),
     ('gpt-6.1-sol',              '2000-01-01',  2.00, 0.10,   2.50, NULL, 10.00, 'openai pricing 2026-09-29'),
     ('gpt-6-sol',                '2000-01-01',  2.00, 0.20,   2.50, NULL, 10.00, 'openai pricing 2026-09-25'),
