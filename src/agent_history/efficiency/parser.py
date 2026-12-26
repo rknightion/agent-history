@@ -3145,7 +3145,13 @@ def efficiency_upgrade_v1(state: dict[str, Any]) -> None:
 
 
 def read_efficiency_state(path: Path, now: float) -> dict[str, Any]:
-    state: dict[str, Any] = read_state(path)
+    return efficiency_state_snapshot(path, now)[0]
+
+
+def efficiency_state_snapshot(path: Path, now: float) -> tuple[dict[str, Any], str | None]:
+    """Return the upgraded state and its original JSON for comparison at save time."""
+    state: dict[str, Any]
+    state, original = _state_snapshot(path)
     if state.get("version") == 1 and "baseline_ts" in state:
         efficiency_upgrade_v1(state)
     if state.get("version") != EFFICIENCY_STATE_VERSION or "baseline_ts" not in state:
@@ -3164,7 +3170,7 @@ def read_efficiency_state(path: Path, now: float) -> dict[str, Any]:
             state[key] = default
     for file_state in state["files"].values():
         efficiency_upgrade_file(file_state)
-    return state
+    return state, original
 
 
 def efficiency_prune_loops(state: dict[str, Any], now: float) -> dict[str, set[str]]:
@@ -3203,10 +3209,17 @@ def efficiency_select_loop_map(
     state: dict[str, Any], fresh: dict[str, Any] | None, now: float
 ) -> dict[str, Any] | None:
     """The fresh catalogue map (cached in state), else a cached one young enough to trust, else None."""
-    if isinstance(fresh, dict):
-        state["loop_map"] = fresh
-        return fresh
     cached = state.get("loop_map")
+    if isinstance(fresh, dict):
+        # Checkpoint matching maps hourly, but report the age of the live fetch.
+        fetched = cached.get("fetched") if isinstance(cached, dict) else None
+        if not (
+            isinstance(fetched, (int, float))
+            and 0 <= now - fetched < LOOP_MAP_MAX_AGE_SECONDS / 6
+            and cached == {**fresh, "fetched": fetched}
+        ):
+            state["loop_map"] = fresh
+        return fresh
     if (
         isinstance(cached, dict)
         and now - float(cached.get("fetched") or 0) <= LOOP_MAP_MAX_AGE_SECONDS
@@ -3567,8 +3580,13 @@ def efficiency_emit_stalls(
 
 
 def read_state(path: Path) -> dict[str, Any]:
+    return _state_snapshot(path)[0]
+
+
+def _state_snapshot(path: Path) -> tuple[dict[str, Any], str | None]:
     try:
-        result = json.loads(path.read_text())
+        original = path.read_text()
+        result = json.loads(original)
     except OSError, ValueError:
-        return {}
-    return result if isinstance(result, dict) else {}
+        return {}, None
+    return (result, original) if isinstance(result, dict) else ({}, None)
