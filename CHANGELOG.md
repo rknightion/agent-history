@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.31.1](https://github.com/rknightion/agent-history/compare/v0.31.0...v0.31.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **alerts:** make a stale index a warning held for 30 minutes ([#544](https://github.com/rknightion/agent-history/issues/544)) ([98e1f22](https://github.com/rknightion/agent-history/commit/98e1f22e347e7619de0de6c820dfd2e235466620))
+* **efficiency:** count Poll time for explicit code-mode sleeps ([#535](https://github.com/rknightion/agent-history/issues/535)) ([8902660](https://github.com/rknightion/agent-history/commit/8902660c13708ab978992c58399bdc227fae48f2))
+* **loops:** link runs whose folder no recorded write created ([#546](https://github.com/rknightion/agent-history/issues/546)) ([949490e](https://github.com/rknightion/agent-history/commit/949490e65033259783952ba89ecf84c2ac416f16))
+* **pricing:** price the OpenCode fast model ids ([#532](https://github.com/rknightion/agent-history/issues/532)) ([ccdf1f0](https://github.com/rknightion/agent-history/commit/ccdf1f05e29e24528200a31981985f2a77cfa78b))
+* **reader:** explain missing psql and container alternatives ([#533](https://github.com/rknightion/agent-history/issues/533)) ([b354eac](https://github.com/rknightion/agent-history/commit/b354eac83cdf82130b90245d38610bd277b69106))
+* record interrupted OpenCode calls and seed a codex-auto-review price ([#549](https://github.com/rknightion/agent-history/issues/549)) ([256d663](https://github.com/rknightion/agent-history/commit/256d6634c1236bd3a6c0b627628c62daa3670cf0))
+* separate wait outcomes from the command target ([#541](https://github.com/rknightion/agent-history/issues/541)) ([1e97f4c](https://github.com/rknightion/agent-history/commit/1e97f4c668c65e9313e41398984701a3c503b592))
+
+
+### Performance Improvements
+
+* **index:** reuse pending pi matches and index eligible tool errors ([#534](https://github.com/rknightion/agent-history/issues/534)) ([e15fb0f](https://github.com/rknightion/agent-history/commit/e15fb0f8a53e9680e37e3cc6b7a79b3eb2350578))
+* reuse recent state when the catalogue is unchanged ([#539](https://github.com/rknightion/agent-history/issues/539)) ([3386ae8](https://github.com/rknightion/agent-history/commit/3386ae8414a732f98fb26075b14fad7646d2eee7))
+
+
+### Documentation
+
+* refresh documentation for changes since 2c6c79a9a274 ([#548](https://github.com/rknightion/agent-history/issues/548)) ([4350135](https://github.com/rknightion/agent-history/commit/43501352d977355f2b561e60edd345fc5c616cd5))
+* refresh documentation for changes since 4d8c8f91fc89 ([#542](https://github.com/rknightion/agent-history/issues/542)) ([f6ed23d](https://github.com/rknightion/agent-history/commit/f6ed23d30e19f5846730a71494cd13be0afdba03))
+* refresh documentation for changes since 6dc5e325f956 ([#536](https://github.com/rknightion/agent-history/issues/536)) ([4d8c8f9](https://github.com/rknightion/agent-history/commit/4d8c8f91fc89b663d7f16e24cbfe822885e8e4b6))
+* refresh documentation for changes since 9cc702eb3b19 ([#530](https://github.com/rknightion/agent-history/issues/530)) ([6dc5e32](https://github.com/rknightion/agent-history/commit/6dc5e325f956691d2c363d31fed3562f774f5f8b))
+* refresh documentation for changes since f6ed23d30e19 ([#545](https://github.com/rknightion/agent-history/issues/545)) ([2c6c79a](https://github.com/rknightion/agent-history/commit/2c6c79a9a274fa080a0a8d91c26b2d9a79bf0ab7))
+
 ## [0.31.0](https://github.com/rknightion/agent-history/compare/v0.30.5...v0.31.0) (2026-12-25)
 
 
