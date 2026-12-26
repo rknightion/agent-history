@@ -385,6 +385,45 @@ def test_claude_subagent_is_worker_and_bash_sleep_is_wait(eff: Harness):
     )
 
 
+def test_codex_elapsed_sleep_keeps_ci_poll_target(eff: Harness):
+    b = eff.baseline + 500
+    eff.codex_file(
+        "rollout-ci-sleep.jsonl",
+        [
+            codex_meta(b, "ci-sleep"),
+            exec_fn(b + 1, "c1", "sleep 1 && gh run view 7"),
+            fn_out(b + 2, "c1", exited(0)),
+            record(b + 3),
+        ],
+    )
+    got = wait_results(eff.collect(eff.now))
+    assert got["polls"] == {("ci", "timed_out"): 1}
+    assert got["calls"] == {"wait": 1}
+
+
+def test_codex_elapsed_sleep_poll_can_deliver_process_exit(eff: Harness):
+    b = eff.baseline + 500
+    eff.codex_file(
+        "rollout-sleep-process.jsonl",
+        [
+            codex_meta(b, "sleep-process"),
+            exec_fn(b + 1, "c1", "sleep 2"),
+            fn_out(b + 2, "c1", running(7)),
+            record(b + 2.5),
+            exec_js(
+                b + 3,
+                "c2",
+                'const r = await tools.write_stdin({session_id:7,chars:""}); text(r);',
+            ),
+            js_out(b + 4, "c2", {"exit_code": 0}),
+            record(b + 5),
+        ],
+    )
+    got = wait_results(eff.collect(eff.now))
+    assert got["polls"] == {("sleep", "timed_out"): 1, ("sleep", "event"): 1}
+    assert got["calls"] == {"wait": 1, "event": 1}
+
+
 def test_wait_agent_result_follows_timed_out_flag(eff: Harness):
     b = eff.baseline + 500
     rec = lambda ts: record(ts, None, 100, 90, 1)
