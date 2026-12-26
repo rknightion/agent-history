@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -640,6 +641,9 @@ def test_archive_cached_and_uncached_families_match(tmp_path, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(archive_module.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(archive_module.time, "time", lambda: 1790000000.0)
+    # Free space moves between collections on a busy disk; this compares the cached walks.
+    space = os.statvfs(tmp_path)
+    monkeypatch.setattr(archive_module.os, "statvfs", lambda _root: space)
 
     collector = ArchiveCollector(
         hot,

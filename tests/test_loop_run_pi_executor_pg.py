@@ -1,5 +1,6 @@
 """A run planned in one session and run by a pi root, and a pi root's codemode writes (protocol v5)."""
 
+import json
 import os
 from datetime import timedelta
 
@@ -20,6 +21,8 @@ from test_loop_run_dialect_pg import (
 from test_loop_run_dialect_pg import (
     clean as _clean,
 )
+
+from agent_history import load
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
@@ -84,10 +87,12 @@ def lane_file(source, stem, run_id, uid, at):
     )
 
 
-def executor(source, *, reads=AUTHORITY, at=T0 + timedelta(minutes=10), lanes=3):
+def executor(
+    source, *, reads=AUTHORITY, at=T0 + timedelta(minutes=10), lanes=3, prompt="Run the plan."
+):
     paths = [reads] if isinstance(reads, str) else list(reads)
     stem = f"2026-10-04T09-10-00Z_{EXECUTOR}"
-    records = [stamp(header(EXECUTOR), at), stamp(message("ask", "user", "Run the plan."), at)]
+    records = [stamp(header(EXECUTOR), at), stamp(message("ask", "user", prompt), at)]
     records += codemode("rd", at + timedelta(seconds=5), [("read", {"path": p}) for p in paths])
     records.append(
         stamp(
@@ -367,3 +372,160 @@ def test_a_handed_over_run_does_not_keep_the_planners_next_run_as_its_end(clean,
         (AUTHORITY,),
     ).fetchone()
     assert status[0] != "finished"
+
+
+LAUNCH = f"Run protocol v5: read run.md and run-pi.md, then clear the queue in codex/{RUN}/."
+
+
+def collected(db, *, line1=f"# Authority: project {RUN}", protocol="v5", machine="machine-a"):
+    db.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,protocol) "
+        "VALUES (%s,%s,'authority',%s,%s,%s,'example/project',%s)",
+        (machine, AUTHORITY, "a" * 64, line1, T0, protocol),
+    )
+    db.commit()
+
+
+def test_a_root_launched_on_a_folder_no_write_created_starts_the_run(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    ((run_id, root, launch_uid, protocol),) = run_state(clean)
+    assert root == session_id(clean, EXECUTOR) and protocol == "v5"
+    assert clean.execute(
+        "SELECT l.goal_path, l.end_evidence, r.repo, r.loop, r.lanes_total "
+        "FROM ah.loop_run l JOIN ah.loops r USING (launch_uid)"
+    ).fetchall() == [(AUTHORITY, "root_last_event", "example/project", RUN, 3)]
+    # a further pass keeps the same row
+    clean.execute("INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (root,))
+    refresh(clean)
+    assert run_state(clean) == [(run_id, root, launch_uid, "v5")]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Run the plan.",
+        f"Coordinate the run in codex/{RUN}/.",
+        LAUNCH + " Follow run-coordinator.md.",
+        LAUNCH + " Carry on from codex/run-20261122-1/.",
+        LAUNCH.replace(RUN, RUN + "2"),
+        LAUNCH.replace("v5:", "v5.5:"),
+    ],
+)
+def test_a_reader_whose_prompt_does_not_launch_the_folder_starts_no_run(clean, tmp_path, prompt):
+    collected(clean)
+    executor(tmp_path, prompt=prompt)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+@pytest.mark.parametrize("lanes,copies", [(0, [{}]), (3, []), (3, [{"line1": None}])])
+def test_a_prepared_run_needs_lanes_and_a_qualified_collected_copy(clean, tmp_path, lanes, copies):
+    for copy in copies:
+        collected(clean, **copy)
+    executor(tmp_path, prompt=LAUNCH, lanes=lanes)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+def test_a_copy_collected_after_the_transcript_still_starts_the_run(clean, tmp_path):
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+    clean.execute("UPDATE ah.session SET last_event_at = now() WHERE session_uid = %s", (EXECUTOR,))
+    collected(clean)
+    refresh(clean)  # no session changed since the last pass
+    ((_, root, _, _),) = run_state(clean)
+    assert root == session_id(clean, EXECUTOR)
+    # unchanged headers queue nothing further
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    clean.commit()
+
+
+def test_the_roots_own_late_write_keeps_its_root_and_lanes(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    path = next((tmp_path / "sessions" / "synthetic").glob(f"*_{EXECUTOR}.jsonl"))
+    records = path.read_text().splitlines()
+    own = tool_write("own", T0 + timedelta(minutes=10, seconds=2), AUTHORITY, AUTHORITY_BODY)
+    path.write_text("\n".join(records[:2] + [json.dumps(r) for r in own] + records[2:]) + "\n")
+
+    def write_outcome(outcome):
+        clean.execute("UPDATE ah.tool_call SET outcome = %s WHERE tool_name = 'write'", (outcome,))
+        clean.execute(
+            "INSERT INTO ah.dirty_session SELECT id FROM ah.session WHERE session_uid = %s "
+            "ON CONFLICT DO NOTHING",
+            (EXECUTOR,),
+        )
+        refresh(clean)
+
+    refresh(clean, tmp_path)
+    clean.execute("UPDATE ah.session SET loop_run_id = NULL, loop_link_method = NULL")
+    clean.execute("DELETE FROM ah.loop_run")
+    write_outcome("error")  # the write is not evidence yet, so the read starts the run
+    ((_, root, read_uid, _),) = run_state(clean)
+    write_outcome("ok")
+    ((run_id, same_root, write_uid, _),) = run_state(clean)
+    assert same_root == root == session_id(clean, EXECUTOR) and write_uid != read_uid
+    assert clean.execute(
+        "SELECT count(*) FILTER (WHERE id = %s), count(*) FROM ah.session WHERE loop_run_id = %s",
+        (root, run_id),
+    ).fetchone() == (1, 4)
+
+
+@pytest.mark.parametrize("copy", [{"protocol": "v5.5"}, {"line1": None}])
+def test_a_later_contradicting_copy_withdraws_the_run(clean, tmp_path, copy):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert len(run_state(clean)) == 1
+    collected(clean, machine="machine-b", **copy)
+    refresh(clean)
+    assert run_state(clean) == []
+    assert clean.execute(
+        "SELECT (SELECT count(*) FROM ah.session WHERE loop_run_id IS NOT NULL), "
+        "(SELECT count(*) FROM ah.lane), (SELECT count(*) FROM ah.loops)"
+    ).fetchone() == (0, 0, 0)
+
+
+def test_a_lane_started_while_the_read_was_running_does_not_count(clean, tmp_path):
+    collected(clean)
+    # The read is called 5 seconds after the session starts and completes 1 second later.
+    executor(tmp_path, prompt=LAUNCH, lanes=0)
+    lane_file(
+        tmp_path,
+        f"2026-10-04T09-10-00Z_{EXECUTOR}",
+        "5f000000-0000-4000-8000-0000000000bb",
+        "1a000000-0000-4000-8000-0000000000bb",
+        T0 + timedelta(minutes=10, seconds=5, milliseconds=500),
+    )
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+def test_a_disagreeing_machine_copy_starts_no_run(clean, tmp_path):
+    collected(clean)
+    collected(clean, machine="machine-b", protocol="v5.5")
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+def test_the_recorded_write_takes_over_a_prepared_run_when_it_arrives_late(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    ((run_id, root, launch_uid, _),) = run_state(clean)
+    planner = session_id(clean, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    assert root == session_id(clean, EXECUTOR) and "aaaaaaaa-aaaa" in launch_uid
+    links = dict(
+        clean.execute(
+            "SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,)
+        )
+    )
+    assert links.pop(planner) == "plan" and links.pop(root) == "launch"
+    assert list(links.values()) == ["lineage"] * 3
+    assert clean.execute("SELECT count(*), max(lanes_total) FROM ah.loops").fetchone() == (1, 3)
