@@ -64,9 +64,9 @@ jobs:
       - name: Record the tested commit
         run: git rev-parse HEAD
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+        uses: rknightion/.github/.github/actions/setup-just@565a17310d5329160c7fcedacd5c4e1006db71b3 # v1.67.1
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+        uses: rknightion/.github/.github/actions/setup-uv@565a17310d5329160c7fcedacd5c4e1006db71b3 # v1.67.1
       - run: uv sync --locked
       - name: Run selected tests
         run: just --justfile "${RUNNER_TEMP}/red-proof.justfile" --working-directory . red-proof "${PACKAGE}" "${PATTERN}"
