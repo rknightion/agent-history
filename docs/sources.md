@@ -50,6 +50,8 @@ Every `.jsonl` file under `sessions/` and `archived_sessions/` is read.
 | `sessions/<cwd-slug>/subagent-artifacts/*_transcript.jsonl` | A transcript copy. It contributes run and response evidence only, never messages or model calls. |
 | `progress/<id>.json` | Request progress files. |
 
+An artifact that arrives after its child transcript can resolve a sub-agent link on a later indexing pass, even if the parent and child transcripts have not changed. Conflicting run-to-child or agent-type evidence does not establish a link.
+
 ### OpenCode
 
 An `opencode-` namespace is a spool. For each session, in `projects/<encoded-cwd>/`:

@@ -151,11 +151,13 @@ These describe the latest run, not lifetime totals.
 
 Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
 
+For Claude Code, a `Poll` is counted as a sleep wait when it is the only block in its message and the sole pending call is a `REPL` containing only `await sleep(<positive integer>)`. Other `Poll` calls count as work. The sleep wait's poll metrics use `target="sleep"` and `result="timed_out"`; its duration comes from the observed call and result timestamps, not the requested sleep.
+
 The idle-worker and stalled-loop gauges associate native OpenCode and Antigravity lanes with their roots. Catalogue-linked Orca members count as children of their owning root rather than separate roots. An active Orca member prevents its root being counted as idle; an in-flight member also prevents a stall.
 
 ### Label values
 
-A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an [explicit list of public model identifiers](https://github.com/rknightion/agent-history/blob/main/src/agent_history/metrics/collection.py), including `deepseek-flash`, `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
+A label value outside its producer's vocabulary is refused, never rewritten. The `model` label allows only an [explicit list of public model identifiers](https://github.com/rknightion/agent-history/blob/main/src/agent_history/metrics/collection.py), including `gpt-6.2-sol-fast`, `gpt-6.2-astra-fast`, `deepseek-flash`, `gemini-helium-high`, `gemini-helium-medium` and `gemini-helium-tiered-xhigh`: other values become `other` and empty values become `unknown`. Standalone archive namespaces become `<agent>-standalone` and their machine becomes `other`. You can trust exact values through [`[metrics_labels]`](configuration.md#metric-collection). Counters are reset-adjusted per original source before these labels are applied, so restarts and a source disappearing and returning do not reset or double-count a total.
 
 ### Names in your backend
 
