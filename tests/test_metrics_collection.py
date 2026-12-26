@@ -74,6 +74,8 @@ def test_the_seed_names_the_models_it_prices():
         "deepseek/deepseek-flash",
         "deepseek-flash",
         "gpt-6.2-sol",
+        "gpt-6.2-sol-fast",
+        "gpt-6.2-astra-fast",
     } | GEMINI_MODELS <= set(PRICED_MODELS)
 
 

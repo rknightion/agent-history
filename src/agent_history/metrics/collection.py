@@ -32,6 +32,8 @@ _DEFAULT_LABELS = MetricsLabels()
 PUBLIC_MODELS = frozenset(
     {
         "gpt-6.2-sol",
+        "gpt-6.2-sol-fast",
+        "gpt-6.2-astra-fast",
         "gpt-6.1-sol",
         "gpt-6.1-terra",
         "gpt-6.2-astra",
