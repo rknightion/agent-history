@@ -464,6 +464,42 @@ def test_cell_wait_and_empty_write_stdin_result_follows_process_exit(eff: Harnes
     assert got["ms"] == {"write_stdin": 3000, "cell_wait": 10000}
 
 
+def test_claude_poll_wait_requires_an_unambiguous_pending_sleep(eff: Harness):
+    b = eff.baseline + 500
+    events = [claude(b, "user", {"role": "user", "content": "go"})]
+    for n, code in enumerate(("await sleep(10000);", "await sleep(10000); doWork()", "read()")):
+        t = b + n * 20
+        events.extend(
+            [
+                claude_tool(t + 1, f"r{n}", f"code{n}", "REPL", {"code": code}),
+                claude_tool(t + 2, f"p{n}", f"poll{n}", "Poll", {}),
+                claude_result(t + 11, f"code{n}", "done"),
+                claude_result(t + 12, f"poll{n}", "done"),
+            ]
+        )
+    events.extend(
+        [
+            claude_tool(b + 61, "p3", "poll3", "Poll", {}),
+            claude_result(b + 66, "poll3", "done"),
+        ]
+    )
+    eff.claude_file("poll.jsonl", events)
+    samples = eff.collect(eff.now)
+    labels = {"agent": "claude", "namespace": CLAUDE, "role": "solo"}
+    assert value(samples, "agent_efficiency_time_seconds_total", **labels, state="tool_wait") == 10
+    assert value(samples, "agent_efficiency_time_seconds_total", **labels, state="tool_work") == 28
+    assert (
+        value(
+            samples,
+            "agent_efficiency_poll_seconds_total",
+            **labels,
+            target="sleep",
+            result="timed_out",
+        )
+        == 10
+    )
+
+
 def test_claude_monitor_task_output_and_notification_results(eff: Harness):
     b = eff.baseline + 500
     use = {"input_tokens": 1, "cache_read_input_tokens": 9, "output_tokens": 1}

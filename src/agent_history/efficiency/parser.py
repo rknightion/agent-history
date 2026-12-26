@@ -2835,6 +2835,26 @@ class EfficiencyParser:
                     rule = "task"
                     if name == "TaskOutput" and str(arguments.get("task_id")) in s["agents"]:
                         target = "agent"
+            elif name == "REPL":
+                cls = "work"
+                # Poll has no arguments. Keep only a bounded hint for a single explicit
+                # sleep, never script text or an estimate from its requested duration.
+                code = arguments.get("code")
+                if isinstance(code, str) and re.fullmatch(
+                    r"\s*await\s+sleep\(\s*[1-9](?:_?[0-9])*\s*\)\s*;?\s*", code
+                ):
+                    rule = "repl_sleep"
+            elif name == "Poll":
+                pending = s["pending"]
+                if (
+                    len(content) == 1
+                    and len(pending) == 1
+                    and len(pending[0]) > 5
+                    and pending[0][5] == "repl_sleep"
+                ):
+                    cls, target, rule = "wait", "sleep", "sleep"
+                else:
+                    cls = "work"
             elif name == "Bash":
                 command = str(arguments.get("command", ""))
                 cls = classify_exec("tools." + command)
