@@ -602,7 +602,8 @@ message type.
   tool name as recorded (`firecrawl.firecrawl_search`, or a built-in such as `search` or
   `fetch`), the parent's turn and start, its end when both have settled, no `response_id` (it is
   not a model call), `meta` `{codemode: true, nested_in: <execute call id>, nested_index}`, outcome
-  from the status (`completed` ok, `error` error, `running` none) and the input as recorded
+  from the status (`completed` ok, `error` error, `interrupted`
+  interrupted, `running` none) and the input as recorded
   (OpenCode itself caps long strings in this list for display; nothing more is cut). An entry
   without an input has none. The `execute` call keeps its own row and `result_json`. No file
   touch, artifact or git event comes from an inner call, and the efficiency collector counts only

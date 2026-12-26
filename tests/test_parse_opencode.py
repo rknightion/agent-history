@@ -947,6 +947,36 @@ def test_code_mode_inner_calls_are_their_own_rows(tmp_path):
     assert not any(t["call_uid"].startswith(oc.EXEC_MCP + "/") for t in store.rows("file_touch"))
 
 
+def test_code_mode_interrupted_inner_call_is_not_ok(tmp_path):
+    records = oc.mcp_records()
+    stack, found = list(records), []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            found += [node["toolCalls"]] if "toolCalls" in node else []
+            stack += node.values()
+        elif isinstance(node, list):
+            stack += node
+    (inner,) = found
+    inner.append({"tool": "search", "status": "interrupted", "input": {"query": "q"}})
+    store = parse(oc.write(tmp_path, oc.MCP_SESSION, records))
+    calls = by(store, "tool_call", "call_uid")
+    got = {
+        entry["status"]: tuple(
+            calls[f"{oc.EXEC_MCP}/{n}"].get(column)
+            for column in ("outcome", "is_error", "interrupted")
+        )
+        for n, entry in enumerate(inner)
+    }
+    assert got == {
+        "completed": ("ok", False, None),
+        "error": ("error", True, None),
+        "running": (None, None, None),
+        "interrupted": ("interrupted", True, True),
+    }
+    assert calls[f"{oc.EXEC_MCP}/6"]["ended_at"] == calls[oc.EXEC_MCP]["ended_at"]
+
+
 def test_mcp_columns_survive_batch_boundaries(tmp_path):
     path = oc.write(tmp_path, oc.MCP_SESSION, oc.mcp_records())
     assert mcp_columns(parse(path, batch_lines=1)) == MCP_CALLS
