@@ -138,9 +138,11 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                                    ELSE ''
                                END
                            ELSE COALESCE(input_text, '') END AS command FROM n),
-    e AS (SELECT c.*, ah.eff_cls_exec(CASE WHEN agent = 'codex' AND tool IN ('exec_command', 'shell')
-                                           THEN 'tools.' || command
-                                           ELSE command END) AS exec_class FROM c)
+    e AS (SELECT c.*, CASE
+                 WHEN agent = 'codex' AND tool = 'write_stdin' AND args ->> 'chars' = '' THEN 'wait'
+                 ELSE ah.eff_cls_exec(CASE WHEN agent = 'codex' AND tool IN ('exec_command', 'shell')
+                                           THEN 'tools.' || command ELSE command END)
+                 END AS exec_class FROM c)
     SELECT CASE
         WHEN agent = 'pi' THEN ah.eff_pi_result(tool_name, input_text, result_json)
         WHEN agent = 'codex' THEN CASE
@@ -157,6 +159,16 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                      AND lower(command) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
                      THEN 'wait'
                 WHEN command ~ 'tools[.]sleep|setTimeout' THEN 'wait'
+                -- As in codex_cell_elapsed_wait, a literal shell call must not mask an explicit poll.
+                WHEN tool IN ('exec', 'js', 'run')
+                     AND command !~ 'wait_agent|tools[.]wait[(]'
+                     AND COALESCE(substring(command FROM 'write_stdin\(\s*\{([^}]*)\}?'), '')
+                         !~ '"?chars"?\s*:\s*""'
+                     AND EXISTS (
+                         SELECT 1 FROM regexp_matches(command,
+                             '\ytools\.exec_command\(\s*\{\s*"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"', 'g') AS m(cmd)
+                         WHERE lower(cmd[1]) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
+                     ) THEN 'wait'
                 WHEN result_json ~ 'Process exited with code -?[0-9]+|"?exit_code"?[[:space:]]*:[[:space:]]*-?[0-9]+'
                      THEN 'event' ELSE 'wait' END
             ELSE 'work' END
