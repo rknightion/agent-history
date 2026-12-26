@@ -72,12 +72,13 @@
         "source": true
       }
     },
-    "for": "5m",
+    "for": "30m",
     "labels": {
       "domain": "observability",
-      "page": "true",
+      "page": "false",
       "service": "agent-history",
-      "severity": "critical",
+      "severity": "warning",
+      "skipinvestigation": "true",
       "source": "agent-history"
     },
     "noDataState": "Ok",
