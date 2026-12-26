@@ -280,6 +280,17 @@ def since_sql(value: str | None) -> str | None:
     return f"now() - interval '{int(m.group(1))} {unit}'"
 
 
+def _psql(cmd: list[str], **options) -> subprocess.CompletedProcess[str]:
+    env = load_env()
+    try:
+        return subprocess.run(cmd, text=True, env=env, check=False, **options)
+    except FileNotFoundError:
+        sys.exit(
+            "agent-history: psql is required for this command. "
+            "In the container, use bm25-search or efficiency."
+        )
+
+
 def run(
     sql: str, variables: dict[str, str], fmt: str = "aligned", *, as_command: bool = False
 ) -> int:
@@ -294,14 +305,8 @@ def run(
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
     if as_command:
-        return subprocess.run(
-            [*cmd, "-c", sql],
-            stdin=subprocess.DEVNULL,
-            text=True,
-            env=load_env(),
-            check=False,
-        ).returncode
-    return subprocess.run(cmd, input=sql, text=True, env=load_env(), check=False).returncode
+        return _psql([*cmd, "-c", sql], stdin=subprocess.DEVNULL).returncode
+    return _psql(cmd, input=sql).returncode
 
 
 def query(sql: str, variables: dict[str, str]) -> list[dict[str, str]]:
@@ -309,9 +314,7 @@ def query(sql: str, variables: dict[str, str]) -> list[dict[str, str]]:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "--csv"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
-    proc = subprocess.run(
-        cmd, input=sql, text=True, env=load_env(), capture_output=True, check=False
-    )
+    proc = _psql(cmd, input=sql, capture_output=True)
     if proc.returncode:
         sys.exit(f"agent-history: {proc.stderr.strip()}")
     return list(csv.DictReader(io.StringIO(proc.stdout)))
