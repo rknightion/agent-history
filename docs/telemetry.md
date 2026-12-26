@@ -55,6 +55,8 @@ The catalogue collector runs its cheap sections on every refresh. The table-scan
 
 Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness. Stored counters are not reclassified when the [classification rules](search-and-sql.md#the-efficiency-classifier) change; new records use the current rules.
 
+With `[efficiency] loop_dsn` configured, each collection fetches a catalogue loop map for metric attribution. An unchanged map is checkpointed on the first collection at least 3600 seconds after its last checkpoint; a changed map is checkpointed immediately. Other state changes can also write `efficiency-state.json`, so its modification time is not a collection health check. If the catalogue fetch fails, the collector uses the last checkpoint for up to 21600 seconds from its fetch time. After that, new events have the loop label `none` until a map is available. `agent_efficiency_loop_map_age_seconds` reports the age of the map used: zero for a successful live fetch and the checkpoint age during fallback. It is absent when no map is available.
+
 ## Services
 
 Every worker has a fixed `service.name`.
