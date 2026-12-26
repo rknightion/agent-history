@@ -34,6 +34,18 @@ _POLL_STEP = re.compile(
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
 _COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 ELAPSED_WAIT_COMMAND = re.compile(r"^\s*sleep|;\s*sleep|until |while ")
+# Skip quoted text and comments. Match a double-quoted cmd after any scalar options.
+# Keep this static grammar in sync with ah.eff_result.
+_JS_CELL_STRING = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)"""
+_CODEX_CELL_COMMAND = re.compile(
+    r"\btools\.exec_command\(\s*\{\s*"
+    rf"(?:(?:{_JS_CELL_STRING}|[a-zA-Z0-9_$]+)\s*:\s*"
+    rf"(?:{_JS_CELL_STRING}|[a-zA-Z0-9_$.+-]+)\s*,\s*)*?"
+    r"""(?:cmd|"cmd"|'cmd')\s*:\s*"((?:[^"\\]|\\[\s\S])*)"(?=\s*[,}])"""
+    rf"|{_JS_CELL_STRING}|//[^\n]*|/\*[\s\S]*?\*/"
+)
+CODEX_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
+CODEX_EMPTY_CHARS = re.compile(r'"?chars"?\s*:\s*""')
 CODEX_PROCESS_EXIT = re.compile(r'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
 CODEX_WAIT_FINISHED = re.compile(r'"?timed_out"?\s*:\s*false')
 CODEX_EXEC_TOOLS = frozenset({"exec", "exec_command", "js", "run", "shell", "write_stdin"})
@@ -127,6 +139,20 @@ def codex_exec_command(arguments: Any) -> str:
     return ""
 
 
+def codex_cell_elapsed_wait(text: str) -> bool:
+    """Recognise a code cell's literal elapsed shell wait, respecting explicit poll routes."""
+    stdin = CODEX_STDIN_CALL.search(text)
+    if (
+        "wait_agent" in text
+        or "tools.wait(" in text
+        or (stdin and CODEX_EMPTY_CHARS.search(stdin.group(1)))
+    ):
+        return False
+    return any(
+        ELAPSED_WAIT_COMMAND.search(cmd.lower()) for cmd in _CODEX_CELL_COMMAND.findall(text)
+    )
+
+
 def classify_exec(text: str) -> str:
     """Classify execution text before result and timing attribution."""
     if not text or "tools." not in text and "$" not in text and len(text) < 80:
@@ -206,6 +232,8 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             return "event" if _codex_process_exited(output, result) else "wait"
         if kind:
             return kind
+        if tool == "write_stdin" and args.get("chars") == "":
+            return "event" if _codex_process_exited(output, result) else "wait"
         if tool in CODEX_EXEC_TOOLS:
             command = codex_exec_command(arguments)
             is_shell = tool in CODEX_SHELL_TOOLS
@@ -213,6 +241,7 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
             if (
                 kind == "wait"
                 and not (is_shell and ELAPSED_WAIT_COMMAND.search(command.lower()))
+                and not (tool in ("exec", "js", "run") and codex_cell_elapsed_wait(command))
                 and "tools.sleep" not in command
                 and "setTimeout" not in command
             ):

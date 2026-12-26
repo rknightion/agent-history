@@ -18,14 +18,17 @@ from typing import Any, cast
 
 from agent_history.efficiency import (
     CLAUDE_TOOL_CLASSES,
+    CODEX_EMPTY_CHARS,
     CODEX_EXEC_TOOLS,
     CODEX_PROCESS_EXIT,
     CODEX_SHELL_TOOLS,
+    CODEX_STDIN_CALL,
     CODEX_TOOL_CLASSES,
     CODEX_WAIT_FINISHED,
     ELAPSED_WAIT_COMMAND,
     classify_agy,
     classify_exec,
+    codex_cell_elapsed_wait,
     codex_exec_command,
 )
 from agent_history.loop_launch import recognize_inline
@@ -279,8 +282,6 @@ EFFICIENCY_CLAUDE_NOT_HUMAN = (
 )
 
 EFFICIENCY_TARGET_CMD = re.compile(r'"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"')
-EFFICIENCY_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
-EFFICIENCY_EMPTY_CHARS = re.compile(r'"?chars"?\s*:\s*""')
 EFFICIENCY_STDIN_SESSION = re.compile(r'"?session_id"?\s*:\s*(\d+)')
 EFFICIENCY_JS_WAIT_MS = {
     "wait_agent": re.compile(r'wait_agent\(\s*\{[^}]*?"?timeout_ms"?\s*:\s*(\d+)'),
@@ -2095,8 +2096,12 @@ class EfficiencyParser:
             )
             text = text if isinstance(text, str) else json.dumps(text)
             shell_command = codex_exec_command(text) if name in CODEX_SHELL_TOOLS else None
-            cls = classify_exec("tools." + shell_command if shell_command is not None else text)
             poll, process, yield_ms = self.codex_empty_stdin(name, text)
+            cls = (
+                "wait"
+                if name == "write_stdin" and poll
+                else classify_exec("tools." + shell_command if shell_command is not None else text)
+            )
             commands = EFFICIENCY_TARGET_CMD.findall(text)
             if shell_command:
                 start_target = efficiency_poll_target(shell_command)
@@ -2105,7 +2110,10 @@ class EfficiencyParser:
             if cls == "wait":
                 if shell_command is not None:
                     target = efficiency_poll_target(shell_command)
+                    if ELAPSED_WAIT_COMMAND.search(shell_command.lower()):
+                        rule = "sleep"
                 elif poll:
+                    # Inherit the process label, not the command's elapsed-wait rule.
                     target = self.s["procs"].get(process, "other") if process else "other"
                     request = ("write_stdin", yield_ms)
                 elif "wait_agent" in text:
@@ -2115,12 +2123,12 @@ class EfficiencyParser:
                     target = "cell"
                     request = ("cell_wait", efficiency_js_ms("cell_wait", text))
                 elif "tools.sleep" in text or "setTimeout" in text:
-                    target = "sleep"
+                    target, rule = "sleep", "sleep"
                     request = ("sleep", efficiency_js_ms("sleep", text))
                 else:
                     target = efficiency_poll_target(" ; ".join(commands))
-                if target == "sleep":
-                    rule = "sleep"
+                    if codex_cell_elapsed_wait(text):
+                        rule = "sleep"
             extra = self.codex_delivery_extra(name, text, commands)
             sites = len(EFFICIENCY_CELL_SPAWN.findall(text)) if "spawn_agent(" in text else 0
             if sites:
@@ -2156,7 +2164,7 @@ class EfficiencyParser:
             return ["=" + item for item in kinds]
         if not self.s["dprocs"] or (name != "write_stdin" and "write_stdin" not in text):
             return None
-        match = EFFICIENCY_STDIN_CALL.search(text)
+        match = CODEX_STDIN_CALL.search(text)
         if match:
             session = EFFICIENCY_STDIN_SESSION.search(match.group(1))
             process = session.group(1) if session else None
@@ -2171,8 +2179,8 @@ class EfficiencyParser:
     @staticmethod
     def codex_empty_stdin(name: str, text: str) -> tuple[bool, str | None, int | None]:
         """Return (is an empty-chars write_stdin poll, numeric process session id, yield ms)."""
-        match = EFFICIENCY_STDIN_CALL.search(text)
-        if match and EFFICIENCY_EMPTY_CHARS.search(match.group(1)):
+        match = CODEX_STDIN_CALL.search(text)
+        if match and CODEX_EMPTY_CHARS.search(match.group(1)):
             session = EFFICIENCY_STDIN_SESSION.search(match.group(1))
             yield_ms = EFFICIENCY_JS_WAIT_MS["write_stdin"].search(match.group(1))
             return (
@@ -2284,7 +2292,7 @@ class EfficiencyParser:
                 cls = classify_exec("tools." + command)
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
                 kinds = efficiency_delivery_kinds(command)
                 if kinds:
@@ -2548,7 +2556,7 @@ class EfficiencyParser:
                 )
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
             elif name == "subagent":
                 cls = "orchestrate"
@@ -2862,7 +2870,7 @@ class EfficiencyParser:
                     cls = "work"
                 if cls == "wait":
                     target = efficiency_poll_target(command)
-                    if target == "sleep":
+                    if ELAPSED_WAIT_COMMAND.search(command.lower()):
                         rule = "sleep"
                 kinds = efficiency_delivery_kinds(command)
                 if kinds:
