@@ -404,7 +404,9 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
     # A root and its continuation may arrive together with either source order.
     for root_id in roots:
         _link_relaunch(conn, root_id)
+    _retract_superseded_prepared_runs(conn)
     _bind_run_executors(conn, roots)
+    found += _tag_prepared_runs(conn, roots)
     found += _tag_batches(conn, roots)
     return {"loop_roots": len(roots), "launches": found}
 
@@ -2199,6 +2201,130 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
             "UPDATE ah.session SET loop_link_method = 'plan' WHERE id = %s AND loop_run_id = %s", (planner, loop_id)
         )
         conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (session_id,))
+
+
+# The operator's launch line for a run: "Run protocol v5.5: read ..., then ... in codex/run-<date>-<n>/."
+_RUN_PROMPT = re.compile(r"\s*Run protocol (v[0-9]+(?:\.[0-9]+)?):")
+_RUN_FOLDER = re.compile(r"(?<![\w.-])codex/(run-[0-9]{8}-[1-9][0-9]{0,3})(?![\w-])")
+
+PREPARED_READS_SQL = """
+    SELECT x.id, x.agent || '/' || x.session_uid || '/' || x.agent_id, x.cwd, x.last_event_at,
+           p.text, i.io_uid, i.input_text, i.ts
+    FROM ah.session x
+    JOIN LATERAL (SELECT m.text, m.ts FROM ah.message m
+                  WHERE m.session_id = x.id AND m.message_class = 'human_prompt'
+                    AND m.text ~ '^\\s*Run protocol v[0-9]'
+                  ORDER BY m.ts, m.id LIMIT 1) p ON true
+    JOIN ah.tool_io i ON i.session_id = x.id AND i.ts >= p.ts AND lower(i.tool_name) IN ('read','read_file')
+         AND position('AUTHORITY.md' in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
+    JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
+         AND t.outcome = 'ok' AND t.ended_at IS NOT NULL
+    WHERE x.id = ANY(%s) AND NOT x.is_stub AND NOT COALESCE(x.is_subagent, false)
+      AND (x.root_session_id IS NULL OR x.root_session_id = x.id)
+      AND EXISTS (SELECT 1 FROM ah.session k WHERE k.root_session_id = x.id AND k.id <> x.id AND k.is_subagent
+                  AND k.first_event_at >= i.ts)
+    ORDER BY x.first_event_at, x.id, i.ts, i.id
+"""
+
+
+def _tag_prepared_runs(conn: psycopg.Connection, roots: list[int]) -> int:
+    """Runs whose folder no recorded write created: a planner's shell heredoc, or a file made by hand.
+
+    The root's own transcript must show all of it: an operator launch prompt that names one run folder,
+    a completed read of that folder's AUTHORITY.md, then lanes. The collected copies of that file only
+    confirm its header and the prompt's protocol. A run with a recorded write always wins.
+    """
+    found = 0
+    tagged: set[int] = set()
+    for root_id, root_key, cwd, root_last, prompt, io_uid, raw, ts in conn.execute(
+        PREPARED_READS_SQL, (roots,)
+    ).fetchall():
+        launch = _RUN_PROMPT.match(prompt)
+        named = set(_RUN_FOLDER.findall(prompt))
+        # A coordinator attaches to another session's run; its prompt names the coordinator protocol.
+        if root_id in tagged or not launch or len(named) != 1 or "run-coordinator" in prompt:
+            continue
+        authority = _read_path(raw, cwd)
+        place = loop_identity_run.document(authority)
+        if not authority or not place or place[2] != "authority" or place[1] not in named:
+            continue
+        protocol = launch[1]
+        copies = conn.execute(
+            "SELECT line1, protocol FROM ah.loop_run_metadata WHERE kind = 'authority' AND path = %s", (authority,)
+        ).fetchall()
+        if (
+            protocol not in loop_identity_run.RUN_PROTOCOLS
+            or not copies
+            or any(p != protocol or not loop_identity_run.qualified("authority", place[1], line) for line, p in copies)
+        ):
+            continue
+        uid = f"{root_key}:{io_uid}"
+        if conn.execute(
+            "SELECT 1 FROM ah.loop_run WHERE mode = %s AND launch_uid <> %s AND (goal_path = %s "
+            "OR (root_session_id = %s AND split_part(goal_path, '/', -2) = %s)) LIMIT 1",
+            (loop_identity_run.MODE, uid, authority, root_id, place[1]),
+        ).fetchone():
+            continue
+        next_ts = _one_row(
+            conn.execute(
+                "SELECT min(launch_ts) FROM ah.loop_run WHERE mode = %s AND root_session_id = %s AND launch_ts > %s",
+                (loop_identity_run.MODE, root_id, ts),
+            )
+        )[0]
+        end_ts, evidence = (next_ts, "next_launch") if next_ts is not None else (root_last, "root_last_event")
+        loop_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, naming, mode, report_path, "
+                "goal_path, launch_ts, end_ts, end_evidence, protocol) "
+                "VALUES (%s,%s,'resolved',%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (launch_uid) DO UPDATE SET end_ts = EXCLUDED.end_ts, "
+                "end_evidence = EXCLUDED.end_evidence, protocol = EXCLUDED.protocol RETURNING id",
+                (
+                    uid,
+                    root_id,
+                    PurePosixPath(authority).parent.parent.parent.name,
+                    loop_identity_run.MODE,
+                    loop_identity_run.MODE,
+                    loop_identity_run.closeout_path(authority),
+                    authority,
+                    ts,
+                    end_ts,
+                    evidence,
+                    protocol,
+                ),
+            )
+        )[0]
+        _tag_tree(conn, loop_id, root_id, ts, next_ts)
+        tagged.add(root_id)
+        found += 1
+    return found
+
+
+def _retract_superseded_prepared_runs(conn: psycopg.Connection) -> None:
+    """Drop a run started by a read once the write that created its folder is indexed.
+
+    Its root is then bound to the written run as an ordinary handover.
+    """
+    ids = [
+        r[0]
+        for r in conn.execute(
+            """
+            SELECT l.id FROM ah.loop_run l
+            JOIN ah.session s ON s.id = l.root_session_id
+            JOIN ah.tool_io i ON i.session_id = s.id AND lower(i.tool_name) IN ('read','read_file')
+                 AND l.launch_uid = s.agent || '/' || s.session_uid || '/' || s.agent_id || ':' || i.io_uid
+            WHERE l.mode = %s AND EXISTS (
+                SELECT 1 FROM ah.loop_run w
+                WHERE w.mode = l.mode AND w.goal_path = l.goal_path AND w.id <> l.id AND w.launch_ts < l.launch_ts)
+            """,
+            (loop_identity_run.MODE,),
+        )
+    ]
+    if ids:
+        conn.execute(
+            "UPDATE ah.session SET loop_run_id = NULL, loop_link_method = NULL WHERE loop_run_id = ANY(%s)", (ids,)
+        )
+        conn.execute("DELETE FROM ah.loop_run WHERE id = ANY(%s)", (ids,))
 
 
 def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_identity_run.RunProjection]) -> list[str]:

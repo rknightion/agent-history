@@ -84,10 +84,12 @@ def lane_file(source, stem, run_id, uid, at):
     )
 
 
-def executor(source, *, reads=AUTHORITY, at=T0 + timedelta(minutes=10), lanes=3):
+def executor(
+    source, *, reads=AUTHORITY, at=T0 + timedelta(minutes=10), lanes=3, prompt="Run the plan."
+):
     paths = [reads] if isinstance(reads, str) else list(reads)
     stem = f"2026-10-04T09-10-00Z_{EXECUTOR}"
-    records = [stamp(header(EXECUTOR), at), stamp(message("ask", "user", "Run the plan."), at)]
+    records = [stamp(header(EXECUTOR), at), stamp(message("ask", "user", prompt), at)]
     records += codemode("rd", at + timedelta(seconds=5), [("read", {"path": p}) for p in paths])
     records.append(
         stamp(
@@ -367,3 +369,85 @@ def test_a_handed_over_run_does_not_keep_the_planners_next_run_as_its_end(clean,
         (AUTHORITY,),
     ).fetchone()
     assert status[0] != "finished"
+
+
+LAUNCH = f"Run protocol v5: read run.md and run-pi.md, then clear the queue in codex/{RUN}/."
+
+
+def collected(db, *, line1=f"# Authority: project {RUN}", protocol="v5", machine="machine-a"):
+    db.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,protocol) "
+        "VALUES (%s,%s,'authority',%s,%s,%s,'example/project',%s)",
+        (machine, AUTHORITY, "a" * 64, line1, T0, protocol),
+    )
+    db.commit()
+
+
+def test_a_root_launched_on_a_folder_no_write_created_starts_the_run(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    ((run_id, root, launch_uid, protocol),) = run_state(clean)
+    assert root == session_id(clean, EXECUTOR) and protocol == "v5"
+    assert clean.execute(
+        "SELECT l.goal_path, l.end_evidence, r.repo, r.loop, r.lanes_total "
+        "FROM ah.loop_run l JOIN ah.loops r USING (launch_uid)"
+    ).fetchall() == [(AUTHORITY, "root_last_event", "example/project", RUN, 3)]
+    # a further pass keeps the same row
+    clean.execute("INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (root,))
+    refresh(clean)
+    assert run_state(clean) == [(run_id, root, launch_uid, "v5")]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Run the plan.",
+        f"Coordinate the run in codex/{RUN}/.",
+        LAUNCH + " Follow run-coordinator.md.",
+        LAUNCH + " Carry on from codex/run-20261122-1/.",
+        LAUNCH.replace(RUN, RUN + "2"),
+        LAUNCH.replace("v5:", "v5.5:"),
+    ],
+)
+def test_a_reader_whose_prompt_does_not_launch_the_folder_starts_no_run(clean, tmp_path, prompt):
+    collected(clean)
+    executor(tmp_path, prompt=prompt)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+@pytest.mark.parametrize("lanes,copies", [(0, [{}]), (3, []), (3, [{"line1": None}])])
+def test_a_prepared_run_needs_lanes_and_a_qualified_collected_copy(clean, tmp_path, lanes, copies):
+    for copy in copies:
+        collected(clean, **copy)
+    executor(tmp_path, prompt=LAUNCH, lanes=lanes)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+def test_a_disagreeing_machine_copy_starts_no_run(clean, tmp_path):
+    collected(clean)
+    collected(clean, machine="machine-b", protocol="v5.5")
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
+
+
+def test_the_recorded_write_takes_over_a_prepared_run_when_it_arrives_late(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    ((run_id, root, launch_uid, _),) = run_state(clean)
+    planner = session_id(clean, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    assert root == session_id(clean, EXECUTOR) and "aaaaaaaa-aaaa" in launch_uid
+    links = dict(
+        clean.execute(
+            "SELECT id, loop_link_method FROM ah.session WHERE loop_run_id = %s", (run_id,)
+        )
+    )
+    assert links.pop(planner) == "plan" and links.pop(root) == "launch"
+    assert list(links.values()) == ["lineage"] * 3
+    assert clean.execute("SELECT count(*), max(lanes_total) FROM ah.loops").fetchone() == (1, 3)

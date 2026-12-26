@@ -1155,7 +1155,7 @@ NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` 
 `parked_count` of its `## Landed` and `## Parked` headings, counted exactly as for a v3 closeout
 (a `- #<n> <title>` line is one entry). No other file of the folder is read.
 
-A run of this dialect is recognised from the root's own transcript, never from a collected file.
+A run of this dialect is recognised from the root's own transcript, never from a collected file alone.
 Its root is the top-level session whose complete successful structured write (`Write`/`write`,
 `apply_patch` Add File or executed FileChange add) creates an exact `AUTHORITY.md` path of a run
 folder with the qualified first line and a supported protocol. Edits, shell text, a subagent's write (also
@@ -1188,6 +1188,16 @@ different named harness. Without a declaration, only a pi reader can take over. 
 and a same-harness handover require the planner to have no lane during execution. The run keeps
 its `launch_uid` and `launch_ts`. The planner's link becomes `plan`. For the new root, a verified
 closeout or next launch bounds lane starts, whichever comes first.
+
+A folder can also be prepared without any recorded write, for example from a shell heredoc. Shell text is
+still never read. Such a run starts at its root's first completed structured read of the exact
+`AUTHORITY.md` path, and only when that top-level session's first `Run protocol <version>:` human prompt
+came earlier, names exactly one run folder and not the coordinator protocol, lanes started after the
+read, and every collected copy of the file has the qualified line 1 and the prompt's protocol. With no
+collected copy there is no run yet. A run on the same path, or one of the same folder name on the same
+root, takes precedence. When the write that created the folder is indexed later, the read's row is
+removed and the root takes over the written run as above. Migration `090_requeue_prepared_runs.sql` queues
+retained unlinked roots with such a prompt once.
 
 A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
 and profile. Its first human or queued prompt must name its own task ID and the exact run folder.
