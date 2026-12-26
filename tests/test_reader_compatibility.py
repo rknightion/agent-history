@@ -51,6 +51,22 @@ def test_reader_search_keeps_arguments_and_psql_output(monkeypatch, capsys, tmp_
     assert kwargs["env"]["PGDATABASE"] == "synthetic"
 
 
+def test_missing_psql_explains_container_options(monkeypatch, tmp_path):
+    import pytest
+
+    from agent_history import reader
+
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", "dbname=synthetic")
+    monkeypatch.delenv("PGSERVICE", raising=False)
+    monkeypatch.setattr(reader, "PSQL", str(tmp_path / "missing-psql"))
+    for execute in (reader.run, reader.query):
+        with pytest.raises(SystemExit) as error:
+            execute("SELECT 1", {})
+        message = str(error.value)
+        assert len(message.splitlines()) == 1
+        assert all(word in message for word in ("psql", "bm25-search", "efficiency"))
+
+
 def test_reader_dsn_uses_libpq_environment_not_process_arguments(monkeypatch):
     from psycopg.conninfo import make_conninfo
 
