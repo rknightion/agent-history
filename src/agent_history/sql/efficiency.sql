@@ -165,8 +165,16 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
                      AND COALESCE(substring(command FROM 'write_stdin\(\s*\{([^}]*)\}?'), '')
                          !~ '"?chars"?\s*:\s*""'
                      AND EXISTS (
-                         SELECT 1 FROM regexp_matches(command,
-                             '\ytools\.exec_command\(\s*\{\s*"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"', 'g') AS m(cmd)
+                         SELECT 1
+                         FROM (VALUES (
+                             $js$(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)$js$
+                         )) AS token(quoted)
+                         CROSS JOIN LATERAL regexp_matches(command,
+                             $js$\ytools\.exec_command\(\s*\{\s*(?:(?:$js$ || token.quoted
+                             || $js$|[a-zA-Z0-9_$]+)\s*:\s*(?:$js$ || token.quoted
+                             || $js$|[a-zA-Z0-9_$.+-]+)\s*,\s*)*?$js$
+                             || $js$(?:cmd|"cmd"|'cmd')\s*:\s*"((?:[^"\\]|\\[\s\S])*)"(?=\s*[,}])|$js$
+                             || token.quoted || $js$|//[^\n]*|/\*[\s\S]*?\*/$js$, 'g') AS m(cmd)
                          WHERE lower(cmd[1]) ~ '^[[:space:]]*sleep|;[[:space:]]*sleep|until |while '
                      ) THEN 'wait'
                 WHEN result_json ~ 'Process exited with code -?[0-9]+|"?exit_code"?[[:space:]]*:[[:space:]]*-?[0-9]+'

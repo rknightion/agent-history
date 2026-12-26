@@ -34,9 +34,15 @@ _POLL_STEP = re.compile(
 _CLOCK = re.compile(r"\s*const r\s*=\s*await tools\.clock__curr_time\(\{\}\);\s*text\(r\)\s*")
 _COMMAND = re.compile(r'cmd:\s*"((?:[^"\\]|\\.)*)"')
 ELAPSED_WAIT_COMMAND = re.compile(r"^\s*sleep|;\s*sleep|until |while ")
-# Match a literal cmd in a code-cell shell call, not an unrelated cmd property.
+# Skip quoted text and comments. Match a double-quoted cmd after any scalar options.
+# Keep this static grammar in sync with ah.eff_result.
+_JS_CELL_STRING = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)"""
 _CODEX_CELL_COMMAND = re.compile(
-    r'\btools\.exec_command\(\s*\{\s*"?cmd"?\s*:\s*"((?:[^"\\]|\\.)*)"'
+    r"\btools\.exec_command\(\s*\{\s*"
+    rf"(?:(?:{_JS_CELL_STRING}|[a-zA-Z0-9_$]+)\s*:\s*"
+    rf"(?:{_JS_CELL_STRING}|[a-zA-Z0-9_$.+-]+)\s*,\s*)*?"
+    r"""(?:cmd|"cmd"|'cmd')\s*:\s*"((?:[^"\\]|\\[\s\S])*)"(?=\s*[,}])"""
+    rf"|{_JS_CELL_STRING}|//[^\n]*|/\*[\s\S]*?\*/"
 )
 CODEX_STDIN_CALL = re.compile(r"write_stdin\(\s*\{([^}]*)\}?")
 CODEX_EMPTY_CHARS = re.compile(r'"?chars"?\s*:\s*""')
