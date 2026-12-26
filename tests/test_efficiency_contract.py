@@ -449,6 +449,74 @@ def test_codex_wait_parity_embedded_elapsed_command(eff: Harness):
     assert classify_tool_result("codex", "exec", watch, result) == "event"
 
 
+@pytest.mark.parametrize("embedded", [False, True], ids=["cli", "cell"])
+def test_codex_wait_command_order(eff: Harness, embedded: bool):
+    b = eff.baseline + 500
+    calls = [codex_meta(b, "command-order")]
+    command = "sleep 1 && gh run view 7"
+    result = {"exit_code": 0}
+    verifier_calls = []
+    for i, args in enumerate(
+        (
+            {"cmd": command, "yield_time_ms": 1000, "workdir": "/synthetic/work"},
+            {"yield_time_ms": 1000, "workdir": "/synthetic/work", "cmd": command},
+        )
+    ):
+        t = b + 3 * i + 1
+        call_id = f"c{i}"
+        if embedded:
+            code = f"const r = await tools.exec_command({json.dumps(args)}); text(r);"
+            calls.extend([exec_js(t, call_id, code), js_out(t + 1, call_id, result)])
+            verifier_calls.append(("exec", code))
+        else:
+            calls.extend(
+                [
+                    codex(
+                        t,
+                        "response_item",
+                        {
+                            "type": "function_call",
+                            "name": "exec_command",
+                            "call_id": call_id,
+                            "arguments": json.dumps(args),
+                        },
+                    ),
+                    fn_out(t + 1, call_id, exited(0)),
+                ]
+            )
+            verifier_calls.append(("exec_command", json.dumps(args)))
+        calls.append(record(t + 2))
+    eff.codex_file("rollout-command-order.jsonl", calls)
+    got = wait_results(eff.collect(eff.now))
+    assert got["polls"] == {("ci", "timed_out"): 2}
+    assert got["calls"] == {"wait": 2}
+    for name, arguments in verifier_calls:
+        assert classify_tool_result("codex", name, arguments, result) == "wait"
+
+
+def test_codex_wait_command_order_ignores_unrelated_strings(eff: Harness):
+    b = eff.baseline + 500
+    code = (
+        """const note = 'tools.exec_command({cmd: "sleep 1"})'; """
+        r'const r = await tools.exec_command({workdir: "/synthetic, cmd: \"sleep 1\"", '
+        'cmd: "gh run watch 7"}); text(r);'
+    )
+    result = {"exit_code": 0}
+    eff.codex_file(
+        "rollout-unrelated-command.jsonl",
+        [
+            codex_meta(b, "unrelated-command"),
+            exec_js(b + 1, "c1", code),
+            js_out(b + 2, "c1", result),
+            record(b + 3),
+        ],
+    )
+    got = wait_results(eff.collect(eff.now))
+    assert got["polls"] == {("ci", "event"): 1}
+    assert got["calls"] == {"event": 1}
+    assert classify_tool_result("codex", "exec", code, result) == "event"
+
+
 def test_codex_wait_parity_short_stdin_poll(eff: Harness):
     b = eff.baseline + 500
     eff.codex_file(

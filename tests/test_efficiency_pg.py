@@ -49,6 +49,35 @@ from agent_history.efficiency import classify_tool_result  # noqa: E402
             'const r = await tools.exec_command({cmd: "gh run watch 7"}); text(r);',
             {"exit_code": 0},
         ),
+        (
+            "codex",
+            "exec",
+            (
+                'await tools.exec_command({yield_time_ms: 1000, workdir: "/synthetic/work", '
+                'cmd: "sleep 1 && gh run view 7"});'
+            ),
+            {"exit_code": 0},
+        ),
+        (
+            "codex",
+            "exec",
+            (
+                """const note = 'tools.exec_command({cmd: "sleep 1"})'; """
+                r'const r = await tools.exec_command({workdir: "/synthetic, cmd: \"sleep 1\"", '
+                'cmd: "gh run watch 7"}); text(r);'
+            ),
+            {"exit_code": 0},
+        ),
+        (
+            "codex",
+            "exec_command",
+            {
+                "yield_time_ms": 1000,
+                "workdir": "/synthetic/work",
+                "cmd": "sleep 1 && gh run view 7",
+            },
+            {"exit_code": 0},
+        ),
         ("codex", "functions.write_stdin", {"session_id": 7, "chars": ""}, {"exit_code": 0}),
         ("codex", "functions.write_stdin", {"session_id": 7, "chars": ""}, {"session_id": 7}),
         ("codex", "functions.write_stdin", {"session_id": 7, "chars": "x"}, {"exit_code": 0}),
