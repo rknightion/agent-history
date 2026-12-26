@@ -4,6 +4,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -523,6 +524,67 @@ def test_transcript_sources_match_legacy_plus_opt_in_workflow_agents(tmp_path: P
     assert tracked(workflow_transcripts=False) == 3
     with pytest.raises(ConfigError, match="workflow_transcripts must be true or false"):
         parse_config({"efficiency": {"workflow_transcripts": "yes"}})
+
+
+@pytest.fixture
+def loop_catalogue(tmp_path, monkeypatch):
+    from agent_history.efficiency import parser as rules
+
+    config = parse_config(
+        {
+            "sources": {"pi-local": str(tmp_path / "pi")},
+            "efficiency": {"loop_dsn": "synthetic"},
+        }
+    )
+    members = [("pi", "lane", "", "project", None, "loop", 1, 100)]
+    connect = MagicMock()
+    db = connect.return_value.__enter__.return_value
+    db.execute.side_effect = lambda sql: MagicMock(
+        fetchall=lambda: members if sql == rules.LOOP_MEMBERS_SQL else []
+    )
+    monkeypatch.setattr("agent_history.metrics.efficiency.telemetry.db_connect", connect)
+    return config, members, connect
+
+
+def test_recent_loop_map_preserves_state_file(tmp_path, monkeypatch, loop_catalogue):
+    config, members, _ = loop_catalogue
+    now = 100_000
+    monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now)
+    collector = EfficiencyCollector(config, tmp_path)
+    assert value(collector.collect(), "agent_efficiency_loop_map_loops") == 1
+    path = tmp_path / "efficiency-state.json"
+    os.utime(path, (now, now))
+    now += 60
+    families = collector.collect()
+    assert not collector.section_health["loops"][1]
+    assert value(families, "agent_efficiency_loop_map_age_seconds") == 0
+    assert path.stat().st_mtime == now - 60
+
+    members.clear()
+    now += 60
+    collector.collect()
+    cached = json.loads(path.read_text())["loop_map"]
+    assert cached["members"] == {}
+    assert cached["fetched"] == now
+
+
+def test_loop_map_fallback_after_a_day_of_matching_fetches(tmp_path, monkeypatch, loop_catalogue):
+    config, _, connect = loop_catalogue
+    now = 100_000
+    monkeypatch.setattr("agent_history.metrics.efficiency.time.time", lambda: now)
+    collector = EfficiencyCollector(config, tmp_path)
+    for _ in range(25):
+        assert value(collector.collect(), "agent_efficiency_loop_map_loops") == 1
+        now += 3600
+
+    connect.side_effect = OSError("catalogue unavailable")
+    restarted = EfficiencyCollector(config, tmp_path)
+    families = restarted.collect()
+    assert restarted.section_health["loops"][1]
+    assert value(families, "agent_efficiency_loop_map_loops") == 1
+    assert value(families, "agent_efficiency_loop_map_age_seconds") == 3600
+    now += 6 * 3600
+    assert value(restarted.collect(), "agent_efficiency_loop_map_loops") == 0
 
 
 def test_unchanged_efficiency_state_is_not_rewritten(tmp_path: Path, monkeypatch):

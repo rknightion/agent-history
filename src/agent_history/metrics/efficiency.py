@@ -57,13 +57,16 @@ class _Series:
         )
 
 
-def _save(path: Path, state: dict) -> None:
+def _serialise(state: dict) -> str:
+    return json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n"
+
+
+def _save(path: Path, state: dict | str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, sort_keys=True, separators=(",", ":"))
-            handle.write("\n")
+            handle.write(state if isinstance(state, str) else _serialise(state))
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temporary, 0o600)
@@ -175,13 +178,7 @@ class EfficiencyCollector:
     def collect(self) -> tuple[Family, ...]:
         now = time.time()
         path = self.state_dir / "efficiency-state.json"
-        existed = path.is_file()
-        state = rules.read_efficiency_state(path, self.config.efficiency.baseline_ts)
-        before = (
-            json.dumps(state, sort_keys=True, separators=(",", ":"))
-            if existed and "retired_loops" in state
-            else None
-        )
+        state, before = rules.efficiency_state_snapshot(path, self.config.efficiency.baseline_ts)
         sources = self.inventory()
         retired = rules.efficiency_prune_loops(state, now)
         fresh_loop_map = None
@@ -279,9 +276,9 @@ class EfficiencyCollector:
             for metric, loops in retired.items()
             if loops - state["loops"].keys()
         }
-        after = json.dumps(state, sort_keys=True, separators=(",", ":"))
+        after = _serialise(state)
         if after != before:
-            _save(path, state)
+            _save(path, after)
         rendered = _Series()
         rules.efficiency_emit(rendered, state, now, run)
         labels = {
