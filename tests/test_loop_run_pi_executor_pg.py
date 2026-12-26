@@ -1,5 +1,6 @@
 """A run planned in one session and run by a pi root, and a pi root's codemode writes (protocol v5)."""
 
+import json
 import os
 from datetime import timedelta
 
@@ -440,6 +441,37 @@ def test_a_copy_collected_after_the_transcript_still_starts_the_run(clean, tmp_p
     # unchanged headers queue nothing further
     assert load.post_passes(clean)["dirty_sessions"] == 0
     clean.commit()
+
+
+def test_the_roots_own_late_write_keeps_its_root_and_lanes(clean, tmp_path):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    path = next((tmp_path / "sessions" / "synthetic").glob(f"*_{EXECUTOR}.jsonl"))
+    records = path.read_text().splitlines()
+    own = tool_write("own", T0 + timedelta(minutes=10, seconds=2), AUTHORITY, AUTHORITY_BODY)
+    path.write_text("\n".join(records[:2] + [json.dumps(r) for r in own] + records[2:]) + "\n")
+
+    def write_outcome(outcome):
+        clean.execute("UPDATE ah.tool_call SET outcome = %s WHERE tool_name = 'write'", (outcome,))
+        clean.execute(
+            "INSERT INTO ah.dirty_session SELECT id FROM ah.session WHERE session_uid = %s "
+            "ON CONFLICT DO NOTHING",
+            (EXECUTOR,),
+        )
+        refresh(clean)
+
+    refresh(clean, tmp_path)
+    clean.execute("UPDATE ah.session SET loop_run_id = NULL, loop_link_method = NULL")
+    clean.execute("DELETE FROM ah.loop_run")
+    write_outcome("error")  # the write is not evidence yet, so the read starts the run
+    ((_, root, read_uid, _),) = run_state(clean)
+    write_outcome("ok")
+    ((run_id, same_root, write_uid, _),) = run_state(clean)
+    assert same_root == root == session_id(clean, EXECUTOR) and write_uid != read_uid
+    assert clean.execute(
+        "SELECT count(*) FILTER (WHERE id = %s), count(*) FROM ah.session WHERE loop_run_id = %s",
+        (root, run_id),
+    ).fetchone() == (1, 4)
 
 
 @pytest.mark.parametrize("copy", [{"protocol": "v5.5"}, {"line1": None}])

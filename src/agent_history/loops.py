@@ -404,7 +404,9 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
     # A root and its continuation may arrive together with either source order.
     for root_id in roots:
         _link_relaunch(conn, root_id)
-    _retract_prepared_runs(conn)
+    # The written run of the same root was tagged while its sessions still belonged to the withdrawn one.
+    for root_id in _retract_prepared_runs(conn):
+        _tag_root(conn, root_id)
     _bind_run_executors(conn, roots)
     found += _tag_prepared_runs(conn, roots)
     found += _tag_batches(conn, roots)
@@ -2354,25 +2356,29 @@ def _tag_prepared_runs(conn: psycopg.Connection, roots: list[int]) -> int:
     return found
 
 
-def _retract_prepared_runs(conn: psycopg.Connection) -> None:
+def _retract_prepared_runs(conn: psycopg.Connection) -> list[int]:
     """Drop a run started by a read once a collected copy contradicts it or its folder's write is indexed.
+
+    Returns the roots of the dropped runs.
 
     After a late write its root is then bound to the written run as an ordinary handover.
     """
-    ids = [
-        loop_id
-        for loop_id, authority, protocol, written in conn.execute(
-            f"SELECT p.id, p.goal_path, p.protocol, EXISTS (SELECT 1 FROM ah.loop_run w WHERE w.mode = 'run' "
+    dropped = [
+        (loop_id, root_id)
+        for loop_id, root_id, authority, protocol, written in conn.execute(
+            f"SELECT p.id, p.root_session_id, p.goal_path, p.protocol, EXISTS (SELECT 1 FROM ah.loop_run w WHERE w.mode = 'run' "
             f"AND w.goal_path = p.goal_path AND w.id <> p.id AND w.launch_ts < p.launch_ts) "
             f"FROM ({PREPARED_RUNS_SQL}) p"
         ).fetchall()
         if written or _authority_copies_agree(conn, authority, protocol) is False
     ]
+    ids = [loop_id for loop_id, _ in dropped]
     if ids:
         conn.execute(
             "UPDATE ah.session SET loop_run_id = NULL, loop_link_method = NULL WHERE loop_run_id = ANY(%s)", (ids,)
         )
         conn.execute("DELETE FROM ah.loop_run WHERE id = ANY(%s)", (ids,))
+    return sorted({root_id for _, root_id in dropped})
 
 
 def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_identity_run.RunProjection]) -> list[str]:
