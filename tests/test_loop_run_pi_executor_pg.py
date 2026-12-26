@@ -432,6 +432,7 @@ def test_a_copy_collected_after_the_transcript_still_starts_the_run(clean, tmp_p
     executor(tmp_path, prompt=LAUNCH)
     refresh(clean, tmp_path)
     assert run_state(clean) == []
+    clean.execute("UPDATE ah.session SET last_event_at = now() WHERE session_uid = %s", (EXECUTOR,))
     collected(clean)
     refresh(clean)  # no session changed since the last pass
     ((_, root, _, _),) = run_state(clean)
@@ -439,6 +440,36 @@ def test_a_copy_collected_after_the_transcript_still_starts_the_run(clean, tmp_p
     # unchanged headers queue nothing further
     assert load.post_passes(clean)["dirty_sessions"] == 0
     clean.commit()
+
+
+@pytest.mark.parametrize("copy", [{"protocol": "v5.5"}, {"line1": None}])
+def test_a_later_contradicting_copy_withdraws_the_run(clean, tmp_path, copy):
+    collected(clean)
+    executor(tmp_path, prompt=LAUNCH)
+    refresh(clean, tmp_path)
+    assert len(run_state(clean)) == 1
+    collected(clean, machine="machine-b", **copy)
+    refresh(clean)
+    assert run_state(clean) == []
+    assert clean.execute(
+        "SELECT (SELECT count(*) FROM ah.session WHERE loop_run_id IS NOT NULL), "
+        "(SELECT count(*) FROM ah.lane), (SELECT count(*) FROM ah.loops)"
+    ).fetchone() == (0, 0, 0)
+
+
+def test_a_lane_started_while_the_read_was_running_does_not_count(clean, tmp_path):
+    collected(clean)
+    # The read is called 5 seconds after the session starts and completes 1 second later.
+    executor(tmp_path, prompt=LAUNCH, lanes=0)
+    lane_file(
+        tmp_path,
+        f"2026-10-04T09-10-00Z_{EXECUTOR}",
+        "5f000000-0000-4000-8000-0000000000bb",
+        "1a000000-0000-4000-8000-0000000000bb",
+        T0 + timedelta(minutes=10, seconds=5, milliseconds=500),
+    )
+    refresh(clean, tmp_path)
+    assert run_state(clean) == []
 
 
 def test_a_disagreeing_machine_copy_starts_no_run(clean, tmp_path):

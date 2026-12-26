@@ -1193,12 +1193,13 @@ A folder can also be prepared without any recorded write, for example from a she
 still never read. Such a run starts at its root's first completed structured read of the exact
 `AUTHORITY.md` path, and only when that top-level session's first `Run protocol <version>:` human prompt
 came earlier, names exactly one run folder and not the coordinator protocol, lanes started after the
-read, and every collected copy of the file has the qualified line 1 and the prompt's protocol. With no
+read completed, and every collected copy of the file has the qualified line 1 and the prompt's protocol. With no
 collected copy there is no run yet. A run on the same path, or one of the same folder name on the same
 root, takes precedence. When the write that created the folder is indexed later, the read's row is
 removed and the root takes over the written run as above. A pass that finds the collected `AUTHORITY.md`
-headers changed, or has no record of them, revisits every unlinked top-level session with such a prompt, so
-a copy collected after the transcript still starts the run.
+headers changed, or has no record of them, revisits every unlinked top-level session with such a prompt (after the first pass, those active in the last seven days), so
+a copy collected after the transcript still starts the run, and removes a run of this kind that a collected
+copy now contradicts.
 
 A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
 and profile. Its first human or queued prompt must name its own task ID and the exact run folder.
