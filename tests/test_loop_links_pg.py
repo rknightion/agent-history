@@ -302,6 +302,24 @@ def test_captured_relative_report_uses_launch_file_base_not_session_cwd(conn, tm
     )
 
 
+def test_late_pi_artifact_links_without_dirty_transcripts(conn, tmp_path):
+    base, _ = fixture(tmp_path, direct_child=False)
+    artifact = next((base / "subagent-artifacts").glob("*.jsonl"))
+    held = artifact.rename(tmp_path / "held")
+    refresh(conn, tmp_path)
+    assert conn.execute("SELECT count(*) FROM ah.subagent_spawn").fetchone() == (0,)
+    assert conn.execute("SELECT count(*) FROM ah.dirty_session").fetchone() == (0,)
+    held.rename(artifact)
+    assert refresh(conn, tmp_path).files_parsed == 1
+    assert conn.execute(
+        "SELECT p.session_uid, c.session_uid, c.agent_type FROM ah.subagent_spawn s "
+        "JOIN ah.session p ON p.id=s.parent_session_id "
+        "JOIN ah.session c ON c.id=s.child_session_id WHERE s.workflow_id=%s",
+        (RUN,),
+    ).fetchall() == [(ROOT, CHILD, "lane-worker-low")]
+    assert load.post_passes(conn)["dirty_sessions"] == 0
+
+
 def test_artifact_upgrade_repairs_retained_low_roles_without_content_rebuild(conn, tmp_path):
     fixture(tmp_path, direct_child=False)
     refresh(conn, tmp_path)

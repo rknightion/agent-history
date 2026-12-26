@@ -1513,18 +1513,11 @@ LINK_SQL: list[LiteralString] = [
     # only in the real child session, so this is an exact link even when notifications truncate
     # the child path. A run mapping to multiple children or conflicting agent files is ignored.
     """
-    WITH matched AS (
-        SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type
-        FROM ah.pi_run_response e JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
-        JOIN ah.session c ON c.id = l.session_id AND c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
-        GROUP BY e.run_id
-        HAVING count(DISTINCT l.session_id) = 1 AND count(DISTINCT e.agent_type) <= 1
-    )
     UPDATE ah.subagent_spawn s SET child_session_id = m.child_id,
            requested_type = COALESCE(s.requested_type, m.agent_type),
            requested_type_source = CASE WHEN s.requested_type IS NULL AND m.agent_type IS NOT NULL
                                         THEN 'explicit' ELSE s.requested_type_source END
-    FROM matched m JOIN ah.session c ON c.id = m.child_id
+    FROM pi_pending_match m JOIN ah.session c ON c.id = m.child_id
     WHERE s.agent = 'pi' AND s.parent_session_id = c.parent_session_id
       AND (s.workflow_id = m.run_id OR s.spawn_uid = m.run_id)
       AND (s.child_session_id IS NULL OR s.child_session_id = m.child_id)
@@ -1535,22 +1528,13 @@ LINK_SQL: list[LiteralString] = [
     # the parent JSONL. Preserve that evidence as one spawn keyed by the recorded run id, with no
     # invented launch timestamp; direct launch rows above always win when present.
     """
-    WITH matched AS (
-        SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type,
-               (array_agg(e.source_id ORDER BY e.source_id, e.byte_offset))[1] AS source_id,
-               (array_agg(e.byte_offset ORDER BY e.source_id, e.byte_offset))[1] AS byte_offset
-        FROM ah.pi_run_response e JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
-        JOIN ah.session c ON c.id = l.session_id AND c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
-        GROUP BY e.run_id
-        HAVING count(DISTINCT l.session_id) = 1 AND count(DISTINCT e.agent_type) <= 1
-    )
     INSERT INTO ah.subagent_spawn (agent, spawn_uid, parent_session_id, child_session_id,
                                    requested_type, requested_type_source, workflow_id,
                                    launch_status, source_id, byte_offset)
     SELECT 'pi', m.run_id, c.parent_session_id, m.child_id, m.agent_type,
            CASE WHEN m.agent_type IS NOT NULL THEN 'explicit' END, m.run_id,
-           'launched', m.source_id, m.byte_offset
-    FROM matched m JOIN ah.session c ON c.id = m.child_id
+           'launched', m.origin[1], m.origin[2]
+    FROM pi_pending_match m JOIN ah.session c ON c.id = m.child_id
     WHERE c.parent_session_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
           AND s.parent_session_id = c.parent_session_id
@@ -2089,22 +2073,57 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
             structure.prepare_errors(conn)
         with telemetry.operation("postpass.repl_context_backfill"):
             result["repl_context_backfill"] = _backfill_repl_context(conn)
+        # Repair historical loop/lane projections in bounded transactional batches.
+        with telemetry.operation("postpass.loops_backfill"):
+            loops.enqueue_backfill(conn)
+        with telemetry.operation("postpass.loops_retract_relaunches"):
+            loops.retract_unproven_relaunches(conn)
+        # Retract disproven relaunch projections before resolving physical lineage; valid
+        # relaunch roots retain their existing orchestration-root projection in the chain.
+        with telemetry.operation("postpass.link_pi_lineage"):
+            _link_pi_lineage(conn)
         # Artifact copies can arrive after the child JSONL. Their run/response evidence can
         # resolve an existing child without a further transcript append, so enqueue those
         # children and parents before the ordinary dirty-session early return.
         with telemetry.operation("postpass.pi_run_response_enqueue"):
             conn.execute("""
-                WITH matched AS (
-                    SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type
-                    FROM ah.pi_run_response e
-                    JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
-                    JOIN ah.session c ON c.id = l.session_id
-                    WHERE c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
-                    GROUP BY e.run_id
-                    HAVING count(DISTINCT l.session_id) = 1 AND count(DISTINCT e.agent_type) <= 1
-                ), pending AS (
+                CREATE TEMP TABLE IF NOT EXISTS pi_pending_match (
+                    run_id text PRIMARY KEY, child_id bigint, agent_type text, origin bigint[]
+                ) ON COMMIT DELETE ROWS
+            """)
+            # A caller can run several passes in one transaction. Rebuild after lineage
+            # repair so a changed parent cannot leave a formerly complete link hidden.
+            conn.execute("DELETE FROM pi_pending_match")
+            conn.execute("""
+                -- Check every response for conflicting children or types before excluding
+                -- settled pairs. Both keys are non-null in the anti-join. The smallest
+                -- (source, offset) pair keeps the two coordinates from the same row.
+                INSERT INTO pi_pending_match
+                WITH spawn_keys AS (
+                    SELECT unnest(ARRAY[s.workflow_id, s.spawn_uid]) AS run_id, s.child_session_id,
+                           (s.requested_type IS NOT NULL AND c.agent_type IS NOT NULL
+                            AND s.parent_session_id = c.parent_session_id) IS TRUE AS complete
+                    FROM ah.subagent_spawn s LEFT JOIN ah.session c ON c.id = s.child_session_id
+                    WHERE s.agent = 'pi'
+                ), settled AS (
+                    SELECT run_id, min(child_session_id) AS child_id
+                    FROM spawn_keys WHERE run_id IS NOT NULL
+                    GROUP BY run_id HAVING bool_and(complete) AND min(child_session_id) = max(child_session_id)
+                )
+                SELECT e.run_id, min(l.session_id) AS child_id, min(e.agent_type) AS agent_type,
+                       min(ARRAY[e.source_id, e.byte_offset]) AS origin
+                FROM ah.pi_run_response e
+                JOIN ah.llm_call l ON l.agent = 'pi' AND l.response_id = e.response_id
+                JOIN ah.session c ON c.id = l.session_id AND c.agent = 'pi' AND c.spawn_kind = 'pi_subagent'
+                GROUP BY e.run_id
+                HAVING min(l.session_id) = max(l.session_id)
+                   AND min(e.agent_type) IS NOT DISTINCT FROM max(e.agent_type)
+                   AND (e.run_id, min(l.session_id)) NOT IN (SELECT run_id, child_id FROM settled)
+            """)
+            conn.execute("""
+                WITH pending AS (
                     SELECT DISTINCT c.id AS child_id, c.parent_session_id
-                    FROM matched m JOIN ah.session c ON c.id = m.child_id
+                    FROM pi_pending_match m JOIN ah.session c ON c.id = m.child_id
                     WHERE (c.agent_type IS NULL AND m.agent_type IS NOT NULL AND EXISTS (
                            SELECT 1 FROM ah.subagent_spawn s WHERE s.agent = 'pi'
                              AND s.child_session_id = c.id
@@ -2127,15 +2146,6 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
                 UNION SELECT parent_session_id FROM pending WHERE parent_session_id IS NOT NULL
                 ON CONFLICT DO NOTHING
             """)
-        # Repair historical loop/lane projections in bounded transactional batches.
-        with telemetry.operation("postpass.loops_backfill"):
-            loops.enqueue_backfill(conn)
-        with telemetry.operation("postpass.loops_retract_relaunches"):
-            loops.retract_unproven_relaunches(conn)
-        # Retract disproven relaunch projections before resolving physical lineage; valid
-        # relaunch roots retain their existing orchestration-root projection in the chain.
-        with telemetry.operation("postpass.link_pi_lineage"):
-            _link_pi_lineage(conn)
         dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:

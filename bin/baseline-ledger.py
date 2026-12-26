@@ -118,6 +118,7 @@ REPLAYED = (
     "087_compaction_method.sql",
     # Partial index on ah.request_progress (session_id, response_id) for loop-health lookups.
     "088_request_progress_session_response_idx.sql",
+    "089_error_excerpt_candidates.sql",
 )
 
 
