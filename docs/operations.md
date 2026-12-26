@@ -28,7 +28,7 @@ When another run holds the database lock, maintenance commands such as `init`, `
 
 ## Check health
 
-`agent-history stats` prints row counts and catalogue metadata as JSON. For ongoing monitoring, export metrics and load the alert rules from [Telemetry and dashboards](telemetry.md). The alert `agent-history-index-stale` fires when no index pass has succeeded for 1800 seconds, and `agent-history-metrics-stale` fires when the metric collection stops.
+`agent-history stats` prints row counts and catalogue metadata as JSON. For ongoing monitoring, export metrics and load the alert rules from [Telemetry and dashboards](telemetry.md). The alert `agent-history-index-stale` fires when no index pass has succeeded for 1800 seconds and that lasts 30 minutes, and `agent-history-metrics-stale` fires when the metric collection stops.
 
 ## Upgrade
 

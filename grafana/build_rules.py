@@ -265,8 +265,9 @@ RULES = [
             " An absent series does not fire: agent-history-metrics-stale covers a stopped indexer."
         ),
         "expr": INDEX_STALE,
-        "for": "5m",
-        "severity": "critical",
+        # 30 minutes on top of the threshold: long passes and restarts recover by themselves.
+        "for": "30m",
+        "severity": "warning",
     },
     {
         "name": "agent-history-index-run-failed",
