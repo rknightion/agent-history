@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.31.1](https://github.com/rknightion/agent-history/compare/v0.31.0...v0.31.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **efficiency:** count Poll time for explicit code-mode sleeps ([#535](https://github.com/rknightion/agent-history/issues/535)) ([8902660](https://github.com/rknightion/agent-history/commit/8902660c13708ab978992c58399bdc227fae48f2))
+* **pricing:** price the OpenCode fast model ids ([#532](https://github.com/rknightion/agent-history/issues/532)) ([ccdf1f0](https://github.com/rknightion/agent-history/commit/ccdf1f05e29e24528200a31981985f2a77cfa78b))
+* **reader:** explain missing psql and container alternatives ([#533](https://github.com/rknightion/agent-history/issues/533)) ([b354eac](https://github.com/rknightion/agent-history/commit/b354eac83cdf82130b90245d38610bd277b69106))
+
+
+### Performance Improvements
+
+* **index:** reuse pending pi matches and index eligible tool errors ([#534](https://github.com/rknightion/agent-history/issues/534)) ([e15fb0f](https://github.com/rknightion/agent-history/commit/e15fb0f8a53e9680e37e3cc6b7a79b3eb2350578))
+
+
+### Documentation
+
+* refresh documentation for changes since 6dc5e325f956 ([#536](https://github.com/rknightion/agent-history/issues/536)) ([4d8c8f9](https://github.com/rknightion/agent-history/commit/4d8c8f91fc89b663d7f16e24cbfe822885e8e4b6))
+* refresh documentation for changes since 9cc702eb3b19 ([#530](https://github.com/rknightion/agent-history/issues/530)) ([6dc5e32](https://github.com/rknightion/agent-history/commit/6dc5e325f956691d2c363d31fed3562f774f5f8b))
+
 ## [0.31.0](https://github.com/rknightion/agent-history/compare/v0.30.5...v0.31.0) (2026-12-25)
 
 
