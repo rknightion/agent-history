@@ -17,7 +17,7 @@ SHARED = {"bin/leak-scan", "bin/leak-terms-hash", "bin/test_leak_scan.py"}
 HOOKS = ("pre-commit", "commit-msg", "pre-push")
 MANAGED_SWEEP = ".github/privacy/sweep"
 # rknightion/.github vended/privacy/sweep at a1f7d7cae68c8097aa01888f296438f46b607605.
-MANAGED_SWEEP_SHA256 = "d4959d1b52bb479d7008afbda1f95f2c494c7f128e91b52d67c04a1b27839341"
+MANAGED_SWEEP_SHA256 = "127d79e73608c30551cf6f9a76dd3e7ee9a721a3043b08bcc3d0d5d99045f6bb"
 
 
 def tracked_shebangs():
