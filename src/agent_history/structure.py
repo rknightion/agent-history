@@ -61,10 +61,10 @@ REPO_SQL: list[LiteralString] = [
         FROM remote_canon
         GROUP BY root
     ),
-    slugs AS (
-        SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon,
+    slugs AS MATERIALIZED (
+        SELECT repo_slug, ah.canonical_repo(repo_slug) AS canon,
                CASE WHEN repo_slug ~ '^[^/]+/[^/]+/[^/]+$' THEN lower(split_part(repo_slug, '/', 1)) END AS host
-        FROM ah.git_commit
+        FROM (SELECT DISTINCT repo_slug FROM ah.git_commit) raw
         WHERE EXISTS (SELECT 1 FROM missing_roots)
     )
     INSERT INTO ah.repo (local_root, slug, remote_url)
@@ -122,10 +122,10 @@ REPO_SQL: list[LiteralString] = [
         FROM remote_canon
         GROUP BY id
     ),
-    slugs AS (
-        SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon,
+    slugs AS MATERIALIZED (
+        SELECT repo_slug, ah.canonical_repo(repo_slug) AS canon,
                CASE WHEN repo_slug ~ '^[^/]+/[^/]+/[^/]+$' THEN lower(split_part(repo_slug, '/', 1)) END AS host
-        FROM ah.git_commit
+        FROM (SELECT DISTINCT repo_slug FROM ah.git_commit) raw
         WHERE EXISTS (SELECT 1 FROM local_repos)
     ),
     by_commit AS (

@@ -150,11 +150,26 @@ def repair_pi_spawns(conn: psycopg.Connection) -> None:
     """
     from .parse_pi import SESSION_PATH_RE
 
+    # Foreground spawn ids end in :<index>. Background calls can have no path forever.
+    # Read only matching calls, then require the exact index, agent and path before writing.
+    pending = {
+        (parent, uid, agent)
+        for parent, uid, agent in conn.execute(
+            "SELECT s.parent_session_id, s.spawn_uid, s.requested_type FROM dirty_now d "
+            "JOIN ah.subagent_spawn s ON s.parent_session_id = d.session_id "
+            "WHERE s.agent = 'pi' AND s.child_task_name IS NULL AND s.requested_type IS NOT NULL "
+            "AND s.spawn_uid ~ ':-?[0-9]+$'"
+        )
+    }
+    if not pending:
+        return
+    calls = {uid.rsplit(":", 1)[0] for _, uid, _ in pending}
     for parent, call, raw in conn.execute(
         "SELECT i.session_id, i.call_uid, i.result_json FROM dirty_now d "
         "JOIN ah.tool_io i ON i.session_id = d.session_id "
         "WHERE i.agent = 'pi' AND i.tool_name = 'subagent' AND i.result_json IS NOT NULL "
-        "AND NOT COALESCE(i.output_truncated, false)",
+        "AND NOT COALESCE(i.output_truncated, false) AND i.call_uid = ANY(%s)",
+        (list(calls),),
     ):
         try:
             details = json.loads(raw)
@@ -168,7 +183,9 @@ def repair_pi_spawns(conn: psycopg.Connection) -> None:
                 continue
             path = SESSION_PATH_RE.search(result["sessionFile"])
             index = result.get("index")
-            if path:
+            uid = f"{call}:{index if type(index) is int else n}"
+            agent = result.get("agent")
+            if path and isinstance(agent, str) and (parent, uid, agent) in pending:
                 conn.execute(
                     "UPDATE ah.subagent_spawn SET child_task_name = %s WHERE agent = 'pi' "
                     "AND parent_session_id = %s AND spawn_uid = %s AND requested_type = %s "
@@ -176,8 +193,8 @@ def repair_pi_spawns(conn: psycopg.Connection) -> None:
                     (
                         "/".join(p for p in path.groups() if p),
                         parent,
-                        f"{call}:{index if type(index) is int else n}",
-                        result.get("agent"),
+                        uid,
+                        agent,
                     ),
                 )
 
@@ -979,17 +996,25 @@ def _refresh_tasks_done(conn: psycopg.Connection) -> None:
     Collector rows can arrive after a loop finishes, so every pass recomputes every loop.
     """
     conn.execute("""
-        WITH tracked AS (
-            SELECT DISTINCT ah.canonical_repo(repo_slug) AS slug FROM ah.backlog_done_scan
+        -- DISTINCT within each large UNION arm also keeps the estimated map small, so
+        -- the correlated lookup can use the collector's raw slug and time index cheaply.
+        WITH names AS MATERIALIZED (
+            SELECT slug, ah.canonical_repo(slug) AS canon FROM (
+                SELECT repo_slug AS slug FROM ah.backlog_done_scan
+                UNION SELECT DISTINCT repo_slug FROM ah.backlog_done_event
+                UNION SELECT DISTINCT repo FROM ah.loops WHERE repo IS NOT NULL
+            ) raw
+        ), tracked AS (
+            SELECT DISTINCT n.canon FROM ah.backlog_done_scan s JOIN names n ON n.slug = s.repo_slug
         ), counted AS (
             SELECT l.launch_uid,
-                   CASE WHEN EXISTS (SELECT 1 FROM tracked r WHERE r.slug = ah.canonical_repo(l.repo))
-                        THEN (SELECT count(DISTINCT d.task_key) FROM ah.backlog_done_event d
-                              WHERE ah.canonical_repo(d.repo_slug) = ah.canonical_repo(l.repo)
-                                AND d.done_at >= l.launch_ts
+                   CASE WHEN EXISTS (SELECT 1 FROM tracked r WHERE r.canon = owner.canon)
+                        THEN (SELECT count(DISTINCT d.task_key) FROM names n
+                              JOIN ah.backlog_done_event d ON d.repo_slug = n.slug
+                              WHERE n.canon = owner.canon AND d.done_at >= l.launch_ts
                                 AND d.done_at < COALESCE(l.end_ts, 'infinity'))
                    END AS n
-            FROM ah.loops l WHERE l.repo IS NOT NULL AND l.launch_ts IS NOT NULL
+            FROM ah.loops l JOIN names owner ON owner.slug = l.repo WHERE l.launch_ts IS NOT NULL
         )
         UPDATE ah.loops l SET tasks_done = c.n
         FROM counted c WHERE l.launch_uid = c.launch_uid AND l.tasks_done IS DISTINCT FROM c.n
@@ -1050,9 +1075,13 @@ def _refresh_trailer_lands(conn: psycopg.Connection, state_qualified: list[str])
                 JOIN ah.git_event g ON g.session_id = s.id
                 WHERE g.ts >= t.launch_ts AND g.ts < COALESCE(t.cutoff, 'infinity')
                   AND ah.remote_slug(g.remote_url) ~ '^[^/]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+            ), commit_repos AS MATERIALIZED (
+                SELECT repo_slug, ah.canonical_repo(repo_slug) AS canon
+                FROM (SELECT DISTINCT repo_slug FROM ah.git_commit WHERE on_default) raw
             ), observed AS (
                 SELECT t.launch_uid, c.task_ids FROM target t JOIN repos p USING (launch_uid)
-                JOIN ah.git_commit c ON ah.canonical_repo(c.repo_slug) = p.repo
+                JOIN commit_repos cr ON cr.canon = p.repo
+                JOIN ah.git_commit c ON c.repo_slug = cr.repo_slug
                 WHERE c.on_default AND c.committed_at >= t.launch_ts
                   AND c.committed_at < COALESCE(t.cutoff, 'infinity')
             ), counted AS (

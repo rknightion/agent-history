@@ -2148,6 +2148,9 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
             """)
         with telemetry.operation("postpass.loops_prepared_enqueue"):
             loops.enqueue_prepared_roots(conn)
+        # Autovacuum cannot analyse a temporary table. Without the batch size even a handful
+        # of sessions can cause full scans of tool_io and message, including on quiet passes.
+        conn.execute("ANALYZE dirty_now")
         dirty = _one_row(conn.execute("SELECT count(*) FROM dirty_now"))[0]
         result["dirty_sessions"] = dirty
         if not dirty:
