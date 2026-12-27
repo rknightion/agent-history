@@ -28,6 +28,7 @@ from agent_history.efficiency import classify_tool_result  # noqa: E402
     "agent,name,args,result",
     [
         ("codex", "functions.wait_agent", {"timeout_ms": 20}, {"timed_out": False}),
+        ("codex", "functions.wait_agent", {}, "timed_out: false"),
         ("codex", "functions.spawn_agent", {"agent_type": "worker"}, {}),
         ("codex", "functions.exec_command", {"other": "x" * 100}, {}),
         ("codex", "functions.exec_command", {"command": "sleep 60"}, {"exit_code": 0}),
