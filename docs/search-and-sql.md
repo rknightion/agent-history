@@ -96,6 +96,8 @@ Shell classification uses heuristics. For foreground shell calls from Claude Cod
 
 An elapsed shell wait such as `sleep 1 && gh run view 7` is a `wait` even when the command exits. This also applies to a recognised literal `exec_command` inside a Codex code cell. A Codex `write_stdin` poll with empty `chars` is a `wait` until its result reports a process exit, which is an `event`.
 
+A Codex `wait_agent` result containing `timed_out: false` is an `event`, including when the result is plain text rather than a JSON object.
+
 A root whose calls are mostly `wait` and `status` is polling instead of waiting on events.
 
 Pass `--session UID` to limit it to one session, `--agent-id` for a sub-agent, `--calls` for one row per call, `--context` to choose the namespaces and `--json` for JSON. Without `--session`, `agent-history efficiency` considers at most 200 of the most recently active non-stub sessions with model calls in the selected namespaces. It selects them within a budget of 4000 tool calls from `ah.session_rollup.tool_calls`, skipping any single session that exceeds the budget on its own. It stops when the next session would exceed the remaining budget, ranks the selected sessions by call count, and prints the session count, oldest activity covered and any skipped oversized sessions to standard error. Pass `--session UID` to inspect any other session. The MCP `efficiency` tool uses the same selection.
