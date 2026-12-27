@@ -6,12 +6,17 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rknightion/agent-history/badge)](https://scorecard.dev/viewer/?uri=github.com/rknightion/agent-history)
 [![Licence: MIT](https://img.shields.io/github/license/rknightion/agent-history)](LICENSE)
 
-Self-hosted PostgreSQL (ParadeDB) catalogue that indexes coding-agent transcripts into one SQL
-schema (`ah`), so you can run BM25 and optional hybrid vector search, trace tool and git activity,
-audit model-call efficiency across long-running roots, export OpenTelemetry metrics, and let agents
-query past sessions through a hardened read-only MCP server.
+agent-history is a self-hosted search and analytics catalogue for coding-agent transcripts. It
+indexes sessions in PostgreSQL with ParadeDB for BM25 full-text search, optional hybrid vector
+search and SQL. Trace tool calls and git activity, see where model calls went, export OpenTelemetry
+metrics, or let agents query their past sessions through a read-only MCP server.
 
-Full documentation is at <https://m7kni.io/agent-history/>.
+**The catalogue stores transcripts unredacted.** Tool input and output, system prompts and any
+secrets captured in those transcripts go into the database. Read [Privacy and redaction](docs/privacy.md)
+and the [catalogue contract](CONTRACT.md) before indexing real sessions.
+
+[Get started](#quick-start) · [Search and SQL](docs/search-and-sql.md) · [MCP server setup](docs/mcp.md)
+· [Full documentation](https://m7kni.io/agent-history/)
 
 It parses session files written by Claude Code (`~/.claude/projects`), the Codex CLI
 (`~/.codex/sessions`), the pi coding agent (`~/.pi/agent/sessions`, including pi-subagents
@@ -29,10 +34,6 @@ loads them into one schema:
 - a read-only MCP server so an agent can query its own history;
 - OpenTelemetry OTLP metrics, logs and traces, with Grafana dashboards and Grafana-managed alert
   rules in this repository.
-
-**Read [CONTRACT.md](CONTRACT.md) before you point this at real transcripts.** The catalogue stores
-full tool input and output, system prompts and everything else in the transcripts, unredacted.
-Anything an agent read or printed, including secrets, ends up in the database.
 
 ## Architecture
 
