@@ -1931,13 +1931,22 @@ TASK_GUARD = (
 
 
 class Collector:
-    def __init__(self, conn, dry_run: bool, deadline: float, rescan_days: int | None = None):
+    def __init__(
+        self,
+        conn,
+        dry_run: bool,
+        deadline: float,
+        rescan_days: int | None = None,
+        *,
+        ci_retired: frozenset[str] = frozenset(),
+    ):
         self.conn, self.dry_run, self.deadline, self.rescan_days = (
             conn,
             dry_run,
             deadline,
             rescan_days,
         )
+        self.ci_retired = ci_retired
         self.counts: dict[str, dict[str, int]] = {}
         self.skipped: list[dict[str, str]] = []
         self.errors: list[dict[str, str | int]] = []
@@ -1990,6 +1999,9 @@ class Collector:
         return row[0] if row else None
 
     # -- repositories ------------------------------------------------------------------------
+    def _collects_ci(self, slug: str) -> bool:
+        return slug_host(slug) == GITHUB_HOST and slug not in self.ci_retired
+
     def repositories(self) -> None:
         with _run_control(self.deadline) as ctrl:
             forks = github_forks()
@@ -2056,12 +2068,13 @@ class Collector:
                                     repo_plan[next_slug_idx] = ("skip", c_reason, c_dt)
                                 else:
                                     assert c_info is not None
-                                    if c_info["slug"] in slugs_seen:
+                                    classified_slug = c_info["slug"]
+                                    if classified_slug in slugs_seen:
                                         repo_plan[next_slug_idx] = ("dup", None, c_dt)
                                     else:
-                                        slugs_seen.add(c_info["slug"])
-                                        if slug_host(c_info["slug"]) == GITHUB_HOST:
-                                            ci_queue.append((next_slug_idx, c_info["slug"]))
+                                        slugs_seen.add(classified_slug)
+                                        if self._collects_ci(classified_slug):
+                                            ci_queue.append((next_slug_idx, classified_slug))
                                         repo_plan[next_slug_idx] = ("collect", c_info, c_dt)
                                 next_slug_idx += 1
                             cond.notify_all()
@@ -2128,7 +2141,7 @@ class Collector:
                     self.repos += 1
                     self._ci_getter = (
                         (lambda i=idx: get_ci_for(i))
-                        if slug_host(payload["slug"]) == GITHUB_HOST
+                        if self._collects_ci(payload["slug"])
                         else None
                     )
                     try:
@@ -2182,7 +2195,7 @@ class Collector:
                 {"repo": slug, "step": "git_commit_file", "error": type(error).__name__}
             )
         self.check_time()
-        if slug_host(slug) == GITHUB_HOST:
+        if self._collects_ci(slug):
             ci_getter = self._ci_getter
             try:
                 if ci_getter is not None:
@@ -2696,7 +2709,11 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
                     observation_error = type(error).__name__
                 conn = None if args.dry_run else connect(dsn, config)
                 collector = Collector(
-                    conn, args.dry_run, started + RUNTIME_LIMIT_S, args.rescan_days
+                    conn,
+                    args.dry_run,
+                    started + RUNTIME_LIMIT_S,
+                    args.rescan_days,
+                    ci_retired=config.git_ci_retired,
                 )
                 if observation_error:
                     collector.errors.append({"step": "loop_checkout", "error": observation_error})

@@ -101,6 +101,7 @@ An MCP tool picks a context from its `context` argument, then from `AGENT_HISTOR
 | `git.days` | `180` | Days of default-branch history to ingest. |
 | `git.extra_branches` | none | A table of `"host/owner/name" = ["branch"]`. Only those exact heads are fetched, into remote-tracking refs. |
 | `git.repo_aliases` | none | A flat table of `"old-owner/repo" = "new-owner/repo"` for repositories that moved. Chains, cycles and self-aliases are errors. It aliases reader identity only and never admits a source. |
+| `git.ci_retired` | `[]` | Exact `github.com/owner/name` slugs for which `agent-history collect` skips polling CI runs. Listed checkouts still contribute commits, and the catalogue retains their existing CI rows. |
 
 Repository names are exact slugs, never URLs or owner-wide patterns. A fork, and a repository whose fork status is unknown, are skipped.
 

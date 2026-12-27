@@ -91,6 +91,8 @@ owner_emails = []
 repos = []
 # repo_roots = ["~/repos"]
 days = 180
+# Skip polling CI runs for these exact GitHub slugs. The collector still ingests their commits.
+# ci_retired = ["github.com/example-team/retired-widget"]
 
 # collector.journal_db went with the retired journal-sync command; a config that sets it is refused.
 # Optional collector settings. workspace_roots are scanned at bounded depth 2 for allowlisted
