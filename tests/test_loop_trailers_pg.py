@@ -105,6 +105,21 @@ def test_observed_repo_set_deduplicates_and_bounds_commit_evidence(clean, tmp_pa
     assert landed(clean) == 1
 
 
+def test_trailer_counts_follow_late_aliases_without_duplicating_tasks(clean, tmp_path):
+    _, _, at = setup_run(clean, tmp_path)
+    commit(clean, "a", at, ["TASK-1001"])
+    commit(clean, "b", at, ["TASK-1001", "TASK-1002"], "other/old/project")
+    assert landed(clean) == 1
+    try:
+        clean.execute(
+            "INSERT INTO ah.meta (key,value) VALUES ('git_repo_aliases',%s)",
+            ('{"old/project":"example/project"}',),
+        )
+        assert landed(clean) == 2
+    finally:
+        clean.execute("DELETE FROM ah.meta WHERE key='git_repo_aliases'")
+
+
 def test_unknown_empty_and_late_collector_evidence(clean, tmp_path):
     _, _, at = setup_run(clean, tmp_path)
     assert landed(clean) is None
