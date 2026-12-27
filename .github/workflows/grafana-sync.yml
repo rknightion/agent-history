@@ -74,7 +74,7 @@ jobs:
 
       # A token of this repository's own service account, for this job only.
       - name: Lease a Grafana token
-        uses: rknightion/.github/.github/actions/bao-grafana@2a7445a6d28b0e02e7cc315ec42d1e670746f35e # v1.68.0
+        uses: rknightion/.github/.github/actions/bao-grafana@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
         with:
           role: grafana-agent-history
           grafana-role: ci-agent-history
@@ -334,6 +334,6 @@ jobs:
 
       - name: Revoke the Grafana token
         if: always()
-        uses: rknightion/.github/.github/actions/bao-revoke@2a7445a6d28b0e02e7cc315ec42d1e670746f35e # v1.68.0
+        uses: rknightion/.github/.github/actions/bao-revoke@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
         with:
           token-file: ${{ runner.temp }}/bao-grafana-token
