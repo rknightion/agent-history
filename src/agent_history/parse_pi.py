@@ -518,7 +518,8 @@ def _compaction_method(record: dict[str, Any]) -> dict[str, Any]:
     return {"method": "native", "checkpoint_id": as_str(item.get("id")) or (marker[1] if marker else None),
             "checkpoint_model": as_str(details.get("model")),
             "checkpoint_chars": len(encrypted) if isinstance(encrypted, str) else None,
-            "retained_messages": len(retained) if isinstance(retained, list) else None}
+            "retained_messages": len(retained) if isinstance(retained, list) else None,
+            "duration_ms": _recorded_int(details.get("durationMs"))}
 
 
 class PiParser:

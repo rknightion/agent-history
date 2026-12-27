@@ -810,7 +810,12 @@ filled for new and reparsed rows; the migration does not bump the parser version
 rows instead: `native` and `checkpoint_id` from the stored `compaction_summary` message with the same
 `event_uid` when its text starts with the marker, `checkpoint_model` from the model of the compaction's own
 `llm_call`, and every other pi row `summary`. `checkpoint_chars` and `retained_messages` stay NULL on
-backfilled rows. `post_tokens` and `duration_ms` remain NULL on every pi row.
+backfilled rows. Stored `post_tokens` remains NULL on every pi row.
+
+For a native checkpoint, `duration_ms` records the successful compaction request's duration from
+`details.durationMs`. It accepts non-negative JSON integers that fit the PostgreSQL `integer` column,
+including zero. Missing or invalid values and summary compactions leave `duration_ms` NULL. There is
+no parser version bump or backfill for duration.
 
 `ah.v_compaction` has one row per compaction for every agent: `compaction_id`, `session_id`, `session_uid`,
 `namespace`, `agent`, `is_subagent`, `agent_type`, the stored columns (`event_uid`, `ts`, `trigger`, `method`,
