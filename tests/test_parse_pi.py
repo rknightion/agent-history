@@ -527,6 +527,33 @@ def test_compaction_method_tolerates_missing_and_malformed_details(tmp_path, det
             row["retained_messages"]) == expected
 
 
+@pytest.mark.parametrize("fields,expected", [
+    ({}, None),
+    ({"durationMs": 123}, 123),
+    ({"durationMs": 0}, 0),
+    ({"durationMs": 2**31 - 1}, 2**31 - 1),
+    ({"durationMs": 2**31}, None),
+    ({"durationMs": -1}, None),
+    ({"durationMs": True}, None),
+    ({"durationMs": "123"}, None),
+    ({"durationMs": 123.0}, None),
+    ({"durationMs": None}, None),
+    ({"kind": "text-summary", "durationMs": 123}, None),
+])
+def test_compaction_duration_reads_only_recorded_native_milliseconds(tmp_path, fields, expected):
+    summary = "[loop-pi native checkpoint cmp_timed]"
+    store = synth(tmp_path, [{
+        "type": "compaction", "id": "compact", "timestamp": AT, "fromHook": True,
+        "summary": summary, "firstKeptEntryId": "x", "tokensBefore": 10,
+        "details": {"kind": "loop-pi-native-compaction", "v": 1, "model": "synthetic",
+                    "item": {"id": "cmp_timed", "type": "compaction", "encrypted_content": "SYNTHETIC"},
+                    "retained": [], **fields},
+    }])
+    assert not store.issues
+    assert one(store, "message", message_class="compaction_summary")["text"] == summary
+    assert one(store, "compaction")["duration_ms"] == expected
+
+
 def test_branch_summary_is_not_a_compaction_event(tmp_path):
     store = synth(tmp_path, [{"type": "branch_summary", "id": "branch", "timestamp": AT,
                               "tokensBefore": 600000, "summary": "Synthetic branch summary.",
