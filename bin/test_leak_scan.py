@@ -307,6 +307,28 @@ class GitModes(LeakScanTestCase):
         self.repo.git("add", "-A")
         self.repo.git("commit", "-q", "-m", "init")
 
+    def test_path_skips_ignored_files_until_force_added(self):
+        self.repo.write(".gitignore", "scratch/\n*.tmp\nnode_modules/\n")
+        self.repo.write("scratch/private.txt", "Zebracorp Holdings\n")
+        self.repo.write("scratch/other.txt", "QRX-1234\n")
+        self.repo.write("notes.tmp", "QRX-1234\n")
+        self.assertClean(self.repo.scan("--path", "."))
+        self.assertHit(self.repo.scan("--path", "scratch"), "private.txt:1: customer#1")
+        self.repo.git("add", "-f", "scratch/private.txt")
+        proc = self.repo.scan("--path", ".")
+        self.assertHit(proc, "scratch/private.txt:1: customer#1")
+        self.assertNotIn("task#1", proc.stdout)
+
+    def test_path_scans_tracked_files_even_in_ignored_dependency_dirs(self):
+        self.repo.write(".gitignore", "node_modules/\n")
+        self.repo.write("node_modules/pkg/index.js", "QRX-1234\n")
+        self.repo.git("add", "-f", "node_modules/pkg/index.js")
+        self.assertHit(self.repo.scan("--path", "."), "node_modules/pkg/index.js:1: task#1")
+
+    def test_path_fails_closed_on_unreadable_index(self):
+        self.repo.write(".git/index", b"broken")
+        self.assertEqual(self.repo.scan("--path", ".").returncode, 2)
+
     def linked_worktree(self):
         worktree = self.tmp / "Zebracorp Holdings"
         self.repo.git("worktree", "add", "-q", "--detach", str(worktree))
@@ -458,6 +480,92 @@ class GitModes(LeakScanTestCase):
         self.repo.git("rm", "-rq", "zebracorp-holdings")
         self.repo.git("commit", "-q", "-m", "rm")
         self.assertHit(self.repo.scan("--history"), "zebracorp-holdings/readme:name: customer#1")
+
+    def test_history_excludes_local_archive_and_orca_refs_but_scans_branches_and_tags(self):
+        git = self.repo.git
+        self.repo.write("zebracorp-holdings/secret.txt", "Zebracorp Holdings\n")
+        git("add", "zebracorp-holdings/secret.txt")
+        oid = git("commit-tree", git("write-tree").strip(), "-p", "HEAD", "-m", "fix QRX-1234").strip()
+        git("reset", "--hard", "-q", "main")
+        for prefix in ("refs/archive", "refs/orca"):
+            with self.subTest(prefix=prefix):
+                ref = f"{prefix}/Zebracorp-Holdings/QRX-1234"
+                git("update-ref", ref, oid)
+                git("tag", "-a", "local-only", "-m", "Zebracorp Holdings", oid)
+                tag_ref = f"{prefix}/tags/local-only"
+                git("update-ref", tag_ref, "refs/tags/local-only")
+                git("tag", "-d", "local-only")
+                self.assertClean(self.repo.scan("--history"))
+                git("branch", "leaky", oid)
+                self.assertHit(
+                    self.repo.scan("--history"),
+                    "zebracorp-holdings/secret.txt@",
+                    "zebracorp-holdings/secret.txt:name: customer#1",
+                    "commit metadata: task#1",
+                )
+                git("branch", "-D", "leaky")
+                self.assertClean(self.repo.scan("--history"))
+                git("tag", "leaky-tag", oid)
+                self.assertHit(
+                    self.repo.scan("--history"),
+                    "zebracorp-holdings/secret.txt@",
+                    "commit metadata: task#1",
+                )
+                git("tag", "-d", "leaky-tag")
+                self.assertClean(self.repo.scan("--history"))
+                git("update-ref", "-d", ref)
+                git("update-ref", "-d", tag_ref)
+
+    def test_pre_push_keeps_local_refs_out_of_push_history(self):
+        remote = str(self.tmp / "remote.git")
+        git = self.repo.git
+        git("init", "--bare", remote)
+        hook_dst = self.repo.root / ".git/hooks/pre-push"
+        shutil.copy2(BIN.parent / "hooks/pre-push", hook_dst)
+        hook_dst.chmod(0o755)
+        for prefix in ("refs/archive", "refs/orca"):
+            with self.subTest(prefix=prefix):
+                ref = f"{prefix}/checkpoints/QRX-1234"
+                self.repo.write("local", "Zebracorp Holdings\n")
+                git("add", "local")
+                oid = git("commit-tree", git("write-tree").strip(), "-m", "QRX-1234").strip()
+                git("reset", "--hard", "-q", "main")
+                git("update-ref", ref, oid)
+                try:
+                    git("push", remote, "main")
+                except subprocess.CalledProcessError as error:
+                    self.fail(error.stdout + error.stderr)
+                for source, dest in ((ref, "refs/heads/out"), ("main", ref), (oid, "refs/heads/out")):
+                    with self.subTest(source=source, dest=dest), self.assertRaises(
+                        subprocess.CalledProcessError
+                    ) as error:
+                        git("push", remote, f"{source}:{dest}")
+                    self.assertIn("leak-scan:", error.exception.stdout + error.exception.stderr)
+                git("branch", "publish", oid)
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    git("push", remote, "publish")
+                self.assertIn("commit metadata: task#1", error.exception.stdout + error.exception.stderr)
+                self.assertIn("customer#1", error.exception.stdout + error.exception.stderr)
+                git("branch", "-D", "publish")
+                git("update-ref", "-d", ref)
+        self.assertEqual(
+            git("ls-remote", "--refs", remote).split(),
+            [git("rev-parse", "main").strip(), "refs/heads/main"],
+        )
+
+    def test_history_checks_indirect_tag_even_when_its_only_ref_is_local(self):
+        git = self.repo.git
+        for prefix in ("refs/archive", "refs/orca"):
+            with self.subTest(prefix=prefix):
+                git("tag", "-a", "inner", "-m", "Zebracorp Holdings")
+                local_ref = f"{prefix}/checkpoints/annotation"
+                git("update-ref", local_ref, "refs/tags/inner")
+                git("tag", "-d", "inner")
+                self.assertClean(self.repo.scan("--history"))
+                git("tag", "-a", "outer", "-m", "release", local_ref)
+                self.assertHit(self.repo.scan("--history"), "customer#1")
+                git("tag", "-d", "outer")
+                git("update-ref", "-d", local_ref)
 
     def test_history_clean_reports_counts(self):
         proc = self.repo.scan("--history")
