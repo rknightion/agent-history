@@ -147,7 +147,8 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         WHEN agent = 'pi' THEN ah.eff_pi_result(tool_name, input_text, result_json)
         WHEN agent = 'codex' THEN CASE
             WHEN tool IN ('wait', 'sleep', 'wait_agent') THEN
-                CASE WHEN (tool = 'wait_agent' AND (result ->> 'timed_out') = 'false')
+                CASE WHEN (tool = 'wait_agent' AND ((result ->> 'timed_out') = 'false'
+                                                   OR result_json ~ '"?timed_out"?\s*:\s*false'))
                            OR (tool <> 'wait_agent' AND result_json ~ 'Process exited with code -?\d+|"?exit_code"?\s*:\s*-?\d+')
                      THEN 'event' ELSE 'wait' END
             WHEN tool IN ('list_agents', 'get_goal') THEN 'status'
