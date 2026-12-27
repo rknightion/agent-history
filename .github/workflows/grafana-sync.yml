@@ -64,7 +64,7 @@ jobs:
       - name: Install gcx
         run: |
           set -euo pipefail
-          curl -fsSL -o gcx.tgz \
+          curl -fsSL --retry 3 -o gcx.tgz \
             "https://github.com/grafana/gcx/releases/download/v${GCX_VERSION}/gcx_${GCX_VERSION}_linux_amd64.tar.gz"
           echo "${GCX_SHA256}  gcx.tgz" | sha256sum -c -
           tar -xzf gcx.tgz gcx
