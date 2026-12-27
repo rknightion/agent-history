@@ -86,6 +86,14 @@ def session_row(key, **kw):
     return SessionRow(session=key, first_event_at=T0, last_event_at=T0 + timedelta(minutes=5), **kw)
 
 
+def test_postpass_plans_for_the_current_dirty_batch(db):
+    write(db, [session_row(SessionKey("claude", f"batch-{n}")) for n in range(3)])
+    with db.transaction():
+        load.post_passes(db)
+        # The temporary queue has no autovacuum. A missing estimate plans for thousands of rows.
+        assert db.execute("SELECT reltuples FROM pg_class WHERE oid='dirty_now'::regclass").fetchone() == (3,)
+
+
 def test_seq_is_source_ordered_shared_with_tool_io_and_append_only(db):
     k = SessionKey("claude", "s1")
     rows = [session_row(k), msg(k, "u2", 2, "human_prompt", "go", "typed", "user"), msg(k, "u1", 1),
