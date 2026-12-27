@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.32.0](https://github.com/rknightion/agent-history/compare/v0.31.2...v0.32.0) (2026-12-27)
+
+
+### Features
+
+* read optional native compaction durations from pi checkpoints ([#562](https://github.com/rknightion/agent-history/issues/562)) ([5723c4c](https://github.com/rknightion/agent-history/commit/5723c4c5b78f3bae803c39682be2cc3f9013349c))
+
+
+### Bug Fixes
+
+* align raw wait results with the Python classifier ([#561](https://github.com/rknightion/agent-history/issues/561)) ([be7a536](https://github.com/rknightion/agent-history/commit/be7a5362afa9e4b9b854855c448b919a934457cd))
+
+
+### Performance Improvements
+
+* plan refresh queries for the dirty batch and reuse repository names ([#559](https://github.com/rknightion/agent-history/issues/559)) ([fe1f50a](https://github.com/rknightion/agent-history/commit/fe1f50a10396ae21d86674bea6493de46ceea95c))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.31.2 ([#563](https://github.com/rknightion/agent-history/issues/563)) ([f9292c4](https://github.com/rknightion/agent-history/commit/f9292c4dddbf0601e4dc453f4aebb2a5328ca5b7))
+
 ## [0.31.2](https://github.com/rknightion/agent-history/compare/v0.31.1...v0.31.2) (2026-12-26)
 
 
