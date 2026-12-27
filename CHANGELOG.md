@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/rknightion/agent-history/compare/v0.31.1...v0.31.2) (2026-12-26)
+
+
+### Documentation
+
+* refresh documentation for changes since 43501352d977 ([#550](https://github.com/rknightion/agent-history/issues/550)) ([805c35a](https://github.com/rknightion/agent-history/commit/805c35a1360d667293e2e22bf3706bd9b92be8a9))
+
 ## [0.31.1](https://github.com/rknightion/agent-history/compare/v0.31.0...v0.31.1) (2026-12-26)
 
 
