@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.33.1](https://github.com/rknightion/agent-history/compare/v0.33.0...v0.33.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **analytics:** price routing report lanes in one pass ([#575](https://github.com/rknightion/agent-history/issues/575)) ([ad55735](https://github.com/rknightion/agent-history/commit/ad557355099445a3f29f62f94f847d2c01eabd2a))
+* **codex:** recognise compaction items and count forwarded Guardian usage ([#574](https://github.com/rknightion/agent-history/issues/574)) ([13fd41e](https://github.com/rknightion/agent-history/commit/13fd41e3eb4ad5dbd06a4299d4f583f019d1d209))
+
+
+### Performance Improvements
+
+* **loops:** search worker output once per Orca lane and relaunch check ([#579](https://github.com/rknightion/agent-history/issues/579)) ([4074c95](https://github.com/rknightion/agent-history/commit/4074c95e137729d2464b4477c22620d0f8929619))
+* **loops:** stop loop progress and executor lookup re-reading transcripts ([#578](https://github.com/rknightion/agent-history/issues/578)) ([1b6a6db](https://github.com/rknightion/agent-history/commit/1b6a6dbe00df414be0ec23487aa16d42a59c907b))
+* **postpass:** read tool output only for changed sessions when refreshing Orca ids ([#577](https://github.com/rknightion/agent-history/issues/577)) ([3384fec](https://github.com/rknightion/agent-history/commit/3384fecb66d0e39dfd27580ea2dca6df6187c5e6))
+
+
+### Documentation
+
+* refresh documentation for changes since da7f67ed25a4 ([#576](https://github.com/rknightion/agent-history/issues/576)) ([ad05d91](https://github.com/rknightion/agent-history/commit/ad05d9164996b99bc64ce2354bc290d9c36cdfef))
+* refresh documentation for changes since v0.32.0 ([#572](https://github.com/rknightion/agent-history/issues/572)) ([da7f67e](https://github.com/rknightion/agent-history/commit/da7f67ed25a4606d95c522320518d37c31f052dd))
+
 ## [0.33.0](https://github.com/rknightion/agent-history/compare/v0.32.0...v0.33.0) (2026-12-28)
 
 
