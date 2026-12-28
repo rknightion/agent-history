@@ -333,6 +333,40 @@ def test_progress_selection_reads_running_set_not_history(clean):
     prove(PROGRESS_SELECTION_SQL, expected=4)
 
 
+def test_progress_prices_calls_by_group_not_one_at_a_time(clean, tmp_path):
+    """Cost discriminator: 42 calls in two service tiers must not mean 42 price lookups."""
+    import psycopg
+
+    from agent_history import loops
+
+    _, child = populated(clean, tmp_path)
+    clean.execute(
+        "INSERT INTO ah.model_pricing (model,effective_from,input_per_mtok,cached_input_per_mtok,"
+        "cache_write_per_mtok,cache_write_1h_per_mtok,output_per_mtok) "
+        "VALUES ('synthetic-priced','2000-01-01',1,1,1,1,1) ON CONFLICT DO NOTHING"
+    )
+    for n in range(40):
+        add_usage(clean, child, f"synthetic-grouped-{n}")
+    clean.execute("UPDATE ah.llm_call SET model='synthetic-priced'")
+    clean.execute(
+        "UPDATE ah.llm_call SET service_tier='priority' WHERE response_id LIKE 'synthetic-grouped-1_'"
+    )
+    clean.commit()
+    with psycopg.connect(os.environ["AGENT_HISTORY_TEST_ADMIN_DSN"]) as admin:
+        admin.execute("CREATE TEMP TABLE dirty_now (session_id bigint PRIMARY KEY)")
+        admin.execute("SET track_functions = 'all'")
+        loops._refresh_progress(admin)
+        counted = admin.execute(
+            "SELECT coalesce(sum(calls),0) FROM pg_stat_xact_user_functions "
+            "WHERE schemaname='ah' AND funcname='priced_usd'"
+        ).fetchone()
+    assert counted is not None
+    lookups = counted[0]
+    # 32 standard and 10 priority calls of 65 tokens at $1 per million, priority at twice that.
+    assert progress(clean)[3] == 42 and progress(clean)[8] == Decimal("0.003380")
+    assert 0 < lookups <= 8, f"priced 42 calls in two tiers with {lookups} price lookups"
+
+
 def add_done(db, registry, repo_slug, task, sha, done_at):
     registry["done"].append((repo_slug, task, sha))
     db.execute(

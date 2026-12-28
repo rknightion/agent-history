@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from test_loop_usage_pg import DSN, PRICED, READER, clean, conn, pytestmark, session  # noqa: F401
 
-from agent_history import cli, load, reader
+from agent_history import cli, load, loops, reader
 
 AT = datetime(2026, 10, 4, 23, 55, tzinfo=UTC)
 RUN = "20000000-0000-4000-8000-000000000001"
@@ -451,3 +451,73 @@ def test_long_resume_ids_survive_migration_and_new_writes(clean):  # noqa: F811
         assert clean.execute(
             "SELECT ah.pi_lane_origin(%s,0,%s)", (owner, prefix + uid)
         ).fetchone() == (prior,)
+
+
+def test_progress_resolves_each_lane_summary_once_not_once_per_lane(clean, tmp_path):  # noqa: F811
+    """Cost discriminator: 41 summaries over 40 lanes must not mean 1,640 source file lookups."""
+    lanes = 40
+    root = tmp_path / "sessions" / "-synthetic-" / f"session_{OWNER}.jsonl"
+    runs = [f"20000000-0000-4000-8000-0000000001{n:02d}" for n in range(lanes)]
+    append(
+        root,
+        entry("session", OWNER, 0),
+        launch("first", 0),
+        detail("root-call", 1),
+        *(summary(f"usage-{n}", run, 0) for n, run in enumerate(runs)),
+        summary("no-detail", REVIVAL, 0),
+    )
+    for n, run in enumerate(runs):
+        append(
+            root.with_suffix("") / run / "run-0" / "session.jsonl",
+            entry("session", f"10000000-0000-4000-8000-0000000001{n:02d}", 1),
+            detail(f"child-{n}", 2),
+        )
+    stats = load.refresh(
+        clean, sources={NAMESPACE: tmp_path}, cold_sources={}, textfile=None, log=lambda *_: None
+    )
+    assert stats.errors == 0
+    # Unrelated history: the planner must see this loop as a small part of large tables.
+    clean.execute(
+        "INSERT INTO ah.source_file (rel_path,namespace,agent,profile,file_role,tier,parser_state) "
+        "SELECT 'sessions/filler/' || n,%s,'pi','test','subagent','hot',"
+        "jsonb_build_object('sid','synthetic-filler-' || n) FROM generate_series(1,4000) n",
+        (NAMESPACE,),
+    )
+    clean.execute(
+        "INSERT INTO ah.session (agent,session_uid,is_stub,is_subagent,namespace) "
+        "SELECT 'pi','synthetic-filler-' || n,false,true,%s FROM generate_series(1,4000) n",
+        (NAMESPACE,),
+    )
+    # One call in 40 is another owner's lane summary, about the share a real catalogue holds.
+    clean.execute(
+        "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,stop_reason,pi_lane_run_id,"
+        "pi_lane_step,source_id,byte_offset) SELECT 'pi',f.rel_path || '/' || n,s.id,%s,%s,"
+        "CASE WHEN own THEN 'usage:subagent' ELSE 'stop' END,CASE WHEN own THEN 'synthetic-filler' END,"
+        "CASE WHEN own THEN n END,f.id,n FROM ah.source_file f "
+        "JOIN ah.session s ON s.session_uid = f.parser_state->>'sid', generate_series(1,20) n, "
+        "LATERAL (SELECT f.id %% 40 = 0 AS own) o WHERE f.rel_path LIKE 'sessions/filler/%%'",
+        (AT, PRICED),
+    )
+    for table in ("llm_call", "session", "source_file"):
+        clean.execute(f"ANALYZE ah.{table}")
+    clean.commit()
+
+    def reads():
+        return clean.execute(
+            "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables "
+            "WHERE relid = 'ah.source_file'::regclass"
+        ).fetchone()[0]
+
+    launch_uid = clean.execute("SELECT launch_uid FROM ah.loops").fetchone()[0]
+    clean.execute("UPDATE ah.loops SET llm_calls=NULL, input_uncached=NULL")
+    before = reads()
+    loops._refresh_progress(clean, [launch_uid])
+    read = reads() - before
+    # The root's own call, one call per lane, and the one summary without a native child.
+    assert clean.execute("SELECT llm_calls,input_uncached FROM ah.loops").fetchone() == (
+        lanes + 2,
+        (lanes + 1) * 1_000_000 + 2_000_000,
+    )
+    # A summary needs its own source file and its lane's, whatever the number of lanes.
+    assert 0 < read <= 10 * (lanes + 1), f"read {read} source files for {lanes + 1} summaries"
+    clean.rollback()
