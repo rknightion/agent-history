@@ -886,6 +886,9 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
             )
         ]
     active = [r[0] for r in conn.execute(PROGRESS_SELECTION_SQL)]
+    # The planner's cost estimate is far above the real work, so each loop would pay more to compile
+    # its query than to run it.
+    conn.execute("SET LOCAL jit = off")
     for uid in dict.fromkeys(historical + active + list(also)):
         conn.execute(
             """
@@ -903,8 +906,12 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                 SELECT c.*, s.namespace FROM members s JOIN ah.llm_call c ON c.session_id = s.id
                 WHERE (NOT s.is_root OR (c.ts >= s.launch_ts AND c.ts < COALESCE(s.end_ts, 'infinity')))
                   AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
-                      SELECT 1 FROM ah.v_pi_lane_usage_detail d JOIN members detail ON detail.id = d.detail_session_id
-                      WHERE d.summary_id = c.id AND NOT detail.is_root))
+                      -- OFFSET 0 looks up each summary by id. Joined from the members instead, the view
+                      -- reads every summary of the owner once per lane.
+                      SELECT 1 FROM (SELECT d.detail_session_id FROM ah.v_pi_lane_usage_detail d
+                                     WHERE d.summary_id = c.id OFFSET 0) d
+                      JOIN members detail ON detail.id = d.detail_session_id
+                      WHERE NOT detail.is_root))
             ), usage AS (
                 -- Claude Code's client-written '<synthetic>' records are not model calls: they are left
                 -- out of the call count and the token totals (r), but an API error they record counts.
@@ -921,14 +928,17 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
                        CASE WHEN count(*) > 0 THEN count(*) FILTER (WHERE is_api_error) END AS api_errors
                 FROM (SELECT c.*, c.model IS DISTINCT FROM '<synthetic>' AS r FROM calls c) calls
             ), priced AS (
-                SELECT CASE WHEN input_uncached IS NOT NULL AND cache_read IS NOT NULL
-                                 AND cache_write_5m IS NOT NULL AND cache_write_1h IS NOT NULL
-                                 AND output IS NOT NULL
-                            THEN ah.cost_usd(namespace, model, ts::date, service_tier, input_uncached,
-                                             cache_read, cache_write_5m, cache_write_1h, output, cost_usd)
+                -- One price per model, day and tier. One unpriced call leaves its group, and the total, unknown.
+                SELECT CASE WHEN count(input_uncached) = count(*) AND count(cache_read) = count(*)
+                                 AND count(cache_write_5m) = count(*) AND count(cache_write_1h) = count(*)
+                                 AND count(output) = count(*)
+                            THEN ah.cost_usd(namespace, model, ts::date, service_tier, sum(input_uncached),
+                                             sum(cache_read), sum(cache_write_5m), sum(cache_write_1h), sum(output),
+                                             CASE WHEN count(cost_usd) = count(*) THEN sum(cost_usd) END)
                        END AS cost FROM calls
                 -- A '<synthetic>' record is no model call and has no price: it never makes the cost unknown.
                 WHERE model IS DISTINCT FROM '<synthetic>'
+                GROUP BY namespace, model, ts::date, service_tier
             ), costs AS (
                 SELECT CASE WHEN count(cost) = count(*) THEN sum(cost) END AS cost FROM priced
             ), tools AS (
@@ -977,6 +987,7 @@ def _refresh_progress(conn: psycopg.Connection, also: Sequence[str] = ()) -> Non
         """,
             (uid, uid),
         )
+    conn.execute("SET LOCAL jit = DEFAULT")
     _refresh_tasks_done(conn)
     if cursor != "complete":
         following = historical[-1] if len(historical) == 128 else "complete"
@@ -2143,31 +2154,44 @@ def _tag_batches(conn: psycopg.Connection, roots: list[int]) -> int:
 
 
 EXECUTOR_CANDIDATES_SQL = """
+    WITH pairs AS MATERIALIZED (
+        SELECT l.id, l.goal_path, l.launch_uid, l.launch_ts, l.end_ts, l.end_evidence,
+               p.id AS planner_id, x.id AS executor_id
+        FROM ah.loop_run l
+        JOIN ah.session p ON p.id = l.root_session_id
+        JOIN ah.session x ON NOT x.is_subagent AND x.profile IS NOT DISTINCT FROM p.profile
+             AND (x.root_session_id IS NULL OR x.root_session_id = x.id) AND x.id <> p.id
+             AND x.first_event_at >= l.launch_ts
+             AND (l.end_evidence IS DISTINCT FROM 'closeout' OR x.first_event_at<l.end_ts)
+             AND EXISTS (SELECT 1 FROM ah.session k WHERE k.root_session_id=x.id AND k.id<>x.id AND k.is_subagent
+                         AND k.first_event_at >= l.launch_ts
+                         AND (l.end_evidence IS DISTINCT FROM 'closeout' OR k.first_event_at < l.end_ts))
+        WHERE l.mode = %s AND l.launch_ts IS NOT NULL AND l.goal_path IS NOT NULL
+          AND (p.id=ANY(%s) OR x.id=ANY(%s))
+    ), reads AS MATERIALIZED (
+        -- One planner's many runs all meet the same few later sessions, so read each candidate's
+        -- transcript once, before the join, and not once per run.
+        SELECT i.id, i.session_id, i.agent, i.call_uid, i.ts, i.input_text
+        FROM ah.tool_io i
+        WHERE i.session_id IN (SELECT executor_id FROM pairs) AND lower(i.tool_name) IN ('read','read_file')
+          AND position(%s in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
+    )
     SELECT l.id, l.goal_path, x.id, x.agent, x.cwd, i.input_text,
            p.agent, p.cwd, w.tool_name, w.input_text,
            EXISTS (SELECT 1 FROM ah.session k
                    WHERE k.root_session_id=p.id AND k.id<>p.id AND k.is_subagent
                      AND k.first_event_at >= l.launch_ts AND k.first_event_at <= x.last_event_at)
-    FROM ah.loop_run l
-    JOIN ah.session p ON p.id = l.root_session_id
-    JOIN ah.tool_io w ON w.session_id=p.id
-         AND l.launch_uid=p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || w.io_uid
-    JOIN ah.session x ON NOT x.is_subagent AND x.profile IS NOT DISTINCT FROM p.profile
-         AND (x.root_session_id IS NULL OR x.root_session_id = x.id) AND x.id <> p.id
-         AND x.first_event_at >= l.launch_ts
-         AND (l.end_evidence IS DISTINCT FROM 'closeout' OR x.first_event_at<l.end_ts)
-         AND EXISTS (SELECT 1 FROM ah.session k WHERE k.root_session_id=x.id AND k.id<>x.id AND k.is_subagent
-                     AND k.first_event_at >= l.launch_ts
-                     AND (l.end_evidence IS DISTINCT FROM 'closeout' OR k.first_event_at < l.end_ts))
-    JOIN ah.tool_io i ON i.session_id=x.id AND lower(i.tool_name) IN ('read','read_file')
-         AND position(%s in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
+    FROM pairs l
+    JOIN ah.session p ON p.id = l.planner_id
+    JOIN ah.session x ON x.id = l.executor_id
+    JOIN reads i ON i.session_id=x.id
          AND (position(split_part(l.goal_path,'/',-2) in i.input_text)>0
               OR starts_with(x.cwd || '/',left(l.goal_path,-length('AUTHORITY.md'))))
     JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
          AND t.outcome = 'ok' AND t.ended_at IS NOT NULL
          AND (l.end_evidence IS DISTINCT FROM 'closeout' OR t.ended_at < l.end_ts)
-    WHERE l.mode = %s AND l.launch_ts IS NOT NULL AND l.goal_path IS NOT NULL
-      AND (p.id=ANY(%s) OR x.id=ANY(%s))
+    JOIN ah.tool_io w ON w.session_id=p.id
+         AND l.launch_uid=p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || w.io_uid
     ORDER BY l.id, x.first_event_at, x.id, i.ts, i.id
 """
 
@@ -2197,7 +2221,7 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
 
     chosen: dict[int, int] = {}
     for loop_id, authority, sid, agent, cwd, raw, writer, base, tool, write, busy in conn.execute(
-        EXECUTOR_CANDIDATES_SQL, ("AUTHORITY.md", loop_identity_run.MODE, roots, roots)
+        EXECUTOR_CANDIDATES_SQL, (loop_identity_run.MODE, roots, roots, "AUTHORITY.md")
     ).fetchall():
         if loop_id in chosen or _read_path(raw, cwd) != authority:
             continue

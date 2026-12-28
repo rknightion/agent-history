@@ -11,6 +11,7 @@ from test_loop_run_dialect_pg import (
     AUTHORITY,
     AUTHORITY_BODY,
     CWD,
+    ROOT,
     RUN,
     T0,
     refresh,
@@ -22,7 +23,7 @@ from test_loop_run_dialect_pg import (
     clean as _clean,
 )
 
-from agent_history import load
+from agent_history import load, loops
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
@@ -529,3 +530,69 @@ def test_the_recorded_write_takes_over_a_prepared_run_when_it_arrives_late(clean
     assert links.pop(planner) == "plan" and links.pop(root) == "launch"
     assert list(links.values()) == ["lineage"] * 3
     assert clean.execute("SELECT count(*), max(lanes_total) FROM ah.loops").fetchone() == (1, 3)
+
+
+def test_executor_lookup_reads_a_transcript_once_not_once_per_run(clean, tmp_path):
+    """Cost discriminator: twelve runs by one planner must not read a later root's tools twelve times."""
+    others = [f"run-20261123-{n}" for n in range(2, 13)]
+    run_root(
+        tmp_path,
+        *(
+            tool_write(
+                f"authority-{other}",
+                T0 + timedelta(minutes=1, seconds=2 * n),
+                AUTHORITY.replace(RUN, other),
+                AUTHORITY_BODY.replace(RUN, other),
+            )
+            for n, other in enumerate(others)
+        ),
+    )
+    executor(tmp_path)
+    refresh(clean, tmp_path)
+    pi, planner = session_id(clean, EXECUTOR), session_id(clean, ROOT)
+    owners = dict(clean.execute("SELECT goal_path, root_session_id FROM ah.loop_run"))
+    assert len(owners) == 12
+    assert owners.pop(AUTHORITY) == pi and set(owners.values()) == {planner}
+    # Both roots have long transcripts, among unrelated lanes that make up most of the catalogue.
+    clean.execute(
+        "INSERT INTO ah.session (agent,session_uid,is_stub,is_subagent,profile) "
+        "SELECT 'pi','synthetic-filler-' || n,false,true,'test' FROM generate_series(1,400) n"
+    )
+    clean.execute(
+        "CREATE TEMP TABLE busy AS SELECT s.id, 'busy-' || s.id || '-' || n AS uid "
+        "FROM ah.session s, generate_series(1,CASE WHEN s.id IN (%s,%s) THEN 400 ELSE 20 END) n",
+        (pi, planner),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_call (agent,call_uid,session_id,tool_name,started_at,ended_at,outcome,"
+        "source_id,byte_offset) SELECT 'pi',uid,id,'read',%s,%s,'ok',0,0 FROM busy",
+        (T0 + timedelta(hours=1), T0 + timedelta(hours=1)),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io (agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,ts,"
+        "input_text,source_id,byte_offset) SELECT 'pi',uid,id,'pi-test','test','call','read',uid,%s,"
+        '\'{"path": "/synthetic/other.md"}\',0,0 FROM busy',
+        (T0 + timedelta(hours=1),),
+    )
+    clean.execute("DROP TABLE busy")
+    clean.commit()
+    for table in ("tool_call", "tool_io", "session", "loop_run"):
+        clean.execute(f"ANALYZE ah.{table}")
+    clean.commit()
+
+    def reads():
+        return clean.execute(
+            "SELECT sum(seq_tup_read + idx_tup_fetch) FROM pg_stat_xact_user_tables "
+            "WHERE relid IN ('ah.tool_io'::regclass, 'ah.tool_call'::regclass)"
+        ).fetchone()[0]
+
+    before = reads()
+    loops._bind_run_executors(clean, [planner])
+    read = reads() - before
+    stored = clean.execute(
+        "SELECT (SELECT count(*) FROM ah.tool_io WHERE session_id = ANY(%(roots)s)) "
+        "+ (SELECT count(*) FROM ah.tool_call WHERE session_id = ANY(%(roots)s))",
+        {"roots": [pi, planner]},
+    ).fetchone()[0]
+    assert read <= 2 * stored, f"read {read} tool rows to match one transcript of {stored}"
+    clean.rollback()
