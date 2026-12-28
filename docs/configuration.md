@@ -89,9 +89,9 @@ An MCP tool picks a context from its `context` argument, then from `AGENT_HISTOR
 
 ## Owner identities and git history
 
-`[identities]` and `[git]` control `agent-history collect-git`, which ingests commit history so that `why <sha>` can join a commit to the session that made it.
+`[identities]` and `[git]` configure `agent-history collect-git` and `agent-history collect`. They control commit ingestion so that `why <sha>` can join a commit to the session that made it.
 
-| Key | Default | Meaning |
+| Setting | Default | Meaning |
 | --- | --- | --- |
 | `identities.owner_emails` | `[]` | Commits whose author email is listed are marked as yours in `ah.git_commit.author_is_owner`. Emails are compared, never stored. |
 | `identities.git_owners` | none | When set, limits ingestion to remotes under these `host/owner` prefixes. |
@@ -101,7 +101,7 @@ An MCP tool picks a context from its `context` argument, then from `AGENT_HISTOR
 | `git.days` | `180` | Days of default-branch history to ingest. |
 | `git.extra_branches` | none | A table of `"host/owner/name" = ["branch"]`. Only those exact heads are fetched, into remote-tracking refs. |
 | `git.repo_aliases` | none | A flat table of `"old-owner/repo" = "new-owner/repo"` for repositories that moved. Chains, cycles and self-aliases are errors. It aliases reader identity only and never admits a source. |
-| `git.ci_retired` | `[]` | Exact `github.com/owner/name` slugs for which `agent-history collect` skips polling CI runs. Listed checkouts still contribute commits, and the catalogue retains their existing CI rows. |
+| `git.ci_retired` | `[]` | Exact `github.com/owner/name` slugs for which `agent-history collect` skips polling CI runs, matched without regard to case. Listed checkouts still contribute commits, and the catalogue retains their existing CI rows. |
 
 Repository names are exact slugs, never URLs or owner-wide patterns. A fork, and a repository whose fork status is unknown, are skipped.
 
