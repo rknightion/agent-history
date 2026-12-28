@@ -478,7 +478,7 @@ def test_recognised_repeat_state_bound_and_evicted_outputs_remain_orphan(tmp_pat
 
 
 def test_hook_repeat_parser_version_requires_retained_reparse():
-    assert PARSER_VERSION_CODEX == "10"
+    assert PARSER_VERSION_CODEX == "11"
 
 
 @pytest.mark.pg
