@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.33.0](https://github.com/rknightion/agent-history/compare/v0.32.0...v0.33.0) (2026-12-28)
+
+
+### Features
+
+* **config:** skip CI polling for named retired repositories ([#568](https://github.com/rknightion/agent-history/issues/568)) ([3a47836](https://github.com/rknightion/agent-history/commit/3a47836a66afcd81ae497e36d5be93ef4eec76d4))
+
+
+### Bug Fixes
+
+* respect git ignores when scanning worktree roots ([#569](https://github.com/rknightion/agent-history/issues/569)) ([1ffc3d2](https://github.com/rknightion/agent-history/commit/1ffc3d22c5bbf90462caf0216f2cd6156711e9ca))
+
+
+### Documentation
+
+* link search and setup from the overview ([#566](https://github.com/rknightion/agent-history/issues/566)) ([96494da](https://github.com/rknightion/agent-history/commit/96494da41a0585da72069ce05f05c0bb3f596e4b))
+
 ## [0.32.0](https://github.com/rknightion/agent-history/compare/v0.31.2...v0.32.0) (2026-12-27)
 
 
