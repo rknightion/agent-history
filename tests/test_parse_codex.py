@@ -539,6 +539,92 @@ def test_hookprompt_catalogue_sequence_preserves_source_order(db, tmp_path, coun
         "WHERE message_class = 'hook_output' ORDER BY seq", (HOOK_THREAD, count + 10)).fetchall() == timeline
 
 
+# --- records written by Guardian and compaction -------------------------------------------------
+
+OWNER = "77777777-7777-4777-8777-777777777777"
+REVIEWER = "88888888-8888-4888-8888-888888888888"
+USAGE = {"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 7, "reasoning_output_tokens": 3,
+         "total_tokens": 107}
+
+
+def _rollout(thread, *payloads):
+    records = [("session_meta", {"id": thread, "cli_version": "0.180.0"}), *payloads]
+    return [{"type": kind, "payload": payload, "ordinal": ordinal, "timestamp": f"2026-12-20T10:00:{ordinal:02d}Z"}
+            for ordinal, (kind, payload) in enumerate(records)]
+
+
+def _forwarded(response_id, guardian=True):
+    payload = {"type": "raw_response_completed", "response_id": response_id, "token_usage": USAGE,
+               "usage_metadata": None}
+    if guardian:
+        payload["guardian"] = {"parent_turn_id": "owner-turn", "model": "synthetic-reviewer",
+                               "incomplete_error": False}
+    return "event_msg", payload
+
+
+def _owner_rollout():
+    return _rollout(OWNER,
+                    ("response_item", {"type": "compaction", "encrypted_content": "synthetic-opaque"}),
+                    _forwarded("resp-review"), _forwarded("resp-review"), _forwarded("resp-classifier"),
+                    _forwarded("resp-unattributed", guardian=False))
+
+
+def _reviewer_rollout():
+    return _rollout(REVIEWER, ("token_usage_record", {
+        "thread_id": REVIEWER, "turn_id": "review-turn", "response_id": "resp-review", "usage": USAGE}))
+
+
+def test_compaction_item_and_forwarded_usage_are_known_and_counted_once(tmp_path):
+    store = load_records(tmp_path, _owner_rollout())
+    assert [(i.kind, i.detail) for i in store.issues] == []
+    calls = {row["response_id"]: row for row in store.rows("llm_call")}
+    assert sorted(calls) == ["resp-classifier", "resp-review"]
+    call = calls["resp-classifier"]
+    assert (call["turn_key"], call["model"], call["input_uncached"], call["cache_read"], call["output"]) == \
+        ("owner-turn", "synthetic-reviewer", 60, 40, 7)
+    assert not store.rows("message") and not store.rows("compaction")
+
+
+@pytest.mark.parametrize("owner_first", [True, False])
+def test_reviewer_own_usage_record_owns_the_forwarded_call(tmp_path, owner_first):
+    files = [("owner.jsonl", _owner_rollout()), ("reviewer.jsonl", _reviewer_rollout())]
+    store = MemStore()
+    for name, records in files if owner_first else files[::-1]:
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        load(name, path=path, store=store, batch_lines=1)
+    call = one(store, "llm_call", response_id="resp-review")
+    assert (call["session"], call["turn_key"], call["input_uncached"]) == \
+        (SessionKey("codex", REVIEWER, ""), "review-turn", 60)
+    assert one(store, "llm_call", response_id="resp-classifier")["session"] == SessionKey("codex", OWNER, "")
+
+
+@pytest.mark.pg
+@pytest.mark.skipif(not DSN or "agent_history_test" not in DSN,
+                    reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set")
+@pytest.mark.parametrize("owner_first", [True, False])
+def test_reviewer_owns_forwarded_call_in_catalogue(db, tmp_path, owner_first):  # noqa: F811
+    from agent_history import load as loader
+
+    hot, cold = tmp_path / "hot", tmp_path / "cold"
+    sessions = hot / "codex-local" / "sessions"
+    sessions.mkdir(parents=True)
+    cold.mkdir()
+    files = [("owner.jsonl", _owner_rollout()), ("reviewer.jsonl", _reviewer_rollout())]
+    for name, records in files if owner_first else files[::-1]:  # one pass each: rollups must follow
+        (sessions / name).write_text("".join(json.dumps(record) + "\n" for record in records))
+        assert loader.refresh(db, hot, cold, textfile=None, log=lambda *_: None).errors == 0
+    assert db.execute(
+        "SELECT s.session_uid, c.response_id, c.turn_key, f.rel_path FROM ah.llm_call c "
+        "JOIN ah.session s ON s.id = c.session_id JOIN ah.source_file f ON f.id = c.source_id "
+        "ORDER BY c.response_id").fetchall() == [
+            (OWNER, "resp-classifier", "owner-turn", "codex-local/sessions/owner.jsonl"),
+            (REVIEWER, "resp-review", "review-turn", "codex-local/sessions/reviewer.jsonl")]
+    assert db.execute(
+        "SELECT s.session_uid, r.llm_calls FROM ah.session_rollup r JOIN ah.session s ON s.id = r.session_id "
+        "ORDER BY 1").fetchall() == [(OWNER, 1), (REVIEWER, 1)]
+
+
 # --- session identity --------------------------------------------------------------------------
 
 

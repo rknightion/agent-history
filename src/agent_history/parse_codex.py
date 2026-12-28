@@ -36,6 +36,10 @@ Text sources (MessageRow)
 Tokens (LlmCallRow, normalised: input_uncached excludes cached and cache-write tokens)
   - token_usage_record (>=0.153): one row per record, response_id from the record, else
     "codex-tur:<event_uid>".
+  - event_msg/raw_response_completed with `guardian` (usage of a Guardian reviewer, background
+    compaction or classifier response, written into the requesting thread): turn_key and model from
+    `guardian`, api "codex_guardian", inserted only when the response_id is new. A reviewer also writes
+    its own token_usage_record under the same response_id, which takes the row over.
   - legacy token_count (file's first cli_version < 0.153 and no token_usage_record seen yet):
     info.last_token_usage counts only when info.total_token_usage differs from the previous
     sample in this file, replayed samples included, so a fork's inherited total is the baseline.
@@ -166,12 +170,14 @@ from .common import (
     text_blocks,
 )
 from .model import (
+    CODEX_GUARDIAN_API,
     ArtifactRow,
     AttachmentRow,
     CompactionRow,
     ContinuationRow,
     FileContext,
     FileTouchRow,
+    ForwardedLlmCallRow,
     GitEventRow,
     LinePos,
     LlmCallRow,
@@ -203,14 +209,16 @@ KNOWN_RETAINED = {"verified_answer"}
 KNOWN_RESPONSE = {"message", "reasoning", "function_call", "function_call_output", "custom_tool_call",
                   "custom_tool_call_output", "agent_message", "tool_search_call", "tool_search_output",
                   "web_search_call", "local_shell_call", "image_generation_call",
-                  "additional_tools", "configuration_update"}
+                  "additional_tools", "configuration_update",
+                  # Encrypted checkpoint of an earlier compaction; `compacted` is what records one.
+                  "compaction"}
 KNOWN_EVENT = {"token_count", "item_completed", "item_started", "task_started", "task_complete",
                "turn_aborted", "user_message", "agent_message", "agent_reasoning", "sub_agent_activity",
                "patch_apply_end", "mcp_tool_call_end", "thread_settings_applied", "context_compacted",
                "web_search_end", "thread_goal_updated", "exec_command_end", "view_image_tool_call",
                "image_generation_end", "entered_review_mode", "exited_review_mode",
                "agent_reasoning_raw_content", "turn_diff", "plan_update", "error", "stream_error",
-               "thread_rolled_back"}
+               "thread_rolled_back", "raw_response_completed"}
 KNOWN_ITEMS = {"Reasoning", "CommandExecution", "AgentMessage", "FileChange", "SubAgentActivity",
                "CollabAgentToolCall", "McpToolCall", "ContextCompaction", "UserMessage", "Extension",
                "ImageView", "WebSearch", "HookPrompt"}
@@ -1887,6 +1895,8 @@ class CodexParser:
             return self._turn_end(p, ts, pos, uid, aborted=True)
         if ptype == "token_count":
             return self._token_count(p, ts, pos, uid)
+        if ptype == "raw_response_completed":
+            return self._forwarded_usage(p, ts, pos)
         if ts is None:
             return []
         if ptype == "user_message":
@@ -2215,6 +2225,17 @@ class CodexParser:
                            model=turn.get("m") or self.s["model"], effort=turn.get("ef") or self.s["effort"],
                            context_window=turn.get("cw"), line_count=1, service_tier=self.s["service_tier"],
                            **self._call_latency(p), **_normalise(usage))]
+
+    def _forwarded_usage(self, p: dict[str, Any], ts: datetime | None, pos: LinePos) -> list[Row]:
+        """Guardian usage written into the requesting thread's rollout (no token total includes it)."""
+        key = self._key()
+        owner, usage = p.get("guardian"), p.get("token_usage")
+        response_id = as_str(p.get("response_id"))
+        if key is None or ts is None or not response_id or not isinstance(owner, dict) or not isinstance(usage, dict):
+            return []
+        return [ForwardedLlmCallRow(AGENT, response_id, key, ts, pos.byte_offset,
+                                    turn_key=as_str(owner.get("parent_turn_id")), model=as_str(owner.get("model")),
+                                    api=CODEX_GUARDIAN_API, line_count=1, **_normalise(usage))]
 
     def _rate_limits(self, rl: Any, ts: datetime, pos: LinePos, uid: str) -> list[Row]:
         key = self._key()

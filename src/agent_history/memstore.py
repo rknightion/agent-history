@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .model import (
+    CODEX_GUARDIAN_API,
     KEEP,
     MAX,
     MERGE,
@@ -20,6 +21,7 @@ from .model import (
     UPDATE,
     FileContext,
     LinePos,
+    LlmCallRow,
     ParseIssueRow,
     RetractRow,
     Row,
@@ -101,6 +103,10 @@ class MemStore:
                     )
                 )
             return
+        if type(row) is LlmCallRow and existing.get("api") == CODEX_GUARDIAN_API:
+            # The answering thread's own record takes over a forwarded stand-in (load.py does the same).
+            existing.update({name: cols.get(name) for name in ("session", "turn_key", "byte_offset", "api")})
+            self.origin[(row.TABLE, key)] = source
         if row.TABLE == "record_type_seen":  # the loader adds counts across batches
             existing["count"] = (existing.get("count") or 0) + (cols.get("count") or 0)
             return

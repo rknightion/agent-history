@@ -620,10 +620,19 @@ class Writer:
         if sql:
             return sql
         key_columns = self.key_columns(cls)
+        forwarded = f"{cls.TABLE}.api = '{model.CODEX_GUARDIAN_API}'"
         head = (f"INSERT INTO ah.{cls.TABLE} AS {cls.TABLE} ({','.join(columns)}) "
                 f"VALUES ({','.join(['%s'] * len(columns))}) ON CONFLICT ({','.join(key_columns)}) ")
         updates = []
         for column in columns:
+            if cls is model.LlmCallRow and column in {"session_id", "turn_key", "byte_offset", "source_id", "api"}:
+                # The answering thread's own record takes over a forwarded stand-in.
+                keep = f"{cls.TABLE}.{column}"
+                if column != "source_id":
+                    keep = f"COALESCE({keep}, EXCLUDED.{column})" if column != "api" else \
+                        f"COALESCE(EXCLUDED.{column}, {keep})"
+                updates.append(f"{column} = CASE WHEN {forwarded} THEN EXCLUDED.{column} ELSE {keep} END")
+                continue
             if column in key_columns or column == "source_id":
                 continue
             field_name = "session" if column in {"session_id", "parent_session_id"} else column
@@ -734,6 +743,12 @@ class Writer:
             grouped.setdefault((type(row), columns), []).append(tuple(adapt(out[c]) for c in columns))
         with self.conn.cursor() as cur:
             for (cls, columns), params in grouped.items():
+                if cls is model.LlmCallRow and ctx.agent == "codex":
+                    # A session losing a stand-in call needs a new rollup too.
+                    ids = [p[columns.index("response_id")] for p in params]
+                    cur.execute("SELECT session_id FROM ah.llm_call WHERE agent = 'codex' AND response_id = ANY(%s) "
+                                "AND api = %s", (ids, model.CODEX_GUARDIAN_API))
+                    touched.update(row[0] for row in cur.fetchall())
                 cur.executemany(self._statement(cls, columns), params)
         return touched
 

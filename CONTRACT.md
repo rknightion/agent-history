@@ -951,6 +951,21 @@ These fields are additive: the Claude and Codex parser versions remain `"10"`, a
 before them keep NULL or lack the keys until their transcripts are re-read by a rebuild. Existing
 sidecars are picked up as new sources on the next pass.
 
+Codex Guardian records, indexed without a schema migration or parser-version bump (older lines are
+picked up at the next rebuild):
+
+- `response_item/compaction` is recognised and counted only. It holds an encrypted checkpoint of an
+  earlier compaction (a Guardian reviewer's history carries the requesting thread's); `compacted`
+  records a compaction.
+- `event_msg/raw_response_completed` with `guardian` is usage for a Guardian reviewer, background
+  compaction or classifier response, written into the requesting thread's rollout outside its token
+  totals. It becomes one `ah.llm_call` per `response_id` with `api = 'codex_guardian'`, the
+  requesting session and `parent_turn_id` as `turn_key`. Classifier and background compaction
+  responses are recorded nowhere else. A persisted reviewer also writes its own `token_usage_record`
+  for the same `response_id`; that record takes the row over (session, turn, source, `api` NULL) in
+  whichever order the two files are read. Without `guardian` the record adds nothing to
+  `token_usage_record` and emits no row.
+
 For retained native pi single-agent launches, existing `ah.subagent_spawn.spawned_at` is the matched call-entry **dispatch** timestamp. It is not an OS process-start timestamp or tool-result completion time. A successful native single-mode result with matching `asyncId`/`runId` may establish an asynchronous launch when `async` was omitted; management calls, failures and ambiguous result shapes do not establish a spawn.
 
 `latency_basis` is one of these source-specific descriptions when a valid interval is available:
