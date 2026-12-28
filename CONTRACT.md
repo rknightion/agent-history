@@ -947,12 +947,12 @@ up on a rebuild):
   `response_item/configuration_update` emits `effort_change` when effort changes (matching
   `turn_context`).
 
-These fields are additive and did not bump the Claude or Codex parser version, so rows indexed
+These fields are additive: the Claude and Codex parser versions remain `"10"`, and rows indexed
 before them keep NULL or lack the keys until their transcripts are re-read by a rebuild. Existing
 sidecars are picked up as new sources on the next pass.
 
-Codex Guardian records, indexed without a schema migration but with Codex parser version `"11"`, so
-indexed Codex files stop with `parser_upgraded` until `agent-history rebuild`:
+Codex Guardian records, indexed without a schema migration or parser-version bump (older lines are
+picked up at the next rebuild):
 
 - `response_item/compaction` is recognised and counted only. It holds an encrypted checkpoint of an
   earlier compaction (a Guardian reviewer's history carries the requesting thread's); `compacted`
