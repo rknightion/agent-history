@@ -1809,16 +1809,27 @@ RETURNS TABLE (resolved_model text, agent_type text, spawns bigint, completed bi
                redo_rate numeric, avg_duration_s numeric, total_priced_cost_usd numeric, commits bigint,
                ci_success bigint, ci_failure bigint, ci_success_rate numeric)
 LANGUAGE sql STABLE AS $$
+    -- Not v.priced_cost_usd: that is one ah.session_cost call per lane, each of which rebuilds the pi
+    -- resumed-lane check. ah.v_session_cost instead prices every child session of the window in one pass.
+    -- An array of ids, unlike a join, is pushed into its aggregate: only those sessions' calls are read.
+    WITH v AS MATERIALIZED (
+        SELECT o.resolved_model, o.child_agent_type, o.child_session_id, o.completion_status, o.redo,
+               o.duration_s, o.child_commits, o.child_ci_conclusion
+        FROM ah.v_spawn_outcome o
+        WHERE o.spawned_at >= since AND (namespaces IS NULL OR o.parent_namespace = ANY(namespaces))),
+    cost AS MATERIALIZED (
+        SELECT c.session_id, c.priced_cost_usd FROM ah.v_session_cost c
+        WHERE c.session_id = ANY (ARRAY(SELECT DISTINCT child_session_id FROM v WHERE child_session_id IS NOT NULL)))
     SELECT v.resolved_model, v.child_agent_type, count(*),
            count(*) FILTER (WHERE v.completion_status IS NOT NULL),
            count(*) FILTER (WHERE v.redo), round(count(*) FILTER (WHERE v.redo)::numeric / count(*), 3),
-           round(avg(v.duration_s), 1), sum(v.priced_cost_usd), sum(v.child_commits),
+           round(avg(v.duration_s), 1), sum(cost.priced_cost_usd), sum(v.child_commits),
            count(*) FILTER (WHERE v.child_ci_conclusion = 'success'),
            count(*) FILTER (WHERE v.child_ci_conclusion = 'failure'),
            round(count(*) FILTER (WHERE v.child_ci_conclusion = 'success')::numeric
                  / NULLIF(count(*) FILTER (WHERE v.child_ci_conclusion IS NOT NULL), 0), 3)
-    FROM ah.v_spawn_outcome v
-    WHERE v.spawned_at >= since AND (namespaces IS NULL OR v.parent_namespace = ANY(namespaces))
+    FROM v
+    LEFT JOIN cost ON cost.session_id = v.child_session_id
     GROUP BY v.resolved_model, v.child_agent_type
     ORDER BY 3 DESC
 $$;
