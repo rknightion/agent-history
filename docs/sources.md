@@ -41,6 +41,12 @@ A diverged main file named `<session>.fork-<machine>-<12 hex>.jsonl` is indexed 
 
 Every `.jsonl` file under `sessions/` and `archived_sessions/` is read.
 
+Codex `response_item/compaction` records are recognised and counted in `ah.record_type_seen`; they are encrypted checkpoints and do not create compaction rows. The `compacted` record supplies a compaction.
+
+For a Guardian reviewer, background compaction or classifier response, Codex can write usage outside the requesting thread's token totals. A `raw_response_completed` event with a `guardian` object, token usage, response ID and timestamp can create an `ah.llm_call` for the requesting session, with `api = 'codex_guardian'`, the Guardian's `parent_turn_id` as `turn_key` and its `model` as the call's model. An event without `guardian` creates no call. If a reviewer's own `token_usage_record` has the same response ID, the catalogue keeps one call and attributes it to the reviewer, regardless of which file is read first.
+
+These records are recognised without changing the parser version. To include them from already indexed lines or clear their historical unknown-type issues, [rebuild](operations.md#rebuild-the-catalogue) from retained transcripts.
+
 ### pi coding agent
 
 | Path below the home | What it holds |

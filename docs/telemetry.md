@@ -152,6 +152,7 @@ These describe the latest run, not lifetime totals.
 - Gauges such as `agent_efficiency_rate_limit_used_percent`, `agent_efficiency_context_fill_ratio`, `agent_efficiency_active_threads` and `agent_efficiency_roots_without_lanes`.
 
 Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
+The Codex efficiency counters do not count usage from forwarded `raw_response_completed` events, even though the [catalogue can record it](sources.md#codex-cli). A reviewer's own token usage record can contribute when its transcript is read.
 
 For a recognised elapsed shell wait, the poll result is `timed_out` even if the command exits. The target still reflects the command: `sleep 1 && gh run view 7` uses `target="ci"`. A Codex empty-input `write_stdin` poll inherits the process target when tracked, or uses `target="other"` otherwise. It reports `result="event"` when its result contains a process exit marker. See [The efficiency classifier](search-and-sql.md#the-efficiency-classifier) for the corresponding call triggers.
 
