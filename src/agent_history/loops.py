@@ -279,7 +279,8 @@ def _resume_targets(conn: psycopg.Connection, root_id: int, cwd: str | None) -> 
         "SELECT i.input_text FROM ah.tool_io i JOIN ah.tool_call t "
         "ON t.agent = i.agent AND t.call_uid = i.call_uid "
         "WHERE i.session_id = %s AND lower(i.tool_name) = 'bash' AND t.outcome = 'ok' "
-        "AND t.ended_at IS NOT NULL AND NOT COALESCE(i.input_truncated, false)",
+        "AND t.ended_at IS NOT NULL AND NOT COALESCE(i.input_truncated, false) "
+        "AND position('loop-state' in i.input_text) > 0",
         (root_id,),
     ):
         try:
@@ -318,7 +319,8 @@ def _resume_targets(conn: psycopg.Connection, root_id: int, cwd: str | None) -> 
     return set.intersection(*observations) if observations else set()
 
 
-def _link_relaunch(conn: psycopg.Connection, root_id: int) -> bool:
+def _link_relaunch(conn: psycopg.Connection, root_id: int, evidence: dict[int, set[str]]) -> bool:
+    """Link a root that continues one existing run. `evidence` keeps each root's targets for the pass."""
     root = conn.execute(
         "SELECT cwd, first_event_at, session_uid, is_subagent FROM ah.session WHERE id = %s",
         (root_id,),
@@ -334,14 +336,17 @@ def _link_relaunch(conn: psycopg.Connection, root_id: int) -> bool:
         ).fetchone()
     ):
         return False
-    # An explicit new root launch is not a continuation merely because it uses the same state log.
-    prompts = conn.execute(
-        "SELECT text FROM ah.message WHERE session_id = %s AND message_class IN ('human_prompt','queued_prompt')",
-        (root_id,),
-    )
-    if any(_launch(text, cwd, first_at.isoformat()) and not BARE_LAUNCH.match(text.strip()) for (text,) in prompts):
-        return False
-    targets = _resume_targets(conn, root_id, cwd)
+    if root_id not in evidence:
+        # An explicit new root launch is not a continuation merely because it uses the same state log.
+        prompts = conn.execute(
+            "SELECT text FROM ah.message WHERE session_id = %s AND message_class IN ('human_prompt','queued_prompt')",
+            (root_id,),
+        )
+        launched = any(
+            _launch(text, cwd, first_at.isoformat()) and not BARE_LAUNCH.match(text.strip()) for (text,) in prompts
+        )
+        evidence[root_id] = set() if launched else _resume_targets(conn, root_id, cwd)
+    targets = evidence[root_id]
     if not targets:
         return False
     matches = conn.execute(
@@ -415,12 +420,13 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
         )
     ]
     found = 0
+    evidence: dict[int, set[str]] = {}
     for root_id in roots:
-        if not _link_relaunch(conn, root_id):
+        if not _link_relaunch(conn, root_id, evidence):
             found += _tag_root(conn, root_id)
     # A root and its continuation may arrive together with either source order.
     for root_id in roots:
-        _link_relaunch(conn, root_id)
+        _link_relaunch(conn, root_id, evidence)
     # The written run of the same root was tagged while its sessions still belonged to the withdrawn one.
     for root_id in _retract_prepared_runs(conn):
         _tag_root(conn, root_id)
@@ -2051,6 +2057,8 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
     The first worker prompt must name its own task and this exact run folder. A coordinator
     separate from the root also needs the same checkout and a run-specific worker branch.
     Some task-only dispatches have no task/run pair: require the root's own output in that case.
+    That search reads the root's whole window, so match the prompts first (`named`, materialised:
+    otherwise the planner may run the search for every worker started in the window).
     """
     with telemetry.operation("postpass.loops_refresh_orca_lanes"):
         rows = conn.execute("""
@@ -2059,15 +2067,14 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
                        split_part(l.goal_path, '/', -2) AS folder
                 FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
                 WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
-            ), candidates AS (
-                SELECT s.id AS worker, w.id AS loop_id
+            ), named AS MATERIALIZED (
+                SELECT s.id, s.orca_task_id, s.first_event_at, s.git_branch,
+                       w.id AS loop_id, w.root_session_id, w.launch_ts, w.end_ts, w.profile, w.cwd, w.folder
                 FROM windows w JOIN ah.session s
                   ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.end_ts
                  AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
                  AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
                  AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
-                LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=s.orca_task_id
-                LEFT JOIN ah.session c ON c.id=tr.source_session_id
                 CROSS JOIN LATERAL (
                     SELECT m.text FROM ah.message m WHERE m.session_id=s.id
                     AND m.message_class IN ('human_prompt','queued_prompt')
@@ -2075,15 +2082,20 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
                 ) brief
                 WHERE brief.text ~ ('(^|[^[:alnum:]_.-])' || w.folder || '/')
                   AND brief.text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)')
-                  AND NOT EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=s.id)
-                  AND (c.id=w.root_session_id
-                       OR (c.id<>s.id AND NOT c.is_subagent AND c.profile=w.profile AND c.cwd=w.cwd
-                           AND s.first_event_at BETWEEN c.first_event_at AND c.last_event_at
-                           AND starts_with(s.git_branch,w.folder || '/'))
+            ), candidates AS (
+                SELECT n.id AS worker, n.loop_id
+                FROM named n
+                LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=n.orca_task_id
+                LEFT JOIN ah.session c ON c.id=tr.source_session_id
+                WHERE NOT EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=n.id)
+                  AND (c.id=n.root_session_id
+                       OR (c.id<>n.id AND NOT c.is_subagent AND c.profile=n.profile AND c.cwd=n.cwd
+                           AND n.first_event_at BETWEEN c.first_event_at AND c.last_event_at
+                           AND starts_with(n.git_branch,n.folder || '/'))
                        OR (tr.source_session_id IS NULL AND EXISTS (
-                           SELECT 1 FROM ah.tool_io i WHERE i.session_id=w.root_session_id
-                             AND i.ts>=w.launch_ts AND i.ts<w.end_ts
-                             AND i.output_text ~ ('(^|[^[:alnum:]_])' || s.orca_task_id || '([^[:alnum:]_]|$)'))))
+                           SELECT 1 FROM ah.tool_io i WHERE i.session_id=n.root_session_id
+                             AND i.ts>=n.launch_ts AND i.ts<n.end_ts
+                             AND i.output_text ~ ('(^|[^[:alnum:]_])' || n.orca_task_id || '([^[:alnum:]_]|$)'))))
             ), owned AS (
                 SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1
             )
