@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse forbidden terms in a tree, the git index, a commit message or the whole git history.
+"""Refuse forbidden terms in a tree, the git index, a commit message or git history outside local-only refs.
 
 Terms come from, in order: the LEAK_TERMS environment variable (the list itself), the file named by
 LEAK_TERMS_FILE, or ${XDG_CONFIG_HOME:-~/.config}/leak-scan/<repo>.txt, where <repo> is the first
@@ -16,6 +16,8 @@ reported; every other finding still fails. Blank lines and lines starting with #
 trailing comments: labels may contain #). A malformed line exits 2. An entry that matches nothing
 is only counted on stderr and never fails, because the term lists differ between machines and CI.
 No other mode reads the file.
+
+The hooks use only the standard library so hosts without the project Python can still scan.
 
 --history remembers which blobs it found clean, in leak-scan/ under the shared git directory, so the
 next scan with the same scanner, Python and term lists reads only new blobs. The file holds object ids
@@ -57,6 +59,7 @@ MEMO_LIMIT = 200_000  # entries per table, so a huge history cannot exhaust memo
 READ_BATCH = 16 * 1024 * 1024  # bytes of blob content held at once
 CACHE_DIR = "leak-scan"
 CACHE_MAX_AGE = 30 * 86400  # seconds before a list for an older scanner or term list is removed
+LOCAL_REF_PREFIXES = ("refs/archive/", "refs/orca/")
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u00ad\u180e\u200b\u200c\u200d\u200e\u200f\u2060\u2061\u2062\u2063\u2064\ufeff"))
 COARSE = re.compile(r"[^\W_]+")
 FINE = re.compile(r"[^\W\d_]+|\d+")
@@ -444,16 +447,36 @@ def validate_worktree_control(path: Path) -> None:
 def scan_path(scanner: Scanner, target: Path) -> str:
     if not target.is_dir():
         raise ScanError("--path must name a directory")
+    control = target / ".git"
+    if control.is_file():
+        validate_worktree_control(control)
+    elif control.is_symlink():
+        raise ScanError("invalid linked worktree control metadata")
+
+    # A subtree or an export may be published in full, regardless of parent ignore rules.
+    skip_dirs = SKIP_DIRS
+    ignored: set[str] = set()
+    if control.exists() and git_toplevel(target).resolve() == target:
+        # --others keeps tracked files visible, even inside ignored dependency directories.
+        skip_dirs = {".git"}
+        names = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], target)
+        ignored = {os.fsdecode(name).rstrip("/") for name in names.split(b"\0") if name}
+
     count = 0
     for dirpath, dirnames, filenames in os.walk(target):
-        if ".git" in dirnames and (Path(dirpath) / ".git").is_symlink():
+        directory = Path(dirpath)
+        if ".git" in dirnames and (directory / ".git").is_symlink():
             raise ScanError("invalid linked worktree control metadata")
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs
+                             and (directory / d).relative_to(target).as_posix() not in ignored)
         for name in sorted(filenames):
-            path = Path(dirpath) / name
+            path = directory / name
             rel = path.relative_to(target).as_posix()
             if name == ".git":
-                validate_worktree_control(path)
+                if path != control:
+                    validate_worktree_control(path)
+                continue
+            if rel in ignored:
                 continue
             if path.is_symlink():
                 scanner.scan_name(rel)
@@ -610,11 +633,20 @@ def in_batches(sizes: dict[str, int]) -> Iterator[list[str]]:
         yield batch
 
 
-def scan_history(scanner: Scanner, cwd: Path, use_cache: bool) -> str:
+def is_local_ref(ref: str) -> bool:
+    return any(ref == prefix.rstrip("/") or ref.startswith(prefix) for prefix in LOCAL_REF_PREFIXES)
+
+
+def scan_history(scanner: Scanner, cwd: Path, use_cache: bool, pre_push: bool = False) -> str:
     top = git_toplevel(cwd)
     if git(["rev-parse", "--is-shallow-repository"], top).decode().strip() != "false":
         raise ScanError("shallow repository: history cannot be scanned; fetch with full depth")
-    commits = git(["rev-list", "--all"], top).decode().split()
+    history = [
+        *(f"--exclude={prefix}*" for prefix in LOCAL_REF_PREFIXES),
+        *(f"--exclude={prefix.rstrip('/')}" for prefix in LOCAL_REF_PREFIXES),
+        "--all",
+    ]
+    commits = git(["rev-list", *history], top).decode().split()
     if not commits:
         raise ScanError("zero commits scanned")
     records = commit_records(top, commits)
@@ -624,15 +656,31 @@ def scan_history(scanner: Scanner, cwd: Path, use_cache: bool) -> str:
     for name in sorted(path_names(top, {tree for tree, _ in records})):
         scanner.scan_name(name)
     blobs: dict[str, str] = {}
-    for line in git(["rev-list", "--objects", "--all"], top).decode("utf-8", "surrogateescape").splitlines():
+    for line in git(["rev-list", "--objects", *history], top).decode("utf-8", "surrogateescape").splitlines():
         sha, _, path = line.partition(" ")
         blobs.setdefault(sha, path)
+    if pre_push:
+        # Git can also push a raw object ID or revision expression without naming a ref.
+        for update in sys.stdin:
+            if not update.strip():
+                continue
+            parts = update.split()
+            if len(parts) != 4:
+                raise ScanError("unexpected pre-push update line")
+            source, oid, destination, _ = parts
+            if is_local_ref(source) or is_local_ref(destination):
+                raise ScanError("local-only refs (refs/archive/, refs/orca/) must stay local")
+            if oid.strip("0") and oid not in blobs:
+                raise ScanError("push includes an object outside scanned history")
     sizes: dict[str, int] = {}
+    tags: list[str] = []
     for line in git(["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], top,
                     ("\n".join(blobs) + "\n").encode()).decode().splitlines():
         sha, kind, size = line.split()  # a missing object has two fields: fail closed
         if kind == "blob":
             sizes[sha] = int(size)
+        elif kind == "tag":
+            tags.append(sha)
     clean = clean_blobs(top, scanner.terms, use_cache)
     unread = {sha: size for sha, size in sizes.items() if sha not in clean.known}
     if len(unread) < len(sizes):
@@ -653,16 +701,20 @@ def scan_history(scanner: Scanner, cwd: Path, use_cache: bool) -> str:
     clean.save()
     refs = [line.split(" ", 2) for line in
             git(["for-each-ref", "--format=%(objecttype) %(objectname) %(refname)"], top).decode().splitlines()]
-    tags = [sha for kind, sha, _ in refs if kind == "tag"]
-    bodies = dict(zip(tags, read_blobs(top, tags)))
+    refs = [ref for ref in refs if not is_local_ref(ref[2])]
+    tag_names: dict[str, str] = {}
     for kind, sha, name in refs:
         short = name.split("/", 2)[-1] if name.startswith("refs/") else name
         where = f"tag {short}" if name.startswith("refs/tags/") else f"ref {short}"
         for _, label in scanner.text_hits(name):
             scanner.report(where, label)
         if kind == "tag":
-            for _, label in scanner.text_hits(bodies[sha].decode("utf-8", "replace")):
-                scanner.report(where, label)
+            tag_names[sha] = where
+    # An annotated tag may point to another tag with no public ref of its own.
+    # Scan every reachable annotation, keeping useful names for direct targets.
+    for sha, body in zip(tags, read_blobs(top, tags)):
+        for _, label in scanner.text_hits(body.decode("utf-8", "replace")):
+            scanner.report(tag_names.get(sha, f"tag {sha[:12]}"), label)
     return f"{len(commits)} commits, {len(sizes)} blobs"
 
 
@@ -671,10 +723,11 @@ def scan_history(scanner: Scanner, cwd: Path, use_cache: bool) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Refuse forbidden terms (see the module docstring).")
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--path", type=Path, help="scan a directory tree, file names included")
+    mode.add_argument("--path", type=Path, help="scan a directory tree, skipping ignored untracked files at a worktree root")
     mode.add_argument("--staged", action="store_true", help="scan the git index (pre-commit)")
     mode.add_argument("--message", type=Path, help="scan a commit message file (commit-msg)")
-    mode.add_argument("--history", action="store_true", help="scan every reachable commit, blob, name and tag")
+    mode.add_argument("--history", action="store_true", help="scan history outside local-only refs (refs/archive/, refs/orca/)")
+    parser.add_argument("--pre-push", action="store_true", help="check pushed refs from stdin with --history")
     parser.add_argument("--root", type=Path, default=ROOT, help="where the committed scanner config lives")
     parser.add_argument("--public-only", action="store_true",
                         help="skip the private list (fork pull requests only); says so loudly")
@@ -691,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.message is not None:
             summary = scan_message(scanner, args.message)
         else:
-            summary = scan_history(scanner, cwd, not args.no_cache)
+            summary = scan_history(scanner, cwd, not args.no_cache, args.pre_push)
     except ScanError as error:
         print(f"leak-scan: {error}", file=sys.stderr)
         return 2

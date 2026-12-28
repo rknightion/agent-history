@@ -1,8 +1,7 @@
 #!/bin/sh
 # Installed by `just setup` from hooks/pre-push; `just check` fails if it is missing or edited.
 # Never bypass it with --no-verify and never point core.hooksPath elsewhere in this repository.
-# Scans every reachable commit, blob, path name, tag and note, so a leak in an unpushed commit
-# stops the push even when the tip is clean.
+# Scan history outside refs/archive/ and refs/orca/ and refuse to publish local-only refs.
 set -eu
 top=$(git rev-parse --show-toplevel)
 # Absolute PATH entries only: "." or an empty entry would run a file from the repository being committed.
@@ -37,4 +36,4 @@ if [ -z "$py" ] && [ -n "$uv" ]; then
 fi
 if [ -z "$py" ]; then py=$(on_path python3 || true); fi
 if [ -z "$py" ]; then echo "leak-scan: no python3 on an absolute PATH entry; cannot scan" >&2; exit 1; fi
-exec "$py" "$top/bin/leak-scan" --history
+exec "$py" "$top/bin/leak-scan" --history --pre-push
