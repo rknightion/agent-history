@@ -159,6 +159,49 @@ def test_orca_lanes_need_the_worker_brief_and_dispatch_evidence(clean, tmp_path)
     ).fetchone() == (0,)
 
 
+def rows_read(db, table):
+    """Rows this transaction has fetched from one table, by index or by sequential scan."""
+    return db.execute(
+        "SELECT seq_tup_read+COALESCE(idx_tup_fetch,0) FROM pg_stat_xact_user_tables "
+        "WHERE schemaname='ah' AND relname=%s",
+        (table,),
+    ).fetchone()[0]
+
+
+def test_orca_lanes_search_the_root_output_only_for_workers_that_name_the_run(clean, tmp_path):
+    """Workers of other projects start inside the window too. They must not cost a transcript read each."""
+    from agent_history import loops
+
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    loop, root = clean.execute("SELECT id,root_session_id FROM ah.loop_run").fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    for n in range(50):
+        call(clean, root, f"noise-{n}", "status", {}, output="nothing dispatched")
+    call(clean, root, "dispatched", "status", {}, output="task_0000000a", at=AT)
+    for n in range(20):
+        task = f"task_{n:08x}"
+        sid = session(clean, task)
+        clean.execute("UPDATE ah.session SET orca_task_id=%s WHERE id=%s", (task, sid))
+        folder = RUN if n == 10 else "run-20261004-99"
+        message(clean, sid, "human_prompt", f"Your task ID is: {task}\nWork on {folder}/worker.")
+    clean.commit()
+    clean.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY)")
+    # Row estimates move the join order between passes. Pin the written order so that the bound
+    # rests on the query, not on what the planner guessed this time.
+    clean.execute("SET LOCAL join_collapse_limit=1")
+    transcript = clean.execute("SELECT count(*) FROM ah.tool_io").fetchone()[0]
+    before = rows_read(clean, "tool_io")
+    loops.refresh_orca_lanes(clean)
+    read = rows_read(clean, "tool_io") - before
+    assert clean.execute(
+        "SELECT s.orca_task_id,n.link_method FROM ah.lane n JOIN ah.session s ON s.id=n.session_id "
+        "WHERE n.loop_run_id=%s",
+        (loop,),
+    ).fetchall() == [("task_0000000a", "orca")]
+    assert read <= transcript, f"one worker names the run but {read} of {transcript} rows were read"
+
+
 def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_sessions(clean, tmp_path):
     run_root(tmp_path)
     refresh(clean, tmp_path)
