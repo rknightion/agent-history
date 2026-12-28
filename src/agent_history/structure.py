@@ -802,7 +802,12 @@ def extract_session_orca_ids(
 def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
     """Extract Orca run/task IDs for sessions in `orch_tree`, link cross-host remote workers via
     `ah.orca_task_run`, propagate from roots to descendants and sync them onto owned `ah.loop_run`
-    rows. Returns the session IDs whose `orca_run_id` or `orca_task_id` changed."""
+    rows. Returns the session IDs whose `orca_run_id` or `orca_task_id` changed.
+
+    Messages are read for the whole tree, because an unchanged root or member still supplies its own
+    IDs. Tool output is read for `dirty_now` only: its links are kept in `ah.orca_task_run`, and new
+    or changed output marks its session dirty. A change to `extract_orca_task_run_links` therefore
+    needs existing sessions marked dirty before it applies to them."""
     by_session: dict[int, list[tuple[str | None, str | None]]] = {}
     for session_id, cls, text in conn.execute(
         "SELECT m.session_id, m.message_class, m.text "
@@ -834,6 +839,7 @@ def _refresh_orca_ids(conn: psycopg.Connection) -> list[int]:
     for session_id, input_text, output_text, stdout_text in conn.execute(
         "SELECT io.session_id, io.input_text, io.output_text, io.stdout_text "
         "FROM orch_tree t "
+        "JOIN dirty_now d ON d.session_id = t.session_id "
         "JOIN ah.tool_io io ON io.session_id = t.session_id "
         "WHERE (io.output_text ~* 'task_[0-9a-f]{8,}' OR io.stdout_text ~* 'task_[0-9a-f]{8,}') "
         "ORDER BY io.session_id, io.seq NULLS LAST, io.ts, io.io_uid"

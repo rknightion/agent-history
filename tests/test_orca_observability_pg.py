@@ -22,7 +22,7 @@ pytestmark = [
 
 psycopg = pytest.importorskip("psycopg")
 
-from agent_history import load  # noqa: E402
+from agent_history import load, structure  # noqa: E402
 from agent_history.model import (  # noqa: E402
     FileContext,
     MessageRow,
@@ -948,3 +948,239 @@ def test_remote_orca_worker_links_to_parent_run_in_either_arrival_order(db):
         "SELECT tasks, sessions FROM ah.v_orca_run_summary WHERE orca_run_id = %s", (run_id,)
     ).fetchone()
     assert (tasks, sessions) == (3, 4)
+
+
+def _tool_row(key: SessionKey, uid: str, off: int, stdout: dict) -> ToolIoRow:
+    return ToolIoRow(
+        agent=key.agent,
+        io_uid=uid,
+        session=key,
+        ts=T0 + timedelta(seconds=off),
+        byte_offset=off * 100,
+        kind="call",
+        call_uid=uid,
+        tool_name="Bash",
+        input_text=json.dumps({"command": "orca orchestration worker-list --json"}),
+        stdout_text=json.dumps(stdout),
+    )
+
+
+def _member(key: SessionKey, root: SessionKey) -> SessionRow:
+    return _session(
+        key,
+        is_subagent=True,
+        root_session_uid=root.session_uid,
+        parent_session_uid=root.session_uid,
+        agent_type="worker",
+    )
+
+
+def _orca_state(db):
+    """Every projected Orca value, keyed by names that survive a rebuild."""
+    sessions = db.execute(
+        "SELECT session_uid, orca_run_id, orca_task_id FROM ah.session ORDER BY session_uid"
+    ).fetchall()
+    links = db.execute(
+        "SELECT r.orca_task_id, r.orca_run_id, s.session_uid FROM ah.orca_task_run r "
+        "LEFT JOIN ah.session s ON s.id = r.source_session_id ORDER BY r.orca_task_id"
+    ).fetchall()
+    return sessions, links
+
+
+def test_orca_refresh_reads_tool_output_of_changed_sessions_only(db):
+    """One changed lane must not make the refresh read every other lane's stored tool output."""
+    root = SessionKey("opencode", "scan-root")
+    lanes = [SessionKey("opencode", f"scan-lane-{n}") for n in range(6)]
+    _write(
+        db,
+        [_session(root), _msg(root, "sr-h1", 1, "human_prompt", "Go.")],
+        "scan-root.jsonl",
+        "opencode",
+    )
+    for n, lane in enumerate(lanes):
+        rows = [
+            _tool_row(lane, f"sl-{n}-{i}", 10 + i, {"taskId": f"task_{n:04x}{i:04x}"})
+            for i in range(20)
+        ]
+        _write(db, [_member(lane, root), *rows], f"scan-lane-{n}.jsonl", "opencode")
+    load.post_passes(db, None)
+    db.commit()
+
+    db.execute("SET LOCAL enable_seqscan = off")  # a small table would otherwise be read whole
+    db.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) "
+        "ON COMMIT DELETE ROWS"
+    )
+    db.execute("INSERT INTO dirty_now SELECT id FROM ah.session WHERE session_uid = 'scan-lane-0'")
+    for statement in structure.ORCH_SQL:
+        db.execute(statement)
+    assert db.execute("SELECT count(*) FROM orch_tree").fetchone()[0] == 7
+    read = (
+        "SELECT seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables "
+        "WHERE schemaname = 'ah' AND relname = 'tool_io'"
+    )
+    before = db.execute(read).fetchone()[0]
+    structure.refresh_orca_ids(db)
+    assert db.execute(read).fetchone()[0] - before == 20
+
+
+def test_incremental_orca_ids_match_a_full_scan_and_rebuild(db):
+    """Unchanged tree members keep supplying their IDs and links when one other session changes."""
+    run_id = "run_0dd0feed1234"
+    root_task, own_task, linked_task, new_task = (
+        "task_a0a0a0a0a0a0",
+        "task_b1b1b1b1b1b1",
+        "task_c2c2c2c2c2c2",
+        "task_d3d3d3d3d3d3",
+    )
+    root = SessionKey("opencode", "inc-root")
+    dispatcher = SessionKey("opencode", "inc-dispatcher")
+    plain = SessionKey("opencode", "inc-plain")
+    remote_early = SessionKey("opencode", "inc-remote-early")
+    remote_late = SessionKey("opencode", "inc-remote-late")
+    late_lane = SessionKey("opencode", "inc-late-lane")
+
+    def check(expected):
+        load.post_passes(db, None)
+        db.commit()
+        incremental = _orca_state(db)
+        assert {uid: (run, task) for uid, run, task in incremental[0]} == expected
+        # Every session changed: the refresh reads the whole of every tree.
+        db.execute("INSERT INTO ah.dirty_session SELECT id FROM ah.session")
+        load.post_passes(db, None)
+        db.commit()
+        assert _orca_state(db) == incremental
+        # Rebuild: the derived values are gone and only the transcript rows are left.
+        db.execute("DELETE FROM ah.orca_task_run")
+        db.execute("UPDATE ah.session SET orca_run_id = NULL, orca_task_id = NULL")
+        db.execute("INSERT INTO ah.dirty_session SELECT id FROM ah.session")
+        load.post_passes(db, None)
+        db.commit()
+        assert _orca_state(db) == incremental
+
+    def task_prompt(key, uid, off, task):
+        return _msg(key, uid, off, "human_prompt", f"Your task ID is: {task}\n")
+
+    # The root carries a task only; its run is known only from the dispatcher lane's tool output.
+    _write(
+        db, [_session(root), task_prompt(root, "ir-h1", 1, root_task)], "inc-root.jsonl", "opencode"
+    )
+    _write(db, [_member(plain, root)], "inc-plain.jsonl", "opencode")
+    _write(
+        db,
+        [_session(remote_early), task_prompt(remote_early, "ie-h1", 2, linked_task)],
+        "inc-remote-early.jsonl",
+        "opencode",
+    )
+    expected = {
+        "inc-root": (None, root_task),
+        "inc-plain": (None, root_task),
+        "inc-remote-early": (None, linked_task),
+    }
+    check(expected)
+
+    # The links arrive after the workers that need them.
+    dispatches = [{"taskId": t, "runId": run_id} for t in (root_task, linked_task, new_task)]
+    _write(
+        db,
+        [
+            _member(dispatcher, root),
+            _tool_row(dispatcher, "id-t1", 10, {"dispatches": dispatches}),
+        ],
+        "inc-dispatcher.jsonl",
+        "opencode",
+    )
+    expected |= {
+        "inc-root": (run_id, root_task),
+        "inc-plain": (run_id, root_task),
+        "inc-dispatcher": (run_id, root_task),
+        "inc-remote-early": (run_id, linked_task),
+    }
+    check(expected)
+
+    # Only new sessions change: one in the unchanged tree, one remote whose link came first.
+    _write(
+        db,
+        [_member(late_lane, root), task_prompt(late_lane, "il-h1", 20, own_task)],
+        "inc-late-lane.jsonl",
+        "opencode",
+    )
+    _write(
+        db,
+        [_session(remote_late), task_prompt(remote_late, "ix-h1", 21, new_task)],
+        "inc-remote-late.jsonl",
+        "opencode",
+    )
+    expected |= {
+        "inc-late-lane": (run_id, own_task),
+        "inc-remote-late": (run_id, new_task),
+    }
+    check(expected)
+
+    # A reparse gives the lane another task, then none, so it inherits the root's again.
+    def reparse_lane(text):
+        db.execute("UPDATE ah.message SET text = %s WHERE event_uid = 'il-h1'", (text,))
+        db.execute(
+            "INSERT INTO ah.dirty_session SELECT id FROM ah.session WHERE session_uid = 'inc-late-lane'"
+        )
+
+    reparse_lane(f"Your task ID is: {linked_task}\n")
+    check(expected | {"inc-late-lane": (run_id, linked_task)})
+    reparse_lane("Carry on.")
+    check(expected | {"inc-late-lane": (run_id, root_task)})
+
+    # The root loses its ID: unchanged members that inherited it lose it too.
+    db.execute("UPDATE ah.message SET text = 'Carry on.' WHERE event_uid = 'ir-h1'")
+    db.execute(
+        "INSERT INTO ah.dirty_session SELECT id FROM ah.session WHERE session_uid = 'inc-root'"
+    )
+    check(
+        expected
+        | dict.fromkeys(("inc-root", "inc-plain", "inc-dispatcher", "inc-late-lane"), (None, None))
+    )
+
+
+@pytest.mark.parametrize("root_text", ["Run ID: run_feedbead1234\n", "Go."])
+def test_upgrade_through_078_stores_links_held_only_by_an_unchanged_child(db, root_text):
+    """Neither the child nor its worker changes after the upgrade, whether or not 078 queues the root."""
+    run_id, task = "run_feedbead1234", "task_e4e4e4e4e4e4"
+    root = SessionKey("opencode", "up-root")
+    child = SessionKey("opencode", "up-child")
+    worker = SessionKey("opencode", "up-worker")
+    _write(
+        db,
+        [_session(root), _msg(root, "ur-h1", 1, "human_prompt", root_text)],
+        "up-root.jsonl",
+        "opencode",
+    )
+    _write(
+        db,
+        [_member(child, root), _tool_row(child, "uc-t1", 10, {"taskId": task, "runId": run_id})],
+        "up-child.jsonl",
+        "opencode",
+    )
+    _write(
+        db,
+        [_session(worker), _msg(worker, "uw-h1", 20, "human_prompt", f"Your task ID is: {task}\n")],
+        "up-worker.jsonl",
+        "opencode",
+    )
+    load.post_passes(db, None)
+    db.commit()
+
+    # Undo 078 in this transaction, which the fixture rolls back: a settled catalogue without it.
+    db.execute("DROP TABLE ah.orca_task_run")
+    db.execute("DROP INDEX ah.session_orca_task_id_idx")
+    db.execute("DELETE FROM ah.meta WHERE key = 'migration:078_orca_task_run_links.sql'")
+    db.execute("UPDATE ah.session SET orca_run_id = NULL WHERE session_uid = 'up-worker'")
+    assert db.execute("SELECT count(*) FROM ah.dirty_session").fetchone() == (0,)
+
+    load.apply_schema(db, force=True)
+    load.post_passes(db, None)
+    sessions, links = _orca_state(db)
+    assert links == [(task, run_id, "up-child")]
+    assert ("up-worker", run_id, task) in sessions
+
+    # The migration is recorded, so a later schema pass queues nothing.
+    load.apply_schema(db, force=True)
+    assert db.execute("SELECT count(*) FROM ah.dirty_session").fetchone() == (0,)
