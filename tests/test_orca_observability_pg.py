@@ -1138,3 +1138,49 @@ def test_incremental_orca_ids_match_a_full_scan_and_rebuild(db):
         expected
         | dict.fromkeys(("inc-root", "inc-plain", "inc-dispatcher", "inc-late-lane"), (None, None))
     )
+
+
+@pytest.mark.parametrize("root_text", ["Run ID: run_feedbead1234\n", "Go."])
+def test_upgrade_through_078_stores_links_held_only_by_an_unchanged_child(db, root_text):
+    """Neither the child nor its worker changes after the upgrade, whether or not 078 queues the root."""
+    run_id, task = "run_feedbead1234", "task_e4e4e4e4e4e4"
+    root = SessionKey("opencode", "up-root")
+    child = SessionKey("opencode", "up-child")
+    worker = SessionKey("opencode", "up-worker")
+    _write(
+        db,
+        [_session(root), _msg(root, "ur-h1", 1, "human_prompt", root_text)],
+        "up-root.jsonl",
+        "opencode",
+    )
+    _write(
+        db,
+        [_member(child, root), _tool_row(child, "uc-t1", 10, {"taskId": task, "runId": run_id})],
+        "up-child.jsonl",
+        "opencode",
+    )
+    _write(
+        db,
+        [_session(worker), _msg(worker, "uw-h1", 20, "human_prompt", f"Your task ID is: {task}\n")],
+        "up-worker.jsonl",
+        "opencode",
+    )
+    load.post_passes(db, None)
+    db.commit()
+
+    # Undo 078 in this transaction, which the fixture rolls back: a settled catalogue without it.
+    db.execute("DROP TABLE ah.orca_task_run")
+    db.execute("DROP INDEX ah.session_orca_task_id_idx")
+    db.execute("DELETE FROM ah.meta WHERE key = 'migration:078_orca_task_run_links.sql'")
+    db.execute("UPDATE ah.session SET orca_run_id = NULL WHERE session_uid = 'up-worker'")
+    assert db.execute("SELECT count(*) FROM ah.dirty_session").fetchone() == (0,)
+
+    load.apply_schema(db, force=True)
+    load.post_passes(db, None)
+    sessions, links = _orca_state(db)
+    assert links == [(task, run_id, "up-child")]
+    assert ("up-worker", run_id, task) in sessions
+
+    # The migration is recorded, so a later schema pass queues nothing.
+    load.apply_schema(db, force=True)
+    assert db.execute("SELECT count(*) FROM ah.dirty_session").fetchone() == (0,)

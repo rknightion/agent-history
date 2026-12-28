@@ -65,3 +65,13 @@ WHERE NOT s.is_subagent
       )
   )
 ON CONFLICT DO NOTHING;
+
+-- Enqueue every session, child sessions included, whose stored tool output names an Orca task. The
+-- refresh reads the tool output of queued sessions only, so a link held by a child that never
+-- changes again would otherwise be missed. The text filters match `extract_orca_task_run_links`.
+INSERT INTO ah.dirty_session (session_id)
+SELECT DISTINCT io.session_id
+FROM ah.tool_io io
+WHERE (io.output_text ~ 'task_?[iI]d' AND io.output_text ~* 'task_[0-9a-f]{8,}')
+   OR (io.stdout_text ~ 'task_?[iI]d' AND io.stdout_text ~* 'task_[0-9a-f]{8,}')
+ON CONFLICT DO NOTHING;
