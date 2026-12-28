@@ -157,9 +157,10 @@ def test_routing_report_matches_the_per_lane_lookup(clean, tmp_path):  # noqa: F
         admin.execute("SET track_functions = 'all'")
         # The cost column must be selected: the planner drops the work for a column nobody reads.
         total = "SELECT sum(total_priced_cost_usd) FROM ah.routing_report(%s)"
-        assert admin.execute(total, (AT,)).fetchone()[0] == Decimal(13)
+        summed = admin.execute(total, (AT,)).fetchone()
+        assert summed is not None and summed[0] == Decimal(13)
         lookups = admin.execute(
             "SELECT coalesce(sum(calls),0) FROM pg_stat_xact_user_functions "
             "WHERE schemaname='ah' AND funcname='session_cost'"
-        ).fetchone()[0]
-    assert lookups == 0
+        ).fetchone()
+    assert lookups is not None and lookups[0] == 0
