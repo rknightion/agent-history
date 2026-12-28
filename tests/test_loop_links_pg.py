@@ -235,6 +235,76 @@ def test_relaunched_root_links_same_run_not_a_lane(conn, tmp_path, prompt, appen
     assert conn.execute("SELECT last_activity_at FROM ah.loops").fetchone()[0].hour == 13
 
 
+def test_a_continuation_indexed_before_its_root_still_links(conn, tmp_path):
+    """Equal start times order the pair by id, so only the second relaunch pass can link this one."""
+    base, _ = fixture(tmp_path, bare=False)
+    resume_uid = "00000000-0000-4000-8000-000000000000"
+    resume = base / f"2026-10-04T12-00-00Z_{resume_uid}.jsonl"
+    write(
+        resume,
+        [header(resume_uid), message("resume", "user", CWD + "/codex/goal-2026-10-04-loop14.md")],
+    )
+    root_path = next(base.glob(f"*_{ROOT}.jsonl"))
+    launch = root_path.read_text()
+    root_path.write_text(json.dumps(header(ROOT)) + "\n")
+    refresh(conn, tmp_path)
+    root_path.write_text(launch)
+    conn.execute("INSERT INTO ah.dirty_session SELECT id FROM ah.session ON CONFLICT DO NOTHING")
+    refresh(conn, tmp_path)
+    ids = dict(conn.execute("SELECT session_uid,id FROM ah.session").fetchall())
+    assert ids[resume_uid] < ids[ROOT]
+    assert conn.execute(
+        "SELECT loop_link_method,root_session_id FROM ah.session WHERE session_uid=%s",
+        (resume_uid,),
+    ).fetchone() == ("relaunch", ids[ROOT])
+
+
+def test_relaunch_evidence_reads_a_root_once_and_only_its_state_appends(conn):
+    """An ordinary dirty root has many shell calls and none of them can prove a relaunch."""
+    from agent_history import loops
+
+    commands = 200
+    root = conn.execute(
+        "INSERT INTO ah.session(agent,session_uid,namespace,profile,is_stub,cwd,first_event_at,last_event_at) "
+        "VALUES ('pi','ordinary','test','test',false,%s,%s,%s) RETURNING id",
+        (CWD, AT, AT),
+    ).fetchone()[0]
+    conn.execute(
+        "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,started_at,ended_at,outcome,"
+        "source_id,byte_offset) SELECT 'pi','c'||n,%s,'bash',%s,%s,'ok',0,n FROM generate_series(1,%s) n",
+        (root, AT, AT, commands),
+    )
+    conn.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,ts,"
+        "input_text,source_id,byte_offset) SELECT 'pi','c'||n,%s,'test','test','call','bash','c'||n,%s,"
+        '\'{"command": "git status"}\',0,n FROM generate_series(1,%s) n',
+        (root, AT, commands),
+    )
+    conn.commit()
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY)")
+    conn.execute("INSERT INTO dirty_now VALUES (%s)", (root,))
+    # Look each call up by its key, as the live catalogue does, whatever these few rows would cost.
+    conn.execute("SET LOCAL enable_seqscan=off")
+    conn.execute("SET LOCAL enable_hashjoin=off")
+    conn.execute("SET LOCAL enable_mergejoin=off")
+
+    def read():
+        return dict(
+            conn.execute(
+                "SELECT relname,seq_tup_read+COALESCE(idx_tup_fetch,0) FROM pg_stat_xact_user_tables "
+                "WHERE schemaname='ah' AND relname IN ('tool_call','tool_io')"
+            ).fetchall()
+        )
+
+    before = read()
+    loops.run(conn)
+    after = read()
+    reads = {table: after[table] - before[table] for table in after}
+    assert reads["tool_call"] == 0, f"no command appends loop state: {reads}"
+    # One read for the evidence and one by a later step of the run, which is not the subject here.
+    assert reads["tool_io"] <= 2 * commands, f"the evidence was read again: {reads}"
+
+
 def test_foreground_direct_child_without_artifact_and_historical_spawn_path(conn, tmp_path):
     base, root_base = fixture(tmp_path, bare=False)
     artifact = next((base / "subagent-artifacts").glob("*.jsonl"))
