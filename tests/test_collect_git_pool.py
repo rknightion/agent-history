@@ -99,6 +99,46 @@ def test_summary_json_reports_per_step_seconds(tmp_path, monkeypatch, capsys):
     assert step_s["ci_query"] >= 0.04
 
 
+def test_collect_skips_ci_only_for_retired_repo(tmp_path, monkeypatch, capsys):
+    from agent_history.cli import main
+
+    retired = _make_repo(tmp_path / "old", "https://github.com/example-org/old-widget.git")
+    unlisted = _make_repo(tmp_path / "new", "https://github.com/example-org/new-widget.git")
+    cfg = _write_config(tmp_path, [retired, unlisted], ["github.com/example-org"])
+    cfg.write_text(
+        cfg.read_text().replace(
+            "[git]\n", '[git]\nci_retired = ["GitHub.com/Example-Org/Old-Widget"]\n'
+        )
+    )
+    ci_calls: list[str] = []
+
+    def fake_outbound(name, argv, **kwargs):
+        if argv[:3] == ["gh", "repo", "list"]:
+            return subprocess.CompletedProcess(argv, 0, "[]", "")
+        if argv[:3] == ["gh", "run", "list"]:
+            ci_calls.append(argv[argv.index("-R") + 1])
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 404: Not Found")
+        assert name == "git.fetch", argv
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+
+    monkeypatch.setattr(C, "_outbound_run", fake_outbound)
+
+    assert main(["--config", str(cfg), "collect", "--dry-run"]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["repos"] == 2
+    assert summary["tables"]["git_commit"]["rows"] == 2
+    assert sorted(ci_calls) == ["example-org/new-widget"]
+    assert summary["errors"] == [
+        {
+            "repo": "github.com/example-org/new-widget",
+            "step": "ci_run",
+            "error": "CICollectionError",
+            "reason": "http_404",
+            "exit": 1,
+        }
+    ]
+
+
 def test_fetch_and_ci_calls_overlap_up_to_pool_limit(tmp_path, monkeypatch):
     repos = [
         _make_repo(tmp_path / f"repo{i}", f"https://github.com/example-org/repo{i}.git")

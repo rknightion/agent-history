@@ -67,6 +67,7 @@ CONFIG_KEYS = frozenset(
         "exporter.collectors",
         "exporter.refresh_interval",
         "git",
+        "git.ci_retired",
         "git.repo_roots",
         "identities",
         "metrics_labels",
@@ -334,6 +335,7 @@ class Config:
     git_days: int = 180
     git_extra_branches: dict[str, tuple[str, ...]] = field(default_factory=dict)
     git_repo_aliases: dict[str, str] = field(default_factory=dict)
+    git_ci_retired: frozenset[str] = frozenset()
     collector: CollectorConfig = field(default_factory=CollectorConfig)
     embedding: Embedding = field(default_factory=Embedding)
     enrich: Enrich = field(default_factory=Enrich)
@@ -667,6 +669,9 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
             "git.repo_roots must be a list of directory paths",
             key="git.repo_roots",
         )
+    git_ci_retired = git.get("ci_retired", [])
+    if not isinstance(git_ci_retired, list):
+        raise ConfigError("git.ci_retired must be a list of repository slugs", key="git.ci_retired")
     return Config(
         dsn=_secret(data.get("dsn"), data.get("dsn_file"), None, "dsn_file"),
         reader_dsn=_secret(
@@ -682,6 +687,9 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         git_days=int(git.get("days", 180)),
         git_extra_branches=_read_branches(git.get("extra_branches", {})),
         git_repo_aliases=_repo_aliases(git.get("repo_aliases", {})),
+        git_ci_retired=frozenset(
+            _repo_name(slug, hosted=True, key="git.ci_retired") for slug in git_ci_retired
+        ),
         collector=collector,
         embedding=embedding,
         enrich=_enrich(_table(data, "enrich")),

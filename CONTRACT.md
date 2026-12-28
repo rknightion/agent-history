@@ -2098,9 +2098,10 @@ closed. Narrow SECURITY DEFINER live-reader functions keep their exact repositor
 unchanged; other direct-table readers must explicitly use the canonical seam when grouping
 transfers.
 
-A failed CI query is an attributable collection
-error, not a failed or successful CI run. Other repositories continue independently. New metadata
-or state inputs that cannot be read or change during collection are skipped, reported in the
+`git.ci_retired` skips polling CI runs for the listed repository slugs. The collector still
+ingests their commits and retains previously stored CI rows. A failed CI query is an attributable
+collection error, not a failed or successful CI run. Other repositories continue independently.
+New metadata or state inputs that cannot be read or change during collection are skipped, reported in the
 run's `errors` and retried next run; like other step errors they do not fail the run (only
 `gh_unavailable` does). Feature
 snapshots reconcile removed features; task removal and off-default git flags require a successful
