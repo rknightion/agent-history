@@ -306,6 +306,23 @@ class LlmCallRow(Row):
 USAGE_FIELDS = ("input_uncached", "cache_read", "cache_write_5m", "cache_write_1h", "output", "reasoning")
 
 
+
+# llm_call.api of a call copied into the requesting Codex thread's rollout. It marks the row as a stand-in
+# that the answering thread's own record takes over.
+CODEX_GUARDIAN_API = "codex_guardian"
+
+
+@dataclass
+class ForwardedLlmCallRow(LlmCallRow):
+    """Usage one thread records for a response another thread may also record (Codex Guardian).
+
+    Inserted only when the response is not already known. If it arrived first, the plain LlmCallRow
+    for the same response takes it over: its session, turn, position and source (load.py, memstore.py).
+    """
+
+    POLICY: ClassVar[dict[str, str]] = {}
+    DEFAULT_POLICY: ClassVar[str] = NOTHING
+
 @dataclass
 class RequestProgressRow(Row):
     """Content-free v1 observations. Loader orders snapshots by the producer's written_at.
