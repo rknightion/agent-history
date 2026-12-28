@@ -93,7 +93,7 @@ While a rebuild is running or has failed, a marker is set in `ah.meta` (`rebuild
 - It requires both the session user and the current user to be `ah_ingest`, without administrative privileges, schema or table ownership or membership of an owning role.
 - A lock file stops two runs overlapping; a second prints `{"ok": false, "error": "already_running"}`.
 - It fetches each repository's remote default branch before reading git objects. It changes remote-tracking refs, never the working tree.
-- For CI data it needs an authenticated `gh` command-line client. A failed Actions request is reported against its repository and does not stop the others.
+- GitHub repositories need an authenticated `gh` command-line client for the fork check, even when [CI polling is skipped](configuration.md#owner-identities-and-git-history). If the check fails, GitHub repositories are skipped. A failed Actions request is reported against its repository and does not stop the others.
 
 Repository fetch and CI queries share a pool of at most six workers. Database writes and repository results remain in discovery order. The JSON summary includes `step_s` totals for `fetch`, `git_log`, `ci_query`, `backlog` and `off_branch`, in seconds rounded to three decimal places. Concurrent step totals can exceed the run's elapsed `duration_s`.
 
