@@ -431,7 +431,7 @@ def test_opaque_observation_and_run_failures_have_bounded_summaries(
         def close(self):
             closed.append(True)
 
-    monkeypatch.setattr(config, "load_config", lambda path: object())
+    monkeypatch.setattr(config, "load_config", lambda path: config.Config())
     monkeypatch.setattr(C, "configure", lambda settings: None)
     monkeypatch.setattr(C, "LOCK_FILE", tmp_path / "collect.lock")
     monkeypatch.setattr(C, "MACHINE", "fixture")
