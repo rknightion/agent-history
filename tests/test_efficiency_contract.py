@@ -8,9 +8,11 @@ routes, interventions, the loop protocol, stalled loop roots, lanes and rate lim
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -767,6 +769,87 @@ def test_claude_time_between_turns_is_idle(eff: Harness):
     assert v("idle") == pytest.approx(600 + 600, abs=0.01)
     assert v("model") == pytest.approx(5 + 4 + 2 + 2 + 1 + 4, abs=0.01)
     assert v("tool_work") == pytest.approx(1, abs=0.01)
+
+
+def codex_fork_fixture(now: float, dialect: str) -> list[dict]:
+    fixture = Path(__file__).parent / "fixtures" / "codex" / f"fork_{dialect}_child.jsonl"
+    records = [json.loads(line) for line in fixture.read_text(encoding="utf-8").splitlines()]
+    start = datetime.fromisoformat(records[0]["timestamp"])
+    for entry in records:
+        elapsed = (datetime.fromisoformat(entry["timestamp"]) - start).total_seconds()
+        entry["timestamp"] = iso(now - 30 + elapsed)
+    return records
+
+
+@pytest.mark.parametrize(
+    "dialect,first_batch,model,hit,miss,output",
+    [("legacy", 9, "model-b", 200, 100, 30), ("paginated", 2, "model-d", 100, 400, 20)],
+)
+def test_codex_fork_collects_child_work_across_reads(
+    eff: Harness, dialect: str, first_batch: int, model: str, hit: int, miss: int, output: int
+):
+    records = codex_fork_fixture(eff.now, dialect)
+    if dialect == "paginated":
+        # An ancestor's usage can also appear after the child's starting ordinal.
+        records.insert(-1, {**records[3], "ordinal": 9, "timestamp": records[-2]["timestamp"]})
+        records[-1]["ordinal"] = 10
+    lines = [json.dumps(entry, separators=(",", ":")) + "\n" for entry in records]
+    path = eff.codex_file(f"rollout-{dialect}.jsonl", lines[:first_batch])
+    prefix = eff.collect(eff.now)
+    # Checkpoint again after the last candidate turn has started, but before the child call.
+    midpoint = 11 if dialect == "legacy" else 7
+    with path.open("a", encoding="utf-8") as handle:
+        handle.writelines(lines[first_batch:midpoint])
+    middle = eff.collect(eff.now)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.writelines(lines[midpoint:])
+    samples = eff.collect(eff.now)
+
+    assert calls(samples) == 1
+    assert calls(prefix) == calls(middle) == 0
+    fixed = {"agent": "codex", "namespace": CODEX, "role": "worker"}
+    assert value(samples, "agent_efficiency_model_calls_total", model=model, **fixed) == 1
+    assert (
+        value(samples, "agent_efficiency_input_tokens_total", cache="hit", trigger="user", **fixed)
+        == hit
+    )
+    assert (
+        value(samples, "agent_efficiency_input_tokens_total", cache="miss", trigger="user", **fixed)
+        == miss
+    )
+    assert value(samples, "agent_efficiency_output_tokens_total", **fixed) == output
+    assert total(samples, "agent_efficiency_spawns_total") == 0
+    assert total(samples, "agent_efficiency_compactions_total") == 0
+
+
+@pytest.mark.parametrize(
+    "prefix_size,published_calls", [(6, 0), (15, 1)], ids=["inherited-sample", "child-sample"]
+)
+def test_codex_fork_upgrade_keeps_child_usage(eff: Harness, prefix_size: int, published_calls: int):
+    records = codex_fork_fixture(eff.now, "legacy")
+    lines = [json.dumps(entry, separators=(",", ":")) + "\n" for entry in records]
+    # Build an old checkpoint through the collector, treating the prefix as ordinary records.
+    plain_meta = lines[0].replace('"forked_from_id"', '"copied_from_id"')
+    path = eff.codex_file("rollout-upgrade.jsonl", [plain_meta, *lines[1:prefix_size]])
+    before = eff.collect(eff.now)
+    assert calls(before) == published_calls
+    saved = eff.saved()
+    (checkpoint,) = saved["files"].values()
+    assert checkpoint["tch"][0] <= checkpoint["counted"]
+    checkpoint.pop("codex_replay", None)
+    checkpoint["head"] = hashlib.sha256(lines[0].encode()).hexdigest()[:16]
+    eff.state.write_text(json.dumps(saved), encoding="utf-8")
+
+    path.write_text("".join(lines), encoding="utf-8")
+    after = eff.collect(eff.now)
+    assert calls(after) == published_calls + 1
+    for family, labels, added in (
+        ("agent_efficiency_input_tokens_total", {"cache": "hit"}, 200),
+        ("agent_efficiency_input_tokens_total", {"cache": "miss"}, 100),
+        ("agent_efficiency_output_tokens_total", {}, 30),
+    ):
+        assert total(after, family, **labels) - total(before, family, **labels) == added
+    assert calls(eff.collect(eff.now)) == published_calls + 1
 
 
 def test_codex_token_count_not_counted_beside_usage_record_in_same_turn(eff: Harness):

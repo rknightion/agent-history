@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+from agent_history.common import as_int, as_str
 from agent_history.efficiency import (
     CLAUDE_TOOL_CLASSES,
     CODEX_EMPTY_CHARS,
@@ -33,6 +34,7 @@ from agent_history.efficiency import (
 )
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
+from agent_history.parse_codex import BURST_GAP_S
 
 from .context_windows import PI_CONTEXT_WINDOWS, claude_context_window
 
@@ -314,7 +316,7 @@ EFFICIENCY_CLAUDE_ERRORS = {
     "api_error": "upstream",
 }
 EFFICIENCY_CODEX_HEADER = re.compile(
-    rb'^\{"timestamp":"([^"]*)",(?:"ordinal":\d+,)?"type":"([a-z_]+)"(?:,"payload":\{"type":"([a-z_]+)")?'
+    rb'^\{"timestamp":"([^"]*)",(?:"ordinal":(-?\d+),)?"type":"([a-z_]+)"(?:,"payload":\{"type":"([a-z_]+)")?'
 )
 EFFICIENCY_CODEX_PARSE_TOP = frozenset({b"session_meta", b"turn_context", b"token_usage_record"})
 EFFICIENCY_CODEX_PARSE_PAYLOAD = {
@@ -1280,6 +1282,7 @@ def efficiency_file_state(relative: str, skip: float) -> dict[str, Any]:
         "procs": {},
         "recs": False,
         "tok_total": None,
+        "codex_replay": None,
         "mids": [],
         "agents": [],
         "cb": False,
@@ -1435,8 +1438,10 @@ class EfficiencyParser:
         self._loop: tuple[Any, str] | None = None
 
     # -- counting primitives ------------------------------------------------
-    def countable(self, ts: float | None) -> bool:
-        if ts is None or ts < self.run.baseline or ts <= self.s["skip"]:
+    def countable(self, ts: float | None, *, skip: float | None = None) -> bool:
+        if skip is None:
+            skip = self.s["skip"]
+        if ts is None or ts < self.run.baseline or ts <= skip:
             return False
         self.s["counted"] = max(self.s["counted"], ts)
         return True
@@ -1534,9 +1539,11 @@ class EfficiencyParser:
         hit: int,
         output: int,
         window: int | None,
+        *,
+        skip: float | None = None,
     ) -> None:
         # A held token_count call is counted after later events, so its labels come from its own time.
-        if self.countable(ts):
+        if self.countable(ts, skip=skip):
             self.add("agent_efficiency_llm_calls_total", 1, role, trigger, ts=ts)
             if role != "worker":
                 # poll follows poll_calls_total: a call reacting to a wait that timed out (event wakes are not polls).
@@ -1783,9 +1790,21 @@ class EfficiencyParser:
 
     # -- Codex rollout ------------------------------------------------------
     def codex_line(self, raw: bytes) -> None:
-        header = EFFICIENCY_CODEX_HEADER.match(raw)
+        replay = self.s.get("codex_replay")
+        header = None if isinstance(replay, dict) else EFFICIENCY_CODEX_HEADER.match(raw)
         if header:
-            kind, payload_type = header.group(2), header.group(3)
+            ordinal, kind, payload_type = header.group(2, 3, 4)
+            if replay is not None and (ordinal is None or int(ordinal) < replay):
+                # Decode when the ordinal cannot be read from the header, or a replayed
+                # token_count might supply the baseline. No shortcut may tick replayed time.
+                if ordinal is not None and (
+                    kind != b"event_msg" or payload_type not in (None, b"token_count")
+                ):
+                    return
+                header = None
+            elif payload_type in (b"item_completed", b"item_started"):
+                header = None  # Their thread_id has to be checked before ticking time.
+        if header:
             wanted = EFFICIENCY_CODEX_PARSE_PAYLOAD.get(kind)
             if kind == b"compacted":
                 self.s["quiet"] = None
@@ -1840,6 +1859,12 @@ class EfficiencyParser:
                 s["parent"] = str(parent) if parent else None
             thread = payload.get("id") or payload.get("session_id")
             s["tid"] = str(thread) if thread else None
+            if as_str(payload.get("forked_from_id")):
+                start = as_int(payload.get("subagent_history_start_ordinal"))
+                s["codex_replay"] = {"last": ts, "task": None} if start is None else start
+                return
+        if self.codex_skip_replay(record, payload, ts):
+            return
         if ts is not None:
             self.tick(ts)
         event_ts = ts if ts is not None else s["last"]
@@ -1853,12 +1878,7 @@ class EfficiencyParser:
         if kind == "compacted":
             self.compaction(event_ts)
         if kind == "event_msg" and payload_type == "task_started":
-            self.codex_flush_count()
-            s["turn"] = int(s["turn"] or 0) + 1
-            window = efficiency_int(payload.get("model_context_window"))
-            if window and window > 0:
-                s["ctxw"] = window
-            s["in_task"] = True
+            self.codex_start_task(efficiency_int(payload.get("model_context_window")))
         elif kind == "event_msg" and payload_type in ("task_complete", "turn_aborted"):
             self.codex_flush_count()
             s["in_task"] = False
@@ -1912,17 +1932,13 @@ class EfficiencyParser:
                     if s["trig"] == "model":
                         s["trig"] = held[2]
                 else:
-                    self.count_call(*held[:7], held[8])
+                    self.codex_count_held(held)
         elif kind == "event_msg" and payload_type == "token_count":
             limits = payload.get("rate_limits")
             if isinstance(limits, dict) and ts is not None:
                 self.codex_rate_limits(ts, limits)
-            info = payload.get("info") or {}
-            total = (
-                (info.get("total_token_usage") or {}).get("total_tokens")
-                if isinstance(info, dict)
-                else None
-            )
+            info = _as_object(payload.get("info"))
+            total = self.codex_token_total(info)
             if not s["recs"] and total is not None and total != s["tok_total"]:
                 s["tok_total"] = total
                 self.codex_hold_count(event_ts, info.get("last_token_usage"))
@@ -1933,6 +1949,75 @@ class EfficiencyParser:
                 int(usage_record.get("cached_input_tokens") or 0),
                 int(usage_record.get("output_tokens") or 0),
             )
+
+    @staticmethod
+    def codex_token_total(info: dict[str, Any]) -> Any:
+        return (info.get("total_token_usage") or {}).get("total_tokens")
+
+    def codex_start_task(self, window: int | None) -> None:
+        self.codex_flush_count()
+        self.s["turn"] = int(self.s["turn"] or 0) + 1
+        if window and window > 0:
+            self.s["ctxw"] = window
+        self.s["in_task"] = True
+
+    def codex_skip_replay(
+        self, record: dict[str, Any], payload: dict[str, Any], ts: float | None
+    ) -> bool:
+        """Apply the catalogue's replay boundaries before updating live efficiency state."""
+        s = self.s
+        kind, payload_type = record.get("type"), payload.get("type")
+        replay = s.get("codex_replay")
+        if isinstance(replay, dict):
+            last = replay["last"]
+            if ts is not None and last is not None and ts - last > BURST_GAP_S:
+                s["codex_replay"] = None
+                if replay["task"] is not None:
+                    started, window = replay["task"]
+                    if started is not None:
+                        self.tick(started)
+                    self.codex_start_task(window)
+                    if replay.get("model"):
+                        s["model"] = replay["model"]
+                    if replay.get("agent_msg"):
+                        s["trig"] = "agent_msg"
+            else:
+                if ts is not None:
+                    replay["last"] = ts
+                # The last start in the burst is the child's. Retain only the first-turn
+                # scalars this collector needs, not the copied conversation or tool state.
+                if kind == "event_msg" and payload_type == "task_started":
+                    window = efficiency_int(payload.get("model_context_window"))
+                    replay.update(task=[replay["last"], window], model=None, agent_msg=False)
+                elif replay["task"] is not None:
+                    if kind == "turn_context":
+                        replay["model"] = as_str(payload.get("model"))
+                    elif (
+                        s["role"] == "worker"
+                        and kind == "response_item"
+                        and payload_type == "agent_message"
+                    ):
+                        replay["agent_msg"] = True
+                self.codex_replay_total(kind, payload_type, payload)
+                return True
+        elif isinstance(replay, int):
+            ordinal = record.get("ordinal")
+            if isinstance(ordinal, int) and ordinal < replay:
+                self.codex_replay_total(kind, payload_type, payload)
+                return True
+        thread = as_str(payload.get("thread_id"))
+        return bool(
+            (kind == "token_usage_record" or payload_type in ("item_completed", "item_started"))
+            and thread
+            and s["tid"]
+            and thread != s["tid"]
+        )
+
+    def codex_replay_total(self, kind: Any, payload_type: Any, payload: dict[str, Any]) -> None:
+        if kind == "event_msg" and payload_type == "token_count":
+            total = self.codex_token_total(_as_object(payload.get("info")))
+            if total is not None:
+                self.s["tok_total"] = total
 
     def codex_user_item(self, ts: float | None, content: Any) -> None:
         """A human follow-up recorded as a role=user response item (user threads only)."""
@@ -1974,7 +2059,11 @@ class EfficiencyParser:
         held = self.s["tch"]
         if held is not None:
             self.s["tch"] = None
-            self.count_call(*held[:7], held[8])
+            self.codex_count_held(held)
+
+    def codex_count_held(self, held: list[Any]) -> None:
+        # A hold recovered across an upgrade retains its original counting floor.
+        self.count_call(*held[:7], held[8], skip=held[9] if len(held) > 9 else None)
 
     def codex_rate_limits(self, ts: float, limits: dict[str, Any]) -> None:
         for window in EFFICIENCY_RATE_WINDOWS:
@@ -3043,6 +3132,21 @@ def efficiency_recover_quiet(path: Path, agent: str, consumed: int) -> str | flo
     return quiet
 
 
+def efficiency_codex_upgrade_replay(handle: Any, file_state: dict[str, Any]) -> bool:
+    """Re-read an older fork on its next append, keeping the published counter totals."""
+    if "codex_replay" in file_state or not file_state["offset"]:
+        return False
+    file_state["codex_replay"] = None
+    handle.seek(0)
+    try:
+        first = _as_object(json.loads(handle.readline()))
+    except ValueError:
+        return False
+    return first.get("type") == "session_meta" and bool(
+        as_str(_as_object(first.get("payload")).get("forked_from_id"))
+    )
+
+
 def efficiency_parse_file(
     run: EfficiencyRun,
     path: Path,
@@ -3061,12 +3165,30 @@ def efficiency_parse_file(
     namespace = relative.split("/", 1)[0]
     with path.open("rb") as handle:
         head = efficiency_head(handle)
-        if size < file_state["offset"] or (
+        replaced = size < file_state["offset"] or (
             file_state["head"] and head and head != file_state["head"]
-        ):
-            skip = max(float(file_state["skip"]), float(file_state["counted"] or 0))
+        )
+        upgrade = (
+            not replaced
+            and namespace.startswith("codex-")
+            and efficiency_codex_upgrade_replay(handle, file_state)
+        )
+        if replaced or upgrade:
+            old_skip = float(file_state["skip"])
+            skip = max(old_skip, float(file_state["counted"] or 0))
+            held = file_state.get("tch") if upgrade else None
+            carry = None
+            if held is not None and held[0] is not None and old_skip < held[0] <= skip:
+                carry = {
+                    "offset": file_state["offset"],
+                    "skip": old_skip,
+                    "total": file_state["tok_total"],
+                    "sample": [held[0], *held[4:7]],
+                }
             file_state.clear()
             file_state.update(efficiency_file_state(relative, skip))
+            if carry is not None:
+                file_state["codex_upgrade_hold"] = carry
         if file_state["head"] is None:
             file_state["head"] = head
         if file_state.get("proto") == "?":
@@ -3086,6 +3208,7 @@ def efficiency_parse_file(
             )
         handle.seek(file_state["offset"])
         parser = EfficiencyParser(run, file_state, relative)
+        carry = file_state.get("codex_upgrade_hold")
         skipped = 0
         finished = True
         for lines, raw in enumerate(handle, 1):
@@ -3096,6 +3219,19 @@ def efficiency_parse_file(
             except ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError:
                 skipped += 1
             file_state["offset"] += len(raw)
+            if carry is not None and file_state["offset"] >= carry["offset"]:
+                # Recover only the old pending sample if it survived replay at the checkpoint.
+                # Published calls and inherited samples stay behind the normal replay floor.
+                held = file_state["tch"]
+                if (
+                    file_state["offset"] == carry["offset"]
+                    and held is not None
+                    and file_state["tok_total"] == carry["total"]
+                    and [held[0], *held[4:7]] == carry["sample"]
+                ):
+                    held.append(carry["skip"])
+                del file_state["codex_upgrade_hold"]
+                carry = None
             if lines % EFFICIENCY_BUDGET_CHECK_LINES == 0 and monotonic() > deadline:
                 finished = False
                 break
