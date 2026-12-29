@@ -728,11 +728,13 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
 
 def load_config(path: Path | None = None) -> Config:
     path = path or config_path()
-    if not path.exists():
-        return parse_config({}, None)
-    with path.open("rb") as handle:
-        try:
+    try:
+        with path.open("rb") as handle:
             data = tomllib.load(handle)
-        except tomllib.TOMLDecodeError:
-            raise ConfigError("the config file is not valid TOML", key="config_file") from None
+    except FileNotFoundError, NotADirectoryError:
+        return parse_config({}, None)
+    except tomllib.TOMLDecodeError:
+        raise ConfigError("the config file is not valid TOML", key="config_file") from None
+    except OSError:
+        raise ConfigError("cannot read the config file", key="config_file") from None
     return parse_config(data, path)
