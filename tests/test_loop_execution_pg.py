@@ -202,6 +202,28 @@ def test_orca_lanes_search_the_root_output_only_for_workers_that_name_the_run(cl
     assert read <= transcript, f"one worker names the run but {read} of {transcript} rows were read"
 
 
+@pytest.mark.parametrize("mapped", [False, True], ids=["root-output", "task-mapping"])
+def test_orca_worker_links_after_the_roots_last_event(clean, tmp_path, mapped):
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    loop, root, last = clean.execute(
+        "SELECT id,root_session_id,end_ts FROM ah.loop_run WHERE end_evidence='root_last_event'"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    task = "task_cafefeed"
+    worker = session(clean, "worker", at=last + timedelta(minutes=1))
+    message(clean, worker, "human_prompt", f"Your task ID is: {task}\nWork on {RUN}/worker.")
+    if mapped:
+        clean.execute("INSERT INTO ah.orca_task_run VALUES (%s,'run_deadbeef',%s)", (task, root))
+    else:
+        call(clean, root, "dispatched", "status", {}, at=last, output=task)
+    dirty(clean, worker)
+    assert clean.execute("SELECT loop_run_id,session_id,link_method FROM ah.lane").fetchall() == [
+        (loop, worker, "orca")
+    ]
+    assert clean.execute("SELECT status,lanes_total FROM ah.loops").fetchone() == ("stale", 1)
+
+
 def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_sessions(clean, tmp_path):
     run_root(tmp_path)
     refresh(clean, tmp_path)
@@ -221,12 +243,16 @@ def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_session
         "VALUES ('codex','worker-response',%s,%s,'synthetic-worker',15,0,0)",
         (worker, started),
     )
+    collect(clean, when=started)
     dirty(clean, worker)
     assert clean.execute(
         "SELECT orca_task_id,loop_run_id FROM ah.session WHERE id=%s", (worker,)
     ).fetchone() == ("task_cafefeed", None)
 
-    collect(clean, when=started + timedelta(minutes=1))
+    clean.execute(
+        "UPDATE ah.loop_run_metadata SET file_mtime=%s", (started + timedelta(minutes=1),)
+    )
+    clean.commit()
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert clean.execute(
         "SELECT end_evidence,lanes,codex_output FROM ah.v_loop_summary WHERE loop_run_id=%s",
@@ -236,6 +262,72 @@ def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_session
     assert clean.execute("SELECT session_id,link_method FROM ah.lane").fetchall() == [
         (worker, "orca")
     ]
+
+
+@pytest.mark.parametrize("same_root", [False, True], ids=["across-roots", "same-root"])
+def test_replacement_ends_the_previous_run_and_unlinks_late_workers(clean, tmp_path, same_root):
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    loop, root, last = clean.execute("SELECT id,root_session_id,end_ts FROM ah.loop_run").fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    cutoff = last + timedelta(minutes=1)
+    task = "task_cafefeed"
+    worker = session(clean, "late-worker", at=cutoff)
+    clean.execute("UPDATE ah.session SET last_event_at=%s WHERE id=%s", (cutoff, worker))
+    message(clean, worker, "human_prompt", f"Your task ID is: {task}\nWork on {RUN}/worker.")
+    clean.execute("INSERT INTO ah.orca_task_run VALUES (%s,'run_deadbeef',%s)", (task, root))
+    dirty(clean, worker)
+    assert clean.execute(
+        "SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop,)
+    ).fetchall() == [(worker,)]
+
+    successor = root if same_root else session(clean, "successor", agent="pi", at=cutoff)
+    folder = RUN.replace("-1", "-2") if same_root else RUN
+    if not same_root:
+        # Independent profile: this authority write is not a rewrite by the first root's coordinator.
+        clean.execute("UPDATE ah.session SET profile='other' WHERE id=%s", (successor,))
+    call(
+        clean,
+        successor,
+        "next-authority",
+        "write",
+        {"path": AUTHORITY.replace(RUN, folder), "content": AUTHORITY_BODY.replace(RUN, folder)},
+        at=cutoff,
+    )
+    clean.execute("UPDATE ah.session SET last_event_at=%s WHERE id=%s", (cutoff, successor))
+    dirty(clean, successor)
+    assert clean.execute(
+        "SELECT r.root_session_id,r.end_evidence,r.end_ts,l.status "
+        "FROM ah.loop_run r JOIN ah.loops l USING (launch_uid) ORDER BY r.launch_ts"
+    ).fetchall() == [
+        (root, "next_launch", cutoff, "finished"),
+        (successor, "root_last_event", cutoff, "stale"),
+    ]
+    assert (
+        clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop,)).fetchall()
+        == []
+    )
+    assert clean.execute(
+        "SELECT loop_run_id,loop_link_method FROM ah.session WHERE id=%s", (worker,)
+    ).fetchone() == (
+        None,
+        None,
+    )
+
+    if not same_root:
+        # An older catalogue can already have indexed both runs without settling the first one's end.
+        clean.execute("UPDATE ah.loop_run SET end_evidence=NULL,end_ts=NULL WHERE id=%s", (loop,))
+        clean.execute(
+            "UPDATE ah.loops SET status='stale' WHERE end_ts=%s AND status='finished'", (cutoff,)
+        )
+        clean.execute(
+            "UPDATE ah.meta SET value=(value::jsonb - 'successor_ends')::text "
+            "WHERE key='loops_run_projection_v1'"
+        )
+        assert load.post_passes(clean)["dirty_sessions"] == 0
+        assert clean.execute(
+            "SELECT end_evidence,end_ts FROM ah.loop_run WHERE id=%s", (loop,)
+        ).fetchone() == ("next_launch", cutoff)
 
 
 def test_unversioned_batch_needs_a_plan_link_and_a_spawned_report(clean):

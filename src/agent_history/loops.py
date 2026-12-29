@@ -2074,15 +2074,16 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
     with telemetry.operation("postpass.loops_refresh_orca_lanes"):
         rows = conn.execute("""
             WITH windows AS MATERIALIZED (
-                SELECT l.id, l.root_session_id, l.launch_ts, l.end_ts, r.profile, r.cwd,
-                       split_part(l.goal_path, '/', -2) AS folder
+                SELECT l.id, l.root_session_id, l.launch_ts,
+                       CASE WHEN l.end_evidence='root_last_event' THEN 'infinity'::timestamptz ELSE l.end_ts END AS cutoff,
+                       r.profile, r.cwd, split_part(l.goal_path, '/', -2) AS folder
                 FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
                 WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
             ), named AS MATERIALIZED (
                 SELECT s.id, s.orca_task_id, s.first_event_at, s.git_branch,
-                       w.id AS loop_id, w.root_session_id, w.launch_ts, w.end_ts, w.profile, w.cwd, w.folder
+                       w.id AS loop_id, w.root_session_id, w.launch_ts, w.cutoff, w.profile, w.cwd, w.folder
                 FROM windows w JOIN ah.session s
-                  ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.end_ts
+                  ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.cutoff
                  AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
                  AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
                  AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
@@ -2105,7 +2106,7 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
                            AND starts_with(n.git_branch,n.folder || '/'))
                        OR (tr.source_session_id IS NULL AND EXISTS (
                            SELECT 1 FROM ah.tool_io i WHERE i.session_id=n.root_session_id
-                             AND i.ts>=n.launch_ts AND i.ts<n.end_ts
+                             AND i.ts>=n.launch_ts AND i.ts<n.cutoff
                              AND i.output_text ~ ('(^|[^[:alnum:]_])' || n.orca_task_id || '([^[:alnum:]_]|$)'))))
             ), owned AS (
                 SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1

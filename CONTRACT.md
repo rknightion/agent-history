@@ -1224,7 +1224,8 @@ copy now contradicts.
 
 A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
 and profile. Its first human or queued prompt must name its own task ID and the exact run folder.
-The task mapping must come from the root, or from an active coordinator in the same checkout
+The dispatch window ends strictly before a closeout or replacement launch, not at the root's last
+recorded event. The task mapping must come from the root, or from an active coordinator in the same checkout
 with a matching run branch on the worker. For a task with no mapping, the root must have recorded
 that exact task ID in its tool output during the run. Working directory and time alone never
 establish a link. The worker retains its native session lineage.
@@ -1243,8 +1244,10 @@ exact path must be unique. Its complete bytes must qualify and match a collected
 one exists. An edit needs a collected copy saved at or after it. The end is the earliest
 remaining evidence, which may be the transcript write alone. A later lane start does not move
 or block it. Malformed origins, origins that still conflict after canonicalising through
-`ah.meta.git_repo_aliases`, tied starts and any failed condition leave no closeout end; revoked,
-the end returns to the next run's start or the root's last event. For a run finished by its closeout, a qualified collected
+`ah.meta.git_repo_aliases`, tied starts and any failed condition leave no closeout end. Without a
+qualified closeout, the next run on the same root or exact path finishes the run with
+`end_evidence = 'next_launch'`; without either end, only the root's last event is recorded. For a run
+finished by its closeout, a qualified collected
 `run_closeout` with the same protocol supplies `tasks_landed`, `tasks_done` and `parks_total` exactly
 as v3 closeout counts do, on every refresh; counts come only from collected copies.
 
@@ -1433,8 +1436,8 @@ precedence over quiet-state observations:
   evidence or current quiet-state override (a v2 report write alone is not evidence), and the root's last recorded activity
   (or launch, if later) is within 24 hours of refresh. `end_ts` is NULL.
 - `finished`: a valid completion receipt exists for the launch (`end_evidence =
-  'completion_receipt'`, below), the next recognised launch in the same root replaces it
-  (`next_launch`), or a valid complete collected state snapshot supplies an exactly attributed
+  'completion_receipt'`, below), a recognised successor replaces it (`next_launch`), or a valid
+  complete collected state snapshot supplies an exactly attributed
   root/dispatcher `close` as described under retained state-log outcomes. `end_ts` is that
   evidence timestamp; qualifying v3 closeout also establishes `finished` with `end_evidence =
   'closeout'`. Existing closeout/receipt/replacement evidence keeps precedence over state close. This is an observed end, not a claim of
@@ -1714,7 +1717,7 @@ not wire version or date. The original frozen schema uses `open.goal_sha256` and
 `root`/`dispatcher`/`ext`/`daemon` as defined by that schema. The second pi schema is selected by
 `open.charter_sha256`, requires `root = 'llm'`, `root_model` and `first_wave`, and permits
 `by` values `root`, `ext` and `daemon`. Its frozen producer SHA-256 is
-`052d7fd5702b849572c826906d0fe48c505eb5c2af8972ebb64477f85a6c440f`.
+`2da5d19c99c7cb3654efef860be3e467d6cdf607266f2ec507fe7e6ee438d329`.
 It rejects legacy-only dispatcher actors, envelope-source admits, gate events and gate/triage
 dispatch kinds. Unknown events, unknown members and invalid types invalidate the snapshot;
 this is a second validator, not a relaxation of the original validator.

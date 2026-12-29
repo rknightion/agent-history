@@ -1,7 +1,7 @@
 """Second frozen loop-state body schema for pi v3, still framed with integer v=1.
 
 Producer bin/loop-state SHA-256:
-052d7fd5702b849572c826906d0fe48c505eb5c2af8972ebb64477f85a6c440f.
+2da5d19c99c7cb3654efef860be3e467d6cdf607266f2ec507fe7e6ee438d329.
 Selected by open.charter_sha256, never a date or a relaxed legacy validator.
 No runtime dependency on the producer or its checkout.
 """
@@ -36,7 +36,11 @@ SCHEMA = {
         },
     ),
     "return": (
-        {"lane": "str", "run": "str", "status": ("complete", "partial", "blocked", "failed")},
+        {
+            "lane": "str",
+            "run": "str",
+            "status": ("complete", "candidate", "partial", "blocked", "failed"),
+        },
         {
             "sha": "str?",
             "landed": "bool",

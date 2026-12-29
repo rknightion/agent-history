@@ -444,7 +444,8 @@ SELECTION_SQL = """
               WHERE r.kind='authority' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
         UNION SELECT l.launch_uid FROM ah.loop_run_metadata r JOIN ah.loop_run l ON l.report_path=r.path
               WHERE r.kind='run_closeout' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
-        UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run' AND %s
+        UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run'
+              AND (%s OR (%s AND (l.end_evidence IS NULL OR l.end_evidence='root_last_event')))
         UNION SELECT unnest(%s::text[])
     )
     SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,l.protocol,s.git_remote_url,
@@ -462,8 +463,8 @@ SELECTION_SQL = """
 def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
     """Project selected runs of this dialect: active, dirty, or with metadata seen since the last pass.
 
-    The first pass has no watermark and selects every collected row, which is bounded by the few
-    runs of this dialect. The watermark keeps the v3 projection's two-hour collector overlap.
+    Revisit retained runs without terminal evidence once to settle missed replacement ends.
+    The watermark keeps the v3 projection's two-hour collector overlap.
     """
     saved, observed_at = conn.execute(
         "SELECT (SELECT value FROM ah.meta WHERE key=%s),now()", (MARKER,)
@@ -472,9 +473,11 @@ def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
     aliases = load_repo_aliases(conn)
     aliases_sha = aliases_digest(aliases)
     aliases_changed = bool(saved) and state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
+    repair_successor_ends = not state.get("successor_ends")
     seen = state.get("metadata_seen") or "-infinity"
     selected_rows = conn.execute(
-        SELECTION_SQL, (seen, observed_at, seen, observed_at, aliases_changed, list(also))
+        SELECTION_SQL,
+        (seen, observed_at, seen, observed_at, aliases_changed, repair_successor_ends, list(also)),
     ).fetchall()
     result = {}
     for (
@@ -545,17 +548,22 @@ def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
         "INSERT INTO ah.meta(key,value) VALUES(%s,%s) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",
         (
             MARKER,
-            json.dumps({"metadata_seen": observed_at.isoformat(), "aliases_sha": aliases_sha}),
+            json.dumps(
+                {
+                    "metadata_seen": observed_at.isoformat(),
+                    "aliases_sha": aliases_sha,
+                    "successor_ends": True,
+                }
+            ),
         ),
     )
     return result
 
 
 def refresh_completion(conn, projected: Mapping[str, RunProjection]) -> None:
-    """Set or revoke the closeout end of each projected run of this dialect.
+    """Set each projected run's end from its closeout or its successor, in that order.
 
-    A closeout end replaces the root's last event or the next run's start. Revoked, the end
-    returns to the next run's start when there is one, else to the root's last event.
+    With neither, a revoked end returns to the root's last event.
     """
     for uid, value in projected.items():
         conn.execute(
@@ -573,7 +581,8 @@ def refresh_completion(conn, projected: Mapping[str, RunProjection]) -> None:
         elif value.following is not None:
             conn.execute(
                 "UPDATE ah.loop_run SET end_ts=%s,end_evidence='next_launch' "
-                "WHERE launch_uid=%s AND mode=%s AND end_evidence IN ('closeout','next_launch') "
+                "WHERE launch_uid=%s AND mode=%s "
+                "AND (end_evidence IS NULL OR end_evidence IN ('root_last_event','next_launch','closeout')) "
                 "AND (end_ts,end_evidence) IS DISTINCT FROM (%s::timestamptz,'next_launch')",
                 (value.following, uid, MODE, value.following),
             )

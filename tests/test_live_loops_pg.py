@@ -273,6 +273,76 @@ def test_batch_mode_uses_session_remote_url_and_refreshes_stale_repo(clean):
     assert clean.execute("SELECT repo FROM ah.loops").fetchone() == ("example-org/service-x",)
 
 
+def test_checkout_fallback_agrees_for_projected_runs_and_batches(clean):
+    parent = "/home/dev/repos/fallback-fixture"
+    clean.execute(
+        "INSERT INTO ah.meta (key,value) VALUES ('git_repo_aliases',%s)",
+        (json.dumps({"old-org/old-name": "new-org/new-name"}),),
+    )
+    for n, slug in enumerate(
+        (
+            "github.com/old-org/old-name",
+            "github.com/old-org/old-name",
+            "github.com/new-org/new-name",
+            "github.com/first-org/ambiguous",
+            "github.com/second-org/ambiguous",
+            "github.com/commit-org/sibling",
+        )
+    ):
+        clean.execute(
+            "INSERT INTO ah.git_commit (repo_slug,sha,context,committed_at) VALUES (%s,%s,'personal',now())",
+            (slug, f"{n:040x}"),
+        )
+    for checkout, slug in (
+        (parent, "example/parent"),
+        (f"{parent}/ambiguous", "example/exact"),
+        ("/tmp/fallback-root", "example/session"),
+        ("/tmp/fallback-local", "local/scratch"),
+    ):
+        clean.execute("INSERT INTO ah.repo (local_root,slug) VALUES (%s,%s)", (checkout, slug))
+    clean.execute(
+        "INSERT INTO ah.loop_run_metadata (machine,path,kind,sha256,file_mtime,repo_origin) "
+        "VALUES ('machine-a',%s,'charter',%s,now(),'example/sibling')",
+        (f"{parent}/sibling/codex/charter-synthetic-loop1.md", "b" * 64),
+    )
+    cases = (
+        ("raw-name", f"{parent}/Old-Name", None, None, "new-org/new-name"),
+        ("canonical-name", f"{parent}/New-Name", None, None, "new-org/new-name"),
+        ("ambiguous", f"{parent}/ambiguous", None, None, "example/exact"),
+        (
+            "remote",
+            f"{parent}/sibling",
+            "https://github.com/example/remote.git",
+            None,
+            "example/remote",
+        ),
+        ("sibling", f"{parent}/sibling", None, None, "example/sibling"),
+        ("parent", f"{parent}/no-match", None, None, "example/parent"),
+        ("session", "/tmp/fallback-session", None, "/tmp/fallback-root", "example/session"),
+        ("local", "/tmp/fallback-scratch", None, "/tmp/fallback-local", None),
+    )
+    expected = {}
+    for case, checkout, remote, repo_root, repo in cases:
+        root = clean.execute(
+            "INSERT INTO ah.session (agent,session_uid,git_remote_url,repo_id) "
+            "VALUES ('pi',%s,%s,(SELECT id FROM ah.repo WHERE local_root=%s)) RETURNING id",
+            (case, remote, repo_root),
+        ).fetchone()[0]
+        for mode, doc in (
+            ("run", "run-20261215-1/AUTHORITY.md"),
+            ("batch", "batch-20261215-1/PLAN.md"),
+        ):
+            uid = f"{case}-{mode}"
+            expected[uid] = repo
+            clean.execute(
+                "INSERT INTO ah.loop_run (launch_uid,root_session_id,mode,goal_path,launch_ts,protocol) "
+                "VALUES (%s,%s,%s,%s,now()-interval '1 minute',%s)",
+                (uid, root, mode, f"{checkout}/codex/{doc}", "v5" if mode == "run" else None),
+            )
+    _refresh(clean)
+    assert dict(clean.execute("SELECT launch_uid,repo FROM ah.loops")) == expected
+
+
 def test_transferred_repo_aliases_agree_in_v3_run_and_v_live_loops(clean, tmp_path):
     """git_repo_aliases lets pre/post-transfer origins agree without failing closed."""
     clean.execute(
@@ -373,6 +443,10 @@ def test_transferred_repo_aliases_agree_in_v3_run_and_v_live_loops(clean, tmp_pa
 
 def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
     """ah.v_live_loops enforces 2-hour root+lane is_active while keeping ah.loops' 24-hour status."""
+    # Finish unrelated historical catch-up on an empty catalogue. Start the successor repair
+    # with retained rows and no dirty sessions, regardless of test execution order.
+    load.post_passes(clean)
+    clean.execute("DELETE FROM ah.meta WHERE key='loops_run_projection_v1'")
     clean.execute(
         "INSERT INTO ah.meta (key, value) VALUES ('git_repo_aliases', %s)",
         (json.dumps({"old-org/alpha": "new-org/alpha"}),),
@@ -417,11 +491,14 @@ def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
         if lane_last is not None:
             lane_id = clean.execute(
                 "INSERT INTO ah.session (agent, session_uid, namespace, profile, is_stub, "
-                "is_subagent, root_session_id, parent_session_id, loop_run_id, loop_link_method, "
+                "is_subagent, root_session_uid, parent_session_uid, spawn_depth, "
+                "root_session_id, parent_session_id, loop_run_id, loop_link_method, "
                 "first_event_at, last_event_at) VALUES ('pi', %s, 'pi-test', 'test', false, true, "
-                "%s, %s, %s, 'lineage', %s, %s) RETURNING id",
+                "%s, %s, 1, %s, %s, %s, 'lineage', %s, %s) RETURNING id",
                 (
                     f"lane-{uid}",
+                    f"root-{uid}",
+                    f"root-{uid}",
                     root_id,
                     root_id,
                     loop_id,
@@ -501,7 +578,11 @@ def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
     clean.commit()
 
     # Exercise real post_passes so last_activity_at (root + lane) and 24-hour status are proved live.
-    load.post_passes(clean)
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    assert clean.execute(
+        "SELECT l.status,r.end_evidence,l.end_ts FROM ah.loops l JOIN ah.loop_run r USING (launch_uid) "
+        "WHERE launch_uid = 'finished-loop'"
+    ).fetchone() == ("finished", "closeout", now - timedelta(hours=1))
     clean.execute(
         "UPDATE ah.loops SET repo = 'old-org/alpha', lanes_total = 2, lanes_returned = 1 "
         "WHERE launch_uid = 'running-recent-root'"
