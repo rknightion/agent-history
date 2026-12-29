@@ -8,6 +8,23 @@ if TYPE_CHECKING:
     from psycopg import Connection
 
 
+# Resolve commit aliases and ambiguity once per statement, across both raw and canonical names.
+_COMMIT_NAMES_CTE = """commit_names AS MATERIALIZED (
+    SELECT lower(n.name) AS name, min(g.canon) AS repo
+    FROM (
+        SELECT repo_slug, ah.canonical_repo(repo_slug) AS canon
+        FROM (SELECT DISTINCT repo_slug FROM ah.git_commit) slugs
+    ) g
+    CROSS JOIN LATERAL (VALUES
+        (CASE WHEN position('/' in g.repo_slug) > 0 THEN split_part(g.repo_slug, '/', -1) END),
+        (CASE WHEN position('/' in g.canon) > 0 THEN split_part(g.canon, '/', -1) END)
+    ) n(name)
+    WHERE n.name IS NOT NULL
+    GROUP BY lower(n.name)
+    HAVING count(DISTINCT g.canon) = 1
+)"""
+
+
 # The repository a launch is attributable to when exact identity (receipts, collected charter and
 # closeout origins, the launch text) names none: first the root session's own git_remote_url, then
 # the exact checkout root before `/codex/` (via collected loop_run_metadata origins, unique
@@ -51,21 +68,10 @@ _REPO_FALLBACK_SQL = r"""(
         FROM meta_origins m
         WHERE m.n = 1 AND m.all_valid
         UNION ALL
-        SELECT 3, min(g.canon)
+        SELECT 3, g.repo
         FROM target t
-        JOIN (
-            SELECT DISTINCT repo_slug, ah.canonical_repo(repo_slug) AS canon
-            FROM ah.git_commit
-        ) g
-          ON t.checkout_root IS NOT NULL
-         AND (SELECT n FROM meta_origins) = 0
-         AND (
-             (position('/' in g.repo_slug) > 0
-              AND lower(split_part(g.repo_slug, '/', -1)) = lower(ah.repo_name(t.checkout_root)))
-             OR (position('/' in g.canon) > 0
-                 AND lower(split_part(g.canon, '/', -1)) = lower(ah.repo_name(t.checkout_root)))
-         )
-        HAVING count(DISTINCT g.canon) = 1
+        JOIN commit_names g ON g.name = lower(ah.repo_name(t.checkout_root))
+        WHERE (SELECT n FROM meta_origins) = 0
         UNION ALL
         SELECT 4, ah.canonical_repo(r.slug)
         FROM target t
@@ -98,8 +104,9 @@ def write_identity(
 ) -> None:
     """Update identity only when its tuple changes, using checkout fallback for a missing repo."""
     conn.execute(
+        f"WITH {_COMMIT_NAMES_CTE} "
         "UPDATE ah.loops l SET repo = v.repo, loop = %s, goal_sha256 = %s "
-        "FROM (SELECT COALESCE(%s, " + _REPO_FALLBACK_SQL + ") AS repo) v "
+        f"FROM (SELECT COALESCE(%s, {_REPO_FALLBACK_SQL}) AS repo) v "
         "WHERE l.launch_uid = %s AND (l.repo, l.loop, l.goal_sha256) IS DISTINCT FROM "
         "(v.repo, %s, %s)",
         (loop, goal_sha256, repo, uid, uid, loop, goal_sha256),
@@ -114,6 +121,7 @@ def refresh_repo_fallback(conn: Connection) -> None:
     projection). For all other modes it only fills NULL, so exact identity is never overwritten.
     """
     conn.execute(
+        f"WITH {_COMMIT_NAMES_CTE} "
         "UPDATE ah.loops l SET repo = f.repo FROM ("
         "SELECT u.launch_uid, r.mode, "
         + _REPO_FALLBACK_SQL.replace("%s", "u.launch_uid")
