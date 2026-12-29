@@ -18,6 +18,8 @@ pytestmark = pytest.mark.skipif(
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
+import opencode_native as oc  # noqa: E402
+from efficiency_transcripts import Harness, select  # noqa: E402
 from test_efficiency_classifier import AGY_CASES, SHELL_CASES  # noqa: E402
 
 from agent_history import load  # noqa: E402
@@ -160,6 +162,66 @@ def loaded(clean, tmp_path):  # noqa: F811
     )
     assert stats.errors == 0
     return clean
+
+
+def collect_triggers(eff, now, agent, namespace):
+    return {
+        dict(labels)["trigger"]: count
+        for labels, count in select(
+            eff.collect(now),
+            "agent_efficiency_llm_calls_total",
+            agent=agent,
+            namespace=namespace,
+            role="solo",
+        ).items()
+    }
+
+
+def index_transcript(db, eff, namespace):
+    stats = load.refresh(
+        db,
+        None,
+        None,
+        sources={namespace: eff.hot / namespace},
+        textfile=None,
+        log=lambda *_: None,
+    )
+    assert stats.errors == 0 and stats.files_parsed == 1
+
+
+def test_opencode_native_message_triggers(clean, tmp_path, monkeypatch):  # noqa: F811
+    t = oc.T0
+    eff = Harness(tmp_path, monkeypatch, baseline=t / 1000 - 1)
+    oc.write(
+        eff.hot,
+        oc.ROOT,
+        [
+            oc.session(oc.ROOT, t),
+            oc.user(oc.ROOT, "msg_u1", t + 1000, "Please check the result."),
+            oc.assistant(oc.ROOT, "msg_a1", t + 2000, [], tokens=oc.tokens(10, 1)),
+            oc.message(
+                oc.ROOT,
+                "msg_s1",
+                "synthetic",
+                t + 4000,
+                {"text": "A worker finished.", "metadata": {"source": "subagent"}},
+            ),
+            oc.assistant(oc.ROOT, "msg_a2", t + 5000, [], tokens=oc.tokens(10, 1)),
+            oc.message(oc.ROOT, "msg_s2", "synthetic", t + 7000, {"text": "A timer fired."}),
+            oc.assistant(oc.ROOT, "msg_a3", t + 8000, [], tokens=oc.tokens(10, 1)),
+        ],
+    )
+    assert collect_triggers(eff, t / 1000 + 10, "opencode", oc.NAMESPACE) == {
+        "user": 1,
+        "agent_msg": 1,
+        "event": 1,
+    }
+    index_transcript(clean, eff, oc.NAMESPACE)
+    assert calls(clean, oc.ROOT) == [
+        ("msg_a1", "solo", "user"),
+        ("msg_a2", "solo", "agent_msg"),
+        ("msg_a3", "solo", "event"),
+    ]
 
 
 def test_async_root_triggers(loaded):
