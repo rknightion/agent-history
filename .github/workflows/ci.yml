@@ -303,6 +303,13 @@ jobs:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
 
+  dependency-review:
+    if: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
+
   zizmor:
     name: zizmor
     permissions:
@@ -322,7 +329,7 @@ jobs:
     # pull request already tested this tree. The image jobs may be skipped only when the changes job
     # succeeded and said no image input changed.
     if: ${{ always() }}
-    needs: [changes, tested, check, pg-test, image, alerts-test, history-scans, secret-scan, actionlint, zizmor]
+    needs: [changes, tested, check, pg-test, image, alerts-test, history-scans, secret-scan, actionlint, dependency-review, zizmor]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -336,6 +343,7 @@ jobs:
           TESTED: ${{ needs.tested.result }}
           TESTED_TREE: ${{ needs.tested.outputs.tested_tree }}
           ACTIONLINT_RESULT: ${{ needs.actionlint.result }}
+          DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
           IMAGE_RESULT: ${{ needs.image.result }}
           IMAGE_DECISION: ${{ needs.changes.outputs.image }}
           EVENT_NAME: ${{ github.event_name }}
@@ -365,10 +373,14 @@ jobs:
               exit 1
             fi
           fi
-          # actionlint runs on pull requests only: it must pass there and be skipped on a push.
+          # Both checks must pass on every pull request and be skipped on other events.
           want=success
           if [ "${EVENT_NAME}" != "pull_request" ]; then want=skipped; fi
           if [ "${ACTIONLINT_RESULT}" != "${want}" ]; then
             echo "actionlint finished as ${ACTIONLINT_RESULT}, expected ${want}" >&2
+            exit 1
+          fi
+          if [ "${DEPENDENCY_REVIEW_RESULT}" != "${want}" ]; then
+            echo "dependency-review finished as ${DEPENDENCY_REVIEW_RESULT}, expected ${want}" >&2
             exit 1
           fi
