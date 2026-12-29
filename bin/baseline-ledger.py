@@ -121,6 +121,8 @@ REPLAYED = (
     "089_error_excerpt_candidates.sql",
     # Replaces the lane brief parser and detail projection installed by earlier migrations.
     "090_lane_brief_headers.sql",
+    # Requeues uncoded refusal candidates; a fresh catalogue has none.
+    "091_workflow_refusal_codes.sql",
 )
 
 

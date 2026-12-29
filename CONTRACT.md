@@ -383,9 +383,10 @@ indexed-content timestamps do not advance for availability updates.
 ### Run-tool refusals
 
 `ah.tool_call.refusal_code` is nullable text (migration `065_run_tool_refusals.sql`). It holds
-only a code listed in the invoked tool's help at adoption, for `run-check`, `run-drive` or
-`run-coordinator`. It does not hold arguments, output or refusal text. The normal unredacted
-`ah.tool_io` payload and the existing error classification are unchanged.
+only a code from the [per-tool allowlist](src/agent_history/run_refusals.py), which admits codes
+from the help for `run-check`, `run-drive` and `run-coordinator`. It does not hold arguments,
+output or refusal text. The normal unredacted `ah.tool_io` payload and the existing error
+classification are unchanged.
 
 The projection needs a directly attributable invocation. The first form is a single literal
 invocation with a bare name or path and a failed result. The second is a command sequence that
@@ -422,12 +423,14 @@ producer landing, for the next successful refresh. Migration `067_run_refusal_se
 queues the still uncoded candidates again, so history is reclassified for command sequences.
 Migration `073_run_refusal_and_guard_code.sql` requeues still uncoded post-rollout candidates
 (including Antigravity `run_command`) when admitting `run-check` (`return-invalid`,
-`invalid-loop-md`, `invalid-state`) and `run-coordinator` (`no-runnable`, `at-ceiling`). The transactional work queue recomputes
-appends and I/O changes, and a rebuild reprojects retained source evidence with the same cutoff.
-No parser version changes or transcript replay are required to backfill stored I/O. Missing
-calls and unsupported or uncaptured result shapes cannot be recovered. Coverage reports should
-state the date window, count NULLs separately for their selected direct invocations, and not add
-old prose or unobserved calls to the refusal count.
+`invalid-loop-md`, `invalid-state`) and `run-coordinator` (`no-runnable`, `at-ceiling`).
+Migration `091_workflow_refusal_codes.sql` requeues uncoded candidates under the same rules for
+`run-check` (`recipe-refused`, `rate-limited`) and `run-drive` (`privacy-finding`, `rate-limited`).
+The transactional work queue recomputes appends and I/O changes, and a rebuild reprojects retained
+source evidence with the same cutoff. No parser version changes or transcript replay are required
+to backfill stored I/O. Missing calls and unsupported or uncaptured result shapes cannot be
+recovered. Coverage reports should state the date window, count NULLs separately for their
+selected direct invocations, and not add old prose or unobserved calls to the refusal count.
 
 ### Guard codes
 

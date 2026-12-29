@@ -284,3 +284,58 @@ def test_migration_requeues_uncoded_refusal_candidates(clean, tmp_path):  # noqa
     assert queued == {"uncoded"}
     load.post_passes(clean)
     assert codes(clean) == {"uncoded": "lock-held", "coded": "lock-held", "no-refusal": None}
+
+
+def test_workflow_refusal_codes_on_ingest_and_upgrade(clean, tmp_path):  # noqa: F811
+    admitted = {
+        "check-recipe": ("run-check recipe", "recipe-refused"),
+        "check-limit": ("run-check land", "rate-limited"),
+        "drive-privacy": ("run-drive status", "privacy-finding"),
+        "drive-limit": ("run-drive status", "rate-limited"),
+    }
+    other_tools = {
+        "drive-recipe": ("run-drive status", "recipe-refused"),
+        "coordinator-recipe": ("run-coordinator renew", "recipe-refused"),
+        "check-privacy": ("run-check land", "privacy-finding"),
+        "coordinator-privacy": ("run-coordinator renew", "privacy-finding"),
+        "coordinator-limit": ("run-coordinator renew", "rate-limited"),
+    }
+    records = [stamp(header(ROOT), T0 - timedelta(minutes=1))]
+    for uid, (command, code) in (admitted | other_tools).items():
+        records.extend(pi_pair(uid, "bash", {"command": command}, f"refused: {code}: {REASON}"))
+    records.extend(pi_pair("known-code", "bash", {"command": "run-drive status"}, BUSY))
+    records.extend(
+        pi_pair(
+            "pre-rollout",
+            "bash",
+            {"command": "run-drive status"},
+            f"refused: rate-limited: {REASON}",
+            at=T0 - timedelta(seconds=1),
+        )
+    )
+    write(tmp_path / "sessions" / "synthetic" / "root.jsonl", records)
+    index(clean, **{"pi-native": tmp_path})
+    expected = (
+        {uid: code for uid, (_, code) in admitted.items()}
+        | dict.fromkeys(other_tools)
+        | {"known-code": "lock-held", "pre-rollout": None}
+    )
+    assert codes(clean) == expected
+
+    # Model an upgrade with stored I/O, no new transcript input and no pending classifications.
+    clean.execute(
+        "UPDATE ah.tool_call SET refusal_code=NULL WHERE call_uid = ANY(%s)", (list(admitted),)
+    )
+    clean.execute("DELETE FROM ah.error_classification_pending")
+    clean.execute("DELETE FROM ah.meta WHERE key='migration:091_workflow_refusal_codes.sql'")
+    assert load.apply_schema(clean, force=True)
+    queued = {
+        uid
+        for (uid,) in clean.execute(
+            "SELECT c.call_uid FROM ah.error_classification_pending q"
+            " JOIN ah.tool_call c ON q.row_type=1 AND c.id=q.row_id"
+        )
+    }
+    assert queued == admitted.keys() | other_tools.keys()
+    load.post_passes(clean)
+    assert codes(clean) == expected

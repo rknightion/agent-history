@@ -25,6 +25,8 @@ CODES = {
             "return-invalid",
             "invalid-loop-md",
             "invalid-state",
+            "recipe-refused",
+            "rate-limited",
         ]
     ),
     "run-drive": frozenset(
@@ -42,6 +44,8 @@ CODES = {
             "invalid-input",
             "tool-error",
             "python-floor",
+            "privacy-finding",
+            "rate-limited",
         ]
     ),
     "run-coordinator": frozenset(
