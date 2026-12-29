@@ -443,6 +443,10 @@ def test_transferred_repo_aliases_agree_in_v3_run_and_v_live_loops(clean, tmp_pa
 
 def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
     """ah.v_live_loops enforces 2-hour root+lane is_active while keeping ah.loops' 24-hour status."""
+    # Finish unrelated historical catch-up on an empty catalogue. Start the successor repair
+    # with retained rows and no dirty sessions, regardless of test execution order.
+    load.post_passes(clean)
+    clean.execute("DELETE FROM ah.meta WHERE key='loops_run_projection_v1'")
     clean.execute(
         "INSERT INTO ah.meta (key, value) VALUES ('git_repo_aliases', %s)",
         (json.dumps({"old-org/alpha": "new-org/alpha"}),),
@@ -487,11 +491,14 @@ def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
         if lane_last is not None:
             lane_id = clean.execute(
                 "INSERT INTO ah.session (agent, session_uid, namespace, profile, is_stub, "
-                "is_subagent, root_session_id, parent_session_id, loop_run_id, loop_link_method, "
+                "is_subagent, root_session_uid, parent_session_uid, spawn_depth, "
+                "root_session_id, parent_session_id, loop_run_id, loop_link_method, "
                 "first_event_at, last_event_at) VALUES ('pi', %s, 'pi-test', 'test', false, true, "
-                "%s, %s, %s, 'lineage', %s, %s) RETURNING id",
+                "%s, %s, 1, %s, %s, %s, 'lineage', %s, %s) RETURNING id",
                 (
                     f"lane-{uid}",
+                    f"root-{uid}",
+                    f"root-{uid}",
                     root_id,
                     root_id,
                     loop_id,
@@ -571,7 +578,11 @@ def test_v_live_loops_activity_window_statuses_and_reader_grants(clean):
     clean.commit()
 
     # Exercise real post_passes so last_activity_at (root + lane) and 24-hour status are proved live.
-    load.post_passes(clean)
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    assert clean.execute(
+        "SELECT l.status,r.end_evidence,l.end_ts FROM ah.loops l JOIN ah.loop_run r USING (launch_uid) "
+        "WHERE launch_uid = 'finished-loop'"
+    ).fetchone() == ("finished", "closeout", now - timedelta(hours=1))
     clean.execute(
         "UPDATE ah.loops SET repo = 'old-org/alpha', lanes_total = 2, lanes_returned = 1 "
         "WHERE launch_uid = 'running-recent-root'"
