@@ -279,6 +279,11 @@ LANGUAGE sql STABLE AS $$
            -- Antigravity raw capture (parse_antigravity) keeps agy's step type as the origin.
            OR (s.agent = 'antigravity' AND m.raw_record_origin = 'USER_INPUT' AND m.message_class = 'human_prompt')
         UNION ALL
+        SELECT m.session_id, m.source_id, m.byte_offset, 0, 0,
+               CASE WHEN m.detail ->> 'source' = 'subagent' THEN 'agent_msg' ELSE 'event' END, NULL
+        FROM ah.message m JOIN sess s ON s.id = m.session_id
+        WHERE s.agent = 'opencode' AND m.raw_record_origin = 'synthetic'
+        UNION ALL
         -- An agy SYSTEM_MESSAGE from another conversation (a subagent's brief or report, a parent's
         -- message) is an agent message; one from the harness (timers, idle lanes, background tasks)
         -- an event, as the streaming collector reads them. Step error rows share the line; skip them.
