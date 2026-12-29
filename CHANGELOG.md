@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/rknightion/agent-history/compare/v0.33.1...v0.34.0) (2026-12-29)
+
+
+### Features
+
+* **metrics:** make hot retention window and exclusions configurable ([#585](https://github.com/rknightion/agent-history/issues/585)) ([d7e8e4b](https://github.com/rknightion/agent-history/commit/d7e8e4bab8367bb9af7652e690fb2c05a9124550))
+
 ## [0.33.1](https://github.com/rknightion/agent-history/compare/v0.33.0...v0.33.1) (2026-12-28)
 
 
