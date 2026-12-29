@@ -10,7 +10,7 @@ from hashlib import md5
 import pytest
 from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable catalogue fixture
 
-from agent_history import load
+from agent_history import load, structure
 from agent_history.efficiency import parser as rules
 from agent_history.metrics.loop_health import QUERY as HEALTH_QUERY
 
@@ -81,8 +81,9 @@ def rollup(db, *ids):
     db.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY)")
     db.execute("DELETE FROM dirty_now")
     db.execute("INSERT INTO dirty_now SELECT unnest(%s::bigint[])", (list(ids),))
-    db.execute(load.ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
-    db.execute("DROP TABLE dirty_now")
+    structure.prepare_rollup(db)
+    db.execute(structure.ROLLUP_SQL)
+    db.execute("DROP TABLE rollup_now, dirty_now")
 
 
 def one(db, sql, params=()):

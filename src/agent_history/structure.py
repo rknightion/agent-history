@@ -1,5 +1,5 @@
 """Parser-v4 structure post-passes: repos, continuations, ordering, genuine first prompt, failure detail,
-rollup extension, orchestration classification, change feed and session embeddings.
+session rollups, orchestration classification, change feed and session embeddings.
 
 Runs inside load.post_passes' transaction over `dirty_now` (the sessions touched since the last pass;
 every session after a rebuild, which is the backfill). Every statement is set-based and idempotent:
@@ -402,44 +402,174 @@ ERROR_SQL: list[LiteralString] = [
     """,
 ]
 
-# --- rollup extension ------------------------------------------------------------------------
+# --- session rollups -------------------------------------------------------------------------
 
-ROLLUP_V4_SQL = """
-UPDATE ah.session_rollup r SET
-    human_prompts = (SELECT count(*) FROM ah.message m
-                     WHERE m.session_id = r.session_id AND ah.is_genuine_prompt(m.message_class, m.prompt_origin, m.text)),
-    tool_calls_by_family = (SELECT jsonb_object_agg(x.family, x.n) FROM (
-                                SELECT COALESCE(c.tool_family, 'unknown') AS family, count(*) AS n
-                                FROM ah.tool_call c WHERE c.session_id = r.session_id GROUP BY 1) x),
-    error_count = (SELECT count(*) FROM ah.tool_call c WHERE c.session_id = r.session_id AND c.error_class IS NOT NULL)
-                + (SELECT count(*) FROM ah.tool_op o WHERE o.session_id = r.session_id AND o.error_class IS NOT NULL),
-    priced_cost_usd = ah.session_cost(r.session_id),
-    repo_slug = (SELECT p.slug FROM ah.repo p WHERE p.id = s.repo_id),
-    git_branch = s.git_branch,
-    final_turn_status = (SELECT t.status FROM ah.turn t WHERE t.session_id = r.session_id
-                         ORDER BY t.started_at DESC NULLS LAST, t.id DESC LIMIT 1),
-    -- active time: gaps of at most 5 minutes between consecutive events (idle longer is excluded)
-    active_s = (SELECT COALESCE(sum(g.gap) FILTER (WHERE g.gap <= 300), 0)::bigint FROM (
-                    SELECT EXTRACT(EPOCH FROM e.ts - lag(e.ts) OVER (ORDER BY e.ts)) AS gap FROM (
-                        SELECT m.ts FROM ah.message m WHERE m.session_id = r.session_id
-                        UNION ALL SELECT l.ts FROM ah.llm_call l WHERE l.session_id = r.session_id
-                        UNION ALL SELECT c.started_at FROM ah.tool_call c WHERE c.session_id = r.session_id AND c.started_at IS NOT NULL
-                        UNION ALL SELECT c.ended_at FROM ah.tool_call c WHERE c.session_id = r.session_id AND c.ended_at IS NOT NULL
-                    ) e) g),
-    -- identity of the stored content, stable across rebuild: changes only when a message or tool I/O
-    -- text changes, appears or disappears.
-    content_fingerprint = md5(
-        COALESCE((SELECT string_agg(m.event_uid || ':' || m.content_sha256, ',' ORDER BY m.event_uid)
-                  FROM ah.message m WHERE m.session_id = r.session_id), '') || '|' ||
-        COALESCE((SELECT string_agg(i.io_uid || ':' || COALESCE(i.input_sha256, '-') || ':' || COALESCE(i.output_sha256, '-')
-                                    || ':' || COALESCE(i.stdout_sha256, '-') || ':' || COALESCE(i.stderr_sha256, '-')
-                                    || ':' || COALESCE(i.result_sha256, '-'), ',' ORDER BY i.io_uid)
-                  FROM ah.tool_io i WHERE i.session_id = r.session_id), '') || '|' ||
-        COALESCE((SELECT string_agg(a.attachment_uid || ':' || COALESCE(a.text_sha256, '-') || ':'
-                                    || COALESCE(a.size_bytes::text, '-'), ',' ORDER BY a.attachment_uid)
-                  FROM ah.attachment a WHERE a.session_id = r.session_id), ''))
-FROM dirty_now d, ah.session s
-WHERE r.session_id = d.session_id AND s.id = r.session_id
+def prepare_rollup(conn: psycopg.Connection) -> None:
+    # Usage reflects native lineage before loop linking. Price uses lineage after it. Only
+    # covered pi summaries can make those inputs differ; retain their keys, not the call rows.
+    conn.execute("""
+        CREATE TEMP TABLE rollup_now ON COMMIT DROP AS
+        WITH summaries AS MATERIALIZED (
+            -- Restrict the candidates before looking up detail, not after expanding the view.
+            SELECT c.session_id, c.id FROM dirty_now d JOIN ah.llm_call c USING (session_id)
+            WHERE c.agent = 'pi' AND c.stop_reason = 'usage:subagent'
+              AND c.pi_lane_run_id IS NOT NULL AND c.pi_lane_step IS NOT NULL
+        ), covered AS (
+            SELECT c.session_id, jsonb_object_agg(c.id::text, true) AS ids
+            FROM summaries c CROSS JOIN LATERAL (
+                SELECT 1 FROM ah.v_pi_lane_usage_detail v WHERE v.summary_id = c.id LIMIT 1
+            ) detail
+            GROUP BY c.session_id
+        )
+        SELECT d.session_id, covered.ids AS covered FROM dirty_now d LEFT JOIN covered USING (session_id)
+    """)
+
+
+ROLLUP_SQL = """
+MERGE INTO ah.session_rollup r USING (
+    SELECT s.id AS session_id, f.session_id IS NOT NULL AS full_rollup, now() AS computed_at,
+           t.human AS turns_human, t.other AS turns_other, m.messages,
+           l.calls AS llm_calls, l.input_uncached, l.cache_read, l.cache_write, l.output, l.reasoning,
+           l.peak AS peak_context_tokens, tc.calls AS tool_calls, tc.errors AS tool_errors,
+           tc.denials AS tool_denials, tc.interrupts AS tool_interrupts,
+           (SELECT count(*) FROM ah.subagent_spawn x WHERE x.parent_session_id = s.id) AS subagents,
+           (SELECT count(*) FROM ah.compaction x WHERE x.session_id = s.id) AS compactions,
+           g.commits, g.pushes, l.api_errors,
+           (SELECT count(*) FROM ah.session_event e WHERE e.session_id = s.id AND e.kind = 'interrupt') AS interrupts,
+           l.models, ARRAY_REMOVE(ARRAY[s.cli_version_first, NULLIF(s.cli_version_last, s.cli_version_first)], NULL)
+               AS cli_versions,
+           EXTRACT(EPOCH FROM (s.last_event_at - s.first_event_at))::bigint AS duration_s,
+           (SELECT c.total_cost_usd FROM ah.cost_state c WHERE c.session_id = s.id ORDER BY c.ts DESC LIMIT 1)
+               AS claude_cost_usd,
+           CASE WHEN s.agent = 'claude' THEN l.snapshot_calls END AS snapshot_calls, l.synthetic_calls,
+           m.human_prompts, tc.families AS tool_calls_by_family,
+           tc.classified + (SELECT count(*) FROM ah.tool_op o WHERE o.session_id = s.id AND o.error_class IS NOT NULL)
+               AS error_count,
+           l.priced_cost_usd, p.slug AS repo_slug, s.git_branch,
+           (SELECT t.status FROM ah.turn t WHERE t.session_id = s.id
+            ORDER BY t.started_at DESC NULLS LAST, t.id DESC LIMIT 1) AS final_turn_status,
+           -- Activity follows raw events, including calls not used in accounting.
+           (SELECT COALESCE(EXTRACT(EPOCH FROM sum(gap) FILTER (WHERE gap <= interval '5 minutes')), 0)::bigint FROM (
+                SELECT e.ts - lag(e.ts) OVER (ORDER BY e.ts) AS gap FROM (
+                    SELECT m.ts FROM ah.message m WHERE m.session_id = s.id
+                    UNION ALL SELECT l.ts FROM ah.llm_call l WHERE l.session_id = s.id
+                    UNION ALL SELECT c.started_at FROM ah.tool_call c WHERE c.session_id = s.id AND c.started_at IS NOT NULL
+                    UNION ALL SELECT c.ended_at FROM ah.tool_call c WHERE c.session_id = s.id AND c.ended_at IS NOT NULL
+                ) e) gaps) AS active_s,
+           -- Fingerprint the stored content in stable natural-key order.
+           md5(COALESCE(m.fingerprint_input, '') || '|' ||
+               COALESCE((SELECT string_agg(i.io_uid || ':' || COALESCE(i.input_sha256, '-') || ':' || COALESCE(i.output_sha256, '-')
+                                           || ':' || COALESCE(i.stdout_sha256, '-') || ':' || COALESCE(i.stderr_sha256, '-')
+                                           || ':' || COALESCE(i.result_sha256, '-'), ',' ORDER BY i.io_uid)
+                         FROM ah.tool_io i WHERE i.session_id = s.id), '') || '|' ||
+               COALESCE((SELECT string_agg(a.attachment_uid || ':' || COALESCE(a.text_sha256, '-') || ':'
+                                           || COALESCE(a.size_bytes::text, '-'), ',' ORDER BY a.attachment_uid)
+                         FROM ah.attachment a WHERE a.session_id = s.id), '')) AS content_fingerprint
+    FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
+    LEFT JOIN rollup_now f ON f.session_id = d.session_id
+    LEFT JOIN ah.repo p ON p.id = s.repo_id
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE origin = 'human') AS human,
+               count(*) FILTER (WHERE origin IS DISTINCT FROM 'human') AS other
+        FROM ah.turn WHERE session_id = s.id
+    ) t
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE message_class = ANY(ah.conversation_classes())) AS messages,
+               count(*) FILTER (WHERE ah.is_genuine_prompt(message_class, prompt_origin, text)) AS human_prompts,
+               string_agg(event_uid || ':' || content_sha256, ',' ORDER BY event_uid) AS fingerprint_input
+        FROM ah.message WHERE session_id = s.id
+    ) m
+    CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE op IN ('commit', 'cherry_pick')) AS commits,
+               count(DISTINCT CASE WHEN sha_short IS NOT NULL THEN 'sha:' || sha_short || ':' || COALESCE(branch, '')
+                                   ELSE 'event:' || id END) FILTER (WHERE op = 'push') AS pushes
+        FROM ah.git_event WHERE session_id = s.id
+    ) g
+    CROSS JOIN LATERAL (
+        SELECT COALESCE(sum(calls), 0) AS calls, COALESCE(sum(errors), 0) AS errors,
+               COALESCE(sum(denials), 0) AS denials, COALESCE(sum(interrupts), 0) AS interrupts,
+               COALESCE(sum(classified), 0) AS classified, jsonb_object_agg(family, calls) AS families
+        FROM (
+            SELECT COALESCE(tool_family, 'unknown') AS family, count(*) AS calls,
+                   count(*) FILTER (WHERE outcome = 'error') AS errors,
+                   count(*) FILTER (WHERE outcome = 'denied') AS denials,
+                   count(*) FILTER (WHERE outcome = 'interrupted') AS interrupts,
+                   count(*) FILTER (WHERE error_class IS NOT NULL) AS classified
+            FROM ah.tool_call WHERE session_id = s.id GROUP BY 1
+        ) per_family
+    ) tc
+    CROSS JOIN LATERAL (
+        -- Match the pricing groups of v_session_cost, including its recorded-cost fallback.
+        -- Synthetic records are not model calls, but can still record API errors.
+        SELECT COALESCE(sum(n) FILTER (WHERE model IS DISTINCT FROM '<synthetic>'), 0) AS calls,
+               sum(input_uncached) AS input_uncached, sum(cache_read) AS cache_read,
+               sum(cache_write) AS cache_write, sum(output) AS output, sum(reasoning) AS reasoning, max(peak) AS peak,
+               COALESCE(sum(api_errors), 0) AS api_errors, COALESCE(sum(snapshot_calls), 0) AS snapshot_calls,
+               COALESCE(sum(n) FILTER (WHERE model = '<synthetic>'), 0) AS synthetic_calls,
+               array_agg(DISTINCT model ORDER BY model) FILTER (WHERE n > 0 AND model <> '<synthetic>') AS models,
+               sum(ah.cost_usd(s.namespace, model, day, service_tier, price_input, price_read,
+                               price_write_5m, price_write_1h, price_output, recorded))
+                   FILTER (WHERE priced_n > 0) AS priced_cost_usd
+        FROM (
+            SELECT model, ts::date AS day, service_tier, count(*) FILTER (WHERE used) AS n,
+                   sum(input_uncached) FILTER (WHERE used) AS input_uncached,
+                   sum(cache_read) FILTER (WHERE used) AS cache_read,
+                   sum(COALESCE(cache_write_5m, 0) + COALESCE(cache_write_1h, 0)) FILTER (WHERE used) AS cache_write,
+                   sum(output) FILTER (WHERE used) AS output, sum(reasoning) FILTER (WHERE used) AS reasoning,
+                   max(context_tokens) FILTER (WHERE used) AS peak,
+                   count(*) FILTER (WHERE used AND is_api_error) AS api_errors,
+                   count(*) FILTER (WHERE used AND stop_reason IS NULL AND NOT is_api_error
+                                      AND model IS DISTINCT FROM '<synthetic>') AS snapshot_calls,
+                   count(*) FILTER (WHERE priced) AS priced_n,
+                   sum(input_uncached) FILTER (WHERE priced) AS price_input,
+                   sum(cache_read) FILTER (WHERE priced) AS price_read,
+                   sum(cache_write_5m) FILTER (WHERE priced) AS price_write_5m,
+                   sum(cache_write_1h) FILTER (WHERE priced) AS price_write_1h,
+                   sum(output) FILTER (WHERE priced) AS price_output,
+                   CASE WHEN count(cost_usd) FILTER (WHERE priced) = count(*) FILTER (WHERE priced)
+                        THEN sum(cost_usd) FILTER (WHERE priced) END AS recorded
+            FROM (
+                -- Keep the accounting predicates in this projection so the aggregates share them.
+                SELECT c.*, NOT COALESCE(f.covered ? c.id::text, false) AS used,
+                       (c.pi_lane_run_id IS NULL OR NOT EXISTS (
+                            SELECT 1 FROM ah.v_pi_lane_usage_detail v WHERE v.summary_id = c.id)) AS priced
+                FROM ah.llm_call c WHERE c.session_id = s.id OFFSET 0
+            ) calls
+            GROUP BY 1, 2, 3
+        ) per_price
+    ) l
+) x ON r.session_id = x.session_id
+WHEN MATCHED AND x.full_rollup THEN UPDATE SET
+    computed_at = x.computed_at, turns_human = x.turns_human, turns_other = x.turns_other,
+    messages = x.messages, llm_calls = x.llm_calls, input_uncached = x.input_uncached, cache_read = x.cache_read,
+    cache_write = x.cache_write, output = x.output, reasoning = x.reasoning, peak_context_tokens = x.peak_context_tokens,
+    tool_calls = x.tool_calls, tool_errors = x.tool_errors, tool_denials = x.tool_denials, tool_interrupts = x.tool_interrupts,
+    subagents = x.subagents, compactions = x.compactions, commits = x.commits, pushes = x.pushes,
+    api_errors = x.api_errors, interrupts = x.interrupts, models = x.models, cli_versions = x.cli_versions,
+    duration_s = x.duration_s, claude_cost_usd = x.claude_cost_usd, snapshot_calls = x.snapshot_calls,
+    synthetic_calls = x.synthetic_calls, active_s = x.active_s, human_prompts = x.human_prompts,
+    tool_calls_by_family = x.tool_calls_by_family, error_count = x.error_count, priced_cost_usd = x.priced_cost_usd,
+    repo_slug = x.repo_slug, git_branch = x.git_branch, final_turn_status = x.final_turn_status,
+    content_fingerprint = x.content_fingerprint
+-- Loop linking can add dirty sessions after the full-rollup scope was established.
+WHEN MATCHED THEN UPDATE SET
+    active_s = x.active_s, human_prompts = x.human_prompts, tool_calls_by_family = x.tool_calls_by_family,
+    error_count = x.error_count, priced_cost_usd = x.priced_cost_usd, repo_slug = x.repo_slug,
+    git_branch = x.git_branch, final_turn_status = x.final_turn_status, content_fingerprint = x.content_fingerprint
+WHEN NOT MATCHED AND x.full_rollup THEN INSERT (
+    session_id, computed_at, turns_human, turns_other, messages, llm_calls, input_uncached, cache_read, cache_write,
+    output, reasoning, peak_context_tokens, tool_calls, tool_errors, tool_denials, tool_interrupts, subagents,
+    compactions, commits, pushes, api_errors, interrupts, models, cli_versions, duration_s, claude_cost_usd,
+    snapshot_calls, synthetic_calls, active_s, human_prompts, tool_calls_by_family, error_count, priced_cost_usd,
+    repo_slug, git_branch, final_turn_status, content_fingerprint
+) VALUES (
+    x.session_id, x.computed_at, x.turns_human, x.turns_other, x.messages, x.llm_calls, x.input_uncached, x.cache_read,
+    x.cache_write, x.output, x.reasoning, x.peak_context_tokens, x.tool_calls, x.tool_errors, x.tool_denials,
+    x.tool_interrupts, x.subagents, x.compactions, x.commits, x.pushes, x.api_errors, x.interrupts, x.models,
+    x.cli_versions, x.duration_s, x.claude_cost_usd, x.snapshot_calls, x.synthetic_calls, x.active_s, x.human_prompts,
+    x.tool_calls_by_family, x.error_count, x.priced_cost_usd, x.repo_slug, x.git_branch, x.final_turn_status,
+    x.content_fingerprint
+)
 """
 
 # --- orchestration ---------------------------------------------------------------------------
@@ -1057,8 +1187,9 @@ def run(conn: psycopg.Connection, refresh_id: int, *, include_repos: bool = True
     with telemetry.operation("postpass.first_prompt"):
         conn.execute(FIRST_PROMPT_SQL)
     classify_errors(conn)
-    with telemetry.operation("postpass.rollup_v4"):
-        conn.execute(ROLLUP_V4_SQL)
+    with telemetry.operation("postpass.session_rollup"):
+        conn.execute(ROLLUP_SQL)
+        conn.execute("DROP TABLE rollup_now")
     with telemetry.operation("postpass.orchestration"):
         for statement in ORCH_SQL:
             conn.execute(statement)
