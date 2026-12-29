@@ -12,7 +12,8 @@ from agent_history import cli
 from agent_history.live_loop_tasks import LANE_HEADER_PATTERN, TITLE_MAX, parse_lane_header
 
 MIGRATION = (
-    Path(__file__).resolve().parents[1] / "src/agent_history/sql/migrations/043_live_loop_tasks.sql"
+    Path(__file__).resolve().parents[1]
+    / "src/agent_history/sql/migrations/090_lane_brief_headers.sql"
 )
 HEADER = "Lane: w1 · Task: ABC-0123 (Fix the widget) · Tier: routine"
 

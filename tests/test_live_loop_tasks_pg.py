@@ -670,9 +670,10 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     conn.execute("DROP FUNCTION ah.live_loop_tasks(text)")
     conn.execute("DROP FUNCTION ah.lane_brief_task(text)")
     conn.execute("DELETE FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,))
-    # 057 redefines the function after 043; an upgrade replays it right behind 043.
+    # Replay the later loop function definitions too, as on an upgrade from before 043.
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:057_opencode_loop_tracking.sql'")
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:058_antigravity_agent.sql'")
+    conn.execute("DELETE FROM ah.meta WHERE key = 'migration:090_lane_brief_headers.sql'")
     conn.commit()
     with psycopg.connect(role_dsn) as narrow, pytest.raises(errors.UndefinedFunction):
         narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))

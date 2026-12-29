@@ -224,9 +224,9 @@ for what the retained values mean.
 `ah.live_loop_tasks('owner/repo')` returns a JSON document listing that repository's running,
 waiting and paused loops, each with its number, launch time, status, `waiting_until`, the count of
 lanes whose return is not yet recorded and the tasks those lanes are on. A lane's task comes only
-from the first line of the root's brief, `Lane: <id> · Task: <ID> (<title>) · Tier: routine|guarded`;
-a brief without it is a live lane with no task. The document carries nothing else from the
-catalogue. Linking and the per-harness limits are in [CONTRACT.md](CONTRACT.md).
+from the header on the first line of the root's brief; a brief without it is a live lane with no
+task. The document carries nothing else from the catalogue. The header format, linking and
+per-harness limits are in [CONTRACT.md](CONTRACT.md).
 
 The function runs with its owner's rights, so a role that can execute it needs no table access,
 and it answers a narrow role only for the repositories that role is scoped to. To give a build job
