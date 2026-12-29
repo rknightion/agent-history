@@ -4,6 +4,8 @@ Database tests against a disposable catalogue (just ci). Every row is synthetic.
 """
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import md5
 
 import pytest
 from test_loop_identity_pg import DSN, conn  # noqa: F401 - real disposable catalogue fixture
@@ -126,6 +128,172 @@ def test_rollup_counts_synthetic_records_apart_from_model_calls(clean):
         (sid,),
     )
     assert tree == {"llm_calls": 2, "synthetic_calls": 3}
+
+
+def test_session_rollup_materialises_all_fields(clean):
+    db = clean
+    measured = synthetic_session(db)
+    empty = session(db, "measure-empty", agent="codex")
+    unpriced = session(db, "measure-unpriced", agent="codex")
+    db.execute(
+        f"""
+        INSERT INTO ah.repo (local_root, slug) VALUES ('/synthetic/measure', 'example-org/measure');
+        UPDATE ah.session SET namespace = 'claude-measure', git_branch = 'topic',
+            repo_id = (SELECT id FROM ah.repo WHERE local_root = '/synthetic/measure'),
+            cli_version_first = '1.0', cli_version_last = '1.1' WHERE id = {measured};
+        INSERT INTO ah.price_adjustment (namespace, effective_from, multiplier, source)
+        VALUES ('claude-measure', '2030-01-01', 1.5, 'fixture');
+        UPDATE ah.llm_call SET service_tier = 'fast' WHERE response_id = 'real-b';
+        INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,output,cost_usd,source_id,byte_offset)
+        VALUES ('codex','unknown-a',{unpriced},'2031-03-03 09:00Z','fixture-unknown',3,0.25,0,0),
+               ('codex','unknown-b',{unpriced},'2031-03-03 09:00Z','fixture-unknown',4,NULL,0,1);
+        INSERT INTO ah.turn (session_id,turn_key,origin,started_at,status)
+        VALUES ({measured},'first','human','2031-03-03 09:00Z','open'),
+               ({measured},'second',NULL,'2031-03-03 09:05Z','completed'),
+               ({measured},'untimed','automation',NULL,'open');
+        INSERT INTO ah.message (agent,event_uid,session_id,ts,namespace,profile,role,message_class,prompt_origin,
+                                text,content_sha256,source_id,byte_offset,byte_length)
+        VALUES ('claude','owner',{measured},'2031-03-03 09:00Z','claude-measure','measure','user','human_prompt',
+                'typed','Measure these rows',repeat('a',64),0,1,18),
+               ('claude','context',{measured},'2031-03-03 09:01Z','claude-measure','measure','system','system_prompt',
+                NULL,'Fixture context',repeat('b',64),0,2,15);
+        INSERT INTO ah.tool_call (agent,call_uid,session_id,tool_name,tool_family,started_at,ended_at,outcome,
+                                  source_id,byte_offset)
+        VALUES ('claude','error',{measured},'Read','read','2031-03-03 09:06Z','2031-03-03 09:06:02Z','error',0,0),
+               ('claude','denied',{measured},'Read','read',NULL,NULL,'denied',0,1),
+               ('claude','interrupted',{measured},'Write',NULL,NULL,NULL,'interrupted',0,2);
+        INSERT INTO ah.tool_op (agent,item_uid,session_id,item_type,status,source_id,byte_offset)
+        VALUES ('claude','failed-op',{measured},'shell','failed',0,0);
+        INSERT INTO ah.subagent_spawn (agent,spawn_uid,parent_session_id,source_id,byte_offset)
+        VALUES ('claude','spawn',{measured},0,0);
+        INSERT INTO ah.compaction (agent,event_uid,session_id,ts,source_id,byte_offset)
+        VALUES ('claude','compact',{measured},'2031-03-03 09:07Z',0,0);
+        INSERT INTO ah.git_event (agent,event_uid,session_id,ts,op,sha_short,branch,evidence,source_id,byte_offset)
+        VALUES ('claude','commit',{measured},'2031-03-03 09:00Z','cherry_pick',NULL,'topic','fixture',0,0),
+               ('claude','push-a',{measured},'2031-03-03 09:01Z','push','abc123','topic','fixture',0,1),
+               ('claude','push-b',{measured},'2031-03-03 09:02Z','push','abc123','topic','fixture',0,2),
+               ('claude','push-c',{measured},'2031-03-03 09:03Z','push',NULL,'topic','fixture',0,3);
+        INSERT INTO ah.session_event (agent,event_uid,session_id,ts,kind,source_id,byte_offset)
+        VALUES ('claude','interrupt-event',{measured},'2031-03-03 09:06Z','interrupt',0,0);
+        INSERT INTO ah.cost_state (agent,event_uid,session_id,ts,total_cost_usd,source_id,byte_offset)
+        VALUES ('claude','cost-a',{measured},'2031-03-03 09:00Z',1.25,0,0),
+               ('claude','cost-b',{measured},'2031-03-03 09:01Z',1.75,0,1);
+        INSERT INTO ah.session_rollup (session_id, computed_at) VALUES ({measured}, '2031-01-01');
+        INSERT INTO ah.dirty_session (session_id) VALUES ({measured}), ({empty}), ({unpriced}) ON CONFLICT DO NOTHING;
+        CREATE TEMP TABLE rollup_changes (session_id bigint);
+        CREATE FUNCTION pg_temp.capture_session_rollup() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO rollup_changes VALUES (NEW.session_id);
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER capture_session_rollup AFTER INSERT OR UPDATE ON ah.session_rollup
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.capture_session_rollup();
+        """
+    )
+    at = db.execute("SELECT now()").fetchone()[0]
+    load.post_passes(db)
+
+    empty_row = {
+        "session_id": empty,
+        "computed_at": at,
+        "turns_human": 0,
+        "turns_other": 0,
+        "messages": 0,
+        "llm_calls": 0,
+        "synthetic_calls": 0,
+        "input_uncached": None,
+        "cache_read": None,
+        "cache_write": None,
+        "output": None,
+        "reasoning": None,
+        "peak_context_tokens": None,
+        "tool_calls": 0,
+        "tool_errors": 0,
+        "tool_denials": 0,
+        "tool_interrupts": 0,
+        "subagents": 0,
+        "compactions": 0,
+        "commits": 0,
+        "pushes": 0,
+        "api_errors": 0,
+        "interrupts": 0,
+        "models": None,
+        "cli_versions": [],
+        "duration_s": 14400,
+        "claude_cost_usd": None,
+        "snapshot_calls": None,
+        "active_s": 0,
+        "human_prompts": 0,
+        "tool_calls_by_family": None,
+        "error_count": 0,
+        "priced_cost_usd": None,
+        "repo_slug": None,
+        "git_branch": None,
+        "final_turn_status": None,
+        "content_fingerprint": md5(b"||").hexdigest(),
+    }
+    measured_row = empty_row | {
+        "session_id": measured,
+        "turns_human": 1,
+        "turns_other": 2,
+        "messages": 1,
+        "llm_calls": 2,
+        "synthetic_calls": 3,
+        "input_uncached": 2000,
+        "cache_read": 0,
+        "cache_write": 0,
+        "output": 2000,
+        "peak_context_tokens": 1000,
+        "tool_calls": 3,
+        "tool_errors": 1,
+        "tool_denials": 1,
+        "tool_interrupts": 1,
+        "subagents": 1,
+        "compactions": 1,
+        "commits": 1,
+        "pushes": 2,
+        "api_errors": 1,
+        "interrupts": 1,
+        "models": [PRICED],
+        "cli_versions": ["1.0", "1.1"],
+        "claude_cost_usd": Decimal("1.75"),
+        "snapshot_calls": 1,
+        "active_s": 362,
+        "human_prompts": 1,
+        "tool_calls_by_family": {"read": 2, "unknown": 1},
+        "error_count": 4,
+        "priced_cost_usd": Decimal("0.0135"),
+        "repo_slug": "example-org/measure",
+        "git_branch": "topic",
+        "final_turn_status": "completed",
+        "content_fingerprint": md5(f"context:{'b' * 64},owner:{'a' * 64}||".encode()).hexdigest(),
+    }
+    unpriced_row = empty_row | {
+        "session_id": unpriced,
+        "llm_calls": 2,
+        "cache_write": 0,
+        "output": 7,
+        "peak_context_tokens": 0,
+        "models": ["fixture-unknown"],
+    }
+    for expected in (measured_row, empty_row, unpriced_row):
+        assert (
+            one(
+                db,
+                "SELECT * FROM ah.session_rollup WHERE session_id = %s",
+                (expected["session_id"],),
+            )
+            == expected
+        )
+    assert one(
+        db,
+        "SELECT final_turn_status, content_fingerprint FROM ah.v_session_state WHERE session_id = %s",
+        (measured,),
+    ) == {key: measured_row[key] for key in ("final_turn_status", "content_fingerprint")}
+    writes = db.execute("SELECT session_id FROM rollup_changes ORDER BY session_id").fetchall()
+    assert writes == [(measured,), (empty,), (unpriced,)], (
+        "expected one rollup write per dirty session"
+    )
 
 
 def test_cost_usage_and_efficiency_views_do_not_count_synthetic_records(clean):
