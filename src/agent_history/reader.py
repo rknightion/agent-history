@@ -1817,6 +1817,7 @@ def execute(args) -> int:
             fmt,
         )
     if args.cmd == "rules":
+        ns = namespaces(args)
         since_expr = since_sql(args.since) or "now() - interval '90 days'"
         path_expr = ":'path_like'" if args.path_like else "NULL"
         path_vars = {"path_like": args.path_like} if args.path_like else {}
@@ -1845,7 +1846,6 @@ def execute(args) -> int:
             )
         # rule effects (and --similar's similar_messages) are namespace-scoped human-behaviour signals;
         # policy_changes itself is git-commit based and has no namespace to filter on.
-        ns = namespaces(args)
         print("\n-- rule effects --", file=sys.stderr)
         rc = run(
             rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch),
