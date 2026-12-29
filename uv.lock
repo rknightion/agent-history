@@ -39,9 +39,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.0" },
-    { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.39,<2" },
-    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.39,<2" },
-    { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.39,<2" },
+    { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.46,<2" },
+    { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otel'", specifier = ">=1.46,<2" },
+    { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.46,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "tzdata", specifier = ">=2026.2" },
 ]
@@ -50,9 +50,9 @@ provides-extras = ["mcp", "otel"]
 [package.metadata.requires-dev]
 dev = [
     { name = "mcp", specifier = ">=2.0" },
-    { name = "opentelemetry-api", specifier = ">=1.39,<2" },
-    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.39,<2" },
-    { name = "opentelemetry-sdk", specifier = ">=1.39,<2" },
+    { name = "opentelemetry-api", specifier = ">=1.46,<2" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46,<2" },
+    { name = "opentelemetry-sdk", specifier = ">=1.46,<2" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = "==0.17.8" },
     { name = "ty", specifier = "==1.5.0" },

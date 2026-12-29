@@ -60,9 +60,9 @@ def test_only_explicit_signal_enabled(monkeypatch):
 
 
 def test_every_log_record_carries_severity():
-    from opentelemetry._logs import SeverityNumber
-    from opentelemetry.sdk._logs import LoggerProvider
-    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+    from opentelemetry.logs import SeverityNumber
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
     telemetry.shutdown()
     exporter = InMemoryLogRecordExporter()

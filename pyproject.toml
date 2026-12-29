@@ -10,7 +10,7 @@ dependencies = ["psycopg[binary]>=3.2", "tzdata>=2026.2"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.0"]
-otel = ["opentelemetry-api>=1.39,<2", "opentelemetry-sdk>=1.39,<2", "opentelemetry-exporter-otlp-proto-http>=1.39,<2"]
+otel = ["opentelemetry-api>=1.46,<2", "opentelemetry-sdk>=1.46,<2", "opentelemetry-exporter-otlp-proto-http>=1.46,<2"]
 
 [project.scripts]
 agent-history = "agent_history.cli:run"
@@ -18,7 +18,7 @@ agent-history-collect = "agent_history.collect_git:run"
 agent-history-mcp = "agent_history.mcp_server:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff==0.17.8", "ty==1.5.0", "mcp>=2.0", "opentelemetry-api>=1.39,<2", "opentelemetry-sdk>=1.39,<2", "opentelemetry-exporter-otlp-proto-http>=1.39,<2"]
+dev = ["pytest>=8", "ruff==0.17.8", "ty==1.5.0", "mcp>=2.0", "opentelemetry-api>=1.46,<2", "opentelemetry-sdk>=1.46,<2", "opentelemetry-exporter-otlp-proto-http>=1.46,<2"]
 
 # Grafana publication needs only the standard library. Do not install the project or dev tools there.
 utilities = []
