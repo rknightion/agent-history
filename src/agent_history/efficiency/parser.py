@@ -1438,8 +1438,10 @@ class EfficiencyParser:
         self._loop: tuple[Any, str] | None = None
 
     # -- counting primitives ------------------------------------------------
-    def countable(self, ts: float | None) -> bool:
-        if ts is None or ts < self.run.baseline or ts <= self.s["skip"]:
+    def countable(self, ts: float | None, *, skip: float | None = None) -> bool:
+        if skip is None:
+            skip = self.s["skip"]
+        if ts is None or ts < self.run.baseline or ts <= skip:
             return False
         self.s["counted"] = max(self.s["counted"], ts)
         return True
@@ -1537,9 +1539,11 @@ class EfficiencyParser:
         hit: int,
         output: int,
         window: int | None,
+        *,
+        skip: float | None = None,
     ) -> None:
         # A held token_count call is counted after later events, so its labels come from its own time.
-        if self.countable(ts):
+        if self.countable(ts, skip=skip):
             self.add("agent_efficiency_llm_calls_total", 1, role, trigger, ts=ts)
             if role != "worker":
                 # poll follows poll_calls_total: a call reacting to a wait that timed out (event wakes are not polls).
@@ -1928,7 +1932,7 @@ class EfficiencyParser:
                     if s["trig"] == "model":
                         s["trig"] = held[2]
                 else:
-                    self.count_call(*held[:7], held[8])
+                    self.codex_count_held(held)
         elif kind == "event_msg" and payload_type == "token_count":
             limits = payload.get("rate_limits")
             if isinstance(limits, dict) and ts is not None:
@@ -2055,7 +2059,11 @@ class EfficiencyParser:
         held = self.s["tch"]
         if held is not None:
             self.s["tch"] = None
-            self.count_call(*held[:7], held[8])
+            self.codex_count_held(held)
+
+    def codex_count_held(self, held: list[Any]) -> None:
+        # A hold recovered across an upgrade retains its original counting floor.
+        self.count_call(*held[:7], held[8], skip=held[9] if len(held) > 9 else None)
 
     def codex_rate_limits(self, ts: float, limits: dict[str, Any]) -> None:
         for window in EFFICIENCY_RATE_WINDOWS:
@@ -3157,17 +3165,30 @@ def efficiency_parse_file(
     namespace = relative.split("/", 1)[0]
     with path.open("rb") as handle:
         head = efficiency_head(handle)
-        if (
-            size < file_state["offset"]
-            or (file_state["head"] and head and head != file_state["head"])
-            or (
-                namespace.startswith("codex-")
-                and efficiency_codex_upgrade_replay(handle, file_state)
-            )
-        ):
-            skip = max(float(file_state["skip"]), float(file_state["counted"] or 0))
+        replaced = size < file_state["offset"] or (
+            file_state["head"] and head and head != file_state["head"]
+        )
+        upgrade = (
+            not replaced
+            and namespace.startswith("codex-")
+            and efficiency_codex_upgrade_replay(handle, file_state)
+        )
+        if replaced or upgrade:
+            old_skip = float(file_state["skip"])
+            skip = max(old_skip, float(file_state["counted"] or 0))
+            held = file_state.get("tch") if upgrade else None
+            carry = None
+            if held is not None and held[0] is not None and old_skip < held[0] <= skip:
+                carry = {
+                    "offset": file_state["offset"],
+                    "skip": old_skip,
+                    "total": file_state["tok_total"],
+                    "sample": [held[0], *held[4:7]],
+                }
             file_state.clear()
             file_state.update(efficiency_file_state(relative, skip))
+            if carry is not None:
+                file_state["codex_upgrade_hold"] = carry
         if file_state["head"] is None:
             file_state["head"] = head
         if file_state.get("proto") == "?":
@@ -3187,6 +3208,7 @@ def efficiency_parse_file(
             )
         handle.seek(file_state["offset"])
         parser = EfficiencyParser(run, file_state, relative)
+        carry = file_state.get("codex_upgrade_hold")
         skipped = 0
         finished = True
         for lines, raw in enumerate(handle, 1):
@@ -3197,6 +3219,19 @@ def efficiency_parse_file(
             except ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError:
                 skipped += 1
             file_state["offset"] += len(raw)
+            if carry is not None and file_state["offset"] >= carry["offset"]:
+                # Recover only the old pending sample if it survived replay at the checkpoint.
+                # Published calls and inherited samples stay behind the normal replay floor.
+                held = file_state["tch"]
+                if (
+                    file_state["offset"] == carry["offset"]
+                    and held is not None
+                    and file_state["tok_total"] == carry["total"]
+                    and [held[0], *held[4:7]] == carry["sample"]
+                ):
+                    held.append(carry["skip"])
+                del file_state["codex_upgrade_hold"]
+                carry = None
             if lines % EFFICIENCY_BUDGET_CHECK_LINES == 0 and monotonic() > deadline:
                 finished = False
                 break
