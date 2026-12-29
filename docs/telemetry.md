@@ -204,7 +204,7 @@ gcx resources validate -p <directory> --context <context>
 gcx resources push -p <directory> --context <context> --on-error abort
 ```
 
-To turn on presentation mode on the catalogue dashboard, add `var-redact=on` to its URL. Repository and project fields using the redaction rule hide names outside the [public repository allowlist](https://github.com/rknightion/agent-history/blob/main/grafana/build_catalogue_dashboard.py). An `owner/name` must match the full entry, but a bare name matches an allowlisted repository's name. A private repository with the same bare name can therefore remain visible. Names matching your private terms are hidden even if they match the allowlist. Names beginning with `(` are exempt from this rule.
+To turn on presentation mode on the catalogue dashboard, add `var-redact=on` to its URL. Repository and project fields using the redaction rule hide names outside the [public repository allowlist](https://github.com/rknightion/agent-history/blob/main/grafana/build_catalogue_dashboard.py). An `owner/name` must match the full entry. A bare name matches only a legacy short-name entry, so another repository with a legacy bare name can still remain visible. Names matching your private terms are hidden even if they match the allowlist. Names beginning with `(` are exempt from this rule.
 
 The committed dashboard holds `__AH_PRIVATE_TERMS__` in its redaction pattern. Replace it with your own `|`-separated lowercase list of terms before sharing screenshots. The list is used as a regular expression. Without your list, the pattern does not hide your private terms. Other panels, such as the Loop health tab, show real repository names even in presentation mode. Check the dashboard view for sensitive information before sharing it.
 
