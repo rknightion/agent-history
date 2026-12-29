@@ -55,6 +55,8 @@ The catalogue collector runs its cheap sections on every refresh. The table-scan
 
 Each efficiency collection parses transcripts for at most 20 seconds, smallest remaining work first. Unread lines keep their offset for the next collection, so a long first parse delays counts rather than metric freshness. Stored counters are not reclassified when the [classification rules](search-and-sql.md#the-efficiency-classifier) change; new records use the current rules.
 
+For a forked Codex session, the efficiency collector excludes replayed ancestor work and counts the fork's own work. On the next append to a fork tracked by an older collector, it re-reads the file to recover the replay boundary. Already published counter totals remain unchanged, including any ancestor work counted earlier.
+
 With `[efficiency] loop_dsn` configured, each collection fetches a catalogue loop map for metric attribution. An unchanged map is checkpointed on the first collection at least 3600 seconds after its last checkpoint; a changed map is checkpointed immediately. Other state changes can also write `efficiency-state.json`, so its modification time is not a collection health check. If the catalogue fetch fails, the collector uses the last checkpoint for up to 21600 seconds from its fetch time. After that, new events have the loop label `none` until a map is available. `agent_efficiency_loop_map_age_seconds` reports the age of the map used: zero for a successful live fetch and the checkpoint age during fallback. It is absent when no map is available.
 
 ## Services
@@ -88,6 +90,8 @@ Each pass is one internal span. A pass ends before the worker sleeps, so no span
 Span attributes are limited to an allowlist: `agent_history.outcome` (`success`, `skipped` or `error`), `agent_history.skip_reason`, `error.type`, `agent_history.config_key` (the fixed key of a failed configuration), integer counts such as files, lines, rows and errors, and a duration. A failed span has status `ERROR` with no description.
 
 `postpass.pass` also emits fixed `postpass.*` internal child spans for each post-pass step, and `embed.pass` emits `embed.candidates.message`, `embed.candidates.summary`, `embed.candidates.tool_call` and `embed.candidates.tool_op` internal child spans for candidate selection. None of them record SQL statement text or row content. Post-pass result counts can include `dirty_sessions`, `live_loops`, `session_embeddings`, `orchestration_changed`, `loop_roots`, `launches` and `repl_context_backfill`.
+
+An index pass emits an `index.cold_availability.census` internal span for each cold-source census. Its `files` attribute is the number of hot files considered in that namespace; the span duration covers the census.
 
 Embedding and enrichment requests also emit client spans and the GenAI histograms `gen_ai.client.operation.duration` and `gen_ai.client.token.usage`, using the released OpenTelemetry GenAI conventions. They record the model identifier, the provider as `openai-compatible`, token usage when the response states it, and the outcome. They never record input text, vectors, response bodies, headers or URLs. The enricher also counts `agent_history.enrich.steps` and `agent_history.enrich.cost`.
 

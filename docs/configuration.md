@@ -71,7 +71,7 @@ pi-local = "~/.pi/agent"
 claude-local = "/archive/claude-local"
 ```
 
-A rebuild reads the hot and cold homes together and prefers the hot copy. A rebuild refuses to start if a cold tree is unreadable, or if a catalogued transcript is missing from both tiers. Routine indexing is unchanged. Each key must be a namespace that is also in `[sources]`. Run `agent-history rebuild-check` for the per-namespace counts and the refusal decision before you rebuild.
+A rebuild reads the hot and cold homes together and prefers the hot copy. A rebuild refuses to start if a cold tree is unreadable, or if a catalogued transcript is missing from both tiers. Routine indexing admits only hot files and checks their cold availability hourly, with targeted checks for new or partially indexed files between censuses. An unreadable directory retains its previous availability observations. Each key must be a namespace that is also in `[sources]`. Run `agent-history rebuild-check` for the per-namespace counts and the refusal decision before you rebuild.
 
 ## Contexts
 
