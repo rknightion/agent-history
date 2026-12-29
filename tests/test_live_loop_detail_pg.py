@@ -629,9 +629,10 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     # As on a catalogue whose narrow role was provisioned before the indexer applied 044.
     conn.execute("DROP FUNCTION ah.live_loop_detail(text)")
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:044_live_loop_detail.sql'")
-    # 057 redefines the function after 044; an upgrade replays it right behind 044.
+    # Replay the later loop function definitions too, as on an upgrade from before 044.
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:057_opencode_loop_tracking.sql'")
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:058_antigravity_agent.sql'")
+    conn.execute("DELETE FROM ah.meta WHERE key = 'migration:090_lane_brief_headers.sql'")
     conn.commit()
     with psycopg.connect(role_dsn) as narrow, pytest.raises(errors.UndefinedFunction):
         narrow.execute("SELECT ah.live_loop_detail(%s)", (REPO,))

@@ -46,8 +46,9 @@ def prompt(n: int) -> str:
     return f"You are the root. Read codex/charter-synthetic-loop{n}.md. Write codex/closeout-synthetic-loop{n}.md."
 
 
-def header(lane: str, task: str, title: str, tier: str = "routine") -> str:
-    return f"Lane: {lane} · Task: {task} ({title}) · Tier: {tier}\n\nSynthetic lane body."
+def header(lane: str, task: str, title: str | None = None, tier: str = "routine") -> str:
+    title_field = f" ({title})" if title is not None else ""
+    return f"Lane: {lane} · Task: {task}{title_field} · Tier: {tier}\n\nSynthetic lane body."
 
 
 @pytest.fixture(scope="module")
@@ -496,10 +497,13 @@ def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
     add({"type": "session", "id": root, "cwd": CWD, "version": 3}, 0)
     add({"type": "message", "message": {"role": "user", "content": prompt(7)}}, 1)
     runs = {name: str(uuid.uuid4()) for name in ("pa", "pb")}
-    for seconds, name, task in ((2, "pa", "ABC-0301"), (3, "pb", "ABC-0302")):
+    for seconds, name, brief in (
+        (2, "pa", header("pa", "42")),
+        (3, "pb", header("pb", "ABC-0302", "Async pb")),
+    ):
         call(
             "call_" + name,
-            {"agent": "worker", "task": header(name, task, "Async " + name), "async": True},
+            {"agent": "worker", "task": brief, "async": True},
             seconds,
         )
         result(
@@ -514,7 +518,7 @@ def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
     )
     result("call_pc", {"mode": "single", "results": []}, 5)
     tasks = [
-        {"agent": "worker", "task": header("pd", "ABC-0304", "Parallel one")},
+        {"agent": "worker", "task": header("pd", "#43", "Parallel one")},
         {"agent": "worker", "task": header("pe", "ABC-0305", "Parallel two")},
     ]
     call("call_pd", {"tasks": tasks}, 6)
@@ -531,17 +535,16 @@ def test_pi_async_foreground_and_parallel_dispatches(conn, tmp_path):
     write(tmp_path / "sessions" / "synthetic" / f"2026-10-19T00-00-00-000Z_{root}.jsonl", records)
     refresh(conn, {"pi-test": tmp_path})
     identify(conn, 7, REPO)
-    assert simple(live(conn)) == [
-        (
-            7,
-            "running",
-            3,
-            [
-                {"id": "ABC-0301", "title": "Async pa"},
-                {"id": "ABC-0304", "title": "Parallel one"},
-                {"id": "ABC-0305", "title": "Parallel two"},
-            ],
-        )
+    active_tasks = [
+        {"id": "42", "title": ""},
+        {"id": "#43", "title": "Parallel one"},
+        {"id": "ABC-0305", "title": "Parallel two"},
+    ]
+    assert simple(live(conn)) == [(7, "running", 3, active_tasks)]
+    document = scalar(conn.execute("SELECT ah.live_loop_detail(%s)", (REPO,)))
+    [loop] = document["loops"]
+    assert [task for task in loop["tasks"] if task["state"] == "running"] == [
+        {**task, "planned": False, "state": "running"} for task in active_tasks
     ]
 
 
@@ -667,9 +670,10 @@ def test_migration_grants_an_existing_role_and_survives_reapplication(conn, role
     conn.execute("DROP FUNCTION ah.live_loop_tasks(text)")
     conn.execute("DROP FUNCTION ah.lane_brief_task(text)")
     conn.execute("DELETE FROM ah.meta WHERE key = %s", ("migration:" + MIGRATION,))
-    # 057 redefines the function after 043; an upgrade replays it right behind 043.
+    # Replay the later loop function definitions too, as on an upgrade from before 043.
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:057_opencode_loop_tracking.sql'")
     conn.execute("DELETE FROM ah.meta WHERE key = 'migration:058_antigravity_agent.sql'")
+    conn.execute("DELETE FROM ah.meta WHERE key = 'migration:090_lane_brief_headers.sql'")
     conn.commit()
     with psycopg.connect(role_dsn) as narrow, pytest.raises(errors.UndefinedFunction):
         narrow.execute("SELECT ah.live_loop_tasks(%s)", (REPO,))

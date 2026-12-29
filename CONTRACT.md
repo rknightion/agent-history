@@ -1959,11 +1959,13 @@ transcript text other than each task's id and title.
 A lane is one `subagent_brief` message in the loop's root, or in a session exactly linked to the
 run as a relaunch, timestamped at or after `launch_ts`. `active_lanes` counts those whose return
 is not recorded. A brief whose first line is exactly
-`Lane: <id> · Task: <ID> (<title>) · Tier: routine|guarded` names a task (`ah.lane_brief_task`;
-the ID is a tracker ID as defined for state counts and the title at most 500 characters). Any other
-brief is a live lane with no task: no task is read from any other line or text. `tasks` lists the
-distinct task IDs of live lanes in order of first dispatch, each with the title of its latest
-brief. The title is untrusted header text; consumers escape it.
+`Lane: <id> · Task: <ID> [(<title>)] · Tier: routine|guarded` names a task (`ah.lane_brief_task`,
+migration `090_lane_brief_headers.sql`). The ID is a prefixed tracker ID such as `ABC-0123.2` or a
+bare or `#`-prefixed issue number. The ID is returned as written. The parenthesised title is
+optional. When present it must contain 1 to 500 characters. An omitted title is returned as an
+empty string. Any other brief is a live lane with no task: no task is read from any other line or
+text. `tasks` lists the distinct task IDs of live lanes in order of first dispatch, each with the
+title of its latest brief. The title is untrusted header text; consumers escape it.
 
 A brief is linked to its dispatching tool call and from there to what the catalogue records:
 
@@ -1991,7 +1993,7 @@ and pinned to `search_path = pg_catalog, pg_temp`; EXECUTE is revoked from PUBLI
 exactly the roles `ah.live_loop_tasks` is granted to (`ah_reader` and `ah_loop_tasks` when they
 exist, and later by `roles.sql` and `sql/live_loop_tasks_role.sql`). Its slug check (`22023`),
 admission by login role against `ah.live_loop_tasks_scope` (`42501`) and rebuild check (`55000`)
-are those of `ah.live_loop_tasks`, which is unchanged. Lanes, their dispatch and the recorded-return
+are those of `ah.live_loop_tasks`. Lanes, their dispatch and the recorded-return
 test are also that function's, with briefs bounded above by the loop window below.
 
 ```json
@@ -2022,9 +2024,12 @@ or lane-returns in order of first brief, at most 200. The charter is the newest
 `loop_run_metadata` charter row (by `file_mtime`) of the run's exact `goal_path` whose `task_ids`
 is not NULL and whose `repo_origin` (ignoring a `github.com/` prefix, case-insensitive) is the
 requested repository, so a copy from a collector without the column never hides one that has it
-and a same-path copy from another repository or with no origin is never used. IDs match
-`^[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}(\.[0-9]{1,4}){0,3}$`. `title` is the latest brief header title for
-the ID, or null. `planned` is true for first-wave IDs. `state` is the first that applies: `landed`
+and a same-path copy from another repository or with no origin is never used. Tracker IDs from
+brief headers, charters, lane-returns and commit trailers match
+`^[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}(\.[0-9]{1,4}){0,3}$`. Only brief headers can also supply bare or
+`#`-prefixed issue numbers. `title` comes from the latest brief header for the ID, with an empty
+string for an omitted title, or null if no brief names the ID. `planned` is true for first-wave
+IDs. `state` is the first that applies: `landed`
 (the ID is in the Task trailers of a landing below), `running` (a live lane's header names it),
 `blocked` or `returned` (a returned lane for it whose role class starts with `worker` or `senior`
 exists: `blocked` when the latest one's `return_status` is `blocked`/`partial`, otherwise `returned`,

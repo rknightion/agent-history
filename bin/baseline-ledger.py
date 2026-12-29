@@ -119,6 +119,8 @@ REPLAYED = (
     # Partial index on ah.request_progress (session_id, response_id) for loop-health lookups.
     "088_request_progress_session_response_idx.sql",
     "089_error_excerpt_candidates.sql",
+    # Replaces the lane brief parser and detail projection installed by earlier migrations.
+    "090_lane_brief_headers.sql",
 )
 
 
