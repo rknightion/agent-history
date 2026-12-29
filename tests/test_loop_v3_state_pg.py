@@ -72,6 +72,37 @@ def test_collected_v3_explicit_outcomes_and_invalid_copy_retraction(clean, tmp_p
     assert surface(clean) == [("stale", None, None, None, None)]
 
 
+def test_collected_v3_candidate_return_preserves_explicit_outcomes(clean, tmp_path):
+    launch(clean, tmp_path)
+    rows = v3_framed(
+        {"ev": "admit", "task": "EX-1", "source": "first-wave", "owned": [], "accept": "proof"},
+        {
+            "ev": "dispatch",
+            "task": "EX-1",
+            "lane": "one",
+            "agent": "worker",
+            "run": "r",
+            "base": "base",
+        },
+        {"ev": "return", "lane": "one", "run": "r", "status": "candidate", "landed": True},
+        {"ev": "land", "task": "EX-1", "sha": "base", "gate": "green", "mode": "after-green"},
+        {"ev": "close", "reason": "owner-stop"},
+    )
+    collect(clean, tmp_path, encoded(rows[:3]), copies=2)
+    collect(clean, tmp_path, encoded(rows[:4]))
+    load.post_passes(clean)
+    assert surface(clean) == [("stale", 1, None, None, None)]
+
+    collect(clean, tmp_path, encoded(rows))
+    load.post_passes(clean)
+    assert surface(clean) == [("finished", 1, 1, None, None)]
+
+    rows[3]["status"] = "unrecognised"
+    collect(clean, tmp_path, encoded(rows))
+    load.post_passes(clean)
+    assert surface(clean) == [("stale", None, None, None, None)]
+
+
 def test_collected_v3_conflicts_remain_field_independent_and_block_close(clean, tmp_path):
     launch(clean, tmp_path)
     collect(clean, tmp_path, encoded(full_state()), copies=2)
