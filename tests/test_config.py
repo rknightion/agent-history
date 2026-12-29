@@ -25,6 +25,22 @@ def test_missing_file_means_defaults(tmp_path):
     assert load_config(tmp_path / "absent.toml").default_context == "default"
 
 
+def test_config_file_read_diagnostic(tmp_path, capsys):
+    from agent_history.cli import main
+
+    path = tmp_path / "fixture.toml"
+    path.mkdir()
+    with pytest.raises(ConfigError) as error:
+        load_config(path)
+    assert error.value.key == "config_file"
+
+    assert main(["--config", str(path), "stats"]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "config" in captured.err and "read" in captured.err
+    assert str(path) not in captured.err and "Traceback" not in captured.err
+
+
 def test_contexts_identities_and_secrets_from_files(tmp_path, monkeypatch):
     (tmp_path / "dsn").write_text("postgresql://ah_writer@localhost/agent_history\n")
     (tmp_path / "key").write_text("not-a-real-key\n")

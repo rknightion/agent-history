@@ -349,6 +349,7 @@ class Config:
     metrics_labels: MetricsLabels = field(default_factory=MetricsLabels)
     classification: Classification = field(default_factory=Classification)
     path: Path | None = None
+    contexts_configured: bool = False
 
     def namespaces(self, context: str | None = None) -> list[str]:
         name = context or self.default_context
@@ -721,16 +722,19 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         metrics_labels=_metrics_labels(data.get("metrics_labels")),
         classification=_classification(data.get("classification")),
         path=path,
+        contexts_configured=bool(contexts_raw),
     )
 
 
 def load_config(path: Path | None = None) -> Config:
     path = path or config_path()
-    if not path.exists():
-        return parse_config({}, None)
-    with path.open("rb") as handle:
-        try:
+    try:
+        with path.open("rb") as handle:
             data = tomllib.load(handle)
-        except tomllib.TOMLDecodeError:
-            raise ConfigError("the config file is not valid TOML", key="config_file") from None
+    except FileNotFoundError, NotADirectoryError:
+        return parse_config({}, None)
+    except tomllib.TOMLDecodeError:
+        raise ConfigError("the config file is not valid TOML", key="config_file") from None
+    except OSError:
+        raise ConfigError("cannot read the config file", key="config_file") from None
     return parse_config(data, path)

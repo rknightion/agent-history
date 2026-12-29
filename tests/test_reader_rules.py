@@ -79,6 +79,21 @@ def test_no_changes_runs_no_effect_query(calls):
     assert (len(calls["run"]), len(calls["query"])) == (1, 1)
 
 
+def test_rules_explains_context_selection_before_listing_changes(monkeypatch, tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('reader_dsn="dbname=synthetic"\n[contexts]\nzone=["pi-zone"]\n')
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(config))
+    monkeypatch.setenv("AGENT_HISTORY_CONTEXT", "other")
+    monkeypatch.delenv("AGENT_HISTORY_READER_DSN", raising=False)
+    monkeypatch.delenv("PGSERVICE", raising=False)
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, stdout="")
+    )
+    with pytest.raises(SystemExit) as error:
+        reader.main(["rules"])
+    assert all(word in str(error.value) for word in ("AGENT_HISTORY_CONTEXT", "other", "zone"))
+
+
 def test_capped_listing_says_so(calls, capsys):
     calls["changes"] = [change(n) for n in range(reader.POLICY_CHANGES_CAP)]
     assert reader.main(["rules"]) == 0
