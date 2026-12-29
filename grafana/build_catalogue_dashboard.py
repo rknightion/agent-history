@@ -95,9 +95,9 @@ CIN = "(coalesce(l.input_uncached,0) + coalesce(l.cache_read,0) + coalesce(l.cac
 DAYF = "day >= date_trunc('day', $__timeFrom()::timestamptz) AND day <= $__timeTo()::timestamptz"
 
 # Presentation mode: with the hidden $redact variable set to "on" (URL var-redact=on), private repo and
-# project names read "private repo" and transcript-derived text reads "(redacted)". Public repos (the
-# public rknightion, m7kni and BroTEK-Solutions repos when this was generated) stay readable; the
-# private terms are always redacted. Used for screenshots that get published.
+# project names read "private repo" and transcript-derived text reads "(redacted)". Repositories on
+# the public allowlist stay readable unless they match the private terms. Used for screenshots that
+# get published.
 PUBLIC_REPOS = [
     "brotek-solutions/ha-addons",
     "rknightion/.github",
@@ -143,6 +143,9 @@ PUBLIC_REPOS = [
     "rknightion/third-party-patcher",
     "rknightion/transceiver-exporter",
     "rknightion/unpoller",
+    "trustheader/docs",
+    "trustheader/trustheader",
+    "trustheader/website",
 ]
 _PUB = "ARRAY[" + ", ".join(f"'{r}'" for r in PUBLIC_REPOS) + "]"
 _PUB_SHORT = "ARRAY[" + ", ".join(f"'{r.split('/')[-1]}'" for r in PUBLIC_REPOS) + "]"
