@@ -1828,65 +1828,6 @@ def _link_native_lineage(conn: psycopg.Connection) -> None:
     """)
 
 
-ROLLUP_SQL = """
-INSERT INTO ah.session_rollup AS r (session_id, computed_at, turns_human, turns_other, messages, llm_calls,
-    input_uncached, cache_read, cache_write, output, reasoning, peak_context_tokens, tool_calls, tool_errors,
-    tool_denials, tool_interrupts, subagents, compactions, commits, pushes, api_errors, interrupts, models,
-    cli_versions, duration_s, claude_cost_usd, snapshot_calls, synthetic_calls)
-SELECT s.id, now(),
-    (SELECT count(*) FROM ah.turn t WHERE t.session_id = s.id AND t.origin = 'human'),
-    (SELECT count(*) FROM ah.turn t WHERE t.session_id = s.id AND t.origin IS DISTINCT FROM 'human'),
-    (SELECT count(*) FROM ah.message m WHERE m.session_id = s.id AND m.message_class = ANY(ah.conversation_classes())),
-    l.calls, l.input_uncached, l.cache_read, l.cache_write, l.output, l.reasoning, l.peak,
-    tc.calls, tc.errors, tc.denials, tc.interrupts,
-    (SELECT count(*) FROM ah.subagent_spawn x WHERE x.parent_session_id = s.id),
-    (SELECT count(*) FROM ah.compaction x WHERE x.session_id = s.id),
-    (SELECT count(*) FROM ah.git_event g WHERE g.session_id = s.id AND g.op IN ('commit','cherry_pick')),
-    (SELECT count(DISTINCT CASE WHEN g.sha_short IS NOT NULL THEN 'sha:' || g.sha_short || ':' || COALESCE(g.branch, '')
-                                ELSE 'event:' || g.id END)
-       FROM ah.git_event g WHERE g.session_id = s.id AND g.op = 'push'),
-    l.api_errors,
-    (SELECT count(*) FROM ah.session_event e WHERE e.session_id = s.id AND e.kind = 'interrupt'),
-    l.models,
-    ARRAY_REMOVE(ARRAY[s.cli_version_first, NULLIF(s.cli_version_last, s.cli_version_first)], NULL),
-    EXTRACT(EPOCH FROM (s.last_event_at - s.first_event_at))::bigint,
-    (SELECT c.total_cost_usd FROM ah.cost_state c WHERE c.session_id = s.id ORDER BY c.ts DESC LIMIT 1),
-    CASE WHEN s.agent = 'claude' THEN l.snapshot_calls END,
-    l.synthetic_calls
-FROM ah.session s
-JOIN ah.dirty_now d ON d.session_id = s.id
--- A row whose model is Claude Code's '<synthetic>' marker is written by the client, not returned by a
--- model: it is counted in synthetic_calls, never in llm_calls, snapshot_calls or models. api_errors
--- keeps it, because a synthetic row is the only record of some API errors.
-LEFT JOIN LATERAL (
-    SELECT count(*) FILTER (WHERE model IS DISTINCT FROM '<synthetic>') AS calls,
-           sum(input_uncached) AS input_uncached, sum(cache_read) AS cache_read,
-           sum(COALESCE(cache_write_5m,0) + COALESCE(cache_write_1h,0)) AS cache_write, sum(output) AS output,
-           sum(reasoning) AS reasoning, max(context_tokens) AS peak,
-           count(*) FILTER (WHERE is_api_error) AS api_errors,
-           count(*) FILTER (WHERE stop_reason IS NULL AND NOT is_api_error
-                              AND model IS DISTINCT FROM '<synthetic>') AS snapshot_calls,
-           count(*) FILTER (WHERE model = '<synthetic>') AS synthetic_calls,
-           array_agg(DISTINCT model) FILTER (WHERE model IS NOT NULL AND model <> '<synthetic>') AS models
-    FROM ah.v_accounted_llm_call WHERE session_id = s.id) l ON true
-LEFT JOIN LATERAL (
-    SELECT count(*) AS calls, count(*) FILTER (WHERE outcome = 'error') AS errors,
-           count(*) FILTER (WHERE outcome = 'denied') AS denials,
-           count(*) FILTER (WHERE outcome = 'interrupted') AS interrupts
-    FROM ah.tool_call WHERE session_id = s.id) tc ON true
-ON CONFLICT (session_id) DO UPDATE SET computed_at = EXCLUDED.computed_at, turns_human = EXCLUDED.turns_human,
-    turns_other = EXCLUDED.turns_other, messages = EXCLUDED.messages, llm_calls = EXCLUDED.llm_calls,
-    input_uncached = EXCLUDED.input_uncached, cache_read = EXCLUDED.cache_read, cache_write = EXCLUDED.cache_write,
-    output = EXCLUDED.output, reasoning = EXCLUDED.reasoning, peak_context_tokens = EXCLUDED.peak_context_tokens,
-    tool_calls = EXCLUDED.tool_calls, tool_errors = EXCLUDED.tool_errors, tool_denials = EXCLUDED.tool_denials,
-    tool_interrupts = EXCLUDED.tool_interrupts, subagents = EXCLUDED.subagents, compactions = EXCLUDED.compactions,
-    commits = EXCLUDED.commits, pushes = EXCLUDED.pushes, api_errors = EXCLUDED.api_errors,
-    interrupts = EXCLUDED.interrupts, models = EXCLUDED.models, cli_versions = EXCLUDED.cli_versions,
-    duration_s = EXCLUDED.duration_s, claude_cost_usd = EXCLUDED.claude_cost_usd,
-    snapshot_calls = EXCLUDED.snapshot_calls, synthetic_calls = EXCLUDED.synthetic_calls
-"""
-
-
 TASK_MENTION_SQL = """
 WITH prefixes AS (SELECT string_agg(prefix, '|') AS alt FROM ah.task_prefix),
 hits AS (
@@ -2187,8 +2128,8 @@ def post_passes(conn: psycopg.Connection, refresh_id: int | None = None) -> dict
                 conn.execute(statement.replace("ah.dirty_now", "dirty_now"))
         with telemetry.operation("postpass.queue_pi_lane_usage_owners"):
             _queue_pi_lane_usage_owners(conn)
-        with telemetry.operation("postpass.session_rollup"):
-            conn.execute(ROLLUP_SQL.replace("ah.dirty_now", "dirty_now"))
+        with telemetry.operation("postpass.prepare_rollup"):
+            structure.prepare_rollup(conn)
         result["task_refs"] = task_refs(conn)
         previous_loops = [row[0] for row in conn.execute("""
             SELECT DISTINCT l.launch_uid FROM dirty_now d JOIN ah.session s ON s.id = d.session_id

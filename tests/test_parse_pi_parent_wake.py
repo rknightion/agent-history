@@ -36,7 +36,7 @@ def parse(tmp_path, records, batch_lines=1):
 def test_parent_wake_notification_context_excludes_only_injected_turns(tmp_path, batch_lines, wake):
     wake_text = wake
     store = parse(tmp_path, fixture.records(wake_text), batch_lines)
-    # This is the exact predicate used by load.ROLLUP_SQL for session_rollup.turns_human.
+    # This is the exact predicate used by the session rollup for turns_human.
     human = [r["turn_key"] for r in store.rows("turn") if r.get("origin") == "human"]
     assert human == ["launch", "genuine"]
     messages = {r["event_uid"].split(":", 1)[1]: r for r in store.rows("message")}
