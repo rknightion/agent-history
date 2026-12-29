@@ -202,6 +202,28 @@ def test_orca_lanes_search_the_root_output_only_for_workers_that_name_the_run(cl
     assert read <= transcript, f"one worker names the run but {read} of {transcript} rows were read"
 
 
+@pytest.mark.parametrize("mapped", [False, True], ids=["root-output", "task-mapping"])
+def test_orca_worker_links_after_the_roots_last_event(clean, tmp_path, mapped):
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    loop, root, last = clean.execute(
+        "SELECT id,root_session_id,end_ts FROM ah.loop_run WHERE end_evidence='root_last_event'"
+    ).fetchone()
+    clean.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    task = "task_cafefeed"
+    worker = session(clean, "worker", at=last + timedelta(minutes=1))
+    message(clean, worker, "human_prompt", f"Your task ID is: {task}\nWork on {RUN}/worker.")
+    if mapped:
+        clean.execute("INSERT INTO ah.orca_task_run VALUES (%s,'run_deadbeef',%s)", (task, root))
+    else:
+        call(clean, root, "dispatched", "status", {}, at=last, output=task)
+    dirty(clean, worker)
+    assert clean.execute("SELECT loop_run_id,session_id,link_method FROM ah.lane").fetchall() == [
+        (loop, worker, "orca")
+    ]
+    assert clean.execute("SELECT status,lanes_total FROM ah.loops").fetchone() == ("stale", 1)
+
+
 def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_sessions(clean, tmp_path):
     run_root(tmp_path)
     refresh(clean, tmp_path)
@@ -221,12 +243,16 @@ def test_collected_closeout_admits_an_existing_orca_worker_without_dirty_session
         "VALUES ('codex','worker-response',%s,%s,'synthetic-worker',15,0,0)",
         (worker, started),
     )
+    collect(clean, when=started)
     dirty(clean, worker)
     assert clean.execute(
         "SELECT orca_task_id,loop_run_id FROM ah.session WHERE id=%s", (worker,)
     ).fetchone() == ("task_cafefeed", None)
 
-    collect(clean, when=started + timedelta(minutes=1))
+    clean.execute(
+        "UPDATE ah.loop_run_metadata SET file_mtime=%s", (started + timedelta(minutes=1),)
+    )
+    clean.commit()
     assert load.post_passes(clean)["dirty_sessions"] == 0
     assert clean.execute(
         "SELECT end_evidence,lanes,codex_output FROM ah.v_loop_summary WHERE loop_run_id=%s",
