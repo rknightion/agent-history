@@ -259,6 +259,7 @@ LANGUAGE sql STABLE AS $$
         FROM ah.llm_call l JOIN sess s ON s.id = l.session_id
         -- Claude Code's '<synthetic>' assistant records are written by the client, not a model call.
         WHERE l.model IS DISTINCT FROM '<synthetic>'
+          AND l.api IS DISTINCT FROM 'codex_guardian'
           AND (l.stop_reason IS NULL OR (l.stop_reason NOT LIKE 'usage:%' AND l.stop_reason NOT IN ('compaction', 'branch_summary')))
           AND num_nonnulls(l.input_uncached, l.cache_read, l.cache_write_5m, l.cache_write_1h, l.output, l.reasoning) > 0
     ),
