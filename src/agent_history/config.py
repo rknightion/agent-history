@@ -349,6 +349,7 @@ class Config:
     metrics_labels: MetricsLabels = field(default_factory=MetricsLabels)
     classification: Classification = field(default_factory=Classification)
     path: Path | None = None
+    contexts_configured: bool = False
 
     def namespaces(self, context: str | None = None) -> list[str]:
         name = context or self.default_context
@@ -721,6 +722,7 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         metrics_labels=_metrics_labels(data.get("metrics_labels")),
         classification=_classification(data.get("classification")),
         path=path,
+        contexts_configured=bool(contexts_raw),
     )
 
 

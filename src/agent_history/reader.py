@@ -243,7 +243,8 @@ def load_env() -> dict[str, str]:
     return env
 
 
-def context() -> str:
+def context(default: str | None = None) -> str:
+    """Return the context hint, also used when choosing a native resume home."""
     explicit = os.environ.get("AGENT_HISTORY_CONTEXT")
     if explicit:
         return explicit
@@ -253,6 +254,8 @@ def context() -> str:
             return "work"
         if value.endswith("-personal"):
             return "personal"
+    if default is not None:
+        return default
     from .config import load_config
 
     return load_config().default_context
@@ -263,11 +266,20 @@ def namespaces(args: argparse.Namespace) -> list[str] | None:
         return None
     if getattr(args, "ns", None):
         return args.ns
-    ctx = context()
-    from .config import load_config
+    from .config import ConfigError, load_config
 
     config = load_config()
-    return config.namespaces(ctx) if ctx in config.contexts else [f"claude-{ctx}", f"codex-{ctx}"]
+    ctx = context(config.default_context)
+    if ctx in config.contexts:
+        return config.namespaces(ctx)
+    if not config.contexts_configured:
+        return [f"claude-{ctx}", f"codex-{ctx}"]
+    if not os.environ.get("AGENT_HISTORY_CONTEXT"):
+        return config.namespaces()
+    try:
+        return config.namespaces(ctx)
+    except ConfigError as exc:
+        sys.exit(f"agent-history: AGENT_HISTORY_CONTEXT: {exc}")
 
 
 def since_sql(value: str | None) -> str | None:

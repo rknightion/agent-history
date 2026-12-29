@@ -82,7 +82,11 @@ A context is a named set of namespaces that search commands and the MCP tools sc
 | `[contexts]` | One context named `default` holding every source | Context name to a list of namespaces. |
 | `default_context` | `default` if that context exists, otherwise the first name in sorted order | The context used when none is selected. |
 
-An MCP tool picks a context from its `context` argument, then from `AGENT_HISTORY_CONTEXT`, then from `default_context`. `bm25-search` and `efficiency` take `--context`. The reader commands use `AGENT_HISTORY_CONTEXT` or `default_context`, and `--ns` or `--all` override the scope.
+An MCP tool picks a context from its `context` argument, then from `AGENT_HISTORY_CONTEXT`, then from `default_context`. `bm25-search` and `efficiency` take `--context`.
+
+For reader commands such as `search`, `--ns` or `--all` sets the scope directly. Otherwise, `AGENT_HISTORY_CONTEXT` takes precedence over the `-work` or `-personal` suffix of `CLAUDE_CONFIG_DIR` or `CODEX_HOME` (checked in that order). With entries in `[contexts]`, an unknown `AGENT_HISTORY_CONTEXT` fails and lists the configured names. An unknown suffix-derived name, or no suffix, uses `default_context`.
+
+Without entries in `[contexts]`, the implicit `default` context still covers every source. Any other name selected by the environment or a home suffix searches `claude-<name>` and `codex-<name>`.
 
 !!! warning "A context is not an access boundary"
     A context only narrows what a search returns. Anyone who can read the database can query every row through `sql` or another context. For real separation, use separate databases.
