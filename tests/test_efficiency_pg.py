@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 import opencode_native as oc  # noqa: E402
-from efficiency_transcripts import Harness, select  # noqa: E402
+from efficiency_transcripts import CODEX, Harness, codex, codex_meta, select, usage, user_item  # noqa: E402
 from test_efficiency_classifier import AGY_CASES, SHELL_CASES  # noqa: E402
 
 from agent_history import load  # noqa: E402
@@ -222,6 +222,45 @@ def test_opencode_native_message_triggers(clean, tmp_path, monkeypatch):  # noqa
         ("msg_a2", "solo", "agent_msg"),
         ("msg_a3", "solo", "event"),
     ]
+
+
+def test_codex_conversation_calls_and_token_totals(clean, tmp_path, monkeypatch):  # noqa: F811
+    t = oc.T0 / 1000
+    thread = "77777777-7777-4777-8777-777777777777"
+    eff = Harness(tmp_path, monkeypatch, baseline=t - 1)
+    eff.codex_file(
+        f"rollout-2026-09-25T00-00-00-{thread}.jsonl",
+        [
+            codex_meta(t, thread),
+            user_item(t + 1, "Please check the result."),
+            codex(
+                t + 2,
+                "event_msg",
+                {
+                    "type": "raw_response_completed",
+                    "response_id": "resp-review",
+                    "token_usage": usage(40, 10, 5),
+                    "guardian": {"parent_turn_id": "turn-1", "model": "synthetic-reviewer"},
+                },
+            ),
+            codex(
+                t + 3,
+                "token_usage_record",
+                {"thread_id": thread, "response_id": "resp-main", "usage": usage(20, 4, 2)},
+            ),
+        ],
+    )
+    assert collect_triggers(eff, t + 5, "codex", CODEX) == {"user": 1}
+    index_transcript(clean, eff, CODEX)
+    assert clean.execute(
+        "SELECT input_uncached, cache_read, output FROM ah.llm_call WHERE api = 'codex_guardian'"
+    ).fetchall() == [(30, 10, 5)]
+    assert clean.execute(
+        "SELECT r.input_uncached, r.cache_read, r.output FROM ah.session_rollup r "
+        "JOIN ah.session s ON s.id = r.session_id WHERE s.session_uid = %s",
+        (thread,),
+    ).fetchall() == [(46, 14, 7)]
+    assert calls(clean, thread) == [("resp-main", "solo", "user")]
 
 
 def test_async_root_triggers(loaded):
