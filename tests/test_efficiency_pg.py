@@ -21,6 +21,15 @@ pytestmark = pytest.mark.skipif(
 import opencode_native as oc  # noqa: E402
 from efficiency_transcripts import CODEX, Harness, codex, codex_meta, select, usage, user_item  # noqa: E402
 from test_efficiency_classifier import AGY_CASES, SHELL_CASES  # noqa: E402
+from test_efficiency_contract import (  # noqa: E402
+    PI,
+    PI_ROOT,
+    PI_ROOT_BASE,
+    pi_call,
+    pi_message,
+    pi_record,
+    pi_result,
+)
 
 from agent_history import load  # noqa: E402
 from agent_history.efficiency import classify_tool_result  # noqa: E402
@@ -261,6 +270,95 @@ def test_codex_conversation_calls_and_token_totals(clean, tmp_path, monkeypatch)
         (thread,),
     ).fetchall() == [(46, 14, 7)]
     assert calls(clean, thread) == [("resp-main", "solo", "user")]
+
+
+def public_tool_triggers(db, agent):
+    rows = db.execute(
+        "SELECT tool_name, input_text, result_json FROM ah.tool_io "
+        "WHERE agent = %s AND kind = 'call' AND output_at IS NOT NULL",
+        (agent,),
+    ).fetchall()
+    db.rollback()
+    return [classify_tool_result(agent, name, args, result) for name, args, result in rows]
+
+
+@pytest.mark.parametrize(
+    "deadline_hit, exit_code, trigger",
+    [(False, 2, "event"), (True, -15, "wait")],
+    ids=["exited", "deadline"],
+)
+def test_pi_watch_result_triggers(clean, tmp_path, monkeypatch, deadline_hit, exit_code, trigger):  # noqa: F811
+    t = oc.T0 / 1000
+    eff = Harness(tmp_path, monkeypatch, baseline=t - 1)
+    directory = eff.hot / PI / "sessions" / "-synthetic-"
+    directory.mkdir(parents=True)
+    (directory / f"{PI_ROOT_BASE}.jsonl").write_text(
+        pi_record(t, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3)
+        + pi_message(t + 1, "u1", "user", content=[{"type": "text", "text": "Check the result."}])
+        + pi_call(
+            t + 2,
+            "a1",
+            "resp-first",
+            "watch-1",
+            "watch_process",
+            {"command": "just check", "deadline_s": 2},
+        )
+        + pi_result(
+            t + 4,
+            "r1",
+            "watch-1",
+            "watch_process",
+            is_error=True,
+            details={"deadline_hit": deadline_hit, "exit_code": exit_code},
+        )
+        + pi_call(t + 5, "a2", "resp-next"),
+        encoding="utf-8",
+    )
+    assert collect_triggers(eff, t + 6, "pi", PI) == {"user": 1, trigger: 1}
+    index_transcript(clean, eff, PI)
+    assert public_tool_triggers(clean, "pi") == [trigger]
+    assert calls(clean, PI_ROOT) == [("resp-first", "solo", "user"), ("resp-next", "solo", trigger)]
+
+
+@pytest.mark.parametrize(
+    "metadata, status, trigger",
+    [({"exit": 0}, "completed", "event"), ({"timeout": True}, "error", "wait")],
+    ids=["exited", "deadline"],
+)
+def test_opencode_shell_result_triggers(clean, tmp_path, monkeypatch, metadata, status, trigger):  # noqa: F811
+    t = oc.T0
+    eff = Harness(tmp_path, monkeypatch, baseline=t / 1000 - 1)
+    oc.write(
+        eff.hot,
+        oc.ROOT,
+        [
+            oc.session(oc.ROOT, t),
+            oc.user(oc.ROOT, "msg_u1", t + 1000, "Check the run."),
+            oc.assistant(
+                oc.ROOT,
+                "msg_a1",
+                t + 2000,
+                [
+                    oc.tool(
+                        0,
+                        "call-watch",
+                        "shell",
+                        t + 2000,
+                        status=status,
+                        input={"command": "gh run watch 7"},
+                        metadata=metadata,
+                    )
+                ],
+                tokens=oc.tokens(10, 1),
+                finish="tool-calls",
+            ),
+            oc.assistant(oc.ROOT, "msg_a2", t + 4000, [], tokens=oc.tokens(10, 1)),
+        ],
+    )
+    index_transcript(clean, eff, oc.NAMESPACE)
+    assert public_tool_triggers(clean, "opencode") == [trigger]
+    assert calls(clean, oc.ROOT) == [("msg_a1", "solo", "user"), ("msg_a2", "solo", trigger)]
+    assert collect_triggers(eff, t / 1000 + 5, "opencode", oc.NAMESPACE) == {"user": 1, trigger: 1}
 
 
 def test_async_root_triggers(loaded):
