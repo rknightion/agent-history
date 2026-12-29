@@ -22,6 +22,9 @@ CASES = [
     (HEADER + "\n\nBody text naming DEF-0456 (another task).", ("ABC-0123", "Fix the widget")),
     (HEADER.replace("routine", "guarded"), ("ABC-0123", "Fix the widget")),
     (HEADER + "\r\nBody", ("ABC-0123", "Fix the widget")),
+    ("Lane: w1 · Task: 42 · Tier: guarded\n\nBody", ("42", "")),
+    ("Lane: w1 · Task: #43 (Check the widget) · Tier: routine", ("#43", "Check the widget")),
+    ("Lane: w1 · Task: ABC-0123.2 · Tier: routine", ("ABC-0123.2", "")),
     (
         "Lane: r2 · Task: ABC-0123.2 (Split (part two) of it) · Tier: routine",
         ("ABC-0123.2", "Split (part two) of it"),
@@ -40,6 +43,7 @@ CASES = [
     ("", None),
     ("Scout the test layout and report.", None),
     ("Context first.\n" + HEADER, None),
+    ("\n" + HEADER, None),
     (" " + HEADER, None),
     (HEADER + " ", None),
     (HEADER.replace("routine", "urgent"), None),
