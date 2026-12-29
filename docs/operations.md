@@ -53,12 +53,14 @@ Check the [changelog](https://github.com/rknightion/agent-history/blob/main/CHAN
 | `ah_writer` | `sql/roles.sql` | Owns schema `ah` and runs the indexer, embedder, enricher and `collect-git`. |
 | `ah_reader` | `sql/roles.sql` | Reads every `ah` table. Every transaction is read-only and has a 60 second statement timeout. Used by the MCP server and reader commands. |
 | `ah_tagger` | `sql/tagger_role.sql` | Reads sessions and writes only the manual tag table. See [Search and SQL](search-and-sql.md#tag-sessions). |
-| `ah_loop_tasks` | `sql/live_loop_tasks_role.sql` | Calls `ah.live_loop_tasks('owner/repo')` for named repositories and reads nothing else. |
+| `ah_loop_tasks` | `sql/live_loop_tasks_role.sql` | Calls `ah.live_loop_tasks('owner/repo')` and `ah.live_loop_detail('owner/repo')` for named repositories, with no direct table access. |
 | `ah_ingest` | You provision it | Runs `agent-history collect` with only the metadata-table privileges the collector needs. |
 
 The Compose template creates `ah_writer` and `ah_reader` on the first start of the database, from the passwords in `.env`. The other scripts are run as a superuser with `psql`, after `roles.sql`.
 
 `ah.live_loop_tasks('owner/repo')` returns a JSON document of that repository's running, waiting and paused loops and their live tasks. To give a build job a role that can call it, let the indexer apply migration 043, then as a superuser run `psql -X -v ON_ERROR_STOP=1 -d agent_history -v repo=owner/repo -f src/agent_history/sql/live_loop_tasks_role.sql` and set a password for `ah_loop_tasks`. Run it again with another `-v repo` to add a repository. The script refuses to finish if the role could read any `ah` relation. `agent-history loops --live --repo owner/repo` prints the same document.
+
+The task comes from the first line of a lane brief, for example `Lane: w1 · Task: #43 (Check the widget) · Tier: routine`. The ID can be a prefixed tracker ID, a bare issue number or an issue number prefixed with `#`, and is returned as written. The parenthesised title is optional; an omitted title is returned as an empty string. A present title must contain 1 to 500 characters. Escape titles when displaying them: they are untrusted brief text. A brief without a valid header still counts as a live lane but contributes no task. `ah.live_loop_detail` applies stricter validation to prefixed tracker IDs, as described in the [catalogue contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md). Its task title is null when no brief names the task. Numbered IDs come only from brief headers, so they do not match the tracker IDs in charter, lane-return or commit-trailer evidence. Migration 090 applies this header parsing to both functions.
 
 ## Rebuild the catalogue
 

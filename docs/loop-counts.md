@@ -50,7 +50,8 @@ tables and reapplies the projection.
 Both strict body dialects retain integer wire `v = 1`. The original open uses `goal_sha256`;
 the pi open uses `charter_sha256`, `root = 'llm'`, `root_model` and `first_wave`, with actors
 `root`, `ext` and `daemon`. Selection is by open shape, never by date. Unknown members or invalid
-events invalidate the snapshot; the second dialect does not relax the first validator.
+events invalidate the snapshot; the second dialect does not relax the first validator. The pi
+dialect accepts `candidate` as a return status, but a return alone does not establish a landed task.
 
 - `tasks_admitted`: distinct exact tracker IDs on explicit admits, not first-wave/envelope lists
   or dispatches.

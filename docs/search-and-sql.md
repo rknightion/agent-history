@@ -76,6 +76,8 @@ Most take `--since` with the `<N>h`, `<N>d` or `<N>w` form, and `--all` or `--ns
 
 `loop ID` also takes the absolute path of a run's closeout file. `loop ID --spend-by-role` prints the cost table by role, and `loop ID --usage` prints a Markdown usage block. A figure the catalogue does not record prints as `unknown` or `not recorded`, never as 0. The count rules are in [Loop task count precedence](https://github.com/rknightion/agent-history/blob/main/docs/loop-counts.md) and [Completed-loop health observations](https://github.com/rknightion/agent-history/blob/main/docs/loop-health.md), and the definitions are in the [catalogue contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md).
 
+For an execution run, a qualifying closeout ends the run. Without one, a later launch on the same root or exact report path ends it; otherwise the recorded end is the root's last event, not proof of completion. A matching Orca worker can link after that last event, but only before a closeout or replacement launch. The worker must also satisfy the identity and task-evidence rules in the catalogue contract.
+
 ## The efficiency classifier
 
 `agent-history efficiency`, and `ah.efficiency()` and `ah.efficiency_calls()` in SQL, attribute every model call to the event that last changed the agent's state before it:
