@@ -98,7 +98,8 @@ DAYF = "day >= date_trunc('day', $__timeFrom()::timestamptz) AND day <= $__timeT
 # project names read "private repo" and transcript-derived text reads "(redacted)". Repositories on
 # the public allowlist stay readable unless they match the private terms. Used for screenshots that
 # get published.
-PUBLIC_REPOS = [
+# Only legacy entries allow bare project names. Add new repositories to PUBLIC_REPOS below.
+_LEGACY_PUBLIC_REPOS = [
     "brotek-solutions/ha-addons",
     "rknightion/.github",
     "rknightion/arcane",
@@ -143,12 +144,15 @@ PUBLIC_REPOS = [
     "rknightion/third-party-patcher",
     "rknightion/transceiver-exporter",
     "rknightion/unpoller",
+]
+PUBLIC_REPOS = [
+    *_LEGACY_PUBLIC_REPOS,
     "trustheader/docs",
     "trustheader/trustheader",
     "trustheader/website",
 ]
 _PUB = "ARRAY[" + ", ".join(f"'{r}'" for r in PUBLIC_REPOS) + "]"
-_PUB_SHORT = "ARRAY[" + ", ".join(f"'{r.split('/')[-1]}'" for r in PUBLIC_REPOS) + "]"
+_PUB_SHORT = "ARRAY[" + ", ".join(f"'{r.split('/')[-1]}'" for r in _LEGACY_PUBLIC_REPOS) + "]"
 RED = "'$redact' = 'on'"
 
 
