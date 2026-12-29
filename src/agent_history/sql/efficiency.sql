@@ -90,6 +90,11 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         WHEN tool_name = 'bash' THEN
             ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'command') = 'string'
                                              THEN args ->> 'command' ELSE '' END)
+        WHEN tool_name = 'watch_process' THEN CASE
+            WHEN ah.eff_object(result_json) -> 'deadline_hit' = 'false'::jsonb THEN
+                -- Use json to preserve the recorded numeric representation of the exit code.
+                CASE WHEN (result_json::json -> 'exit_code')::text ~ '^-?[0-9]+$' THEN 'event' ELSE 'wait' END
+            ELSE 'wait' END
         WHEN tool_name = 'subagent' THEN CASE
             WHEN jsonb_typeof(args -> 'action') = 'string' AND args ->> 'action' IN ('list', 'status') THEN 'status'
             WHEN jsonb_typeof(args -> 'action') = 'string' AND args ->> 'action' = 'wait' THEN

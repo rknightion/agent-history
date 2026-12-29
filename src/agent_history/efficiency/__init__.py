@@ -197,6 +197,17 @@ def classify_agy(name: str, args: dict[str, Any], output: dict[str, Any]) -> str
     return None
 
 
+def pi_watch_trigger(details: dict[str, Any]) -> str:
+    """A watcher delivers an event only when its native result proves process exit."""
+    exit_code = details.get("exit_code")
+    completed = (
+        details.get("deadline_hit") is False
+        and isinstance(exit_code, int)
+        and not isinstance(exit_code, bool)
+    )
+    return "event" if completed else "wait"
+
+
 def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> str:
     """Return the next-call trigger for a completed tool call, without event ordering."""
     args, output = _object(arguments), _object(result)
@@ -204,6 +215,8 @@ def classify_tool_result(agent: str, name: str, arguments: Any, result: Any) -> 
         if name == "bash":
             command = args.get("command")
             return classify_exec("tools." + (command if isinstance(command, str) else ""))
+        if name == "watch_process":
+            return pi_watch_trigger(output)
         if name == "subagent":
             action = args.get("action")
             if action in ("list", "status"):
