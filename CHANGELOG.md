@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.35.0](https://github.com/rknightion/agent-history/compare/v0.34.0...v0.35.0) (2026-12-29)
+
+
+### Features
+
+* recognise three public repositories by full slug in presentation mode ([#604](https://github.com/rknightion/agent-history/issues/604)) ([3b99395](https://github.com/rknightion/agent-history/commit/3b993950fd3e5ab34ad9fd2fdf155efc0e1c3417))
+
+
+### Bug Fixes
+
+* align SQL conversation triggers and token accounting with the collector ([#597](https://github.com/rknightion/agent-history/issues/597)) ([688a450](https://github.com/rknightion/agent-history/commit/688a450a7ae93cf8a9a3c052765373f85fa1bdf1))
+* count only child work when reading incremental forks ([#593](https://github.com/rknightion/agent-history/issues/593)) ([ec92eb1](https://github.com/rknightion/agent-history/commit/ec92eb120440a35d85ab1e084c9b2f3f07083dc5))
+* preserve live worker links and finish replaced runs ([#591](https://github.com/rknightion/agent-history/issues/591)) ([6b44a23](https://github.com/rknightion/agent-history/commit/6b44a2389b796b51c7d8afe546aea0861703f187))
+* recognise four additional workflow refusal codes by tool ([#599](https://github.com/rknightion/agent-history/issues/599)) ([b7b4433](https://github.com/rknightion/agent-history/commit/b7b4433fe77ba0dcaf53a180df0506951a63796b))
+* use public OpenTelemetry log APIs and declare the supported SDK floor ([#600](https://github.com/rknightion/agent-history/issues/600)) ([d1e4bed](https://github.com/rknightion/agent-history/commit/d1e4beda5b17dd30e70acedcba488243f6740791))
+* use the same task header grammar in live run readers ([#595](https://github.com/rknightion/agent-history/issues/595)) ([172ab1f](https://github.com/rknightion/agent-history/commit/172ab1f8d3fc31ea9d1cac8e94b0dd503bbf9ac8))
+* validate reader contexts and report configuration read errors ([#596](https://github.com/rknightion/agent-history/issues/596)) ([bfd3f5d](https://github.com/rknightion/agent-history/commit/bfd3f5df684d980d2c7831eacb8f962603dc8512))
+
+
+### Performance Improvements
+
+* materialise each dirty session rollup once ([#598](https://github.com/rknightion/agent-history/issues/598)) ([904da1b](https://github.com/rknightion/agent-history/commit/904da1bf597b01914be6ed201e37597b1d14e0c3))
+* reuse pinned parent directories during the hourly census ([#592](https://github.com/rknightion/agent-history/issues/592)) ([37d4a33](https://github.com/rknightion/agent-history/commit/37d4a33ac0f686b76498000cfc57a8a116c5cdb1))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.34.0 ([#601](https://github.com/rknightion/agent-history/issues/601)) ([d5a7e6d](https://github.com/rknightion/agent-history/commit/d5a7e6d6f635aa742ceec5da35a0eaf589e2ed40))
+
 ## [0.34.0](https://github.com/rknightion/agent-history/compare/v0.33.1...v0.34.0) (2026-12-29)
 
 
