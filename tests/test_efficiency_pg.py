@@ -18,7 +18,18 @@ pytestmark = pytest.mark.skipif(
     reason="AGENT_HISTORY_TEST_DSN (a *_test database) not set",
 )
 
+import opencode_native as oc  # noqa: E402
+from efficiency_transcripts import CODEX, Harness, codex, codex_meta, select, usage, user_item  # noqa: E402
 from test_efficiency_classifier import AGY_CASES, SHELL_CASES  # noqa: E402
+from test_efficiency_contract import (  # noqa: E402
+    PI,
+    PI_ROOT,
+    PI_ROOT_BASE,
+    pi_call,
+    pi_message,
+    pi_record,
+    pi_result,
+)
 
 from agent_history import load  # noqa: E402
 from agent_history.efficiency import classify_tool_result  # noqa: E402
@@ -160,6 +171,194 @@ def loaded(clean, tmp_path):  # noqa: F811
     )
     assert stats.errors == 0
     return clean
+
+
+def collect_triggers(eff, now, agent, namespace):
+    return {
+        dict(labels)["trigger"]: count
+        for labels, count in select(
+            eff.collect(now),
+            "agent_efficiency_llm_calls_total",
+            agent=agent,
+            namespace=namespace,
+            role="solo",
+        ).items()
+    }
+
+
+def index_transcript(db, eff, namespace):
+    stats = load.refresh(
+        db,
+        None,
+        None,
+        sources={namespace: eff.hot / namespace},
+        textfile=None,
+        log=lambda *_: None,
+    )
+    assert stats.errors == 0 and stats.files_parsed == 1
+
+
+def test_opencode_native_message_triggers(clean, tmp_path, monkeypatch):  # noqa: F811
+    t = oc.T0
+    eff = Harness(tmp_path, monkeypatch, baseline=t / 1000 - 1)
+    oc.write(
+        eff.hot,
+        oc.ROOT,
+        [
+            oc.session(oc.ROOT, t),
+            oc.user(oc.ROOT, "msg_u1", t + 1000, "Please check the result."),
+            oc.assistant(oc.ROOT, "msg_a1", t + 2000, [], tokens=oc.tokens(10, 1)),
+            oc.message(
+                oc.ROOT,
+                "msg_s1",
+                "synthetic",
+                t + 4000,
+                {"text": "A worker finished.", "metadata": {"source": "subagent"}},
+            ),
+            oc.assistant(oc.ROOT, "msg_a2", t + 5000, [], tokens=oc.tokens(10, 1)),
+            oc.message(oc.ROOT, "msg_s2", "synthetic", t + 7000, {"text": "A timer fired."}),
+            oc.assistant(oc.ROOT, "msg_a3", t + 8000, [], tokens=oc.tokens(10, 1)),
+        ],
+    )
+    assert collect_triggers(eff, t / 1000 + 10, "opencode", oc.NAMESPACE) == {
+        "user": 1,
+        "agent_msg": 1,
+        "event": 1,
+    }
+    index_transcript(clean, eff, oc.NAMESPACE)
+    assert calls(clean, oc.ROOT) == [
+        ("msg_a1", "solo", "user"),
+        ("msg_a2", "solo", "agent_msg"),
+        ("msg_a3", "solo", "event"),
+    ]
+
+
+def test_codex_conversation_calls_and_token_totals(clean, tmp_path, monkeypatch):  # noqa: F811
+    t = oc.T0 / 1000
+    thread = "77777777-7777-4777-8777-777777777777"
+    eff = Harness(tmp_path, monkeypatch, baseline=t - 1)
+    eff.codex_file(
+        f"rollout-2026-09-25T00-00-00-{thread}.jsonl",
+        [
+            codex_meta(t, thread),
+            user_item(t + 1, "Please check the result."),
+            codex(
+                t + 2,
+                "event_msg",
+                {
+                    "type": "raw_response_completed",
+                    "response_id": "resp-review",
+                    "token_usage": usage(40, 10, 5),
+                    "guardian": {"parent_turn_id": "turn-1", "model": "synthetic-reviewer"},
+                },
+            ),
+            codex(
+                t + 3,
+                "token_usage_record",
+                {"thread_id": thread, "response_id": "resp-main", "usage": usage(20, 4, 2)},
+            ),
+        ],
+    )
+    assert collect_triggers(eff, t + 5, "codex", CODEX) == {"user": 1}
+    index_transcript(clean, eff, CODEX)
+    assert clean.execute(
+        "SELECT input_uncached, cache_read, output FROM ah.llm_call WHERE api = 'codex_guardian'"
+    ).fetchall() == [(30, 10, 5)]
+    assert clean.execute(
+        "SELECT r.input_uncached, r.cache_read, r.output FROM ah.session_rollup r "
+        "JOIN ah.session s ON s.id = r.session_id WHERE s.session_uid = %s",
+        (thread,),
+    ).fetchall() == [(46, 14, 7)]
+    assert calls(clean, thread) == [("resp-main", "solo", "user")]
+
+
+def public_tool_triggers(db, agent):
+    rows = db.execute(
+        "SELECT tool_name, input_text, result_json FROM ah.tool_io "
+        "WHERE agent = %s AND kind = 'call' AND output_at IS NOT NULL",
+        (agent,),
+    ).fetchall()
+    db.rollback()
+    return [classify_tool_result(agent, name, args, result) for name, args, result in rows]
+
+
+@pytest.mark.parametrize(
+    "deadline_hit, exit_code, trigger",
+    [(False, 2, "event"), (True, -15, "wait")],
+    ids=["exited", "deadline"],
+)
+def test_pi_watch_result_triggers(clean, tmp_path, monkeypatch, deadline_hit, exit_code, trigger):  # noqa: F811
+    t = oc.T0 / 1000
+    eff = Harness(tmp_path, monkeypatch, baseline=t - 1)
+    directory = eff.hot / PI / "sessions" / "-synthetic-"
+    directory.mkdir(parents=True)
+    (directory / f"{PI_ROOT_BASE}.jsonl").write_text(
+        pi_record(t, "session", id=PI_ROOT, cwd="/synthetic/cwd", version=3)
+        + pi_message(t + 1, "u1", "user", content=[{"type": "text", "text": "Check the result."}])
+        + pi_call(
+            t + 2,
+            "a1",
+            "resp-first",
+            "watch-1",
+            "watch_process",
+            {"command": "just check", "deadline_s": 2},
+        )
+        + pi_result(
+            t + 4,
+            "r1",
+            "watch-1",
+            "watch_process",
+            is_error=True,
+            details={"deadline_hit": deadline_hit, "exit_code": exit_code},
+        )
+        + pi_call(t + 5, "a2", "resp-next"),
+        encoding="utf-8",
+    )
+    assert collect_triggers(eff, t + 6, "pi", PI) == {"user": 1, trigger: 1}
+    index_transcript(clean, eff, PI)
+    assert public_tool_triggers(clean, "pi") == [trigger]
+    assert calls(clean, PI_ROOT) == [("resp-first", "solo", "user"), ("resp-next", "solo", trigger)]
+
+
+@pytest.mark.parametrize(
+    "metadata, status, trigger",
+    [({"exit": 0}, "completed", "event"), ({"timeout": True}, "error", "wait")],
+    ids=["exited", "deadline"],
+)
+def test_opencode_shell_result_triggers(clean, tmp_path, monkeypatch, metadata, status, trigger):  # noqa: F811
+    t = oc.T0
+    eff = Harness(tmp_path, monkeypatch, baseline=t / 1000 - 1)
+    oc.write(
+        eff.hot,
+        oc.ROOT,
+        [
+            oc.session(oc.ROOT, t),
+            oc.user(oc.ROOT, "msg_u1", t + 1000, "Check the run."),
+            oc.assistant(
+                oc.ROOT,
+                "msg_a1",
+                t + 2000,
+                [
+                    oc.tool(
+                        0,
+                        "call-watch",
+                        "shell",
+                        t + 2000,
+                        status=status,
+                        input={"command": "gh run watch 7"},
+                        metadata=metadata,
+                    )
+                ],
+                tokens=oc.tokens(10, 1),
+                finish="tool-calls",
+            ),
+            oc.assistant(oc.ROOT, "msg_a2", t + 4000, [], tokens=oc.tokens(10, 1)),
+        ],
+    )
+    index_transcript(clean, eff, oc.NAMESPACE)
+    assert public_tool_triggers(clean, "opencode") == [trigger]
+    assert calls(clean, oc.ROOT) == [("msg_a1", "solo", "user"), ("msg_a2", "solo", trigger)]
+    assert collect_triggers(eff, t / 1000 + 5, "opencode", oc.NAMESPACE) == {"user": 1, trigger: 1}
 
 
 def test_async_root_triggers(loaded):

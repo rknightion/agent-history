@@ -31,6 +31,7 @@ from agent_history.efficiency import (
     classify_exec,
     codex_cell_elapsed_wait,
     codex_exec_command,
+    pi_watch_trigger,
 )
 from agent_history.loop_launch import recognize_inline
 from agent_history.model import claude_family
@@ -2483,13 +2484,7 @@ class EfficiencyParser:
 
         def resolve(rule: str) -> str:
             if rule == "process_watch":
-                # Only the recorded watcher envelope proves completion. A killed process at
-                # the deadline (or missing metadata) is not a delivered terminal event.
-                completed = (
-                    details.get("deadline_hit") is False
-                    and efficiency_int(details.get("exit_code")) is not None
-                )
-                return "event" if completed else "timed_out"
+                return "event" if pi_watch_trigger(details) == "event" else "timed_out"
             return "event" if rule == "agent" and details.get("results") else "timed_out"
 
         entry = self.tool_output(ts, call_id, resolve)
@@ -2672,9 +2667,17 @@ class EfficiencyParser:
                 else ts
             )
             if state.get("status") in ("completed", "error"):
-                entry = self.tool_output(end_ts, part.get("id"), lambda _rule: "event")
+                metadata = state.get("metadata")
+                result = (
+                    "timed_out"
+                    if name == "shell" and _as_object(metadata).get("timeout")
+                    else "event"
+                )
+                entry = self.tool_output(
+                    end_ts, part.get("id"), lambda _rule, result=result: result
+                )
                 outcome = opencode_format().tool_outcome(
-                    state.get("status"), state.get("error"), state.get("metadata")
+                    state.get("status"), state.get("error"), metadata
                 )
                 if entry is not None and outcome.get("is_error"):
                     self.tool_failure(end_ts, entry[1])

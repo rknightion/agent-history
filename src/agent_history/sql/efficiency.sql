@@ -90,6 +90,11 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
         WHEN tool_name = 'bash' THEN
             ah.eff_cls_exec('tools.' || CASE WHEN jsonb_typeof(args -> 'command') = 'string'
                                              THEN args ->> 'command' ELSE '' END)
+        WHEN tool_name = 'watch_process' THEN CASE
+            WHEN ah.eff_object(result_json) -> 'deadline_hit' = 'false'::jsonb THEN
+                -- Use json to preserve the recorded numeric representation of the exit code.
+                CASE WHEN (result_json::json -> 'exit_code')::text ~ '^-?[0-9]+$' THEN 'event' ELSE 'wait' END
+            ELSE 'wait' END
         WHEN tool_name = 'subagent' THEN CASE
             WHEN jsonb_typeof(args -> 'action') = 'string' AND args ->> 'action' IN ('list', 'status') THEN 'status'
             WHEN jsonb_typeof(args -> 'action') = 'string' AND args ->> 'action' = 'wait' THEN
@@ -259,6 +264,7 @@ LANGUAGE sql STABLE AS $$
         FROM ah.llm_call l JOIN sess s ON s.id = l.session_id
         -- Claude Code's '<synthetic>' assistant records are written by the client, not a model call.
         WHERE l.model IS DISTINCT FROM '<synthetic>'
+          AND l.api IS DISTINCT FROM 'codex_guardian'
           AND (l.stop_reason IS NULL OR (l.stop_reason NOT LIKE 'usage:%' AND l.stop_reason NOT IN ('compaction', 'branch_summary')))
           AND num_nonnulls(l.input_uncached, l.cache_read, l.cache_write_5m, l.cache_write_1h, l.output, l.reasoning) > 0
     ),
@@ -278,6 +284,11 @@ LANGUAGE sql STABLE AS $$
                     OR (m.message_class = 'agent_message' AND m.detail ->> 'source' = 'peer')))
            -- Antigravity raw capture (parse_antigravity) keeps agy's step type as the origin.
            OR (s.agent = 'antigravity' AND m.raw_record_origin = 'USER_INPUT' AND m.message_class = 'human_prompt')
+        UNION ALL
+        SELECT m.session_id, m.source_id, m.byte_offset, 0, 0,
+               CASE WHEN m.detail ->> 'source' = 'subagent' THEN 'agent_msg' ELSE 'event' END, NULL
+        FROM ah.message m JOIN sess s ON s.id = m.session_id
+        WHERE s.agent = 'opencode' AND m.raw_record_origin = 'synthetic'
         UNION ALL
         -- An agy SYSTEM_MESSAGE from another conversation (a subagent's brief or report, a parent's
         -- message) is an agent message; one from the harness (timers, idle lanes, background tasks)
