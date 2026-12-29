@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -767,6 +768,63 @@ def test_claude_time_between_turns_is_idle(eff: Harness):
     assert v("idle") == pytest.approx(600 + 600, abs=0.01)
     assert v("model") == pytest.approx(5 + 4 + 2 + 2 + 1 + 4, abs=0.01)
     assert v("tool_work") == pytest.approx(1, abs=0.01)
+
+
+@pytest.mark.parametrize(
+    "dialect,first_batch,model,hit,miss,output",
+    [("legacy", 9, "model-b", 200, 100, 30), ("paginated", 2, "model-d", 100, 400, 20)],
+)
+def test_codex_fork_collects_child_work_across_reads(
+    eff: Harness, dialect: str, first_batch: int, model: str, hit: int, miss: int, output: int
+):
+    fixture = Path(__file__).parent / "fixtures" / "codex" / f"fork_{dialect}_child.jsonl"
+    records = [json.loads(line) for line in fixture.read_text(encoding="utf-8").splitlines()]
+    if dialect == "paginated":
+        # An ancestor's usage can also appear after the child's starting ordinal.
+        records.insert(-1, {**records[3], "ordinal": 9, "timestamp": records[-2]["timestamp"]})
+        records[-1]["ordinal"] = 10
+    start = datetime.fromisoformat(records[0]["timestamp"])
+    lines = [
+        json.dumps(
+            {
+                **entry,
+                "timestamp": iso(
+                    eff.now
+                    - 30
+                    + (datetime.fromisoformat(entry["timestamp"]) - start).total_seconds()
+                ),
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+        for entry in records
+    ]
+    path = eff.codex_file(f"rollout-{dialect}.jsonl", lines[:first_batch])
+    prefix = eff.collect(eff.now)
+    # Checkpoint again after the last candidate turn has started, but before the child call.
+    midpoint = 11 if dialect == "legacy" else 7
+    with path.open("a", encoding="utf-8") as handle:
+        handle.writelines(lines[first_batch:midpoint])
+    middle = eff.collect(eff.now)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.writelines(lines[midpoint:])
+    samples = eff.collect(eff.now)
+
+    assert calls(samples) == 1
+    assert calls(prefix) == calls(middle) == 0
+    fixed = {"agent": "codex", "namespace": CODEX, "role": "worker"}
+    assert value(samples, "agent_efficiency_model_calls_total", model=model, **fixed) == 1
+    assert (
+        value(samples, "agent_efficiency_input_tokens_total", cache="hit", trigger="user", **fixed)
+        == hit
+    )
+    assert (
+        value(samples, "agent_efficiency_input_tokens_total", cache="miss", trigger="user", **fixed)
+        == miss
+    )
+    assert value(samples, "agent_efficiency_output_tokens_total", **fixed) == output
+    assert total(samples, "agent_efficiency_spawns_total") == 0
+    assert total(samples, "agent_efficiency_compactions_total") == 0
 
 
 def test_codex_token_count_not_counted_beside_usage_record_in_same_turn(eff: Harness):
