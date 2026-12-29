@@ -1,9 +1,12 @@
 """Configured CLI archive observations preserve hot-only indexing and parser positions."""
 
+import errno
 import json
 import os
 import shutil
 from types import SimpleNamespace
+
+import pytest
 
 # Pytest finds these fixtures and the disposable database guard by name.
 from test_loader_pg import clean, conn, pytestmark  # noqa: F401
@@ -49,29 +52,29 @@ def test_configured_index_reconciles_cold_metadata_in_one_transaction(
     )
 
     clean.rollback()
-    probes = []
-    original_probe = source_availability.Observer.file
-
-    def probe(observer, root, relative):
-        probes.append(relative)
-        return original_probe(observer, root, relative)
-
-    monkeypatch.setattr(source_availability.Observer, "file", probe)
-    assert cli.main(argv) == 0
-    assert probes == []  # Cached indexed files cause no per-file NFS lookup.
-
     archived = cold / rel
+    parent_opens = []
+    original_open = os.open
+
+    def count_open(path, flags, mode=0o777, *, dir_fd=None):
+        if path == archived.parent.name and dir_fd is not None and flags & os.O_DIRECTORY:
+            parent_opens.append(path)
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", count_open)
+    assert cli.main(argv) == 0
+    assert parent_opens == []  # Indexed files use cached availability between censuses.
+
     archived.rename(tmp_path / "retained-archive.jsonl")
     # A deletion is observed at the next census, without any transcript growth.
     clock = source_availability.time.time()
     monkeypatch.setattr(source_availability, "time", SimpleNamespace(time=lambda: clock + 3601))
     assert cli.main(argv) == 0
-    assert len(probes) == 4
+    assert len(parent_opens) == 1  # One cold directory lookup for the four admitted files.
     assert clean.execute(
         "SELECT available_cold FROM ah.source_file WHERE rel_path=%s", (rel,)
     ).fetchone() == (False,)
     clean.rollback()
-    probes.clear()
     # A symlink to even the exact retained bytes is excluded.
     archived.symlink_to(tmp_path / "retained-archive.jsonl")
     monkeypatch.setattr(source_availability, "time", SimpleNamespace(time=lambda: clock + 7202))
@@ -90,10 +93,10 @@ def test_configured_index_reconciles_cold_metadata_in_one_transaction(
     clean.rollback()
     # Missing mount/root is unknown: keep last observations, emit one bounded diagnostic.
     cold.rename(tmp_path / "unmounted-archive")
-    probes.clear()
+    parent_opens.clear()
     capsys.readouterr()
     assert cli.main(argv) == 0
-    assert probes == []
+    assert parent_opens == []
     assert '"cold_availability": "unknown", "observations": 1' in capsys.readouterr().out
     assert clean.execute("SELECT count(*) FROM ah.source_file WHERE available_cold").fetchone() == (
         4,
@@ -156,8 +159,9 @@ def test_removed_mapping_is_not_reused_on_readdition(clean, tmp_path):  # noqa: 
     assert clean.execute("SELECT available_cold FROM ah.source_file").fetchone() == (True,)
 
 
-def test_root_disappearance_discards_namespace_census(clean, tmp_path, monkeypatch):  # noqa: F811
-    hot, cold, _rel, _ = source_tree(tmp_path, b"")
+@pytest.mark.parametrize("replacement", [False, True])
+def test_root_change_discards_namespace_census(clean, tmp_path, monkeypatch, replacement):  # noqa: F811
+    hot, cold, rel, _ = source_tree(tmp_path, b"")
     shutil.copytree(hot, cold)
     config = tmp_path / "config.toml"
     config.write_text(
@@ -173,13 +177,21 @@ def test_root_disappearance_discards_namespace_census(clean, tmp_path, monkeypat
     clean.rollback()
     clock = source_availability.time.time()
     monkeypatch.setattr(source_availability, "time", SimpleNamespace(time=lambda: clock + 3601))
-    original = source_availability.Observer.file
+    # Make a negative observation against the pinned root, then invalidate it.
+    archived = cold / rel
+    archived.rename(tmp_path / "retained-archive.jsonl")
+    root = cold / "claude-local"
+    original_open = os.open
 
-    def remove_root(observer, root, relative):
-        cold.rename(tmp_path / "retained-root")
-        return original(observer, root, relative)
+    def change_root(path, flags, mode=0o777, *, dir_fd=None):
+        fd = original_open(path, flags, mode, dir_fd=dir_fd)
+        if path == "projects" and dir_fd is not None:
+            root.rename(tmp_path / "retained-root")
+            if replacement:
+                root.mkdir()
+        return fd
 
-    monkeypatch.setattr(source_availability.Observer, "file", remove_root)
+    monkeypatch.setattr(os, "open", change_root)
     assert cli.main(argv) == 0
     assert clean.execute("SELECT available_cold FROM ah.source_file").fetchone() == (True,)
 
@@ -188,6 +200,55 @@ def test_root_disappearance_discards_namespace_census(clean, tmp_path, monkeypat
             "SELECT value FROM ah.meta WHERE key=%s", (source_availability.CENSUS_KEY,)
         ).fetchone()
         == previous_census
+    )
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_census_observes_child_directories(clean, tmp_path, monkeypatch, capsys, linked):  # noqa: F811
+    hot, cold, rel, _ = source_tree(tmp_path, b"")
+    shutil.copytree(hot, cold)
+    project = (cold / rel).parent
+    sibling = project.with_name("sibling") / (cold / rel).name
+    sibling.parent.mkdir()
+    shutil.copy2(cold / rel, sibling)
+    hot_sibling = hot / sibling.relative_to(cold)
+    hot_sibling.parent.mkdir()
+    shutil.copy2(hot / rel, hot_sibling)
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"dsn = {json.dumps(os.environ['AGENT_HISTORY_TEST_DSN'])}\n"
+        f"[sources]\nclaude-local = {json.dumps(str(hot / 'claude-local'))}\n"
+        f"[cold_sources]\nclaude-local = {json.dumps(str(cold / 'claude-local'))}\n"
+    )
+    argv = ["--config", str(config), "index"]
+    assert cli.main(argv) == 0
+    assert clean.execute("SELECT count(*) FROM ah.source_file WHERE available_cold").fetchone() == (
+        2,
+    )
+    clean.rollback()
+    sibling.rename(tmp_path / "retained-sibling.jsonl")
+    if linked:
+        retained = tmp_path / "retained-project"
+        project.rename(retained)
+        project.symlink_to(retained, target_is_directory=True)
+    else:
+        original_open = os.open
+
+        def unavailable_project(path, flags, mode=0o777, *, dir_fd=None):
+            if path == project.name and dir_fd is not None:
+                raise OSError(errno.EIO, "synthetic directory read error")
+            return original_open(path, flags, mode, dir_fd=dir_fd)
+
+        monkeypatch.setattr(os, "open", unavailable_project)
+    clock = source_availability.time.time()
+    monkeypatch.setattr(source_availability, "time", SimpleNamespace(time=lambda: clock + 3601))
+    capsys.readouterr()
+    assert cli.main(argv) == 0
+    assert clean.execute(
+        "SELECT rel_path,available_cold FROM ah.source_file ORDER BY rel_path"
+    ).fetchall() == [(sibling.relative_to(cold).as_posix(), False), (rel, not linked)]
+    assert ('"cold_availability": "unknown", "observations": 1' in capsys.readouterr().out) == (
+        not linked
     )
 
 
