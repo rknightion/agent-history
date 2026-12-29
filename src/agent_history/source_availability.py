@@ -8,7 +8,10 @@ import json
 import os
 import stat
 import time
+from contextlib import nullcontext
 from pathlib import Path
+
+from . import telemetry
 
 CENSUS_INTERVAL = 3600
 CENSUS_KEY = "cold_availability_census"
@@ -117,24 +120,29 @@ def reconcile(conn, entries, existing, sources, cold_sources, log=print):
             except ValueError, TypeError, AttributeError:
                 census = True
             observer = Observer()
-            try:
-                healthy = observer.root(root)
-                if healthy:
-                    for rel, entry in group:
-                        prior = existing.get(rel)
-                        if census or prior is None or prior["status"] != "indexed":
-                            observed[rel] = observer.file(root, Path(rel).relative_to(ns))
-                    healthy = observer.stable(root)
-                if not healthy:
-                    # A disappeared or replaced root invalidates every observation from this pass.
-                    observed.clear()
-                    unknown += 1
-                else:
-                    unknown += sum(value is None for value in observed.values())
-                    if census:
-                        cached[ns] = {"mapping": fingerprint, "checked_at": now}
-            finally:
-                observer.close()
+            with (
+                telemetry.operation("index.cold_availability.census", {"files": len(group)})
+                if census
+                else nullcontext()
+            ):
+                try:
+                    healthy = observer.root(root)
+                    if healthy:
+                        for rel, entry in group:
+                            prior = existing.get(rel)
+                            if census or prior is None or prior["status"] != "indexed":
+                                observed[rel] = observer.file(root, Path(rel).relative_to(ns))
+                        healthy = observer.stable(root)
+                finally:
+                    observer.close()
+            if not healthy:
+                # A disappeared or replaced root invalidates every observation from this pass.
+                observed.clear()
+                unknown += 1
+            else:
+                unknown += sum(value is None for value in observed.values())
+                if census:
+                    cached[ns] = {"mapping": fingerprint, "checked_at": now}
         for rel, entry in group:
             prior = existing.get(rel)
             available = bool(prior and prior["available_cold"])
