@@ -444,7 +444,8 @@ SELECTION_SQL = """
               WHERE r.kind='authority' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
         UNION SELECT l.launch_uid FROM ah.loop_run_metadata r JOIN ah.loop_run l ON l.report_path=r.path
               WHERE r.kind='run_closeout' AND r.seen_at >= %s::timestamptz - interval '2 hours' AND r.seen_at <= %s
-        UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run' AND %s
+        UNION SELECT l.launch_uid FROM ah.loop_run l WHERE l.mode='run'
+              AND (%s OR (%s AND (l.end_evidence IS NULL OR l.end_evidence='root_last_event')))
         UNION SELECT unnest(%s::text[])
     )
     SELECT l.launch_uid,l.root_session_id,l.id,l.launch_ts,l.goal_path,l.report_path,l.protocol,s.git_remote_url,
@@ -462,7 +463,7 @@ SELECTION_SQL = """
 def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
     """Project selected runs of this dialect: active, dirty, or with metadata seen since the last pass.
 
-    Revisit retained runs once to settle replacement ends missed by older refreshes.
+    Revisit retained runs without terminal evidence once to settle missed replacement ends.
     The watermark keeps the v3 projection's two-hour collector overlap.
     """
     saved, observed_at = conn.execute(
@@ -471,12 +472,12 @@ def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
     state = json.loads(saved) if saved else {}
     aliases = load_repo_aliases(conn)
     aliases_sha = aliases_digest(aliases)
-    reproject_all = not state.get("successor_ends") or (
-        state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
-    )
+    aliases_changed = bool(saved) and state.get("aliases_sha", EMPTY_ALIASES_SHA) != aliases_sha
+    repair_successor_ends = not state.get("successor_ends")
     seen = state.get("metadata_seen") or "-infinity"
     selected_rows = conn.execute(
-        SELECTION_SQL, (seen, observed_at, seen, observed_at, reproject_all, list(also))
+        SELECTION_SQL,
+        (seen, observed_at, seen, observed_at, aliases_changed, repair_successor_ends, list(also)),
     ).fetchall()
     result = {}
     for (
