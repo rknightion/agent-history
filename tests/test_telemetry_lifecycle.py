@@ -21,7 +21,8 @@ def test_nonresponsive_receiver_preserves_failure_and_bounds_cleanup():
         code = """
 from agent_history import telemetry
 try:
-    with telemetry.lifecycle("agent-history-index"):
+    with telemetry.lifecycle("agent-history-index") as instance:
+        assert instance.logger is not None
         with telemetry.pass_span("index.pass"):
             raise ValueError("synthetic-original-result")
 except ValueError:
@@ -29,7 +30,7 @@ except ValueError:
 """
         started = time.monotonic()
         result = subprocess.run(
-            [sys.executable, "-c", code],
+            [sys.executable, "-W", "default::DeprecationWarning", "-c", code],
             capture_output=True,
             text=True,
             env=env,
@@ -59,9 +60,9 @@ def test_only_explicit_signal_enabled(monkeypatch):
 
 
 def test_every_log_record_carries_severity():
-    from opentelemetry._logs import SeverityNumber
-    from opentelemetry.sdk._logs import LoggerProvider
-    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
+    from opentelemetry.logs import SeverityNumber
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
     telemetry.shutdown()
     exporter = InMemoryLogRecordExporter()

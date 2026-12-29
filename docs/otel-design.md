@@ -589,7 +589,7 @@ Documentation inspected on 2026-10-03:
    For signal-specific endpoints, “the URL MUST be used as-is without any modification”; the generic endpoint is a base for signal-relative paths. Headers use comma-separated key/value pairs.
 3. [Python instrumentation](https://opentelemetry.io/docs/languages/python/instrumentation/).
    The guide describes explicit provider setup and says that the logs API/SDK are still under development. Its exception-recording examples are deliberately not adopted here because raw exceptions breach this design's content rule.
-4. [Python SDK log implementation](https://github.com/open-telemetry/opentelemetry-python/blob/main/opentelemetry-sdk/src/opentelemetry/sdk/_logs/_internal/__init__.py).
+4. [Python SDK log implementation](https://github.com/open-telemetry/opentelemetry-python/blob/5e8083e845dc0b0225d8674240c556c879ce852f/opentelemetry-sdk/src/opentelemetry/sdk/_logs/_internal/__init__.py).
    The inspected implementation marks SDK `LoggingHandler` deprecated and provides direct `Logger.emit`. It can also attach exception attributes, which this design expressly forbids.
 5. [Python SDK meter implementation](https://github.com/open-telemetry/opentelemetry-python/blob/main/opentelemetry-sdk/src/opentelemetry/sdk/metrics/_internal/__init__.py).
    Confirms observable counter/gauge creation and metric-provider flush/shutdown APIs.
@@ -601,7 +601,7 @@ Documentation inspected on 2026-10-03:
    Defines `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` as Histograms, including units, attributes and recommended boundaries.
 9. [Current GenAI convention repository](https://github.com/open-telemetry/semantic-conventions-genai).
    The current original-repository pages point here. Current development token metrics differ from the released schema selected above. A future convention upgrade requires an explicit reviewed change.
-SDK `main` links are research evidence, not dependency pins. Implementation selects compatible released packages and verifies their APIs. The GenAI convention links are release-specific.
+SDK source links are research evidence, not dependency pins. Implementation selects compatible released packages and verifies their APIs. The GenAI convention links are release-specific.
 ## 13. Remaining verification and open items
 No product-scope decision is left open by this design.
 Remaining implementation/review obligations:

@@ -284,17 +284,17 @@ def setup(service_name: str) -> Telemetry:
                     providers.append(provider)
                     metric = provider.get_meter("agent_history", version("agent-history"))
                 else:
-                    sdk = importlib.import_module("opentelemetry.sdk._logs")
-                    export = importlib.import_module("opentelemetry.sdk._logs.export")
+                    sdk = importlib.import_module("opentelemetry.sdk.logs")
+                    export = importlib.import_module("opentelemetry.sdk.logs.export")
                     http = importlib.import_module(
-                        "opentelemetry.exporter.otlp.proto.http._log_exporter"
+                        "opentelemetry.exporter.otlp.proto.http.log_exporter"
                     )
                     provider = sdk.LoggerProvider(resource=resource, shutdown_on_exit=False)
                     providers.append(provider)
                     provider.add_log_record_processor(
                         export.BatchLogRecordProcessor(http.OTLPLogExporter(timeout=timeout))
                     )
-                    logger = provider.get_logger("agent_history", version("agent-history"))
+                    logger = provider.get_logger("agent_history", version=version("agent-history"))
             _active = Telemetry(service, providers, trace, metric, logger)
         except Exception:  # noqa: BLE001
             Telemetry(service, providers).shutdown()
@@ -380,7 +380,7 @@ def emit(event_name, attributes=None):
     try:
         safe = _safe(attributes)
         text = _severity(event_name, safe)
-        number = getattr(importlib.import_module("opentelemetry._logs").SeverityNumber, text)
+        number = getattr(importlib.import_module("opentelemetry.logs").SeverityNumber, text)
         _active.logger.emit(
             body=event_name,
             event_name=event_name,
