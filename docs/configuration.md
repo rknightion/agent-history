@@ -194,6 +194,8 @@ A failure reading the proxy leaves the usage unknown and the index pass still su
 | `state_dir` | `~/.local/state/agent-history` | Directory for the collectors' counter offsets and efficiency state. It must be writable by the indexer. Set `"/state"` in the Compose template. |
 | `collectors` | `["archive", "catalogue", "runs", "efficiency", "self"]` | Collectors to run. A unique list drawn from those five names. |
 | `hot`, `cold`, `incoming`, `conflicts` | none | Optional archive roots. Mount them read-only if you set them. |
+| `retention_days` | `90` | Hot-tier age threshold in days (1 to 365) used by the archive collector's `agent_sessions_hot_retention_*` gauges. |
+| `retention_exclude_namespaces` | `[]` | Namespaces deliberately retained unpruned in the hot tier, excluded from `agent_sessions_hot_retention_*` eligibility and overdue gauges. |
 | `listen` | n/a | Accepted and ignored. |
 
 `[metrics_labels]` can trust exact values for verbatim use as metric labels:

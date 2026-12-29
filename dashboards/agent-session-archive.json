@@ -6870,7 +6870,7 @@
               "transformations": []
             }
           },
-          "description": "Hot files older than 90 days; should clear after a successful archive run.",
+          "description": "Hot files older than the configured retention period; should clear after a successful archive run.",
           "id": 25,
           "links": [],
           "title": "Past hot retention",
@@ -6959,7 +6959,7 @@
               "transformations": []
             }
           },
-          "description": "Hot bytes older than 90 days; should clear after a successful archive run.",
+          "description": "Hot bytes older than the configured retention period; should clear after a successful archive run.",
           "id": 264,
           "links": [],
           "title": "Bytes past hot retention",

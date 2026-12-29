@@ -369,6 +369,7 @@ Source: `metrics/archive.py:149-384`.
 | `agent_sessions_archive_pending_bytes` | G | `By` | none |
 | `agent_sessions_hot_retention_eligible_files` | G | `{file}` | none |
 | `agent_sessions_hot_retention_eligible_bytes` | G | `By` | none |
+| `agent_sessions_hot_retention_overdue_seconds` | G | `s` | none |
 | `agent_sessions_cold_nfs_mounted` | G | `1` | none |
 | `agent_sessions_archive_receipts` | G | `{receipt}` | none |
 | `agent_sessions_archive_last_success_timestamp_seconds` | G | `s` | none |

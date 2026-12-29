@@ -300,11 +300,13 @@ class ArchiveCollector:
         conflicts: Path | None,
         retention_days: int = 90,
         *,
+        retention_exclude_namespaces=(),
         namespaces=(),
         labels: MetricsLabels = _DEFAULT_LABELS,
     ):
         self.paths = {"hot": hot, "cold": cold, "incoming": incoming, "conflicts": conflicts}
         self.retention_days = retention_days
+        self.retention_exclude_namespaces = frozenset(retention_exclude_namespaces)
         self.namespaces = tuple(n for n in namespaces if NAMESPACE.fullmatch(n))
         self.labels = labels
         self.section_health: dict[str, tuple[float, bool]] = {}
@@ -472,11 +474,20 @@ class ArchiveCollector:
             for path, (size, _) in hot_files.items()
             if size > cold_files.get(path, (0, 0))[0]
         ]
-        eligible = [
-            size
-            for size, mtime in hot_files.values()
-            if mtime < (time.time() - self.retention_days * 86400) * 1e9
+        now_wall = time.time()
+        window_seconds = self.retention_days * 86400
+        cutoff_ns = (now_wall - window_seconds) * 1e9
+        pruned_hot = [
+            (size, mtime)
+            for path, (size, mtime) in hot_files.items()
+            if path.partition("/")[0] not in self.retention_exclude_namespaces
         ]
+        eligible = [size for size, mtime in pruned_hot if mtime < cutoff_ns]
+        overdue_seconds = (
+            max(0.0, now_wall - min(mtime for _, mtime in pruned_hot) / 1e9 - window_seconds)
+            if pruned_hot
+            else 0.0
+        )
         result.extend(
             (
                 gauge(
@@ -498,6 +509,11 @@ class ArchiveCollector:
                     "agent_sessions_hot_retention_eligible_bytes",
                     "Hot JSONL bytes older than the configured retention period.",
                     sum(eligible),
+                ),
+                gauge(
+                    "agent_sessions_hot_retention_overdue_seconds",
+                    "Seconds past the configured hot retention period for the oldest file in a pruned hot namespace, or zero when none is overdue.",
+                    overdue_seconds,
                 ),
                 gauge(
                     "agent_sessions_cold_nfs_mounted",

@@ -93,6 +93,7 @@ def test_archive_private_family_contract(tmp_path):
         "agent_sessions_archive_pending_bytes": (),
         "agent_sessions_hot_retention_eligible_files": (),
         "agent_sessions_hot_retention_eligible_bytes": (),
+        "agent_sessions_hot_retention_overdue_seconds": (),
         "agent_sessions_cold_nfs_mounted": (),
         "agent_sessions_archive_receipts": (),
         "agent_sessions_archive_last_success_timestamp_seconds": (),
@@ -144,6 +145,7 @@ def test_archive_pending_bytes_retention_and_newest_archive_receipt(tmp_path):
     assert gauge("agent_sessions_archive_pending_files") == 1
     assert gauge("agent_sessions_archive_pending_bytes") == 3  # only the bytes beyond the cold copy
     assert gauge("agent_sessions_hot_retention_eligible_files") == 1
+    assert 86300 <= gauge("agent_sessions_hot_retention_overdue_seconds") <= 86500
     assert gauge("agent_sessions_archive_receipts") == 3
     assert gauge("agent_sessions_archive_last_success_timestamp_seconds") == 2000
     assert gauge("agent_sessions_archive_receipt_jsonl_files") == 7
@@ -213,6 +215,118 @@ def test_periodic_index_writes_worker_snapshot(monkeypatch, tmp_path):
 def test_exporter_config_rejects_unknown_collector():
     with __import__("pytest").raises(ConfigError, match="collectors"):
         parse_config({"exporter": {"collectors": ["unspecified"]}})
+
+
+def test_exporter_retention_config_and_exclusions(tmp_path):
+    import os
+    import time
+
+    import pytest
+
+    cfg = parse_config(
+        {
+            "exporter": {
+                "retention_days": 7,
+                "retention_exclude_namespaces": ["pi-archive", "pi-archive"],
+            }
+        }
+    )
+    assert cfg.exporter.retention_days == 7
+    assert cfg.exporter.retention_exclude_namespaces == ("pi-archive",)
+    for bad in (0, -1, 366, True, "7", 7.5):
+        with pytest.raises(ConfigError) as exc:
+            parse_config({"exporter": {"retention_days": bad}})
+        assert exc.value.key == "exporter.retention_days"
+    for bad in ("pi-archive", ["bad"], [123]):
+        with pytest.raises(ConfigError) as exc:
+            parse_config({"exporter": {"retention_exclude_namespaces": bad}})
+        assert exc.value.key == "exporter.retention_exclude_namespaces"
+
+    hot = tmp_path / "hot"
+    retained = hot / "pi-archive" / "sessions" / "old.jsonl"
+    fresh = hot / "claude-personal" / "projects" / "p" / "fresh.jsonl"
+    for path, body in ((retained, "retained\n"), (fresh, "fresh\n")):
+        path.parent.mkdir(parents=True)
+        path.write_text(body)
+    now = time.time()
+    os.utime(retained, (now - 100 * 86400, now - 100 * 86400))
+    os.utime(fresh, (now - 3 * 86400, now - 3 * 86400))
+
+    families = {
+        f.name: f
+        for f in ArchiveCollector(
+            hot,
+            None,
+            None,
+            None,
+            retention_days=7,
+            retention_exclude_namespaces=("pi-archive",),
+        ).collect()
+    }
+    assert families["agent_sessions_hot_retention_eligible_files"].samples[0].value == 0
+    assert families["agent_sessions_hot_retention_eligible_bytes"].samples[0].value == 0
+    assert families["agent_sessions_hot_retention_overdue_seconds"].samples[0].value == 0.0
+
+    overdue = hot / "claude-personal" / "projects" / "p" / "overdue.jsonl"
+    overdue.write_text("overdue\n")
+    os.utime(overdue, (now - 9 * 86400, now - 9 * 86400))
+    families = {
+        f.name: f
+        for f in ArchiveCollector(
+            hot,
+            None,
+            None,
+            None,
+            retention_days=7,
+            retention_exclude_namespaces=("pi-archive",),
+        ).collect()
+    }
+    assert families["agent_sessions_hot_retention_eligible_files"].samples[0].value == 1
+    assert families["agent_sessions_hot_retention_eligible_bytes"].samples[0].value == len(
+        "overdue\n"
+    )
+    assert (
+        2 * 86400 - 60
+        <= families["agent_sessions_hot_retention_overdue_seconds"].samples[0].value
+        <= 2 * 86400 + 60
+    )
+
+
+def test_cli_start_collection_forwards_exporter_retention_settings(monkeypatch, tmp_path):
+    from agent_history import cli
+    from agent_history.metrics import archive as archive_module
+    from agent_history.metrics import otlp as otlp_module
+
+    captured = {}
+
+    class RecordingArchiveCollector:
+        def __init__(self, *args, **kwargs):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+
+        def collect(self):
+            return ()
+
+    class DummyRefresher:
+        def __init__(self, collection):
+            self.collection = collection
+
+        def start(self):
+            pass
+
+    cfg_path = tmp_path / "config.toml"
+    cfg_path.write_text(
+        f'[exporter]\nstate_dir = "{tmp_path / "state"}"\ncollectors = ["archive"]\n'
+        'retention_days = 7\nretention_exclude_namespaces = ["pi-archive"]\n'
+    )
+    monkeypatch.setattr(otlp_module.Bridge, "create", classmethod(lambda cls: object()))
+    monkeypatch.setattr(archive_module, "ArchiveCollector", RecordingArchiveCollector)
+    monkeypatch.setattr(otlp_module, "Refresher", DummyRefresher)
+
+    args = SimpleNamespace(config=cfg_path, dsn=None)
+    assert cli._start_collection(args, tmp_path) is not None
+    assert captured["kwargs"]["retention_days"] == 7
+    assert captured["kwargs"]["retention_exclude_namespaces"] == ("pi-archive",)
 
 
 def test_efficiency_histogram_keeps_family_metadata_and_samples(tmp_path):

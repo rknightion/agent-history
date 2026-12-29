@@ -437,6 +437,8 @@ def _start_collection(args, runs_directory: Path):
                 setting.cold,
                 setting.incoming,
                 setting.conflicts,
+                retention_days=setting.retention_days,
+                retention_exclude_namespaces=setting.retention_exclude_namespaces,
                 namespaces=config.sources,
                 labels=config.metrics_labels,
             ),
