@@ -113,6 +113,7 @@ agent_sessions_archive_pending_files {file} -
 agent_sessions_archive_pending_bytes By -
 agent_sessions_hot_retention_eligible_files {file} -
 agent_sessions_hot_retention_eligible_bytes By -
+agent_sessions_hot_retention_overdue_seconds s -
 agent_sessions_cold_nfs_mounted 1 -
 agent_sessions_archive_receipts {receipt} -
 agent_sessions_archive_last_success_timestamp_seconds s -

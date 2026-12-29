@@ -511,81 +511,77 @@
           "values": "2x20"
         },
         {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
-          "values": "-7775520x20"
-        },
-        {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"cold\"}",
-          "values": "-17279400x20"
+          "series": "agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}",
+          "values": "86520x20"
         }
       ],
       "interval": "1m",
-      "name": "hot files crossing 90d between daily prunes do not alert",
+      "name": "hot files crossing retention between daily prunes do not alert",
       "promql_expr_test": [
         {
           "eval_time": "10m",
           "exp_samples": [],
-          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+          "expr": "max(agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}) > 129600"
         }
       ]
     },
     {
       "input_series": [
         {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
-          "values": "-7905000x20"
+          "series": "agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}",
+          "values": "129600x20"
         }
       ],
       "interval": "1m",
-      "name": "hot retention backlog at threshold does not alert",
+      "name": "hot retention backlog at grace threshold does not alert",
       "promql_expr_test": [
         {
           "eval_time": "10m",
           "exp_samples": [],
-          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+          "expr": "max(agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}) > 129600"
         }
       ]
     },
     {
       "input_series": [
         {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"hot\"}",
-          "values": "-7905060x20"
+          "series": "agent_sessions_hot_retention_overdue_seconds{service_version=\"0.33.1\",job=\"agent-history-index\"}",
+          "values": "129660x20"
         },
         {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"claude-personal\",tier=\"hot\"}",
-          "values": "-3000x20"
+          "series": "agent_sessions_hot_retention_overdue_seconds{service_version=\"0.33.0\",job=\"agent-history-index\"}",
+          "values": "0x20"
         }
       ],
       "interval": "1m",
-      "name": "hot retention backlog past threshold alerts with oldest age",
+      "name": "hot retention backlog past grace alerts with overdue duration",
       "promql_expr_test": [
         {
           "eval_time": "10m",
           "exp_samples": [
             {
               "labels": "{}",
-              "value": 7905660
+              "value": 129660
             }
           ],
-          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+          "expr": "max(agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}) > 129600"
         }
       ]
     },
     {
       "input_series": [
         {
-          "series": "agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",namespace=\"codex-personal\",tier=\"cold\"}",
-          "values": "-17279400x20"
+          "series": "agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}",
+          "values": "0x20"
         }
       ],
       "interval": "1m",
-      "name": "cold files older than hot retention do not alert",
+      "name": "zero overdue with no eligible pruned files does not alert",
       "promql_expr_test": [
         {
           "eval_time": "10m",
           "exp_samples": [],
-          "expr": "time() - min(agent_sessions_storage_oldest_mtime_seconds{job=\"agent-history-index\",tier=\"hot\"}) > 7905600"
+          "expr": "max(agent_sessions_hot_retention_overdue_seconds{job=\"agent-history-index\"}) > 129600"
         }
       ]
     }

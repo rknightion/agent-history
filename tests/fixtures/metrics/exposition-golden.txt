@@ -901,6 +901,9 @@ agent_sessions_hot_retention_eligible_bytes 0.142857142857
 # HELP agent_sessions_hot_retention_eligible_files Synthetic agent_sessions_hot_retention_eligible_files.
 # TYPE agent_sessions_hot_retention_eligible_files gauge
 agent_sessions_hot_retention_eligible_files 0.142857142857
+# HELP agent_sessions_hot_retention_overdue_seconds Synthetic agent_sessions_hot_retention_overdue_seconds.
+# TYPE agent_sessions_hot_retention_overdue_seconds gauge
+agent_sessions_hot_retention_overdue_seconds 0.142857142857
 # HELP agent_sessions_metrics_build_info Synthetic agent_sessions_metrics_build_info.
 # TYPE agent_sessions_metrics_build_info gauge
 agent_sessions_metrics_build_info{version="1"} 0.142857142857
@@ -2050,6 +2053,9 @@ agent_sessions_hot_retention_eligible_bytes 0.142857142857
 # HELP agent_sessions_hot_retention_eligible_files Synthetic agent_sessions_hot_retention_eligible_files.
 # TYPE agent_sessions_hot_retention_eligible_files gauge
 agent_sessions_hot_retention_eligible_files 0.142857142857
+# HELP agent_sessions_hot_retention_overdue_seconds Synthetic agent_sessions_hot_retention_overdue_seconds.
+# TYPE agent_sessions_hot_retention_overdue_seconds gauge
+agent_sessions_hot_retention_overdue_seconds 0.142857142857
 # HELP agent_sessions_metrics_build_info Synthetic agent_sessions_metrics_build_info.
 # TYPE agent_sessions_metrics_build_info gauge
 agent_sessions_metrics_build_info{version="1"} 0.142857142857
@@ -3308,6 +3314,9 @@ agent_sessions_hot_retention_eligible_bytes 0.142857142857
 # HELP agent_sessions_hot_retention_eligible_files Synthetic agent_sessions_hot_retention_eligible_files.
 # TYPE agent_sessions_hot_retention_eligible_files gauge
 agent_sessions_hot_retention_eligible_files 0.142857142857
+# HELP agent_sessions_hot_retention_overdue_seconds Synthetic agent_sessions_hot_retention_overdue_seconds.
+# TYPE agent_sessions_hot_retention_overdue_seconds gauge
+agent_sessions_hot_retention_overdue_seconds 0.142857142857
 # HELP agent_sessions_metrics_build_info Synthetic agent_sessions_metrics_build_info.
 # TYPE agent_sessions_metrics_build_info gauge
 agent_sessions_metrics_build_info{version="1"} 0.142857142857

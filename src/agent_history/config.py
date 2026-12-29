@@ -66,6 +66,8 @@ CONFIG_KEYS = frozenset(
         "exporter",
         "exporter.collectors",
         "exporter.refresh_interval",
+        "exporter.retention_days",
+        "exporter.retention_exclude_namespaces",
         "git",
         "git.ci_retired",
         "git.repo_roots",
@@ -260,6 +262,8 @@ class Exporter:
     cold: Path | None = None
     incoming: Path | None = None
     conflicts: Path | None = None
+    retention_days: int = 90
+    retention_exclude_namespaces: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -618,6 +622,8 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         "cold",
         "incoming",
         "conflicts",
+        "retention_days",
+        "retention_exclude_namespaces",
     }
     if set(exp) - allowed:
         raise ConfigError(
@@ -645,12 +651,28 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
         raise ConfigError(
             "exporter.refresh_interval must be finite and positive", key="exporter.refresh_interval"
         )
+    retention_days = exp.get("retention_days", 90)
+    if type(retention_days) is not int or not 1 <= retention_days <= 365:
+        raise ConfigError(
+            "exporter.retention_days must be an integer between 1 and 365",
+            key="exporter.retention_days",
+        )
+    excluded_raw = exp.get("retention_exclude_namespaces", [])
+    if not isinstance(excluded_raw, list) or not all(
+        isinstance(n, str) and NAMESPACE.match(n) for n in excluded_raw
+    ):
+        raise ConfigError(
+            "exporter.retention_exclude_namespaces must be a list of namespaces",
+            key="exporter.retention_exclude_namespaces",
+        )
     exporter = Exporter(
         refresh_interval=interval,
         state_dir=Path(
             exp.get("state_dir", Path.home() / ".local/state/agent-history")
         ).expanduser(),
         collectors=tuple(selected),
+        retention_days=retention_days,
+        retention_exclude_namespaces=tuple(dict.fromkeys(excluded_raw)),
         **{
             key: Path(exp[key]).expanduser() if exp.get(key) else None
             for key in ("hot", "cold", "incoming", "conflicts")
