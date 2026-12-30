@@ -2259,7 +2259,8 @@ EXECUTOR_CANDIDATES_SQL = """
 """
 
 AUTHORITY_EDITS_SQL = """
-    SELECT i.ts, i.kind, COALESCE(i.call_uid, o.call_uid, i.item_uid),
+    SELECT CASE WHEN i.kind = 'call' THEN t.ended_at ELSE o.completed_at END AS completed_at,
+           i.kind, COALESCE(i.call_uid, o.call_uid, i.item_uid),
            i.tool_name, i.input_text, i.output_text,
            COALESCE(i.input_truncated, false), COALESCE(i.output_truncated, false)
     FROM ah.tool_io i
@@ -2271,7 +2272,7 @@ AUTHORITY_EDITS_SQL = """
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
            (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
             AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
-    ORDER BY i.ts, i.id
+    ORDER BY completed_at, i.ts, i.id
 """
 
 
@@ -2299,11 +2300,13 @@ def _dedup_authority_mutations(
     read_ts: Any,
     launch_uid: str | None,
 ) -> list[tuple[str, str | None, bool, bool]]:
-    """Keep one representation per underlying mutation up to `read_ts`, preferring executed ops."""
+    """Keep one representation per underlying mutation completed by `read_ts`, preferring executed ops."""
     ordered: list[str | int] = []
     chosen: dict[str | int, tuple[str, str, str | None, bool, bool]] = {}
-    for index, (edit_ts, kind, mut_uid, edit_tool, edit_raw, edit_out, in_trunc, out_trunc) in enumerate(mutations):
-        if edit_ts > read_ts:
+    for index, (completed_at, kind, mut_uid, edit_tool, edit_raw, edit_out, in_trunc, out_trunc) in enumerate(
+        mutations
+    ):
+        if completed_at > read_ts:
             break
         if _apply_patch_failed(edit_tool, edit_out):
             continue

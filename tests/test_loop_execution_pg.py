@@ -1591,3 +1591,100 @@ def test_amended_root_handover_fails_closed_on_truncated_relative_authority_edit
         "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
     ).fetchall()
     assert root_id == (executor if expect_handover else planner)
+
+
+def test_amended_root_handover_ignores_edit_completed_after_read(clean):
+    """An edit that starts before the executor's read but completes after it is not applied."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nScope.\n"
+    planner = session(clean, "slow-planner", agent="claude", at=T0)
+    call(
+        clean,
+        planner,
+        "write-auth",
+        "Write",
+        {"file_path": AUTHORITY, "content": initial_body},
+        at=T0 + timedelta(minutes=1),
+    )
+    # Edit starts at T0+5m (before pi reads at T0+6m) but finishes at T0+10m (after pi reads).
+    edit_start = T0 + timedelta(minutes=5)
+    edit_end = T0 + timedelta(minutes=10)
+    edit_args = json.dumps(
+        {"file_path": AUTHORITY, "old_string": "Root: Codex\n", "new_string": "Root: pi\n"}
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,started_at,ended_at,outcome,"
+        "source_id,byte_offset) SELECT agent,'slow-edit',id,'Edit',%s,%s,'ok',0,0 "
+        "FROM ah.session WHERE id=%s",
+        (edit_start, edit_end, planner),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+        "ts,input_text,output_text,source_id,byte_offset) "
+        "SELECT agent,'slow-edit',id,namespace,profile,'call','Edit','slow-edit',%s,%s,'ok',0,0 "
+        "FROM ah.session WHERE id=%s",
+        (edit_start, edit_args, planner),
+    )
+    # pi reads AUTHORITY.md at T0+6m while Root is still Codex; it must not take over on that read.
+    pi_exec = session(clean, "pi-early", agent="pi", at=T0 + timedelta(minutes=5, seconds=30))
+    call(clean, pi_exec, "read-early", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=6))
+    _pi_child(clean, pi_exec, "pi-early", "lane-early", T0 + timedelta(minutes=7))
+    # Codex reads AUTHORITY.md at T0+7m while Root is still Codex and takes the run.
+    codex_exec = session(
+        clean, "codex-exec", agent="codex", at=T0 + timedelta(minutes=6, seconds=30)
+    )
+    call(clean, codex_exec, "read-codex", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=7))
+    clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, is_stub, is_subagent, root_session_id, "
+        "parent_session_id, first_event_at, last_event_at, agent_type) "
+        "VALUES ('codex', 'codex-lane', false, true, %s, %s, %s, %s, 'worker')",
+        (codex_exec, codex_exec, T0 + timedelta(minutes=8), T0 + timedelta(minutes=9)),
+    )
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, pi_exec)
+    dirty(clean, codex_exec)
+
+    ((root_id,),) = clean.execute(
+        "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == codex_exec
+
+
+def test_amended_root_handover_fails_closed_on_filechange_move_onto_authority(clean):
+    """A FileChange moving another file onto AUTHORITY.md fails closed instead of using stale Root."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: pi\n\nScope.\n"
+    planner = session(clean, "move-planner", agent="codex", at=T0)
+    call(
+        clean,
+        planner,
+        "write-auth",
+        "Write",
+        {"file_path": AUTHORITY, "content": initial_body},
+        at=T0 + timedelta(minutes=1),
+    )
+    _filechange_op(
+        clean,
+        planner,
+        "move-onto-auth",
+        {
+            f"{CWD}/codex/{RUN}/DRAFT.md": {
+                "type": "update",
+                "move_path": AUTHORITY,
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        },
+        at=T0 + timedelta(minutes=5),
+    )
+    executor = session(clean, "pi-after-move", agent="pi", at=T0 + timedelta(minutes=10))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=11))
+    _pi_child(clean, executor, "pi-after-move", "lane-0", T0 + timedelta(minutes=12))
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, executor)
+
+    ((root_id,),) = clean.execute(
+        "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == planner

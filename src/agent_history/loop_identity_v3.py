@@ -182,8 +182,13 @@ def structured_content(
         touched = _path(args.get("file_path", args.get("path")), cwd) == target
     elif tool == "filechange" and isinstance(args, dict):
         matches = [v for p, v in args.items() if _path(p, cwd) == target]
-        touched = bool(matches)
-        if len(matches) == 1 and isinstance(matches[0], dict):
+        moved_to = [
+            v
+            for v in args.values()
+            if isinstance(v, dict) and v.get("move_path") and _path(v["move_path"], cwd) == target
+        ]
+        touched = bool(matches or moved_to)
+        if len(matches) == 1 and not moved_to and isinstance(matches[0], dict):
             change = matches[0]
             if change.get("type") == "add" and not change.get("move_path"):
                 content = change.get("content")

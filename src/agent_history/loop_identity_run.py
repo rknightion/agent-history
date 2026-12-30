@@ -502,6 +502,11 @@ def apply_authority_edit(
         diff_lines = _patch_update_lines(patch, target, cwd)
         return True, (_apply_hunks(body, diff_lines) if diff_lines is not None else None)
     if short == "filechange" and isinstance(args, dict):
+        if any(
+            isinstance(v, dict) and v.get("move_path") and _path(v["move_path"], cwd) == target
+            for v in args.values()
+        ):
+            return True, None
         matches = [v for p, v in args.items() if _path(p, cwd) == target]
         if len(matches) != 1 or not isinstance(matches[0], dict):
             return True, None
@@ -522,11 +527,14 @@ _JSON_PATH_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _extract_json_string_fields(raw: str, key: str) -> tuple[bool, list[str] | None]:
+def _extract_json_string_fields(
+    raw: str, key: str, *, allow_null: bool = False
+) -> tuple[bool, list[str] | None]:
     """Decode every unescaped JSON property `key` from a possibly truncated object prefix.
 
     Returns `(found, values)`. `(True, None)` means the key appeared with an undecodable or
-    non-string value (for example, truncated mid-string).
+    non-string value (for example, truncated mid-string). When `allow_null` is true, explicit JSON
+    `null` values are ignored.
     """
     decoder = json.JSONDecoder()
     values: list[str] = []
@@ -534,6 +542,8 @@ def _extract_json_string_fields(raw: str, key: str) -> tuple[bool, list[str] | N
     for match in re.finditer(rf'(?<!\\)"{re.escape(key)}"\s*:\s*', raw):
         found = True
         pos = match.end()
+        if allow_null and re.match(r"null(?=$|[\s,}\]])", raw[pos:]):
+            continue
         if pos >= len(raw) or raw[pos] != '"':
             return True, None
         try:
@@ -597,6 +607,11 @@ def truncated_authority_target(
                 return True
             if isinstance(key_text, str):
                 candidates.append(key_text)
+        found_move, move_values = _extract_json_string_fields(raw, "move_path", allow_null=True)
+        if found_move:
+            if move_values is None:
+                return True
+            candidates.extend(move_values)
     if any(
         (resolved := _path(candidate, cwd)) is None or resolved == target
         for candidate in candidates

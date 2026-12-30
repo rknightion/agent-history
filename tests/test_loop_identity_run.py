@@ -803,6 +803,45 @@ def test_apply_authority_edit_ignores_other_paths_and_fails_closed():
         True,
         None,
     )
+    move_onto = json.dumps(
+        {
+            f"{CWD}/codex/{RUN}/DRAFT.md": {
+                "type": "update",
+                "move_path": AUTHORITY,
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert apply_authority_edit(initial, "FileChange", move_onto, AUTHORITY, CWD) == (True, None)
+    rel_move_onto = json.dumps(
+        {
+            "DRAFT.md": {
+                "type": "update",
+                "move_path": "AUTHORITY.md",
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert apply_authority_edit(
+        initial, "FileChange", rel_move_onto, AUTHORITY, f"{CWD}/codex/{RUN}"
+    ) == (True, None)
+    update_and_move_onto = json.dumps(
+        {
+            AUTHORITY: {
+                "type": "update",
+                "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: Codex\n+Root: pi\n",
+            },
+            f"{CWD}/codex/{RUN}/DRAFT.md": {
+                "type": "update",
+                "move_path": AUTHORITY,
+                "unified_diff": "@@ -1 +1 @@\n-a\n+b\n",
+            },
+        }
+    )
+    assert apply_authority_edit(initial, "FileChange", update_and_move_onto, AUTHORITY, CWD) == (
+        True,
+        None,
+    )
 
 
 def test_truncated_authority_target_resolves_relative_paths():
@@ -829,4 +868,24 @@ def test_truncated_authority_target_resolves_relative_paths():
     )
     assert truncated_authority_target(
         "apply_patch", cut_patch, AUTHORITY, sibling_dir, input_truncated=True
+    )
+    full_fc_move = json.dumps(
+        {
+            "DRAFT.md": {
+                "type": "update",
+                "move_path": "AUTHORITY.md",
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert truncated_authority_target(
+        "FileChange", full_fc_move, AUTHORITY, run_dir, input_truncated=False
+    )
+    cut_fc_move = '{"DRAFT.md": {"type": "update", "move_path": "AUTHORITY.md", "unified_diff": "'
+    assert truncated_authority_target(
+        "FileChange", cut_fc_move, AUTHORITY, run_dir, input_truncated=True
+    )
+    cut_fc_other = '{"PLAN.md": {"type": "update", "move_path": null, "unified_diff": "+See '
+    assert not truncated_authority_target(
+        "FileChange", cut_fc_other, AUTHORITY, CWD, input_truncated=True
     )
