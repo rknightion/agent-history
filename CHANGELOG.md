@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.36.0](https://github.com/rknightion/agent-history/compare/v0.35.2...v0.36.0) (2026-12-30)
+
+
+### Features
+
+* **loops:** count merges from the run census and start runs from heredocs ([#619](https://github.com/rknightion/agent-history/issues/619)) ([fa344c0](https://github.com/rknightion/agent-history/commit/fa344c0e8d86a544e7ab6d9ec9103a5b74f103cd))
+
+
+### Bug Fixes
+
+* **opencode:** recognise the tool_blob and tool_state tables ([#615](https://github.com/rknightion/agent-history/issues/615)) ([46a73d3](https://github.com/rknightion/agent-history/commit/46a73d3d8921c715343a6a569f145aacec6296a5))
+* **pricing:** price and label the DeepSeek V4.1 Flash 1214 ids ([#614](https://github.com/rknightion/agent-history/issues/614)) ([9d0fc2f](https://github.com/rknightion/agent-history/commit/9d0fc2f3eb6ba3ce0a637623aed316e840f71396))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.35.2 ([#617](https://github.com/rknightion/agent-history/issues/617)) ([25bcf46](https://github.com/rknightion/agent-history/commit/25bcf463f8cc8e98e852d97ea8c77cb0393288e8))
+
 ## [0.35.2](https://github.com/rknightion/agent-history/compare/v0.35.1...v0.35.2) (2026-12-30)
 
 
