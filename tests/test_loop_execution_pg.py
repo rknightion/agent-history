@@ -1136,3 +1136,171 @@ def test_a_census_collected_after_the_closeout_fills_a_retained_run(clean, tmp_p
     assert observe(356) == ((0, 1), 356)
     assert observe(356) == ((0, 0), 356)
     assert observe(None) == ((0, 1), None)
+
+
+def test_census_receipt_totals_reach_v_loop_summary(clean, tmp_path):
+    """A reconciled census.json receipt flows through collection into ah.v_loop_summary."""
+    import hashlib
+    import subprocess
+    import time
+    from decimal import Decimal
+
+    from agent_history import collect_git, collect_receipts
+
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/sample/project.git",
+        ],
+        check=True,
+    )
+    resolved = repo.resolve()
+    folder = resolved / "codex" / RUN
+    folder.mkdir(parents=True)
+    authority_path = str(folder / "AUTHORITY.md")
+    authority_body = f"# Authority: sample/project {RUN}\nprotocol: v5.5\n\nScope.\n"
+    closeout_body = (
+        f"# Closeout: sample/project {RUN}\nprotocol: v5.5\n\n## Landed\n- #11 First\n\n"
+        "## Parked\n\n## Decisions needed\n\n## Spend by role\n"
+    )
+    (folder / "AUTHORITY.md").write_text(authority_body, encoding="utf-8")
+    closeout_file = folder / "CLOSEOUT.md"
+    closeout_file.write_text(closeout_body, encoding="utf-8")
+    os.utime(closeout_file, (END.timestamp(), END.timestamp()))
+
+    def write_receipt(merges, *, reconciled=True):
+        payload = {
+            "version": 1,
+            "run": {
+                "name": RUN,
+                "id": None,
+                "prefix": RUN,
+                "repositories": [{"repo_id": 42, "repo": "sample/project", "aliases": []}],
+            },
+            "times": {
+                "launched_at": "2026-10-04T09:00:10Z",
+                "delivery_end_at": "2026-10-04T10:30:00Z",
+                "final_close_at": "2026-10-04T11:00:00Z",
+                "elapsed_s": 7190,
+                "delivery_elapsed_s": 5390,
+            },
+            "counts": {
+                "merges": merges,
+                "merges_per_hour": 2.503,
+                "delivery_merges_per_hour": 3.34,
+                "pr_opened_here_merged": merges,
+                "pr_inherited_merged": 1,
+                "pr_inherited_total": 1,
+                "pr_unmatched_merged": 1,
+                "pr_unmatched_total": 1,
+                "pr_closed_unmerged": 0,
+                "pr_comparison": 0,
+                "pr_release": 0,
+                "pr_open": 0,
+                "issue_closed": 1,
+                "issue_released": 0,
+                "issue_open": 0,
+            },
+            "speed": {
+                "whole": {
+                    "start": "2026-10-04T09:00:10Z",
+                    "end": "2026-10-04T11:00:00Z",
+                    "delivery_end": "2026-10-04T10:30:00Z",
+                    "elapsed_s": 7190,
+                    "delivery_elapsed_s": 5390,
+                    "merges": merges,
+                    "merges_per_hour": 2.503,
+                    "delivery_merges_per_hour": 3.34,
+                    "return_samples": merges,
+                    "return_to_pr_median_s": 30,
+                    "return_to_pr_max_s": 60,
+                    "open_to_merge_median_s": 600,
+                    "root_gaps": [],
+                    "root_gaps_status": "ok",
+                    "root_gaps_unknown_intervals": 0,
+                    "lanes": 2,
+                    "lanes_total": 3,
+                    "lanes_by_kind": {"build": 2, "scout": 1, "proof": 0, "resumed": 0, "other": 0},
+                    "lanes_per_merge": 0.4,
+                    "missed": [],
+                },
+                "busiest": {},
+            },
+            "inherited_prs": [{"repo": "sample/project", "number": 1}],
+            "unmatched_rows": [{"repo": "sample/project", "number": 2}],
+            "ci": {"summary": {"merged_prs": merges}, "entries": []},
+            "coverage": {
+                "sessions_source": "sessions.json",
+                "sessions_complete": True,
+                "refill_observations": 2,
+                "activity_events": 10,
+                "github_ci_queried": True,
+                "repo_ids_complete": True,
+                "reconciled": reconciled,
+            },
+            "findings": [] if reconciled else ["unreconciled"],
+            "notes": [],
+            "missed_causes": [],
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        digest = "sha256:" + hashlib.sha256(canonical).hexdigest()
+        receipt = {**payload, "generated_at": "2026-10-04T11:01:00Z", "digest": digest}
+        (folder / "census.json").write_text(
+            json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+    # Extended census.csv beside census.json includes inherited and unmatched rows.
+    (folder / "census.csv").write_text(
+        "repo,kind,number,lane,ledger,github,reason,returned_at,opened_at,merged_at,closed_at,"
+        "repo_id,opening_owner,closing_owner,branch_prefix,in_state,classification,ci_original,ci_final\n"
+        "sample/project,pr,1,,merged,merged,,,,,,42,sample,sample,other,false,inherited,pass,pass\n"
+        "sample/project,pr,2,,merged,merged,,,,,,42,sample,sample,other,false,unmatched,pass,pass\n",
+        encoding="utf-8",
+    )
+    write_receipt(5, reconciled=True)
+
+    transcripts = tmp_path / "transcripts"
+    run_root(transcripts, arguments={"path": authority_path, "content": authority_body})
+    refresh(clean, transcripts)
+    loop_id, root_id = clean.execute("SELECT id, root_session_id FROM ah.loop_run").fetchone()
+    claude_lane(clean, root_id, "worker-1", AT)
+    claude_lane(clean, root_id, "worker-2", AT + timedelta(minutes=1))
+    dirty(clean, root_id)
+
+    def sync_receipt():
+        collector = collect_git.Collector(clean, False, time.monotonic() + 60)
+        collect_receipts.collect(collector, [resolved], "machine-a")
+        assert collector.errors == []
+        clean.commit()
+        refresh(clean)
+
+    sync_receipt()
+    assert clean.execute(
+        "SELECT merged_prs, lanes_per_merge FROM ah.v_loop_summary WHERE loop_run_id=%s",
+        (loop_id,),
+    ).fetchone() == (5, Decimal("0.400"))
+    assert clean.execute(
+        "SELECT merged_prs, lanes_per_merge FROM ah.loop_compare(ARRAY[%s]::bigint[])",
+        (loop_id,),
+    ).fetchone() == (5, Decimal("0.400"))
+
+    # An unreconciled receipt clears totals and must not fall back to a legacy census.csv beside it.
+    (folder / "census.csv").write_text(
+        "repo,kind,number,lane,ledger,github,reason,returned_at,opened_at,merged_at,closed_at\n"
+        "sample/project,pr,7,lane-a,merged,merged,,,,,\n",
+        encoding="utf-8",
+    )
+    write_receipt(5, reconciled=False)
+    sync_receipt()
+    assert clean.execute(
+        "SELECT merged_prs, lanes_per_merge FROM ah.v_loop_summary WHERE loop_run_id=%s",
+        (loop_id,),
+    ).fetchone() == (None, None)

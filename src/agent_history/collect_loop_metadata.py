@@ -9,8 +9,10 @@ its `## Landed` and `## Parked` headings. A charter yields the ordered task IDs 
 `## First wave` heading. The body is read in memory while it is hashed and then discarded; only
 the integers and the IDs leave this module.
 
-A run folder's `census.csv`, which the run tooling writes from GitHub, yields one integer on the
-`run_closeout` row: the number of distinct merged pull requests. None of its rows is kept.
+A run folder's `census.json` receipt (version 1, verified digest, `coverage.reconciled` true and
+matching run name), or the legacy `census.csv` when no `census.json` is present, yields one integer
+on the `run_closeout` row: the reconciled number of merged pull requests. None of the receipt or
+CSV body is kept.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import os
 import re
 import stat
@@ -66,6 +69,10 @@ ENTRY = re.compile(
 STRICT_TASK_ID = re.compile(r"[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}(?:\.[0-9]{1,4}){0,3}")
 MAX_CHARTER_TASK_IDS = 200
 CENSUS = "census.csv"
+CENSUS_RECEIPT = "census.json"
+CENSUS_RECEIPT_VERSION = 1
+RECEIPT_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+MAX_PG_INT32 = 2_147_483_647
 CENSUS_HEADER = [
     "repo",
     "kind",
@@ -139,6 +146,76 @@ def charter_task_ids(body: str) -> list[str]:
             if len(ids) == MAX_CHARTER_TASK_IDS:
                 break
     return ids
+
+
+def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate key")
+        out[key] = value
+    return out
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"unsupported JSON constant: {token}")
+
+
+def census_receipt_merges(body: str, *, run: str | None = None) -> int | None:
+    """Reconciled merged pull requests from a version 1 census.json receipt, or None if unverified."""
+    try:
+        data = json.loads(
+            body,
+            object_pairs_hook=_unique_object_pairs,
+            parse_constant=_reject_json_constant,
+        )
+    except ValueError, RecursionError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    version = data.get("version")
+    if type(version) is not int or version != CENSUS_RECEIPT_VERSION:
+        return None
+    digest = data.get("digest")
+    if not isinstance(digest, str) or not RECEIPT_DIGEST.fullmatch(digest):
+        return None
+    payload = {k: v for k, v in data.items() if k not in ("digest", "generated_at")}
+    try:
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except TypeError, ValueError, RecursionError:
+        return None
+    if digest != "sha256:" + hashlib.sha256(canonical).hexdigest():
+        return None
+    run_info = data.get("run")
+    if not isinstance(run_info, dict):
+        return None
+    receipt_run = run_info.get("name")
+    if not isinstance(receipt_run, str) or run_name(receipt_run) != receipt_run:
+        return None
+    if run is not None and receipt_run != run:
+        return None
+    coverage = data.get("coverage")
+    if not isinstance(coverage, dict) or coverage.get("reconciled") is not True:
+        return None
+    counts = data.get("counts")
+    if not isinstance(counts, dict):
+        return None
+    merges = counts.get("merges")
+    if type(merges) is not int or not (0 <= merges <= MAX_PG_INT32):
+        return None
+    speed = data.get("speed")
+    if speed is not None:
+        if not isinstance(speed, dict):
+            return None
+        whole = speed.get("whole")
+        if whole is not None:
+            if not isinstance(whole, dict):
+                return None
+            if "merges" in whole:
+                whole_merges = whole["merges"]
+                if type(whole_merges) is not int or whole_merges != merges:
+                    return None
+    return merges
 
 
 def census_merges(body: str) -> int | None:
@@ -339,13 +416,27 @@ def _run_folder(
             except OSError as error:
                 report(error)
                 continue
-            if kind == "run_closeout" and CENSUS in present:
-                try:
-                    _, first, body, _ = _read(repo, repo_fd, codex_fd, root, parent, CENSUS, folder)
-                    if body is not None:
-                        row["merged_count"] = census_merges((first + body).decode("utf-8"))
-                except (OSError, UnicodeDecodeError) as error:
-                    report(error)
+            if kind == "run_closeout":
+                if CENSUS_RECEIPT in present:
+                    try:
+                        _, first, body, _ = _read(
+                            repo, repo_fd, codex_fd, root, parent, CENSUS_RECEIPT, folder
+                        )
+                        if body is not None:
+                            row["merged_count"] = census_receipt_merges(
+                                (first + body).decode("utf-8"), run=name
+                            )
+                    except (OSError, UnicodeDecodeError) as error:
+                        report(error)
+                elif CENSUS in present:
+                    try:
+                        _, first, body, _ = _read(
+                            repo, repo_fd, codex_fd, root, parent, CENSUS, folder
+                        )
+                        if body is not None:
+                            row["merged_count"] = census_merges((first + body).decode("utf-8"))
+                    except (OSError, UnicodeDecodeError) as error:
+                        report(error)
             yield row
     finally:
         os.close(folder_fd)
