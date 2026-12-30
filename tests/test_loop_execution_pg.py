@@ -21,7 +21,7 @@ from test_loop_run_dialect_pg import (
 )
 from test_loop_run_dialect_pg import clean as _clean
 
-from agent_history import load
+from agent_history import load, loops
 
 DSN = os.environ.get("AGENT_HISTORY_TEST_DSN", "")
 pytestmark = pytest.mark.skipif(
@@ -170,8 +170,6 @@ def rows_read(db, table):
 
 def test_orca_lanes_search_the_root_output_only_for_workers_that_name_the_run(clean, tmp_path):
     """Workers of other projects start inside the window too. They must not cost a transcript read each."""
-    from agent_history import loops
-
     run_root(tmp_path)
     refresh(clean, tmp_path)
     loop, root = clean.execute("SELECT id,root_session_id FROM ah.loop_run").fetchone()
@@ -683,3 +681,382 @@ def test_pi_children_stay_linked_across_days_and_coordinator_rewrite(clean, tmp_
         "SELECT loop_run_id, count(*) FROM ah.session WHERE root_session_id=%s AND is_subagent GROUP BY 1",
         (executor,),
     ).fetchall() == [(loop, 3)]
+
+
+# ---- a run whose AUTHORITY.md only a shell heredoc created -------------------------------------
+
+HEREDOC_RUN = "run-20261004-3"
+HEREDOC_PATH = f"{CWD}/codex/{HEREDOC_RUN}/AUTHORITY.md"
+HEREDOC_LINE1 = f"# Authority: project {HEREDOC_RUN}"
+WRITTEN = T0 + timedelta(minutes=20)
+
+
+def body_of(root):
+    return f"{HEREDOC_LINE1}\nprotocol: v5.5\n" + (f"Root: {root}\n" if root else "") + "\nScope.\n"
+
+
+def heredoc_call(
+    db, sid, *, root="Claude Code", uid="heredoc", at=WRITTEN, target="$R/AUTHORITY.md"
+):
+    command = (
+        f"R=codex/{HEREDOC_RUN}; mkdir -p $R\ncat > {target} <<'EOF'\n{body_of(root)}EOF\necho ok"
+    )
+    call(db, sid, f"{uid}-{sid}", "Bash", {"command": command}, at=at)
+
+
+def authority_copy(db, *, path=HEREDOC_PATH, machine="machine-a", protocol="v5.5", when=None):
+    db.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,protocol) "
+        "VALUES (%s,%s,'authority',%s,%s,%s,'example/project',%s)",
+        (machine, path, "a" * 64, HEREDOC_LINE1, when or WRITTEN + timedelta(hours=1), protocol),
+    )
+    db.commit()
+
+
+def runs(db):
+    """Every run by its evidence rather than by ids that depend on the insertion order."""
+    return db.execute(
+        "SELECT l.goal_path,r.session_uid,split_part(l.launch_uid,'/',2),l.launch_ts,l.protocol "
+        "FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id WHERE l.mode='run' "
+        "ORDER BY l.goal_path,l.launch_ts"
+    ).fetchall()
+
+
+def links(db):
+    return dict(
+        db.execute(
+            "SELECT s.session_uid,s.loop_link_method FROM ah.session s WHERE s.loop_run_id IS NOT NULL"
+        ).fetchall()
+    )
+
+
+def after(minutes):
+    return WRITTEN + timedelta(minutes=minutes)
+
+
+def claude_root(db, *, root="Claude Code"):
+    """An interactive root that writes the file itself, dispatches lanes and an Orca worker."""
+    sid = session(db, "root", agent="claude", at=T0)
+    claude_lane(db, sid, "earlier", after(-5))
+    heredoc_call(db, sid, root=root)
+    for n in range(3):
+        claude_lane(db, sid, f"lane-{n}", after(1 + n))
+    task = "task_0000000a"
+    call(db, sid, "dispatch", "status", {}, output=task, at=after(5))
+    worker = session(db, "orca-worker", at=after(6))
+    db.execute("UPDATE ah.session SET orca_task_id=%s WHERE id=%s", (task, worker))
+    message(
+        db, worker, "human_prompt", f"Your task ID is: {task}\nRead codex/{HEREDOC_RUN}/LANE.md."
+    )
+    return [sid, worker]
+
+
+CLAUDE_ROOT_LINKS = {
+    "root": "launch",
+    "lane-lane-0": "lineage",
+    "lane-lane-1": "lineage",
+    "lane-lane-2": "lineage",
+    "orca-worker": "orca",
+}
+
+
+@pytest.mark.parametrize("copy_first", [True, False])
+def test_a_root_that_wrote_its_authority_in_a_heredoc_owns_the_run(clean, copy_first):
+    if copy_first:
+        authority_copy(clean)
+    sids = claude_root(clean)
+    for sid in sids:
+        dirty(clean, sid)
+    if not copy_first:
+        assert runs(clean) == []
+        authority_copy(clean)
+        refresh(clean)  # only the collected header is new
+    expected = [(HEREDOC_PATH, "root", "root", WRITTEN, "v5.5")]
+    assert runs(clean) == expected and links(clean) == CLAUDE_ROOT_LINKS
+    before = clean.execute("SELECT * FROM ah.loop_run").fetchall()
+    assert clean.execute("SELECT loop,repo,lanes_total FROM ah.loops").fetchall() == [
+        (HEREDOC_RUN, "example/project", 4)
+    ]
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    dirty(clean, sids[0])
+    assert clean.execute("SELECT * FROM ah.loop_run").fetchall() == before
+    assert links(clean) == CLAUDE_ROOT_LINKS
+
+
+def planner(db, *, root="agy"):
+    sid = session(db, "planner", agent="claude", at=T0)
+    claude_lane(db, sid, "scout", after(-10))
+    heredoc_call(db, sid, root=root)
+    return sid
+
+
+def agy_executor(db):
+    sid = session(db, "agy-root", agent="antigravity", at=after(9))
+    message(db, sid, "human_prompt", f"/loop Run {HEREDOC_RUN} as its only root.")
+    call(db, sid, "agy-read", "read_file", {"Path": HEREDOC_PATH}, at=after(9))
+    for n in range(3):
+        db.execute(
+            "INSERT INTO ah.session(agent,session_uid,agent_id,is_stub,is_subagent,root_session_id,"
+            "parent_session_id,first_event_at,last_event_at) "
+            "VALUES ('antigravity',%s,'',false,true,%s,%s,%s,%s)",
+            (f"agy-lane-{n}", sid, sid, after(12 + n), after(13 + n)),
+        )
+    return sid
+
+
+@pytest.mark.parametrize("order", ["planner", "executor", "copy-last"])
+def test_a_heredoc_planner_hands_over_to_the_declared_harness(clean, order):
+    if order != "copy-last":
+        authority_copy(clean)
+    for build in (agy_executor, planner) if order == "executor" else (planner, agy_executor):
+        dirty(clean, build(clean))
+        if order != "copy-last" and build is planner and order == "planner":
+            assert runs(clean) == []  # a plan nobody runs is not a run
+            assert links(clean) == {}
+    if order == "copy-last":
+        assert runs(clean) == []
+        authority_copy(clean)
+        refresh(clean)
+    assert runs(clean) == [(HEREDOC_PATH, "agy-root", "planner", WRITTEN, "v5.5")]
+    assert links(clean) == {
+        "planner": "plan",
+        "agy-root": "launch",
+        **{f"agy-lane-{n}": "lineage" for n in range(3)},
+    }
+    assert clean.execute("SELECT lanes_total FROM ah.loops").fetchone() == (3,)
+    before = clean.execute("SELECT * FROM ah.loop_run").fetchall()
+    clean.execute("INSERT INTO ah.dirty_session SELECT id FROM ah.session ON CONFLICT DO NOTHING")
+    refresh(clean)
+    assert clean.execute("SELECT * FROM ah.loop_run").fetchall() == before
+
+
+REFUSALS = {
+    "unquoted": "UPDATE ah.tool_io SET input_text=replace(input_text,'''EOF''','EOF') WHERE tool_name='Bash'",
+    "append": "UPDATE ah.tool_io SET input_text=replace(input_text,'cat >','cat >>') WHERE tool_name='Bash'",
+    "scratch": "UPDATE ah.tool_io SET input_text=replace(input_text,'$R/A','/tmp/fixture/A') WHERE tool_name='Bash'",
+    "failed": "UPDATE ah.tool_call SET outcome='error' WHERE tool_name='Bash'",
+    "unfinished": "UPDATE ah.tool_call SET ended_at=NULL WHERE tool_name='Bash'",
+    "truncated-input": "UPDATE ah.tool_io SET input_truncated=true WHERE tool_name='Bash'",
+    "truncated-output": "UPDATE ah.tool_io SET output_truncated=true WHERE tool_name='Bash'",
+    "subagent": "UPDATE ah.session SET is_subagent=true WHERE session_uid='root'",
+    "no-lanes": "DELETE FROM ah.session WHERE session_uid ~ '^lane-lane'",
+    "other-root": "UPDATE ah.tool_io SET input_text=replace(input_text,'Claude Code','agy') WHERE tool_name='Bash'",
+    "other-protocol": "UPDATE ah.loop_run_metadata SET protocol='v5'",
+    "older-file": "UPDATE ah.loop_run_metadata SET file_mtime=file_mtime - interval '1 day'",
+    "no-copy": "DELETE FROM ah.loop_run_metadata",
+}
+
+
+@pytest.mark.parametrize("case", [*REFUSALS, "ambiguous", "disagreeing-copy", "already-read"])
+def test_a_heredoc_without_whole_evidence_starts_no_run(clean, case):
+    authority_copy(clean)
+    sid = claude_root(clean)[0]
+    if case in REFUSALS:
+        clean.execute(REFUSALS[case])
+    elif case == "ambiguous":
+        for name in ("one", "two"):
+            authority_copy(clean, path=HEREDOC_PATH.replace(CWD, f"/tmp/{name}"))
+        clean.execute("UPDATE ah.session SET cwd='/tmp/elsewhere' WHERE id=%s", (sid,))
+    elif case == "disagreeing-copy":
+        authority_copy(clean, machine="machine-b", protocol="v5")
+    else:
+        call(clean, sid, "read-first", "Read", {"file_path": HEREDOC_PATH}, at=after(-1))
+    dirty(clean, sid)
+    assert runs(clean) == [] and links(clean) == {}
+
+
+def test_of_several_matching_copies_the_sessions_own_checkout_counts(clean):
+    authority_copy(clean)
+    authority_copy(clean, path=HEREDOC_PATH.replace(CWD, CWD + "-other"))
+    sid = claude_root(clean)[0]
+    clean.execute("UPDATE ah.session SET cwd=%s WHERE id=%s", (CWD + "/src", sid))
+    dirty(clean, sid)
+    assert [row[0] for row in runs(clean)] == [HEREDOC_PATH]
+
+
+def test_a_contradicting_copy_or_a_later_quote_does_not_keep_or_take_the_run(clean):
+    authority_copy(clean)
+    dirty(clean, claude_root(clean)[0])
+    first = runs(clean)
+    # A reviewer that repeats the command later and has lanes of its own changes nothing.
+    reviewer = session(clean, "reviewer", agent="claude", at=after(10))
+    heredoc_call(clean, reviewer, at=after(20))
+    claude_lane(clean, reviewer, "review", after(25))
+    dirty(clean, reviewer)
+    assert runs(clean) == first and len(first) == 1
+    authority_copy(clean, machine="machine-b", protocol="v5")
+    refresh(clean)
+    assert runs(clean) == [] and links(clean) == {}
+
+
+@pytest.mark.parametrize("better", ["write", "prepared"])
+@pytest.mark.parametrize("heredoc_first", [True, False])
+def test_a_better_source_takes_the_folder_in_either_order(clean, better, heredoc_first):
+    """The same final state, whichever transcript is indexed first."""
+    authority_copy(clean)
+
+    def heredoc_source():
+        dirty(clean, claude_root(clean)[0])
+
+    def better_source():
+        sid = session(clean, "better", agent="claude", at=after(30))
+        if better == "write":
+            arguments = {"file_path": HEREDOC_PATH, "content": body_of(None)}
+            call(clean, sid, "better-call", "Write", arguments, at=after(31))
+        else:
+            message(
+                clean, sid, "human_prompt", f"Run protocol v5.5: clear codex/{HEREDOC_RUN}/ now."
+            )
+            call(clean, sid, "better-call", "Read", {"file_path": HEREDOC_PATH}, at=after(31))
+        for n in range(2):
+            claude_lane(clean, sid, f"better-{n}", after(35 + n))
+        dirty(clean, sid)
+
+    steps = [heredoc_source, better_source]
+    for step in steps if heredoc_first else reversed(steps):
+        step()
+    assert runs(clean) == [(HEREDOC_PATH, "better", "better", after(31), "v5.5")]
+    assert links(clean) == {
+        "better": "launch",
+        "lane-better-0": "lineage",
+        "lane-better-1": "lineage",
+    }
+    refresh(clean)
+    clean.execute("INSERT INTO ah.dirty_session SELECT id FROM ah.session ON CONFLICT DO NOTHING")
+    refresh(clean)
+    assert [row[1] for row in runs(clean)] == ["better"]
+
+
+@pytest.mark.parametrize("prepared_reader", [False, True])
+def test_a_late_written_authority_takes_over_from_a_bound_heredoc_run(clean, prepared_reader):
+    """The executor's lanes move with it when its run gets a better launch."""
+    authority_copy(clean)
+    dirty(clean, planner(clean))
+    executor = agy_executor(clean)
+    dirty(clean, executor)
+    assert [row[1:3] for row in runs(clean)] == [("agy-root", "planner")]
+    if prepared_reader:
+        clean.execute(
+            "UPDATE ah.message SET text=%s WHERE session_id=%s",
+            (f"Run protocol v5.5: clear codex/{HEREDOC_RUN}/ now.", executor),
+        )
+        dirty(clean, executor)
+        expected, launcher = {}, "agy-root"
+    else:
+        writer = session(clean, "writer", agent="claude", at=T0)
+        arguments = {"file_path": HEREDOC_PATH, "content": body_of("agy")}
+        call(clean, writer, "write", "Write", arguments, at=after(5))
+        dirty(clean, writer)
+        expected, launcher = {"writer": "plan"}, "writer"
+    assert [row[1:3] for row in runs(clean)] == [("agy-root", launcher)]
+    lanes = {f"agy-lane-{n}": "lineage" for n in range(3)}
+    assert links(clean) == {**expected, "agy-root": "launch", **lanes}
+
+
+def test_a_heredoc_run_shares_its_root_with_a_written_run(clean):
+    """Each run of one root keeps the lanes of its own window, on every pass."""
+    sid = claude_root(clean)[0]
+    for name, at in (("run-20261004-1", after(-15)), ("run-20261004-4", after(2.5))):
+        path = HEREDOC_PATH.replace(HEREDOC_RUN, name)
+        body = body_of("Claude Code").replace(HEREDOC_RUN, name)
+        call(clean, sid, name, "Write", {"file_path": path, "content": body}, at=at)
+    dirty(clean, sid)
+    assert len(runs(clean)) == 2
+    authority_copy(clean)
+    for _ in range(2):
+        dirty(clean, sid)
+        assert clean.execute(
+            "SELECT s.session_uid,split_part(l.goal_path,'/',-2) FROM ah.lane n "
+            "JOIN ah.session s ON s.id=n.session_id JOIN ah.loop_run l ON l.id=n.loop_run_id "
+            "WHERE s.is_subagent ORDER BY s.first_event_at"
+        ).fetchall() == [
+            ("lane-earlier", "run-20261004-1"),
+            ("lane-lane-0", HEREDOC_RUN),
+            ("lane-lane-1", HEREDOC_RUN),
+            ("lane-lane-2", "run-20261004-4"),
+        ]
+
+
+MIGRATION = "092_run_census_and_heredoc.sql"
+
+
+def migration_requeue():
+    from pathlib import Path
+
+    text = (Path(load.__file__).parent / "sql" / "migrations" / MIGRATION).read_text()
+    return text[text.index("INSERT INTO") : text.index(";\n") + 1]
+
+
+def test_migration_092_finds_retained_heredoc_writers_by_session(clean):
+    writer = claude_root(clean)[0]
+    dirty(clean, writer)
+    quiet = [
+        session(clean, f"quiet-{n}", agent="claude", at=T0 + timedelta(days=n)) for n in range(40)
+    ]
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=first_event_at+interval '1 hour' WHERE id=ANY(%s)",
+        (quiet,),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,ts,"
+        "input_text,source_id,byte_offset) SELECT 'claude','fill-'||s.id||'-'||n,s.id,'x','test','call',"
+        "'Bash','fill-'||s.id||'-'||n,s.first_event_at,'{}',0,0 "
+        "FROM ah.session s, generate_series(1,200) n WHERE s.id=ANY(%s)",
+        (quiet,),
+    )
+    # A catalogue from before the migration: the copy is known, nothing is noted and nothing is dirty.
+    authority_copy(clean)
+    clean.execute("DELETE FROM ah.meta WHERE key=%s", (loops.HEREDOC_KEY,))
+    refresh(clean)
+    assert runs(clean) == []
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("ANALYZE ah.session, ah.tool_io, ah.loop_run_metadata")
+    plan = "\n".join(r[0] for r in clean.execute("EXPLAIN " + migration_requeue()))
+    assert "tool_io_session_idx" in plan and "Seq Scan on tool_io" not in plan
+    # Reading the noted calls again costs one index lookup each, whatever the transcripts hold.
+    clean.execute(
+        "INSERT INTO ah.meta VALUES (%s,jsonb_build_object('claude/root/:x','x')::text)",
+        (loops.HEREDOC_KEY,),
+    )
+    plan = "\n".join(
+        r[0] for r in clean.execute("EXPLAIN " + loops.HEREDOC_WRITES_SQL, (loops.HEREDOC_KEY,))
+    )
+    assert "Seq Scan on tool_io" not in plan and "io_uid" in plan
+    clean.execute("DELETE FROM ah.meta WHERE key=%s", (loops.HEREDOC_KEY,))
+    clean.execute("DELETE FROM ah.meta WHERE key=%s", (f"migration:{MIGRATION}",))
+    load.apply_schema(clean, force=True)
+    assert clean.execute("SELECT session_id FROM ah.dirty_session").fetchall() == [(writer,)]
+    refresh(clean)
+    assert [row[1] for row in runs(clean)] == ["root"] and links(clean) == CLAUDE_ROOT_LINKS
+
+
+@pytest.mark.parametrize("line1", [CLOSEOUT_HEADER, None])
+def test_a_census_collected_after_the_closeout_fills_a_retained_run(clean, tmp_path, line1):
+    """The collector's own upsert, with the closeout unchanged and no session dirty."""
+    from agent_history import collect_loop_metadata
+    from agent_history.collect_git import upsert
+
+    run_root(tmp_path)
+    refresh(clean, tmp_path)
+    collect(clean, line1=line1)
+    refresh(clean)
+    assert clean.execute("SELECT merged_prs FROM ah.loop_run").fetchone() == (None,)
+    # The run was projected long ago, so only a new observation selects it again.
+    clean.execute("UPDATE ah.loop_run_metadata SET seen_at=now()-interval '1 day'")
+    clean.commit()
+    names = [name for name, _ in collect_loop_metadata.COLS]
+
+    def observe(merged):
+        row = clean.execute(f"SELECT {','.join(names)} FROM ah.loop_run_metadata").fetchone()
+        rows = [{**dict(zip(names, row, strict=True)), "merged_count": merged}]
+        cols, key = collect_loop_metadata.COLS, collect_loop_metadata.KEY
+        with clean.cursor() as cur:
+            changed = upsert(cur, "loop_run_metadata", cols, key, rows)
+        clean.commit()
+        assert load.post_passes(clean)["dirty_sessions"] == 0
+        clean.commit()
+        return changed, clean.execute("SELECT merged_prs FROM ah.loop_run").fetchone()[0]
+
+    assert observe(356) == ((0, 1), 356)
+    assert observe(356) == ((0, 0), 356)
+    assert observe(None) == ((0, 1), None)
