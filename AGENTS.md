@@ -50,8 +50,10 @@ test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
 `just check` is the gate before every commit. `just ci` adds the database tests and needs Docker.
 `just docs-check` runs the pinned docs link and front-matter check locally (kept outside `just check`
 so CI does not run it twice).
-Repository utilities use locked uv with Python 3.15. The `check` job and every `pg-test` shard run
-`just typecheck-tools`. That recipe checks the utilities, not the application or test suite.
+Repository utilities use locked uv with Python 3.15. The required `check` job runs
+`just typecheck-tools` once; CI's `pg-test` shards call `just _pg-test` without repeating it,
+while a local `just pg-test` still runs it. That recipe checks the utilities, not the application
+or test suite.
 
 Focused hosted red proof (runs `just red-proof`, starting ParadeDB when the selected path needs it):
 
@@ -61,7 +63,7 @@ gh workflow run red-proof.yml -f ref="$sha" -f package="$test_file" -f run_patte
 
 ## Sharded database tests
 
-CI runs `just pg-test I/N` as four parallel jobs, each with its own ParadeDB container. `pytest --shard I/N`
+CI runs `just _pg-test I/N` as four parallel jobs, each with its own ParadeDB container. `pytest --shard I/N`
 (`tests/sharding.py`, wired in `tests/conftest.py`) keeps whole test files, assigned heaviest first from
 `tests/shard_weights.json`. Every file lands in exactly one shard, so the shards together are the unsharded
 collection; a bare `just pg-test` still runs everything. The weights only balance run time: a file missing from
