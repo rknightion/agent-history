@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.35.2](https://github.com/rknightion/agent-history/compare/v0.35.1...v0.35.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* preserve exact decimal values in loop JSON reports ([#613](https://github.com/rknightion/agent-history/issues/613)) ([36f7078](https://github.com/rknightion/agent-history/commit/36f70785471d49e0728bbd3e16927d12e48af669))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.35.0 ([#610](https://github.com/rknightion/agent-history/issues/610)) ([561a033](https://github.com/rknightion/agent-history/commit/561a033ea5236de4afd0b31a9acd722d382f4d90))
+
 ## [0.35.1](https://github.com/rknightion/agent-history/compare/v0.35.0...v0.35.1) (2026-12-30)
 
 
