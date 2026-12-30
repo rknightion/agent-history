@@ -366,11 +366,12 @@ def test_loop_summary_protocol_counters_and_synthetic_calls(clean):
     assert lanes == {"llm_calls": 1, "synthetic_calls": 1, "model": PRICED}
 
 
-def test_efficiency_loop_map_reads_the_declared_protocol(clean):
+@pytest.mark.parametrize("protocol", ["v5.5", "v5.6"])
+def test_efficiency_loop_map_reads_the_declared_protocol(clean, protocol):
     """The collector treats a failing map query as no map, so run its SQL against the real schema."""
     db = clean
     now = datetime.now(UTC)
-    _, run = loop(db, protocol="v5.5")
+    _, run = loop(db, protocol=protocol)
     worker = session(db, "measure-orca", agent="codex", loop_id=run)
     db.execute("UPDATE ah.session SET loop_link_method = 'orca' WHERE id = %s", (worker,))
     db.execute(
@@ -383,7 +384,7 @@ def test_efficiency_loop_map_reads_the_declared_protocol(clean):
     loops = rules.LoopMap(rules.build_loop_map(rows, members, now.timestamp()))
     key = rules.loop_session_key("claude", "measure-root", "")
     worker_key = rules.loop_session_key("codex", "measure-orca", "")
-    assert loops.protocol(key, now.timestamp()) == "v5.5"
+    assert loops.protocol(key, now.timestamp()) == protocol
     assert loops.protocol(key, (now - timedelta(hours=2)).timestamp()) is None
     assert loops.label(worker_key, None, now.timestamp()) != rules.LOOP_NONE
     assert loops.orca_root(worker_key) == key
