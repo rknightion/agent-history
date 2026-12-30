@@ -1,4 +1,4 @@
-"""Run-folder dialect (protocols v5 and v5.5): recognition, metadata-only completion and collected counts.
+"""Run-folder dialect (protocols v5, v5.5 and v5.6): recognition, metadata-only completion and collected counts.
 
 A run of this dialect has no charter and no pasted launch. Its folder is
 `codex/run-<YYYYMMDD>-<n>/` inside a repository. Its root is the top-level session whose complete,
@@ -45,7 +45,7 @@ from .loop_identity_v3 import (
 from .run_refusals import _skip_paren, _skip_quote
 
 MODE = "run"
-RUN_PROTOCOLS = frozenset({"v5", "v5.5"})
+RUN_PROTOCOLS = frozenset({"v5", "v5.5", "v5.6"})
 AUTHORITY = "AUTHORITY.md"
 CLOSEOUT = "CLOSEOUT.md"
 KINDS = {"AUTHORITY": "authority", "CLOSEOUT": "run_closeout"}
@@ -460,7 +460,7 @@ def _measures_merges(lines: list[str]) -> tuple[bool, int | None]:
 
 
 def _landed_merges(content: str) -> int | None:
-    """One explicit PR total in `## Landed` or v5.5 `## Measures`. Neither tasks nor traffic supply it."""
+    """One explicit PR total in `## Landed` or `## Measures`. Neither tasks nor traffic supply it."""
     sections = _markdown_sections(content)
     landed = [lines for title, lines in sections if title == "landed"]
     measures = [lines for title, lines in sections if title == "measures"]

@@ -472,7 +472,7 @@ def test_charter_and_closeout_carry_their_declared_protocol(repo):
     assert (rows["closeout"]["protocol"], rows["closeout"]["landed_count"]) == (None, 1)
 
 
-@pytest.mark.parametrize("protocol", ["v5", "v5.5"])
+@pytest.mark.parametrize("protocol", ["v5", "v5.5", "v5.6"])
 def test_run_folder_documents_are_collected_with_counts_and_protocol(repo, protocol):
     authority = (AUTHORITY_HEADER + f"\n\nprotocol: {protocol}\n\nPrivate scope.\n").encode()
     closeout = (
