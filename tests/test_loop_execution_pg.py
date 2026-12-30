@@ -1,5 +1,6 @@
 """Execution, handover, and dispatch evidence in a disposable catalogue."""
 
+import hashlib
 import json
 import os
 from datetime import timedelta
@@ -1136,3 +1137,244 @@ def test_a_census_collected_after_the_closeout_fills_a_retained_run(clean, tmp_p
     assert observe(356) == ((0, 1), 356)
     assert observe(356) == ((0, 0), 356)
     assert observe(None) == ((0, 1), None)
+
+
+def _pi_child(db, root_id, parent_uid, name, at):
+    return db.execute(
+        "INSERT INTO ah.session (agent, session_uid, is_stub, is_subagent, root_session_id, "
+        "parent_session_uid, parent_session_id, first_event_at, last_event_at, agent_type) "
+        "VALUES ('pi', %s, false, true, %s, %s, %s, %s, %s, 'worker') RETURNING id",
+        (name, root_id, parent_uid, root_id, at, at + timedelta(minutes=1)),
+    ).fetchone()[0]
+
+
+def test_amended_root_handover_binds_pi_executor_and_restores_planners_prior_run_merges(clean):
+    """A Claude planner that amends Root: Codex -> pi before handover yields the run to pi."""
+    prior_run = "run-20261122-2"
+    prior_auth = f"{CWD}/codex/{prior_run}/AUTHORITY.md"
+    prior_close = f"{CWD}/codex/{prior_run}/CLOSEOUT.md"
+    prior_auth_body = (
+        f"# Authority: project {prior_run}\nprotocol: v5.5\nRoot: Claude Code\n\nFirst run.\n"
+    )
+    prior_close_body = f"# Closeout: project {prior_run}\nprotocol: v5.5\n\n## Landed\n\nSummary.\n"
+
+    next_auth_body = (
+        f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\n"
+        "Prepared by Claude before handover.\n"
+    )
+    next_close_body = f"# Closeout: project {RUN}\nprotocol: v5.5\n\n## Landed\n\nDone.\n"
+
+    planner = session(clean, "planner", agent="claude", at=T0)
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (T0 + timedelta(hours=12), planner)
+    )
+    # Run 1: owned and executed by Claude, closed after Run 2 is prepared.
+    t_run1 = T0 + timedelta(minutes=1)
+    call(
+        clean,
+        planner,
+        "write-auth-1",
+        "Write",
+        {"file_path": prior_auth, "content": prior_auth_body},
+        at=t_run1,
+    )
+    claude_lane(clean, planner, "prior-lane", T0 + timedelta(minutes=10))
+    call(
+        clean,
+        planner,
+        "write-close-1",
+        "Write",
+        {"file_path": prior_close, "content": prior_close_body},
+        at=T0 + timedelta(minutes=45),
+    )
+    # Final Claude edit stamped slightly after file_mtime (as with nested REPL edits).
+    call(
+        clean,
+        planner,
+        "edit-close-1",
+        "Edit",
+        {"file_path": prior_close, "old_string": "Summary.", "new_string": "Final summary."},
+        at=T0 + timedelta(hours=3, seconds=10),
+    )
+    clean.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,"
+        "protocol,merged_count) VALUES ('machine-a',%s,'run_closeout',%s,%s,%s,'example/project',"
+        "'v5.5',214)",
+        (prior_close, "1" * 64, f"# Closeout: project {prior_run}", T0 + timedelta(hours=3)),
+    )
+
+    # Run 2: prepared by the same Claude session, first with Root: Codex, then edited to Root: pi.
+    t_run2 = T0 + timedelta(hours=1)
+    call(
+        clean,
+        planner,
+        "write-auth-2",
+        "Write",
+        {"file_path": AUTHORITY, "content": next_auth_body},
+        at=t_run2,
+    )
+    call(
+        clean,
+        planner,
+        "edit-auth-2",
+        "Edit",
+        {
+            "file_path": AUTHORITY,
+            "old_string": "Root: Codex\n",
+            "new_string": "Root: pi\n",
+            "replace_all": False,
+        },
+        at=T0 + timedelta(hours=1, minutes=30),
+    )
+
+    executor = session(clean, "pi-exec", agent="pi", at=T0 + timedelta(hours=1, minutes=45))
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (T0 + timedelta(hours=6), executor)
+    )
+    call(
+        clean,
+        executor,
+        "read-auth-2",
+        "read",
+        {"path": AUTHORITY},
+        at=T0 + timedelta(hours=1, minutes=46),
+    )
+    pi_lanes = [
+        _pi_child(
+            clean, executor, "pi-exec", f"pi-child-{n}", T0 + timedelta(hours=1, minutes=50 + n)
+        )
+        for n in range(3)
+    ]
+    call(
+        clean,
+        executor,
+        "write-close-2",
+        "write",
+        {"path": CLOSEOUT, "content": next_close_body},
+        at=T0 + timedelta(hours=5),
+    )
+    clean.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,"
+        "protocol,merged_count) VALUES ('machine-a',%s,'run_closeout',%s,%s,%s,'example/project',"
+        "'v5.5',205)",
+        (
+            CLOSEOUT,
+            hashlib.sha256(next_close_body.encode()).hexdigest(),
+            CLOSEOUT_HEADER,
+            T0 + timedelta(hours=5, seconds=1),
+        ),
+    )
+    # Planner launches an unrelated child long after Run 2 closed out.
+    unrelated = claude_lane(clean, planner, "next-day", T0 + timedelta(hours=10))
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, executor)
+
+    rows = {
+        row[0]: row[1:]
+        for row in clean.execute(
+            "SELECT goal_path, id, root_session_id, launch_uid, launch_ts, end_evidence, merged_prs "
+            "FROM ah.loop_run WHERE mode='run'"
+        )
+    }
+    assert set(rows) == {prior_auth, AUTHORITY}
+    run1_id, run1_root, run1_uid, run1_ts, run1_end_ev, run1_merges = rows[prior_auth]
+    run2_id, run2_root, run2_uid, run2_ts, run2_end_ev, run2_merges = rows[AUTHORITY]
+
+    assert run2_root == executor
+    assert run2_uid == "claude/planner/:write-auth-2"
+    assert run2_ts == t_run2
+    assert run2_end_ev == "closeout"
+    assert run2_merges == 205
+    assert sorted(
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (run2_id,))
+    ) == sorted(pi_lanes)
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (unrelated,)
+    ).fetchone() == (None,)
+
+    assert run1_root == planner
+    assert run1_uid == "claude/planner/:write-auth-1"
+    assert run1_ts == t_run1
+    assert run1_end_ev != "next_launch"
+    assert run1_merges == 214
+
+    # Revisiting the planner later keeps both runs and their attribution intact.
+    dirty(clean, planner)
+    after = {
+        row[0]: row[1:]
+        for row in clean.execute(
+            "SELECT goal_path, root_session_id, launch_uid, launch_ts, end_evidence, merged_prs "
+            "FROM ah.loop_run WHERE mode='run'"
+        )
+    }
+    assert after[AUTHORITY] == (executor, "claude/planner/:write-auth-2", t_run2, "closeout", 205)
+    assert after[prior_auth] == (planner, "claude/planner/:write-auth-1", t_run1, run1_end_ev, 214)
+
+
+def test_amended_root_handover_preserves_mid_run_transfer_owner(clean):
+    """A writer that declared itself Root and ran lanes keeps ownership after a mid-run edit."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: pi\n\nActive run.\n"
+    writer = session(clean, "pi-writer", agent="pi", at=T0)
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (T0 + timedelta(hours=5), writer)
+    )
+    t_launch = T0 + timedelta(minutes=1)
+    call(
+        clean,
+        writer,
+        "write-auth",
+        "write",
+        {"path": AUTHORITY, "content": initial_body},
+        at=t_launch,
+    )
+    own_lanes = [
+        _pi_child(clean, writer, "pi-writer", f"own-{n}", T0 + timedelta(minutes=5 + n))
+        for n in range(2)
+    ]
+    # Mid-run transfer edit hours later, after the writer already executed lanes.
+    call(
+        clean,
+        writer,
+        "edit-transfer",
+        "edit",
+        {"path": AUTHORITY, "edits": [{"oldText": "Root: pi", "newText": "Root: agy"}]},
+        at=T0 + timedelta(hours=2),
+    )
+    reader = session(
+        clean, "agy-reader", agent="antigravity", at=T0 + timedelta(hours=1, minutes=55)
+    )
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (T0 + timedelta(hours=4), reader)
+    )
+    call(
+        clean,
+        reader,
+        "read-auth",
+        "read_file",
+        {"Path": AUTHORITY},
+        at=T0 + timedelta(hours=2, minutes=1),
+    )
+    clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, is_stub, is_subagent, root_session_id, "
+        "parent_session_id, first_event_at, last_event_at, agent_type) "
+        "VALUES ('antigravity', 'agy-child', false, true, %s, %s, %s, %s, 'worker')",
+        (reader, reader, T0 + timedelta(hours=2, minutes=5), T0 + timedelta(hours=2, minutes=10)),
+    )
+    clean.commit()
+
+    dirty(clean, writer)
+    dirty(clean, reader)
+
+    ((loop_id, root_id, launch_uid, launch_ts),) = clean.execute(
+        "SELECT id, root_session_id, launch_uid, launch_ts FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == writer
+    assert launch_uid == "pi/pi-writer/:write-auth"
+    assert launch_ts == t_launch
+    assert sorted(
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop_id,))
+    ) == sorted(own_lanes)
