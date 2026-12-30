@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.1](https://github.com/rknightion/agent-history/compare/v0.35.0...v0.35.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* emit one JSON document and honour explicit configuration paths ([#607](https://github.com/rknightion/agent-history/issues/607)) ([a2260b1](https://github.com/rknightion/agent-history/commit/a2260b1a235ba2b2b8534a2e360da6db818a1e30))
+
 ## [0.35.0](https://github.com/rknightion/agent-history/compare/v0.34.0...v0.35.0) (2026-12-29)
 
 
