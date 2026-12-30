@@ -1181,7 +1181,8 @@ anchored no-follow descriptors for `codex/`, the run folder and the file, a qual
 NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` and
 `parked_count` of its `## Landed` and `## Parked` headings, counted exactly as for a v3 closeout
 (a `- #<n> <title>` line is one entry). The `run_closeout` row also carries `merged_count` from the
-folder's `census.csv` (see `merged_prs` below). No other file of the folder is read.
+folder's `census.json` receipt (or legacy `census.csv` when `census.json` is absent; see `merged_prs`
+below). No other file of the folder is read.
 
 A run of this dialect is recognised from the root's own transcript, never from a collected file alone.
 Its root is the top-level session whose complete successful structured write (`Write`/`write`,
@@ -1283,9 +1284,14 @@ explicit `## Landed` bullet such as `- 4 pull requests merged.` or `- 4 project 
 from a unique `| Merges |` row's `Whole run` column in a markdown table under `## Measures` (such
 as `| Merges | - | 85 (3.826/h) | 36 (12/h) |`). When both appear they must agree; conflicting or
 malformed values give no total. Without a total from the closeout, `merged_prs` is the collected
-`ah.loop_run_metadata.merged_count` (migration 092): the distinct `(repo, number)` rows with `kind=pr` and
-`github=merged` in the `census.csv` beside the closeout, which the run tooling writes from GitHub. The
-collector reads that file under the same anchored rules, up to 1 MiB, and stores only the integer. A
+`ah.loop_run_metadata.merged_count` (migration 092): when `census.json` sits beside the closeout, its
+`counts.merges` integer after verifying `version == 1`, the canonical `sha256:` digest (over the JSON
+payload excluding `digest` and `generated_at`), `run.name` equal to the folder name,
+`coverage.reconciled` equal to `true` and agreement with `speed.whole.merges` when present; when
+`census.json` is absent, the distinct `(repo, number)` rows with `kind=pr` and `github=merged` in the
+legacy 11-column `census.csv` beside the closeout. A present `census.json` that is unverified,
+unreconciled, malformed, oversized or changing stores NULL and never falls back to `census.csv`. The
+collector reads either file under the same anchored rules, up to 1 MiB, and stores only the integer. A
 missing, malformed, oversized or changing census stores NULL. The count needs a collected closeout in the
 run's window but not a qualified one. Copies that disagree, or another run on the same folder, leave
 `merged_prs` NULL. Task counts and repository activity are independent. Both
