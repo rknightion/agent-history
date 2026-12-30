@@ -667,6 +667,7 @@ def test_collector_upsert_keeps_null_and_empty_task_ids_apart(conn, tmp_path):
             "parked_count": None,
             "task_ids": ids,
             "protocol": None,
+            "merged_count": None,
         }
         for name, kind, ids in (
             ("charter-a-loop1.md", "charter", ["APP-0002", "APP-0001"]),

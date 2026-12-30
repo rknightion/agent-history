@@ -57,6 +57,7 @@ def test_metadata_only_stream_hash_and_origin(repo):
         "parked_count",
         "task_ids",
         "protocol",
+        "merged_count",
     }
     assert {name for name, _ in cm.COLS} == expected
     assert cm.KEY == ["machine", "kind", "path"]
@@ -613,3 +614,93 @@ def test_broken_symlink_and_non_directory_checkout_still_report_errors(tmp_path)
     assert errors == [
         {"repo": "not-a-dir", "step": "loop_run_metadata", "error": "NotADirectoryError"}
     ]
+
+
+CENSUS_HEADER = (
+    "repo,kind,number,lane,ledger,github,reason,returned_at,opened_at,merged_at,closed_at"
+)
+CENSUS = (
+    CENSUS_HEADER
+    + """
+sample/project,pr,7,lane-a,merged,merged,,,2026-11-23T09:00:00Z,2026-11-23T10:00:00Z,2026-11-23T10:00:00Z
+Sample/Project,pr,7,lane-b,merged,merged,listed twice,,,,
+sample/other,pr,7,,merged,merged,"a quoted, reason",,,,
+sample/project,pr,8,,closed,closed,red proof,,,,
+sample/project,pr,9,,open,open,,,,,
+sample/project,issue,10,,closed,merged,,,,,
+"""
+)
+
+
+def census_rows(repo, census, *, closeout=RUN_CLOSEOUT_HEADER + "\nprotocol: v5.5\n"):
+    run_file(repo, RUN, "AUTHORITY.md", (AUTHORITY_HEADER + "\nprotocol: v5.5\n").encode())
+    run_file(repo, RUN, "CLOSEOUT.md", closeout.encode())
+    if census is not None:
+        run_file(repo, RUN, "census.csv", census)
+    errors = []
+    rows = {row["kind"]: row for row in cm.metadata(repo, "test-machine", errors)}
+    assert rows["authority"]["merged_count"] is None
+    return rows["run_closeout"], errors
+
+
+@pytest.mark.parametrize("closeout", [RUN_CLOSEOUT_HEADER + "\nprotocol: v5.5\n", "Closed.\n"])
+def test_census_leaves_only_the_number_of_distinct_merged_pull_requests(repo, closeout):
+    row, errors = census_rows(repo, CENSUS.encode(), closeout=closeout)
+    assert (row["merged_count"], errors) == (2, [])
+    assert not any("reason" in str(value) or "lane-a" in str(value) for value in row.values())
+    assert census_rows(repo, (CENSUS_HEADER + "\n").encode())[0]["merged_count"] == 0
+
+
+@pytest.mark.parametrize(
+    "census",
+    [
+        None,
+        b"",
+        CENSUS.replace("merged_at,closed_at", "closed_at,merged_at", 1).encode(),
+        (CENSUS + "sample/project,pr,11\n").encode(),
+        (CENSUS + "sample/project,pr,eleven,,merged,merged,,,,,\n").encode(),
+        (CENSUS + "sample/project,commit,11,,merged,merged,,,,,\n").encode(),
+        (CENSUS + ",pr,11,,merged,merged,,,,,\n").encode(),
+        (CENSUS + 'sample/project,pr,11,,merged,merged,"cut off').encode(),
+        CENSUS.encode() + b"\xff",
+        (CENSUS + "sample/project,issue,10,,closed,closed,,,,,\n" * 30_000).encode(),
+    ],
+    ids=[
+        "missing",
+        "empty",
+        "header",
+        "short",
+        "number",
+        "kind",
+        "repo",
+        "quote",
+        "utf8",
+        "oversized",
+    ],
+)
+def test_a_census_that_is_not_whole_and_well_formed_counts_nothing(repo, census):
+    row, _ = census_rows(repo, census)
+    assert row["merged_count"] is None and row["line1"] == RUN_CLOSEOUT_HEADER
+
+
+def test_a_linked_or_changing_census_counts_nothing(repo, tmp_path, monkeypatch):
+    outside = tmp_path / "outside.csv"
+    outside.write_text(CENSUS)
+    (repo / "codex" / RUN).mkdir()
+    link = repo / "codex" / RUN / "census.csv"
+    link.symlink_to(outside)
+    row, errors = census_rows(repo, None)
+    assert row["merged_count"] is None and errors
+    link.unlink()
+    run_file(repo, RUN, "census.csv", CENSUS.encode())
+    original = cm.hashlib.sha256
+
+    def raced(data):
+        if data.startswith(b"repo,kind"):
+            link.write_text(CENSUS + "sample/project,pr,12,,merged,merged,,,,,\n")
+        return original(data)
+
+    monkeypatch.setattr(cm.hashlib, "sha256", raced)
+    row, errors = census_rows(repo, None)
+    assert row["merged_count"] is None and row["line1"] == RUN_CLOSEOUT_HEADER
+    assert [e["error"] for e in errors] == ["Changed"]

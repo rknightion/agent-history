@@ -11,7 +11,8 @@ never reads launch or report files (they may live on another machine), so:
   by the next launch in the same root session; the root session's last event is only a fallback
   timestamp. An exactly attributed valid collected state close can replace that analytical fallback
   and establish lifecycle completion. Transcript text and shell commands are never
-  interpreted for completion or identity.
+  interpreted for completion or identity, with one exception: a quoted heredoc that creates a run
+  folder's AUTHORITY.md can start its run when nothing better does (`_open_heredoc_runs`).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ import shlex
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -428,10 +429,16 @@ def run(conn: psycopg.Connection) -> dict[str, int]:
     for root_id in roots:
         _link_relaunch(conn, root_id, evidence)
     # The written run of the same root was tagged while its sessions still belonged to the withdrawn one.
-    for root_id in _retract_prepared_runs(conn):
+    # A heredoc run gives way the same way, then the handover rules see the ones that remain.
+    withdrawn = _retract_prepared_runs(conn) + _open_heredoc_runs(conn, roots)
+    for root_id in dict.fromkeys(withdrawn):
         _tag_root(conn, root_id)
     _bind_run_executors(conn, roots)
     found += _tag_prepared_runs(conn, roots)
+    if withdrawn := _settle_heredoc_runs(conn, roots):
+        for root_id in withdrawn:
+            _tag_root(conn, root_id)
+        _tag_prepared_runs(conn, withdrawn)
     found += _tag_batches(conn, roots)
     return {"loop_roots": len(roots), "launches": found}
 
@@ -1727,13 +1734,23 @@ RUN_WRITES_SQL = """
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
     LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
     WHERE i.session_id = %s AND position('AUTHORITY.md' in i.input_text) > 0
-      AND lower(i.tool_name) ~ '(^|[.])(write|write_file|apply_patch|filechange)$'
+      AND (lower(i.tool_name) ~ '(^|[.])(write|write_file|apply_patch|filechange)$'
+           OR (lower(i.tool_name) ~ '(^|[.])(bash|exec_command|shell|run_command)$'
+               AND position('# Authority: ' in i.input_text) > 0))
       AND NOT COALESCE(i.input_truncated, false) AND NOT COALESCE(i.output_truncated, false)
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
            (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
             AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
     ORDER BY i.ts, i.id
 """
+
+# Every shell call seen to create a qualified AUTHORITY.md from a heredoc, as {launch uid: tool I/O uid}.
+# It only says where to look: each pass reads the call again. The uids come from the transcripts, so a
+# rebuild leaves them valid. Structured writes and prepared reads never carry one of these uids.
+HEREDOC_KEY = "loops_heredoc_writes_v1"
+NOT_HEREDOC_SQL = (
+    "NOT EXISTS (SELECT 1 FROM ah.meta h WHERE h.key = 'loops_heredoc_writes_v1' AND h.value::jsonb ? l.launch_uid)"
+)
 
 PRIOR_AUTHORITY_TOUCH_SQL = """
     SELECT i.tool_name, i.input_text, i.output_text
@@ -1750,7 +1767,7 @@ PRIOR_AUTHORITY_TOUCH_SQL = """
     ORDER BY i.ts, i.id
 """
 
-EARLIER_RUN_SQL = """
+EARLIER_RUN_SQL = f"""
     SELECT l.id, l.root_session_id, r.last_event_at,
            NOT starts_with(l.launch_uid, r.agent || '/' || r.session_uid || '/' || r.agent_id || ':') AS handed_over,
            (EXISTS (
@@ -1772,6 +1789,7 @@ EARLIER_RUN_SQL = """
       AND (%s::bigint IS NULL OR l.id <> %s)
       AND NOT (l.id = ANY(%s::bigint[]))
       AND (l.end_evidence IS DISTINCT FROM 'closeout' OR l.end_ts > %s)
+      AND {NOT_HEREDOC_SQL}
 """
 
 
@@ -1904,7 +1922,7 @@ def _retract_authority_rewrites(conn: psycopg.Connection) -> list[tuple[str, int
     run rows on affected folders so refresh_live re-projects their windows, closeouts and lanes.
     """
     candidates = conn.execute(
-        """
+        f"""
         WITH dup_paths AS (
             SELECT goal_path FROM ah.loop_run
             WHERE mode = 'run' AND goal_path IS NOT NULL
@@ -1921,7 +1939,7 @@ def _retract_authority_rewrites(conn: psycopg.Connection) -> list[tuple[str, int
         JOIN ah.tool_io w
           ON w.session_id = w_sess.id
          AND l.launch_uid = w_sess.agent || '/' || w_sess.session_uid || '/' || w_sess.agent_id || ':' || w.io_uid
-        WHERE l.mode = 'run' AND l.goal_path IS NOT NULL
+        WHERE l.mode = 'run' AND l.goal_path IS NOT NULL AND {NOT_HEREDOC_SQL}
           AND (l.goal_path IN (SELECT goal_path FROM dup_paths)
                OR l.root_session_id IN (SELECT session_id FROM dirty_now)
                OR w_sess.id IN (SELECT session_id FROM dirty_now))
@@ -1979,6 +1997,7 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
     One run per folder: the root's first complete successful structured write of a qualified
     AUTHORITY.md starts it, and its lanes are the root's sessions that start inside the window up to
     the root's next such run. Only this top-level session counts as the root; launch text is not read.
+    A heredoc that creates one is only noted here, for `_open_heredoc_runs`.
     """
     top = conn.execute(
         "SELECT NOT COALESCE(is_subagent, false) AND (root_session_id IS NULL OR root_session_id = id), "
@@ -1995,6 +2014,13 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
             continue
         for authority, protocol in loop_identity_run.authority_targets(tool, raw, cwd):
             starts.setdefault(authority, (io_uid, io_id, ts, protocol, tool, raw))
+        if loop_identity_run.authority_heredoc(tool, raw):
+            conn.execute(
+                "INSERT INTO ah.meta AS m (key, value) VALUES (%s, jsonb_build_object(%s::text, %s::text)::text) "
+                "ON CONFLICT (key) DO UPDATE SET value = (m.value::jsonb || EXCLUDED.value::jsonb)::text "
+                "WHERE NOT m.value::jsonb @> EXCLUDED.value::jsonb",
+                (HEREDOC_KEY, f"{root_key}:{io_uid}", io_uid),
+            )
     filtered = {
         authority: entry
         for authority, entry in starts.items()
@@ -2230,15 +2256,13 @@ def _read_path(raw: str | None, cwd: str | None) -> str | None:
 
 def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
     """Prefer the named executing harness over the writer. Keep the original pi fallback."""
-    from .loop_identity_v3 import structured_content
-
     chosen: dict[int, int] = {}
     for loop_id, authority, sid, agent, cwd, raw, writer, base, tool, write, busy in conn.execute(
         EXECUTOR_CANDIDATES_SQL, (loop_identity_run.MODE, roots, roots, "AUTHORITY.md")
     ).fetchall():
         if loop_id in chosen or _read_path(raw, cwd) != authority:
             continue
-        _, body = structured_content(tool, write, authority, base)
+        body = loop_identity_run.authority_body(tool, write, authority, base)
         if not body:
             continue
         has_decl, declared = _declared_root(body)
@@ -2343,6 +2367,13 @@ def enqueue_prepared_roots(conn: psycopg.Connection) -> None:
         "INSERT INTO ah.meta (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
         (PREPARED_MARKER, digest),
     )
+    # A heredoc whose copy has just been collected, or no longer agrees, is settled by the next pass.
+    runs = _heredoc_runs(conn)
+    for write in _heredoc_writes(conn):
+        authority = _heredoc_authority(conn, write)
+        row = runs.get(write.uid)
+        if (row.authority != authority) if row else (authority and not _run_on(conn, authority)):
+            conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (write.session_id,))
 
 
 def _authority_copies_agree(conn: psycopg.Connection, authority: str, protocol: str | None) -> bool | None:
@@ -2382,8 +2413,8 @@ def _tag_prepared_runs(conn: psycopg.Connection, roots: list[int]) -> int:
             continue
         uid = f"{root_key}:{io_uid}"
         if conn.execute(
-            "SELECT 1 FROM ah.loop_run WHERE mode = %s AND launch_uid <> %s AND (goal_path = %s "
-            "OR (root_session_id = %s AND split_part(goal_path, '/', -2) = %s)) LIMIT 1",
+            "SELECT 1 FROM ah.loop_run l WHERE mode = %s AND launch_uid <> %s AND (goal_path = %s "
+            f"OR (root_session_id = %s AND split_part(goal_path, '/', -2) = %s)) AND {NOT_HEREDOC_SQL} LIMIT 1",
             (loop_identity_run.MODE, uid, authority, root_id, place[1]),
         ).fetchone():
             continue
@@ -2438,6 +2469,11 @@ def _retract_prepared_runs(conn: psycopg.Connection) -> list[int]:
         ).fetchall()
         if written or _authority_copies_agree(conn, authority, protocol) is False
     ]
+    return _drop_runs(conn, dropped)
+
+
+def _drop_runs(conn: psycopg.Connection, dropped: list[tuple[int, int]]) -> list[int]:
+    """Delete (run, root) pairs with their links; the roots, to be tagged again."""
     ids = [loop_id for loop_id, _ in dropped]
     if ids:
         conn.execute(
@@ -2445,6 +2481,211 @@ def _retract_prepared_runs(conn: psycopg.Connection) -> list[int]:
         )
         conn.execute("DELETE FROM ah.loop_run WHERE id = ANY(%s)", (ids,))
     return sorted({root_id for _, root_id in dropped})
+
+
+# Read by the unique (agent, io_uid) index, never by a scan of a transcript.
+HEREDOC_WRITES_SQL = """
+    SELECT u.uid, s.id, s.agent, s.cwd, s.last_event_at, i.id, i.tool_name, i.input_text, i.ts,
+           COALESCE(t.ended_at, o.completed_at)
+    FROM ah.meta h CROSS JOIN LATERAL jsonb_each_text(h.value::jsonb) u(uid, io_uid)
+    JOIN ah.tool_io i ON i.agent = split_part(u.uid, '/', 1) AND i.io_uid = u.io_uid
+    JOIN ah.session s ON s.id = i.session_id
+         AND u.uid = s.agent || '/' || s.session_uid || '/' || s.agent_id || ':' || i.io_uid
+    LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
+    LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
+    WHERE h.key = %s AND NOT s.is_stub AND NOT COALESCE(s.is_subagent, false)
+      AND (s.root_session_id IS NULL OR s.root_session_id = s.id)
+      AND NOT COALESCE(i.input_truncated, false) AND NOT COALESCE(i.output_truncated, false)
+      AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
+           (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
+            AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
+    ORDER BY i.ts, i.id
+"""
+
+
+class _HeredocWrite(NamedTuple):
+    uid: str
+    session_id: int
+    agent: str
+    cwd: str | None
+    last_event_at: Any
+    io_id: int
+    ts: Any
+    ended_at: Any
+    found: loop_identity_run.AuthorityHeredoc
+
+
+class _HeredocRun(NamedTuple):
+    id: int
+    root_id: int
+    authority: str
+
+
+def _heredoc_writes(conn: psycopg.Connection) -> list[_HeredocWrite]:
+    """The noted heredoc writes that still qualify, earliest first."""
+    return [
+        _HeredocWrite(uid, sid, agent, cwd, last, io_id, ts, ended, found)
+        for uid, sid, agent, cwd, last, io_id, tool, raw, ts, ended in conn.execute(
+            HEREDOC_WRITES_SQL, (HEREDOC_KEY,)
+        ).fetchall()
+        if (found := loop_identity_run.authority_heredoc(tool, raw))
+    ]
+
+
+def _heredoc_runs(conn: psycopg.Connection) -> dict[str, _HeredocRun]:
+    return {
+        uid: _HeredocRun(*row)
+        for uid, *row in conn.execute(
+            "SELECT l.launch_uid, l.id, l.root_session_id, l.goal_path FROM ah.meta h "
+            "CROSS JOIN LATERAL jsonb_object_keys(h.value::jsonb) u(uid) "
+            "JOIN ah.loop_run l ON l.launch_uid = u.uid WHERE h.key = %s AND l.mode = 'run'",
+            (HEREDOC_KEY,),
+        ).fetchall()
+    }
+
+
+def _run_on(conn: psycopg.Connection, authority: str) -> bool:
+    """Whether a structured write or a prepared read started a run on this path."""
+    return bool(
+        conn.execute(
+            f"SELECT 1 FROM ah.loop_run l WHERE l.mode = 'run' AND l.goal_path = %s AND {NOT_HEREDOC_SQL} LIMIT 1",
+            (authority,),
+        ).fetchone()
+    )
+
+
+def _heredoc_authority(conn: psycopg.Connection, write: _HeredocWrite) -> str | None:
+    """The one collected AUTHORITY.md this heredoc created, or None.
+
+    The copy must have the body's first line and protocol, fit the target as written and have been
+    saved no earlier than the call. Of several, only the one whose checkout holds the session's cwd.
+    """
+    paths = [
+        path
+        for (path,) in conn.execute(
+            "SELECT path FROM ah.loop_run_metadata WHERE kind = 'authority' AND line1 = %s AND protocol = %s "
+            "GROUP BY path HAVING max(file_mtime) >= date_trunc('second', %s::timestamptz)",
+            (write.found.line1, write.found.protocol, write.ts),
+        )
+        if loop_identity_run.heredoc_names(write.found.target, path)
+    ]
+    if len(paths) > 1:
+        cwd = PurePosixPath(write.cwd or "")
+        paths = [p for p in paths if cwd.is_relative_to(PurePosixPath(p).parent.parent.parent)]
+    if len(paths) != 1 or not _authority_copies_agree(conn, paths[0], write.found.protocol):
+        return None
+    return paths[0]
+
+
+def _open_heredoc_runs(conn: psycopg.Connection, roots: list[int]) -> list[int]:
+    """Runs whose AUTHORITY.md a shell heredoc created: the last resort, after a write and a prepared read.
+
+    The earliest such call claims its folder. Its run is withdrawn once a better source or a
+    contradicting copy is indexed. A new row is provisional until `_settle_heredoc_runs`. Returns the
+    roots of withdrawn runs.
+    """
+    runs = _heredoc_runs(conn)
+    claimed: dict[str, _HeredocWrite] = {}
+    for write in _heredoc_writes(conn):
+        authority = _heredoc_authority(conn, write)
+        if not authority or authority in claimed or _run_on(conn, authority):
+            continue
+        # Reading or editing the file first proves that this call only rewrote it.
+        if write.uid not in runs and _has_prior_authority_touch(
+            conn, write.session_id, authority, write.cwd, write.ts, write.io_id
+        ):
+            continue
+        claimed[authority] = write
+    kept = {(write.uid, authority) for authority, write in claimed.items()}
+    withdrawn = _drop_runs(
+        conn, [(run.id, run.root_id) for uid, run in runs.items() if (uid, run.authority) not in kept]
+    )
+    for authority, write in claimed.items():
+        if write.uid in runs:
+            continue
+        loop_id = _one_row(
+            conn.execute(
+                "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, naming, mode, report_path, "
+                "goal_path, launch_ts, end_ts, end_evidence, protocol) "
+                "VALUES (%s,%s,'resolved',%s,%s,%s,%s,%s,%s,%s,'root_last_event',%s) RETURNING id",
+                (
+                    write.uid,
+                    write.session_id,
+                    PurePosixPath(authority).parent.parent.parent.name,
+                    loop_identity_run.MODE,
+                    loop_identity_run.MODE,
+                    loop_identity_run.closeout_path(authority),
+                    authority,
+                    write.ts,
+                    write.last_event_at,
+                    write.found.protocol,
+                ),
+            )
+        )[0]
+        conn.execute(
+            "UPDATE ah.session SET loop_run_id = %s, loop_link_method = 'launch' WHERE id = %s AND loop_run_id IS NULL",
+            (loop_id, write.session_id),
+        )
+    return withdrawn
+
+
+def _settle_heredoc_runs(conn: psycopg.Connection, roots: list[int]) -> list[int]:
+    """Keep a heredoc run only with an executor, or with lanes of a writer that can be its root.
+
+    A writer that names another harness as `Root:` only planned the run, whatever it dispatched.
+    Returns the roots to tag again.
+    """
+    runs = _heredoc_runs(conn)
+    dropped, again = [], []
+    for write in _heredoc_writes(conn) if runs else ():
+        if not (run := runs.get(write.uid)):
+            continue
+        if _run_on(conn, run.authority):  # a prepared read took the folder in this pass
+            dropped.append((run.id, run.root_id))
+            continue
+        if run.root_id != write.session_id:
+            continue
+        has_decl, declared = _declared_root(write.found.body)
+        dispatched = conn.execute(
+            "SELECT 1 FROM ah.session WHERE root_session_id = %s AND id <> %s AND is_subagent AND first_event_at >= %s "
+            "LIMIT 1",
+            (write.session_id, write.session_id, write.ended_at),
+        ).fetchone()
+        if not dispatched or (has_decl and declared != write.agent):
+            dropped.append((run.id, run.root_id))
+            continue
+        if write.session_id not in roots:
+            continue
+        following = _one_row(
+            conn.execute(
+                "SELECT min(launch_ts) FROM ah.loop_run WHERE mode = 'run' AND root_session_id = %s AND launch_ts > %s",
+                (write.session_id, write.ts),
+            )
+        )[0]
+        conn.execute(
+            "UPDATE ah.loop_run SET end_ts = %s, end_evidence = %s WHERE id = %s "
+            "AND end_evidence IN ('root_last_event', 'next_launch')",
+            (following or write.last_event_at, "next_launch" if following else "root_last_event", run.id),
+        )
+        # The root's other runs were tagged without knowing this one: move the lanes to their windows.
+        conn.execute(
+            """
+            WITH moved AS (
+                UPDATE ah.session s SET loop_run_id = NULL, loop_link_method = NULL FROM ah.loop_run l
+                WHERE l.id = s.loop_run_id AND l.mode = 'run' AND l.root_session_id = %s
+                  AND s.root_session_id = %s AND s.id <> %s AND s.loop_link_method = 'lineage'
+                  AND ((l.id <> %s AND l.launch_ts < %s AND s.first_event_at >= %s)
+                       OR (l.id = %s AND s.first_event_at >= %s))
+                RETURNING s.id, l.id AS run_id
+            )
+            DELETE FROM ah.lane ln USING moved m WHERE ln.loop_run_id = m.run_id AND ln.session_id = m.id
+            """,
+            (*[write.session_id] * 3, run.id, write.ts, write.ts, run.id, following),
+        )
+        _tag_tree(conn, run.id, write.session_id, write.ts, following)
+        if following:
+            again.append(write.session_id)
+    return sorted({*_drop_runs(conn, dropped), *again})
 
 
 def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_identity_run.RunProjection]) -> list[str]:

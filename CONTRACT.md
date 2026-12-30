@@ -1180,12 +1180,14 @@ The collector records them for configured checkouts as kinds
 anchored no-follow descriptors for `codex/`, the run folder and the file, a qualified line 1 or
 NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` and
 `parked_count` of its `## Landed` and `## Parked` headings, counted exactly as for a v3 closeout
-(a `- #<n> <title>` line is one entry). No other file of the folder is read.
+(a `- #<n> <title>` line is one entry). The `run_closeout` row also carries `merged_count` from the
+folder's `census.csv` (see `merged_prs` below). No other file of the folder is read.
 
 A run of this dialect is recognised from the root's own transcript, never from a collected file alone.
 Its root is the top-level session whose complete successful structured write (`Write`/`write`,
 `apply_patch` Add File or executed FileChange add) creates an exact `AUTHORITY.md` path of a run
-folder with the qualified first line and a supported protocol. Edits, shell text, a subagent's write (also
+folder with the qualified first line and a supported protocol. Edits, shell text (with the one
+exception below), a subagent's write (also
 while its parent is not yet indexed), one write that creates several `AUTHORITY.md` files and any
 other path start nothing. A write that amends an existing `AUTHORITY.md` does not start a competing
 run: a prior completed structured read or edit of that exact path by the writing session proves the
@@ -1216,8 +1218,7 @@ and a same-harness handover require the planner to have no lane during execution
 its `launch_uid` and `launch_ts`. The planner's link becomes `plan`. For the new root, a verified
 closeout or next launch bounds lane starts, whichever comes first.
 
-A folder can also be prepared without any recorded write, for example from a shell heredoc. Shell text is
-still never read. Such a run starts at its root's first completed structured read of the exact
+A folder can also be prepared without any recorded structured write. Such a run starts at its root's first completed structured read of the exact
 `AUTHORITY.md` path, and only when that top-level session's first `Run protocol <version>:` human prompt
 came earlier, names exactly one run folder and not the coordinator protocol, lanes started after the
 read completed, and every collected copy of the file has the qualified line 1 and the prompt's protocol. With no
@@ -1227,6 +1228,23 @@ removed and the root takes over the written run as above. A pass that finds the 
 headers changed, or has no record of them, revisits every unlinked top-level session with such a prompt (after the first pass, those active in the last seven days), so
 a copy collected after the transcript still starts the run, and removes a run of this kind that a collected
 copy now contradicts.
+
+A shell heredoc is the last resort, and the one place where shell text is read. It counts only when a
+complete successful untruncated shell call (`Bash`, `bash`, `exec_command`, `shell` or `run_command`) of a
+top-level session runs `cat` with a quoted heredoc (`<<'X'` or `<<"X"`, optionally `<<-`) redirected by `>`
+to a path ending in `AUTHORITY.md`, and its literal body has the qualified first line and a supported
+protocol. A call that creates several `AUTHORITY.md` files, an unquoted delimiter, `printf`, an append and a
+command quoted inside another text start nothing. Nothing is expanded: the folder is the one
+collected `AUTHORITY.md` path with the same first line and protocol that fits the literal parts of the
+target and was saved no earlier than the call. Of several such paths only the one whose checkout is the
+session's working directory or an ancestor of it counts, and every collected copy of the path must agree.
+The earliest such call claims the path, unless its session had already read or edited the file. A run on
+that path from a structured write or a prepared read takes precedence and removes this one, whichever is
+indexed first. The run needs an executor under the handover rules above, or lanes that its writer started
+after the call. The writer's own lanes do not count when the body names another harness as `Root:`.
+`ah.meta` keeps the uids of such calls under `loops_heredoc_writes_v1`, so a copy or an executor that
+arrives later needs no new search. Migration `092_run_census_and_heredoc.sql` queues the sessions of
+existing catalogues that hold such a call for a collected path without a run.
 
 A top-level Orca worker can link as a lane with `link_method = 'orca'` in one matching run window
 and profile. Its first human or queued prompt must name its own task ID and the exact run folder.
@@ -1262,7 +1280,13 @@ linked batch plans for refresh. A verified full closeout write supplies this cou
 explicit `## Landed` bullet such as `- 4 pull requests merged.` or `- 4 project PRs merged.`, or
 from a unique `| Merges |` row's `Whole run` column in a markdown table under `## Measures` (such
 as `| Merges | - | 85 (3.826/h) | 36 (12/h) |`). When both appear they must agree; conflicting or
-malformed values leave `merged_prs` NULL. Task counts and repository activity are independent. Both
+malformed values give no total. Without a total from the closeout, `merged_prs` is the collected
+`ah.loop_run_metadata.merged_count` (migration 092): the distinct `(repo, number)` rows with `kind=pr` and
+`github=merged` in the `census.csv` beside the closeout, which the run tooling writes from GitHub. The
+collector reads that file under the same anchored rules, up to 1 MiB, and stores only the integer. A
+missing, malformed, oversized or changing census stores NULL. The count needs a collected closeout in the
+run's window but not a qualified one. Copies that disagree, or another run on the same folder, leave
+`merged_prs` NULL. Task counts and repository activity are independent. Both
 `ah.v_loop_summary` and `ah.loop_compare` report this value and `lanes_per_merge`, the lane count
 divided by positive merged PRs to three decimal places. An unknown or zero denominator yields NULL.
 Migration `085_requeue_run_attribution.sql` queues retained run roots once so existing catalogues

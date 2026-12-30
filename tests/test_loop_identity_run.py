@@ -1,5 +1,6 @@
 """Run-folder dialect: recognition and closeout evidence, without a local file lookup."""
 
+import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -7,10 +8,12 @@ import pytest
 
 from agent_history.loop_identity_run import (
     CloseoutWrite,
+    authority_heredoc,
     authority_targets,
     closeout_path,
     closeout_write,
     document,
+    heredoc_names,
     project,
 )
 
@@ -557,3 +560,125 @@ def test_aliased_collected_and_captured_origins_agree_while_distinct_fail_closed
         aliases=aliases,
     )
     assert (malformed.repo, malformed.end) == (None, None)
+
+
+def test_census_fills_a_merge_total_the_closeout_does_not_state():
+    stated = CLOSEOUT_BODY.replace("## Landed\n", "## Landed\n- 3 pull requests merged.\n", 1)
+    assert stated != CLOSEOUT_BODY
+
+    def written(body):
+        return [closeout_write("Write", write(CLOSEOUT, body), CLOSEOUT, CWD, AT, AT)]
+
+    def total(rows, writes=(), **kwargs):
+        return check(rows, writes, **kwargs).merged_prs
+
+    sha = hashlib.sha256(stated.encode()).hexdigest()
+    assert total([collected(merged_count=9, sha256=sha)], written(stated)) == 3
+    sha = hashlib.sha256(CLOSEOUT_BODY.encode()).hexdigest()
+    assert total([collected(merged_count=9, sha256=sha)], written(CLOSEOUT_BODY)) == 9
+    assert total([collected(merged_count=9)]) == 9
+    # An unqualified closeout does not end the run, but its folder's census still belongs to it.
+    bad = check([collected(merged_count=9, line1=None)])
+    assert (bad.end, bad.merged_prs) == (None, 9)
+    # Copies that disagree, a closeout outside the window and a reused folder supply nothing.
+    copies = [collected(merged_count=9), collected(merged_count=8, machine="other")]
+    assert total(copies) is None
+    assert total([collected(merged_count=9), collected(machine="other")]) == 9
+    assert total([collected(merged_count=9, file_mtime=AT - timedelta(days=1))]) is None
+    assert total([collected(merged_count=9)], shared=True) is None
+
+
+HEREDOC_BODY = (
+    f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Claude Code\n\nIt's `quoted` $text.\n"
+)
+
+
+def heredoc(command, key="command"):
+    return json.dumps({key: command})
+
+
+@pytest.mark.parametrize(
+    ("tool", "key", "command"),
+    [
+        ("Bash", "command", "cat > $R/AUTHORITY.md <<'EOF'\n{}EOF"),
+        ("bash", "command", 'cat <<"EOF" > "$R"/AUTHORITY.md\n{}EOF\n'),
+        ("functions.exec_command", "cmd", "cat >'codex/x/AUTHORITY.md' <<'E O'\n{}E O\n"),
+        ("shell", "command", "(cat > $R/AUTHORITY.md <<'EOF'\n{}EOF\n)"),
+        (
+            "run_command",
+            "CommandLine",
+            (
+                'set -e; R=codex/x; test ! -e $R && mkdir -p "$R/a b" # don\'t\n'
+                "cat > $R/AUTHORITY.md <<'A'; cat > $R/PLAN.md <<B\n{}A\nplan $R\nB\necho done | cat"
+            ),
+        ),
+    ],
+)
+def test_a_quoted_heredoc_yields_its_literal_authority_body(tool, key, command):
+    found = authority_heredoc(tool, heredoc(command.replace("{}", HEREDOC_BODY), key))
+    assert found is not None
+    assert (found.line1, found.protocol, found.body) == (
+        f"# Authority: project {RUN}",
+        "v5.5",
+        HEREDOC_BODY,
+    )
+
+
+def test_a_tab_stripping_heredoc_loses_only_its_leading_tabs():
+    command = "cat > $R/AUTHORITY.md <<-'EOF'\n\t" + HEREDOC_BODY + "\tEOF\n"
+    found = authority_heredoc("Bash", heredoc(command))
+    assert found is not None and found.body == HEREDOC_BODY
+
+
+GOOD = "cat > $R/AUTHORITY.md <<'EOF'\n" + HEREDOC_BODY + "EOF\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        GOOD.replace("'EOF'", "EOF"),
+        GOOD.replace("'EOF'", "\\EOF"),
+        GOOD.replace(" > ", " >> "),
+        GOOD.replace("AUTHORITY.md", "NOTES.md"),
+        GOOD.replace("AUTHORITY.md", "OLD-AUTHORITY.md"),
+        GOOD.replace("cat >", "sed s/a/b/ >"),
+        GOOD.replace("<<'EOF'\n", "<<'EOF' | cat\n").replace("> $R/AUTHORITY.md ", ""),
+        GOOD.removesuffix("EOF\n"),
+        GOOD + GOOD,
+        GOOD.replace("# Authority", "Note\n# Authority"),
+        GOOD.replace("v5.5", "v4"),
+        GOOD.replace(RUN, "run-20261332-1"),
+        "printf '%s' '" + HEREDOC_BODY.replace("'", "") + "' > $R/AUTHORITY.md",
+        # The same command as text: inside another heredoc, a string, a comment or a substitution.
+        "cat > review.md <<'OUTER'\n" + GOOD + "OUTER\n",
+        'echo "' + GOOD.replace('"', "").replace("`", "") + '"',
+        "x=$(cat <<'Q'\nit's\nQ\n)\n" + GOOD,
+        "# cat > $R/AUTHORITY.md <<'EOF'\n" + HEREDOC_BODY.replace("`", "").replace("'", ""),
+        "write() { " + GOOD + "}",
+    ],
+)
+def test_other_shell_text_yields_no_authority(command):
+    assert authority_heredoc("Bash", heredoc(command)) is None
+    assert authority_heredoc("Bash", heredoc(GOOD)) is not None
+    assert authority_heredoc("Read", heredoc(GOOD)) is None
+
+
+@pytest.mark.parametrize(
+    ("target", "fits"),
+    [
+        (AUTHORITY, True),
+        ("$R/AUTHORITY.md", True),
+        ("AUTHORITY.md", True),
+        (f"./codex/{RUN}/AUTHORITY.md", True),
+        (f"$ROOT/codex/{RUN}/AUTHORITY.md", True),
+        (f"{CWD}/codex/${{RUN}}/AUTHORITY.md", True),
+        (f"~/codex/{RUN}/AUTHORITY.md", True),
+        (f"/scratch/codex/{RUN}/AUTHORITY.md", False),
+        ("/scratch/$X/AUTHORITY.md", False),
+        ("$ROOT/fixture/AUTHORITY.md", False),
+        ("fixture/AUTHORITY.md", False),
+        ("$R/../AUTHORITY.md", False),
+    ],
+)
+def test_a_heredoc_target_fits_a_path_only_by_its_literal_parts(target, fits):
+    assert heredoc_names(target, AUTHORITY) is fits
