@@ -115,7 +115,7 @@ jobs:
       contents: read
       pull-requests: read # the pull request merged by this push
       checks: read # that pull request's check runs
-    uses: rknightion/.github/.github/workflows/changes.yml@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+    uses: rknightion/.github/.github/workflows/changes.yml@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
     with:
       vended-paths: |
         .agents/skills/**
@@ -147,15 +147,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/docs-check@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/setup-just@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - name: Set up Python for the shared leak scanner
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/setup-uv@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - run: uv sync --locked
       - name: Confirm both interpreters are the pinned version
         run: |
@@ -193,9 +193,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/setup-just@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - name: Set up uv
-        uses: rknightion/.github/.github/actions/setup-uv@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/setup-uv@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - run: uv sync --locked
       - name: just pg-test
         env:
@@ -214,7 +214,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+        uses: rknightion/.github/.github/actions/setup-just@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
       - name: just alerts-test
         run: just alerts-test
 
@@ -293,7 +293,7 @@ jobs:
     name: secret-scan
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/secret-scan.yml@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+    uses: rknightion/.github/.github/workflows/secret-scan.yml@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
 
   # Pull requests only: a push to main re-lints the same workflow files the merged pull request already linted.
   actionlint:
@@ -301,14 +301,14 @@ jobs:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+    uses: rknightion/.github/.github/workflows/actionlint.yml@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
 
   dependency-review:
     if: ${{ github.event_name == 'pull_request' }}
     permissions:
       contents: read
       pull-requests: write
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
 
   zizmor:
     name: zizmor
@@ -316,7 +316,7 @@ jobs:
       security-events: write
       contents: read
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@1540ec6a98b6b366780abea2ff407b6bd034b3bd # v1.70.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@a37844e40995d68bfcbe040c026960ef7bf65179 # v1.70.2
 
   ci-success:
     name: ci-success
