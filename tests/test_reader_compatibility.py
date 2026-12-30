@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from decimal import Decimal
 
 from agent_history import cli, mcp_server
 
@@ -321,6 +322,51 @@ def test_json_loop_summary_and_lanes(monkeypatch, capsys):
             "lanes": [{"lane": "sample"}],
         }
         assert ("2 launches" in output.err) == (value != "42")
+
+
+def test_json_loop_exact_numbers(monkeypatch, capsys, tmp_path):
+    from agent_history import reader
+
+    config = tmp_path / "config.toml"
+    config.write_text('reader_dsn="dbname=synthetic"\n')
+    summary = '[{"priced_cost_usd":0.12345678901234567890,"status":null}]'
+    lanes = '[{"priced_cost_usd":9999999999999999.00100,"lane":"sample"}]'
+
+    def psql(cmd, *, input, stdout):
+        assert stdout == subprocess.PIPE
+        result = summary if "v_loop_summary" in input else lanes
+        return subprocess.CompletedProcess(cmd, 0, result + "\n")
+
+    monkeypatch.setattr(reader, "_psql", psql)
+    assert cli.main(["--config", str(config), "--format", "json", "loop", "42"]) == 0
+    output = capsys.readouterr().out
+    assert json.loads(output, parse_float=Decimal) == {
+        "summary": [{"priced_cost_usd": Decimal("0.12345678901234567890"), "status": None}],
+        "lanes": [{"priced_cost_usd": Decimal("9999999999999999.00100"), "lane": "sample"}],
+    }
+    assert "0.12345678901234567890" in output
+    assert "9999999999999999.00100" in output
+
+
+def test_json_loop_empty_and_failed_queries(monkeypatch, capsys):
+    from agent_history import reader
+
+    def psql(cmd, *, input, stdout):
+        assert stdout == subprocess.PIPE
+        if failure and failure in input:
+            return subprocess.CompletedProcess(cmd, 3, "partial")
+        return subprocess.CompletedProcess(cmd, 0, "[]\n")
+
+    monkeypatch.setattr(reader, "_psql", psql)
+    for failure in (None, "v_loop_summary", "loop_lanes"):
+        status = reader.main(["--format", "json", "loop", "42"])
+        output = capsys.readouterr().out
+        if failure:
+            assert status == 3
+            assert output == ""
+        else:
+            assert status == 0
+            assert json.loads(output) == {"summary": [], "lanes": []}
 
 
 def test_reader_sql_uses_command_mode_and_formats_in_real_psql(capfd, tmp_path):
