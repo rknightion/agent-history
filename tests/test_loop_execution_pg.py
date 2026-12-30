@@ -1279,7 +1279,7 @@ def test_amended_root_handover_binds_pi_executor_and_restores_planners_prior_run
         )
     }
     assert set(rows) == {prior_auth, AUTHORITY}
-    _run1_id, run1_root, run1_uid, run1_ts, run1_end_ev, run1_merges = rows[prior_auth]
+    run1_id, run1_root, run1_uid, run1_ts, run1_end_ev, run1_merges = rows[prior_auth]
     run2_id, run2_root, run2_uid, run2_ts, run2_end_ev, run2_merges = rows[AUTHORITY]
 
     assert run2_root == executor
@@ -1293,7 +1293,7 @@ def test_amended_root_handover_binds_pi_executor_and_restores_planners_prior_run
     ) == sorted(pi_lanes)
     assert clean.execute(
         "SELECT loop_run_id FROM ah.session WHERE id=%s", (unrelated,)
-    ).fetchone() == (None,)
+    ).fetchone() == (run1_id,)
 
     assert run1_root == planner
     assert run1_uid == "claude/planner/:write-auth-1"
@@ -1740,3 +1740,118 @@ def test_amended_root_handover_fails_closed_on_omitted_truncated_mutation_input(
         "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
     ).fetchall()
     assert root_id == planner
+
+
+def test_amended_root_handover_retags_planners_earlier_run_overlapping_lanes(clean):
+    """Overlapping lanes of a planner's earlier run re-tag to it in the same handover pass."""
+    prior_run = "run-20261122-2"
+    prior_auth = f"{CWD}/codex/{prior_run}/AUTHORITY.md"
+    prior_close = f"{CWD}/codex/{prior_run}/CLOSEOUT.md"
+    prior_auth_body = (
+        f"# Authority: project {prior_run}\nprotocol: v5.5\nRoot: Claude Code\n\nFirst run.\n"
+    )
+    prior_close_body = f"# Closeout: project {prior_run}\nprotocol: v5.5\n\n## Landed\n\nDone.\n"
+    next_auth_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nSecond run.\n"
+
+    planner = session(clean, "overlap-planner", agent="claude", at=T0)
+    clean.execute(
+        "UPDATE ah.session SET last_event_at=%s WHERE id=%s", (T0 + timedelta(hours=12), planner)
+    )
+    call(
+        clean,
+        planner,
+        "write-auth-1",
+        "Write",
+        {"file_path": prior_auth, "content": prior_auth_body},
+        at=T0 + timedelta(minutes=1),
+    )
+    early_lane = claude_lane(clean, planner, "early-lane", T0 + timedelta(minutes=15))
+    # Planner prepares Run 2 at T0+1h, then amends Root: Codex -> pi at T0+1h15m.
+    call(
+        clean,
+        planner,
+        "write-auth-2",
+        "Write",
+        {"file_path": AUTHORITY, "content": next_auth_body},
+        at=T0 + timedelta(hours=1),
+    )
+    call(
+        clean,
+        planner,
+        "edit-auth-2",
+        "Edit",
+        {"file_path": AUTHORITY, "old_string": "Root: Codex\n", "new_string": "Root: pi\n"},
+        at=T0 + timedelta(hours=1, minutes=15),
+    )
+    # Planner continues Run 1 with an overlapping lane at T0+2h, then closes Run 1 at T0+3h.
+    overlap_lane = claude_lane(clean, planner, "overlap-lane", T0 + timedelta(hours=2))
+    t_close1 = T0 + timedelta(hours=3)
+    call(
+        clean,
+        planner,
+        "write-close-1",
+        "Write",
+        {"file_path": prior_close, "content": prior_close_body},
+        at=t_close1,
+    )
+    clean.execute(
+        "INSERT INTO ah.loop_run_metadata(machine,path,kind,sha256,line1,file_mtime,repo_origin,"
+        "protocol,merged_count) VALUES ('machine-a',%s,'run_closeout',%s,%s,%s,'example/project',"
+        "'v5.5',12)",
+        (
+            prior_close,
+            hashlib.sha256(prior_close_body.encode()).hexdigest(),
+            f"# Closeout: project {prior_run}",
+            t_close1 + timedelta(seconds=1),
+        ),
+    )
+    # A child started after Run 1's verified closeout must stay outside Run 1.
+    post_closeout = claude_lane(clean, planner, "post-closeout", T0 + timedelta(hours=5))
+    clean.commit()
+
+    # Pass 1: planner indexed before executor arrives; overlap_lane is initially attached to Run 2.
+    dirty(clean, planner)
+    run1_id, run2_id = (
+        clean.execute("SELECT id FROM ah.loop_run WHERE goal_path=%s", (path,)).fetchone()[0]
+        for path in (prior_auth, AUTHORITY)
+    )
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (overlap_lane,)
+    ).fetchone() == (run2_id,)
+
+    # Pass 2: executor arrives alone (planner is no longer dirty); handover must re-tag overlap_lane
+    # back onto Run 1 in the exact same post_passes transaction.
+    executor = session(clean, "pi-overlap", agent="pi", at=T0 + timedelta(hours=1, minutes=30))
+    call(
+        clean,
+        executor,
+        "read-auth-2",
+        "read",
+        {"path": AUTHORITY},
+        at=T0 + timedelta(hours=1, minutes=31),
+    )
+    pi_lane = _pi_child(
+        clean, executor, "pi-overlap", "pi-lane-0", T0 + timedelta(hours=1, minutes=40)
+    )
+    clean.commit()
+
+    dirty(clean, executor)
+
+    assert clean.execute(
+        "SELECT root_session_id FROM ah.loop_run WHERE id=%s", (run2_id,)
+    ).fetchone() == (executor,)
+    assert clean.execute(
+        "SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (run2_id,)
+    ).fetchall() == [(pi_lane,)]
+    assert sorted(
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (run1_id,))
+    ) == sorted([early_lane, overlap_lane])
+    assert clean.execute(
+        "SELECT loop_run_id FROM ah.session WHERE id=%s", (post_closeout,)
+    ).fetchone() == (None,)
+    assert clean.execute(
+        "SELECT l.end_evidence, l.merged_prs, r.lanes_total "
+        "FROM ah.loop_run l JOIN ah.loops r USING (launch_uid) WHERE l.id=%s",
+        (run1_id,),
+    ).fetchone() == ("closeout", 12, 2)

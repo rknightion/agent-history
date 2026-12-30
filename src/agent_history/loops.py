@@ -463,9 +463,10 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
             run_projected = loop_identity_run.projections(conn, also=retracted_uids)
             loop_identity_run.refresh_completion(conn, run_projected)
             executors = _refresh_executor_runs(conn, run_projected)
-            executor_set = set(executors)
+            planner_runs = _refresh_planner_runs(conn, run_projected, set(executors))
+            retagged = set(executors) | set(planner_runs)
             for uid, loop_id, root_id, launch_ts in retracted_survivors:
-                if uid not in executor_set:
+                if uid not in retagged:
                     value = run_projected.get(uid)
                     _tag_tree(
                         conn,
@@ -517,7 +518,7 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
         with telemetry.operation("postpass.loops_progress"):
             lane_returns = _refresh_lane_returns(conn)
             _refresh_progress(
-                conn, list(previous_loops) + executors + detached + retracted_uids + lane_returns
+                conn, list(previous_loops) + executors + planner_runs + detached + retracted_uids + lane_returns
             )
         with telemetry.operation("postpass.loops_state_counts"):
             _refresh_state_counts(conn)
@@ -2912,6 +2913,54 @@ def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_i
             "WHERE l.id=%s AND (l.end_evidence IS NULL OR l.end_evidence IN ('root_last_event','next_launch'))",
             (end, end, loop),
         )
+        if end is not None:
+            conn.execute(
+                "WITH detached AS (UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL "
+                "WHERE loop_run_id=%s AND loop_link_method IN ('lineage','heuristic') AND first_event_at >= %s "
+                "RETURNING id) DELETE FROM ah.lane WHERE loop_run_id=%s AND session_id IN (SELECT id FROM detached)",
+                (loop, end, loop),
+            )
+        _tag_tree(conn, loop, owner, start, end)
+        changed.append(uid)
+    return changed
+
+
+def _refresh_planner_runs(
+    conn: psycopg.Connection,
+    projected: dict[str, loop_identity_run.RunProjection],
+    excluded: set[str],
+) -> list[str]:
+    """Re-tag a planner's own runs against their updated windows after a handover moves a sibling run."""
+    candidates = [uid for uid in projected if uid not in excluded]
+    if not candidates:
+        return []
+    changed = []
+    for uid, loop, owner, start in conn.execute(
+        """
+        SELECT l.launch_uid, l.id, l.root_session_id, l.launch_ts
+        FROM ah.loop_run l
+        JOIN ah.session x ON l.root_session_id = x.id
+        WHERE l.launch_uid = ANY(%s) AND l.mode = 'run'
+          AND starts_with(l.launch_uid, x.agent || '/' || x.session_uid || '/' || x.agent_id || ':')
+          AND EXISTS (
+              SELECT 1 FROM ah.loop_run h
+              WHERE h.mode = 'run' AND h.root_session_id <> x.id
+                AND starts_with(h.launch_uid, x.agent || '/' || x.session_uid || '/' || x.agent_id || ':')
+          )
+          AND (EXISTS (SELECT 1 FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
+                       WHERE COALESCE(s.root_session_id, s.id) = x.id)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.loop_run_id = l.id
+                          AND s.loop_link_method IN ('lineage', 'heuristic')
+                          AND l.end_evidence IN ('closeout', 'next_launch') AND s.first_event_at >= l.end_ts)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.root_session_id = x.id AND s.id <> x.id
+                          AND s.loop_run_id IS NULL AND s.first_event_at >= l.launch_ts
+                          AND (l.end_evidence = 'root_last_event' OR s.first_event_at < l.end_ts)))
+        ORDER BY l.launch_ts, l.id
+        """,
+        (candidates,),
+    ).fetchall():
+        value = projected[uid]
+        end = value.end or value.following
         if end is not None:
             conn.execute(
                 "WITH detached AS (UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL "
