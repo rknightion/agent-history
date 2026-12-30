@@ -21,7 +21,7 @@ docker compose run --rm indexer efficiency
 
 Put the global options before the command: `--format aligned|csv|json|expanded`, `--config` and `--dsn`.
 
-With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. Notices go to standard error.
+With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. `cache` returns `by_model` and `sessions` arrays in one object. Notices go to standard error.
 
 After upgrading, update scripts that consume separate `loop` or `rules` JSON outputs to read these object properties. For `sql` with several queries, read the array of result arrays described under [Run SQL](#run-sql).
 
@@ -61,6 +61,7 @@ If no query vector can be built, `search` prints `vector search unavailable ... 
 | `commits` | Git commits and pushes made by agents. `--quality` resolves to ground truth, and `--weekly` summarises per repository and week. |
 | `tools` | Tool reliability. |
 | `usage`, `cost` | Daily token usage, and daily priced cost per namespace, agent and model. |
+| `cache` | Weekly cached share of input by harness and model, plus sessions with more than 10 turns and less than 75% reuse (harnesses without cache reporting are left out). |
 | `limits` | Rate-limit forecast per window. |
 | `hooks` | Hook latency per event and name (Claude Code only). |
 | `denials`, `permissions` | User rejections, auto-mode blocks and permission-log prompts, and the denial patterns worth a permission rule. |
@@ -165,6 +166,7 @@ The search and report commands are SQL functions you can call yourself:
 | `ah.session_timeline(...)` | The timeline behind the `session` command and tool. |
 | `ah.why(sha_prefix)`, `ah.who_touched(path_like, lim)` | Commit provenance, and sessions that touched a path. |
 | `ah.recent_loops(repo, lim)`, `ah.active_sessions(minutes)`, `ah.infra_actions(...)` | Loops, running sessions and remote actions. |
+| `ah.weekly_cache_share(since, namespaces, until)`, `ah.low_cache_sessions(since, namespaces, until)` | Weekly cached input share by harness and model, and sessions over 10 turns with under 75% reuse (omitting harnesses without `cache_read`). |
 | `ah.efficiency(namespaces, session_uid, agent_id)`, `ah.efficiency_calls(...)` | The efficiency classifier. |
 
 Some examples:

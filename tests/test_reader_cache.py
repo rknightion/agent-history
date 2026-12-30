@@ -19,8 +19,8 @@ def test_cache_cli_runs_both_queries_with_scope_and_window(monkeypatch, capsys):
     monkeypatch.setattr(reader, "namespaces", lambda args: ["pi-local"])
     assert reader.main(["cache", "--since", "14d"]) == 0
     assert len(seen) == 2
-    assert "ah.weekly_cache_share(now() - interval '14 days', ARRAY['pi-local'])" in seen[0]
-    assert "ah.low_cache_sessions(now() - interval '14 days', ARRAY['pi-local'])" in seen[1]
+    assert "ah.weekly_cache_share(now() - interval '14 days', ARRAY['pi-local']::text[])" in seen[0]
+    assert "ah.low_cache_sessions(now() - interval '14 days', ARRAY['pi-local']::text[])" in seen[1]
     assert "low cache sessions" in capsys.readouterr().err
 
 
