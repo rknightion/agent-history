@@ -16,6 +16,8 @@ DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer
     ah.unused_features(integer), ah.why(text), ah.find_sessions(text, text[], integer),
     ah.correction_digest(timestamptz, text[]), ah.task_effort(text),
     ah.search_summaries(text, text[], timestamptz, integer), ah.week(timestamptz, text[]),
+    ah.weekly_cache_share(timestamptz, text[], timestamptz),
+    ah.low_cache_sessions(timestamptz, text[], timestamptz),
     ah.priced_usd(text, date, numeric, numeric, numeric, numeric, numeric), ah.remote_slug(text),
     ah.price_factor(text, date),
     ah.cost_usd(text, text, date, text, numeric, numeric, numeric, numeric, numeric, numeric),
@@ -1579,6 +1581,107 @@ LANGUAGE sql STABLE AS $$
            (SELECT count(DISTINCT loop_run_id) FROM ss WHERE loop_run_id IS NOT NULL), sum(g.tokens)::bigint,
            round(sum(g.priced), 2), round(sum(g.claude), 2)
     FROM grp g
+$$;
+
+-- Weekly cached share of input by harness (agent) and model, leaving out calls and harnesses
+-- that do not report cache use (cache_read IS NULL). Total input matches the dashboard formula:
+-- input_uncached + cache_read + cache_write_5m + cache_write_1h. '<synthetic>' rows are excluded.
+CREATE OR REPLACE FUNCTION ah.weekly_cache_share(since timestamptz DEFAULT now() - interval '7 days',
+                                                 namespaces text[] DEFAULT NULL,
+                                                 until timestamptz DEFAULT NULL)
+RETURNS TABLE (week date, agent text, model text, llm_calls bigint, sessions bigint,
+               input_uncached bigint, cache_read bigint, cache_write bigint, cached_share numeric)
+LANGUAGE sql STABLE AS $$
+    SELECT date_trunc('week', c.ts AT TIME ZONE 'UTC')::date AS week,
+           c.agent,
+           c.model,
+           count(*)::bigint AS llm_calls,
+           count(DISTINCT c.session_id)::bigint AS sessions,
+           sum(c.input_uncached)::bigint AS input_uncached,
+           sum(c.cache_read)::bigint AS cache_read,
+           sum(CASE WHEN c.cache_write_5m IS NULL AND c.cache_write_1h IS NULL THEN NULL
+                    ELSE COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0) END)::bigint
+               AS cache_write,
+           round(sum(c.cache_read)::numeric
+                 / NULLIF(sum(COALESCE(c.input_uncached, 0) + COALESCE(c.cache_read, 0)
+                              + COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0)), 0), 4)
+               AS cached_share
+    FROM ah.session s
+    JOIN ah.v_accounted_llm_call c ON c.session_id = s.id
+    WHERE NOT s.is_stub
+      AND s.last_event_at >= since
+      AND c.ts >= since
+      AND (until IS NULL OR c.ts < until)
+      AND (namespaces IS NULL OR s.namespace = ANY(namespaces))
+      AND c.model IS DISTINCT FROM '<synthetic>'
+      AND c.cache_read IS NOT NULL
+    GROUP BY 1, 2, 3
+    ORDER BY 1 DESC, 9 ASC NULLS LAST, 2, 3
+$$;
+
+-- Sessions with more than 10 turns and less than 75% cache reuse across cache-reporting calls
+-- inside [since, until). Harnesses and calls without cache_read are left out; '<synthetic>' rows
+-- are excluded. Compaction calls remain included so uncached compaction requests are caught.
+CREATE OR REPLACE FUNCTION ah.low_cache_sessions(since timestamptz DEFAULT now() - interval '7 days',
+                                                 namespaces text[] DEFAULT NULL,
+                                                 until timestamptz DEFAULT NULL)
+RETURNS TABLE (namespace text, agent text, session_uid text, agent_id text, title text,
+               turns bigint, llm_calls bigint, input_uncached bigint, cache_read bigint,
+               cache_write bigint, cached_share numeric, first_call_at timestamptz,
+               last_call_at timestamptz)
+LANGUAGE sql STABLE AS $$
+    WITH agg AS (
+        SELECT s.id AS session_id,
+               s.namespace,
+               c.agent,
+               s.session_uid,
+               s.agent_id,
+               COALESCE(s.custom_title, s.title) AS title,
+               count(*)::bigint AS llm_calls,
+               sum(c.input_uncached)::bigint AS input_uncached,
+               sum(c.cache_read)::bigint AS cache_read,
+               sum(CASE WHEN c.cache_write_5m IS NULL AND c.cache_write_1h IS NULL THEN NULL
+                        ELSE COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0) END)::bigint
+                   AS cache_write,
+               sum(COALESCE(c.input_uncached, 0) + COALESCE(c.cache_read, 0)
+                   + COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0)) AS total_input,
+               min(c.ts) AS first_call_at,
+               max(c.ts) AS last_call_at
+        FROM ah.session s
+        JOIN ah.v_accounted_llm_call c ON c.session_id = s.id
+        WHERE NOT s.is_stub
+          AND s.last_event_at >= since
+          AND c.ts >= since
+          AND (until IS NULL OR c.ts < until)
+          AND (namespaces IS NULL OR s.namespace = ANY(namespaces))
+          AND c.model IS DISTINCT FROM '<synthetic>'
+          AND c.cache_read IS NOT NULL
+        GROUP BY s.id, s.namespace, c.agent, s.session_uid, s.agent_id,
+                 COALESCE(s.custom_title, s.title)
+        HAVING sum(c.cache_read)::numeric
+               / NULLIF(sum(COALESCE(c.input_uncached, 0) + COALESCE(c.cache_read, 0)
+                            + COALESCE(c.cache_write_5m, 0) + COALESCE(c.cache_write_1h, 0)), 0)
+               < 0.75
+    )
+    SELECT a.namespace,
+           a.agent,
+           a.session_uid,
+           a.agent_id,
+           a.title,
+           tu.turns,
+           a.llm_calls,
+           a.input_uncached,
+           a.cache_read,
+           a.cache_write,
+           round(a.cache_read::numeric / NULLIF(a.total_input, 0), 4) AS cached_share,
+           a.first_call_at,
+           a.last_call_at
+    FROM agg a
+    CROSS JOIN LATERAL (SELECT count(*)::bigint AS turns FROM ah.turn t WHERE t.session_id = a.session_id) tu
+    WHERE tu.turns > 10
+    ORDER BY (a.cache_read::numeric / NULLIF(a.total_input, 0)) ASC,
+             (a.total_input - a.cache_read) DESC,
+             a.last_call_at DESC
 $$;
 
 -- =================================================================================================
