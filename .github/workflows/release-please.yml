@@ -36,7 +36,7 @@ jobs:
           tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
           tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
       - id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
           token: ${{ steps.bao.outputs.token }}
           config-file: release-please-config.json
@@ -44,7 +44,7 @@ jobs:
   publish:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
-    uses: ./.github/workflows/publish.yml
+    uses: $/.github/workflows/publish.yml
     permissions:
       actions: read # permits reusable workflow metadata access
       contents: write # publishes release metadata
@@ -57,7 +57,7 @@ jobs:
   edge:
     needs: release-please
     if: needs.release-please.outputs.release_created != 'true'
-    uses: ./.github/workflows/publish.yml
+    uses: $/.github/workflows/publish.yml
     permissions:
       actions: read # permits reusable workflow metadata access
       contents: write # publishes edge metadata
