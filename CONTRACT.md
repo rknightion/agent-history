@@ -1151,7 +1151,7 @@ lifecycle unless independent replacement or qualified state-close evidence still
 end. A v3 closeout does not require a legacy notification receipt. Projection reads retained
 catalogue evidence only, never the indexer's local document paths.
 
-### Run-folder dialect (protocols v5 and v5.5) and declared protocol (migration 053)
+### Run-folder dialect (protocols v5, v5.5 and v5.6) and declared protocol (migration 053)
 
 Migration `053_loop_protocol.sql` adds nullable `ah.loop_run.protocol`, nullable
 `ah.loop_run_metadata.protocol`, the metadata kinds `authority` and `run_closeout`, and nullable
@@ -1174,7 +1174,7 @@ The run-folder dialect has no charter and no launch text. A run folder is
 `n` counting from 1. Its documents are `AUTHORITY.md`, whose first line is
 `# Authority: <repo> run-<YYYYMMDD>-<n>`, and `CLOSEOUT.md`, whose first line is
 `# Closeout: <repo> run-<YYYYMMDD>-<n>`; in both the run name must equal the folder name and the
-declared protocol must be `v5` or `v5.5`. Both documents must declare the same version.
+declared protocol must be `v5`, `v5.5` or `v5.6`. Both documents must declare the same version.
 The collector records them for configured checkouts as kinds
 `authority` and `run_closeout` under the same metadata-only rules as charters and closeouts:
 anchored no-follow descriptors for `codex/`, the run folder and the file, a qualified line 1 or
@@ -1517,7 +1517,7 @@ they fall in, using that run's declared `protocol`. Outside a window, or when th
 none, it uses the thread's first human prompt. The stalled-root gauges use the same label. Counts
 made before the catalogue knew of the run keep the label they were given.
 For the prompt it recognises v3 inline launches through the same pure target grammar.
-It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5` or `other` and uses `none`
+It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5`, `v5.6` or `other` and uses `none`
 when no contract or v3 launch is recognised. Explicit unexpired waits
 and pauses suppress stalled-root observations, not token/call accounting. Expiry or new root
 activity restores the existing stall rules; missing or invalid quiet evidence never suppresses

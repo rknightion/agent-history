@@ -268,8 +268,10 @@ EFFICIENCY_SPAWN_OK_TEXT = re.compile(r'"(?:task_name|agent_id)"\s*:')
 EFFICIENCY_ROUTE_KEYS = ("model", "reasoning_effort", "agent_type", "fork_turns")
 # v1.3: the loop protocol a thread's first human prompt declares (the fallback when no run window does), and the stalled-loop windows.
 EFFICIENCY_PROTOCOL_RE = re.compile(r"Contract:\s*`?loop-v(\d+(?:\.\d+)*)")
-EFFICIENCY_PROTOCOLS = frozenset({"v5.5", "v5", "v4", "v3", "v2.1", "v2.0", "other", "none"})
-EFFICIENCY_PROTOCOL_SHAPE_VERSION = 4
+EFFICIENCY_PROTOCOLS = frozenset(
+    {"v5.6", "v5.5", "v5", "v4", "v3", "v2.1", "v2.0", "other", "none"}
+)
+EFFICIENCY_PROTOCOL_SHAPE_VERSION = 5
 EFFICIENCY_PROTOCOL_SCAN_BYTES = 16 * 1024 * 1024
 EFFICIENCY_CHILD_FLIGHT_SECONDS = 3600
 EFFICIENCY_LIVE_ROOT_SECONDS = 1500
@@ -1011,7 +1013,7 @@ def efficiency_protocol(text: str) -> str:
     if not match:
         return "none"
     version = match.group(1)
-    if version in ("4", "5", "5.5"):
+    if version in ("4", "5", "5.5", "5.6"):
         return "v" + version
     return "v2.1" if version == "2.1" else "v2.0" if version in ("2", "2.0") else "other"
 
@@ -1310,9 +1312,9 @@ def efficiency_upgrade_file(file_state: dict[str, Any]) -> None:
     """Give a v1.1 per-file state the v1.2 fields without touching its offsets or counters."""
     shape = file_state.get("protocol_shape_version")
     if shape != EFFICIENCY_PROTOCOL_SHAPE_VERSION:
-        # Only "other" can hide v5.5 in shape 3. Older shapes still need full recovery.
+        # Only "other" can hide v5.5 or v5.6 in shapes 3 and 4. Older shapes still need full recovery.
         # Revisit the consumed prefix even on unchanged files, leaving the offset intact.
-        if shape != 3 or file_state.get("proto") == "other":
+        if shape not in (3, 4) or file_state.get("proto") == "other":
             file_state["proto"] = "?"
             file_state["size"] = -1
         file_state["protocol_shape_version"] = EFFICIENCY_PROTOCOL_SHAPE_VERSION
