@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.37.0](https://github.com/rknightion/agent-history/compare/v0.36.0...v0.37.0) (2026-12-30)
+
+
+### Features
+
+* **analytics:** add weekly prompt cache share and low-reuse session reporting ([#621](https://github.com/rknightion/agent-history/issues/621)) ([691276e](https://github.com/rknightion/agent-history/commit/691276e1362172b6d0768ed974799304dfaf9e57))
+* **loops:** accept protocol v5.6 in run-folder reader and efficiency parser ([#624](https://github.com/rknightion/agent-history/issues/624)) ([aa681e7](https://github.com/rknightion/agent-history/commit/aa681e7c57bb7fa793d0a02ff20b5f94877a0c16))
+* **loops:** collect version 1 census.json receipts into loop_run_metadata ([#625](https://github.com/rknightion/agent-history/issues/625)) ([aa1ccd7](https://github.com/rknightion/agent-history/commit/aa1ccd7530a20a256d6b3d086e942f7a265e8f52))
+
+
+### Bug Fixes
+
+* **loops:** follow amended AUTHORITY.md Root lines during run handover ([#622](https://github.com/rknightion/agent-history/issues/622)) ([da36af8](https://github.com/rknightion/agent-history/commit/da36af859d9b44618f0f0720549cc3e128f36701))
+
+
+### Performance Improvements
+
+* **ci:** typecheck once and run unit tests in parallel ([#620](https://github.com/rknightion/agent-history/issues/620)) ([c075a3b](https://github.com/rknightion/agent-history/commit/c075a3b9f02d76781680e69d8af162c01ae96c63))
+
+
+### Documentation
+
+* refresh documentation for changes since v0.36.0 ([#626](https://github.com/rknightion/agent-history/issues/626)) ([f7e1ad7](https://github.com/rknightion/agent-history/commit/f7e1ad7f4901a1406cb6199c39e54ad2b4f71d69))
+
 ## [0.36.0](https://github.com/rknightion/agent-history/compare/v0.35.2...v0.36.0) (2026-12-30)
 
 
