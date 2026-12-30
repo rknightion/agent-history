@@ -349,6 +349,170 @@ def authority_body(tool: str, raw: str | None, target: str, cwd: str | None) -> 
     return body
 
 
+def _apply_replacements(body: str, ops: list[tuple[Any, Any, bool]]) -> str | None:
+    """Apply ordered (old, new, replace_all) edits, failing closed on any missing or ambiguous match."""
+    current = body
+    for old, new, replace_all in ops:
+        if not isinstance(old, str) or not isinstance(new, str) or not old or "\x00" in new:
+            return None
+        if replace_all:
+            if old not in current:
+                return None
+            current = current.replace(old, new)
+        else:
+            if current.count(old) != 1:
+                return None
+            current = current.replace(old, new, 1)
+    return current
+
+
+def _apply_hunks(body: str, diff_lines: list[str]) -> str | None:
+    """Apply unified/apply_patch hunks to `body`, requiring a unique match for every hunk."""
+    if any("\x00" in line for line in diff_lines):
+        return None
+    eol = "\r\n" if "\r\n" in body else "\n"
+    trailing = body.endswith(("\n", "\r\n"))
+    lines = re.split(r"\r?\n", body)
+    if trailing:
+        lines.pop()
+    hunks: list[list[str]] = []
+    for line in diff_lines:
+        if line == "*** End of File" or line.startswith("\\ "):
+            continue
+        if line == "@@" or line.startswith("@@ "):
+            hunks.append([])
+            continue
+        if not hunks or (line and line[0] not in " +-"):
+            return None
+        hunks[-1].append(line if line else " ")
+    if not hunks:
+        return None
+    for hunk in hunks:
+        old_lines = [line[1:] for line in hunk if line[0] in " -"]
+        new_lines = [line[1:] for line in hunk if line[0] in " +"]
+        if not old_lines:
+            return None
+        span = len(old_lines)
+        matches = [
+            idx for idx in range(len(lines) - span + 1) if lines[idx : idx + span] == old_lines
+        ]
+        if len(matches) != 1:
+            return None
+        idx = matches[0]
+        lines[idx : idx + span] = new_lines
+    return eol.join(lines) + (eol if trailing and lines else "")
+
+
+def _patch_update_lines(patch: str, target: str, cwd: str | None) -> list[str] | None:
+    """Diff lines of the single in-place Update File section for `target`, else None."""
+    lines = re.split(r"\r?\n", patch)
+    if lines and lines[-1] == "":
+        lines.pop()
+    if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
+        return None
+    updates: list[list[str]] = []
+    index = 1
+    while index < len(lines) - 1:
+        match = PATCH_FILE.fullmatch(lines[index])
+        if not match:
+            return None
+        index += 1
+        section: list[str] = []
+        while index < len(lines) - 1 and not PATCH_FILE.fullmatch(lines[index]):
+            section.append(lines[index])
+            index += 1
+        move = None
+        if match[1] == "Update" and section and section[0].startswith("*** Move to: "):
+            move = section.pop(0)[13:]
+        is_target = _path(match[2], cwd) == target or (
+            move is not None and _path(move, cwd) == target
+        )
+        if not is_target:
+            continue
+        if match[1] != "Update" or move is not None:
+            return None
+        updates.append(section)
+    return updates[0] if len(updates) == 1 else None
+
+
+def apply_authority_edit(
+    body: str, tool: str, raw: str | None, target: str, cwd: str | None
+) -> tuple[bool, str | None]:
+    """Apply one completed structured mutation to `target`, failing closed when unreconstructable.
+
+    Returns `(False, body)` when the call did not touch `target`, `(True, updated)` when the
+    resulting bytes are deterministically known, and `(True, None)` when `target` was touched in a
+    way this function cannot reconstruct.
+    """
+    if not raw:
+        return False, body
+    touched, content = structured_content(tool, raw, target, cwd)
+    if not touched:
+        return False, body
+    if isinstance(content, str):
+        return True, (None if "\x00" in content else content)
+    short = tool.rsplit(".", 1)[-1].lower()
+    try:
+        args = json.loads(raw, object_pairs_hook=_unique)
+    except ValueError, RecursionError:
+        args = None
+    if short in {"edit", "multiedit"} and isinstance(args, dict):
+        ops: list[tuple[Any, Any, bool]] = []
+        if "edits" in args:
+            edits = args["edits"]
+            if not isinstance(edits, list) or not edits:
+                return True, None
+            for item in edits:
+                if not isinstance(item, dict):
+                    return True, None
+                if "old_string" in item and "new_string" in item:
+                    ops.append(
+                        (item["old_string"], item["new_string"], bool(item.get("replace_all")))
+                    )
+                elif "oldText" in item and "newText" in item:
+                    ops.append((item["oldText"], item["newText"], False))
+                else:
+                    return True, None
+        elif "old_string" in args and "new_string" in args:
+            ops.append((args["old_string"], args["new_string"], bool(args.get("replace_all"))))
+        elif "oldText" in args and "newText" in args:
+            ops.append((args["oldText"], args["newText"], False))
+        else:
+            return True, None
+        return True, _apply_replacements(body, ops)
+    if short == "edit_file" and isinstance(args, dict):
+        ops = []
+        if "Edits" in args:
+            edits = args["Edits"]
+            if not isinstance(edits, list) or not edits:
+                return True, None
+            for item in edits:
+                if not isinstance(item, dict) or "Target" not in item or "Replacement" not in item:
+                    return True, None
+                ops.append((item["Target"], item["Replacement"], True))
+        elif "Target" in args and "Replacement" in args:
+            ops.append((args["Target"], args["Replacement"], True))
+        else:
+            return True, None
+        return True, _apply_replacements(body, ops)
+    if short == "apply_patch":
+        patch = args.get("input", args.get("patch")) if isinstance(args, dict) else raw
+        if not isinstance(patch, str):
+            return True, None
+        diff_lines = _patch_update_lines(patch, target, cwd)
+        return True, (_apply_hunks(body, diff_lines) if diff_lines is not None else None)
+    if short == "filechange" and isinstance(args, dict):
+        matches = [v for p, v in args.items() if _path(p, cwd) == target]
+        if len(matches) != 1 or not isinstance(matches[0], dict):
+            return True, None
+        change = matches[0]
+        diff = change.get("unified_diff")
+        if change.get("type") != "update" or change.get("move_path") or not isinstance(diff, str):
+            return True, None
+        return True, _apply_hunks(body, re.split(r"\r?\n", diff.rstrip("\r\n")))
+    return True, None
+
+
 def closeout_path(authority: str) -> str:
     return os.path.join(os.path.dirname(authority), CLOSEOUT)
 

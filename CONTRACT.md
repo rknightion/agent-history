@@ -1210,13 +1210,21 @@ reads these rows, and no rule of this dialect reads rows of another dialect: on 
 one dialect never bounds a window, tie or lifecycle line of the other.
 
 A planning session can hand over to the harness named by a single `Root:` line in the original
-authority write. The first top-level session of that harness in the same profile must start after
-launch, complete a structured read of the exact authority path and dispatch lanes. Relative reads
-resolve against the reader's working directory. A planner's scouts do not prevent a handover to a
-different named harness. Without a declaration, only a pi reader can take over. That fallback
-and a same-harness handover require the planner to have no lane during execution. The run keeps
-its `launch_uid` and `launch_ts`. The planner's link becomes `plan`. For the new root, a verified
-closeout or next launch bounds lane starts, whichever comes first.
+authority write, updated by any completed, successful, untruncated structured mutations of that
+exact `AUTHORITY.md` path by the planning session at or before the candidate executor's read
+(failing closed on any unreconstructable mutation). The first top-level session of that harness in
+the same profile must start after launch, complete a structured read of the exact authority path
+and dispatch lanes. Relative reads resolve against the reader's working directory. A planner's
+scouts do not prevent a handover to a different named harness, unless the original authority write
+named the writer's own harness (or left `Root:` unset) and the writer dispatched lanes during
+execution, in which case a later `Root:` edit is a mid-run transfer and does not hand over the
+run. Without a declaration, only a pi reader can take over. That fallback and a same-harness
+handover require the planner to have no lane during execution. The run keeps its `launch_uid` and
+`launch_ts`. The planner's link becomes `plan`, and any earlier run still owned by the planner is
+re-projected without the handed-over run as its successor. For the new root, a verified closeout or
+next launch bounds lane starts, whichever comes first. Existing catalogues revisit retained
+unhanded-over runs whose writer later mutated `AUTHORITY.md` once behind the transactional
+`ah.meta.loops_amended_handover_v1` marker, without a schema migration.
 
 A folder can also be prepared without any recorded structured write. Such a run starts at its root's first completed structured read of the exact
 `AUTHORITY.md` path, and only when that top-level session's first `Run protocol <version>:` human prompt

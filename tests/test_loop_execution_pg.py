@@ -1279,7 +1279,7 @@ def test_amended_root_handover_binds_pi_executor_and_restores_planners_prior_run
         )
     }
     assert set(rows) == {prior_auth, AUTHORITY}
-    run1_id, run1_root, run1_uid, run1_ts, run1_end_ev, run1_merges = rows[prior_auth]
+    _run1_id, run1_root, run1_uid, run1_ts, run1_end_ev, run1_merges = rows[prior_auth]
     run2_id, run2_root, run2_uid, run2_ts, run2_end_ev, run2_merges = rows[AUTHORITY]
 
     assert run2_root == executor
@@ -1378,3 +1378,56 @@ def test_amended_root_handover_preserves_mid_run_transfer_owner(clean):
         r[0]
         for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop_id,))
     ) == sorted(own_lanes)
+
+
+def test_amended_root_handover_requeues_retained_run_without_dirty_sessions(clean):
+    """On upgrade, an already-indexed run with a planner edit hands over without dirty sessions."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nPrepared.\n"
+    planner = session(clean, "planner-old", agent="claude", at=T0)
+    t_launch = T0 + timedelta(minutes=1)
+    call(
+        clean,
+        planner,
+        "write-auth",
+        "Write",
+        {"file_path": AUTHORITY, "content": initial_body},
+        at=t_launch,
+    )
+    call(
+        clean,
+        planner,
+        "edit-auth",
+        "Edit",
+        {"file_path": AUTHORITY, "old_string": "Root: Codex\n", "new_string": "Root: pi\n"},
+        at=T0 + timedelta(minutes=10),
+    )
+    executor = session(clean, "pi-old", agent="pi", at=T0 + timedelta(minutes=20))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=21))
+    child = _pi_child(clean, executor, "pi-old", "pi-child-0", T0 + timedelta(minutes=25))
+    # Pre-upgrade catalogue state: run row stuck on planner, neither session dirty, no marker yet.
+    loop_id = clean.execute(
+        "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, naming, mode, "
+        "report_path, goal_path, launch_ts, end_ts, end_evidence, protocol) "
+        "VALUES ('claude/planner-old/:write-auth', %s, 'resolved', 'project', 'run', 'run', "
+        "%s, %s, %s, %s, 'root_last_event', 'v5.5') RETURNING id",
+        (planner, CLOSEOUT, AUTHORITY, t_launch, END),
+    ).fetchone()[0]
+    clean.execute(
+        "UPDATE ah.session SET loop_run_id=%s, loop_link_method='launch' WHERE id=%s",
+        (loop_id, planner),
+    )
+    clean.execute("DELETE FROM ah.dirty_session")
+    clean.execute("DELETE FROM ah.meta WHERE key=%s", (loops.AMENDED_HANDOVER_MARKER,))
+    clean.commit()
+
+    refresh(clean)
+
+    assert clean.execute(
+        "SELECT root_session_id, launch_uid, launch_ts FROM ah.loop_run WHERE id=%s", (loop_id,)
+    ).fetchone() == (executor, "claude/planner-old/:write-auth", t_launch)
+    assert clean.execute(
+        "SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop_id,)
+    ).fetchall() == [(child,)]
+    assert clean.execute(
+        "SELECT value FROM ah.meta WHERE key=%s", (loops.AMENDED_HANDOVER_MARKER,)
+    ).fetchone() == ("1",)

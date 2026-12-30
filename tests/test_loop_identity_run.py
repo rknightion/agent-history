@@ -8,6 +8,7 @@ import pytest
 
 from agent_history.loop_identity_run import (
     CloseoutWrite,
+    apply_authority_edit,
     authority_heredoc,
     authority_targets,
     closeout_path,
@@ -711,3 +712,93 @@ def test_other_shell_text_yields_no_authority(command):
 )
 def test_a_heredoc_target_fits_a_path_only_by_its_literal_parts(target, fits):
     assert heredoc_names(target, AUTHORITY) is fits
+
+
+@pytest.mark.parametrize(
+    ("tool", "raw"),
+    [
+        (
+            "Edit",
+            json.dumps(
+                {"file_path": AUTHORITY, "old_string": "Root: Codex\n", "new_string": "Root: pi\n"}
+            ),
+        ),
+        (
+            "MultiEdit",
+            json.dumps(
+                {
+                    "file_path": AUTHORITY,
+                    "edits": [
+                        {"old_string": "Root: Codex\n", "new_string": "Root: pi\n"},
+                        {"old_string": "Scope.\n", "new_string": "Updated.\n"},
+                    ],
+                }
+            ),
+        ),
+        (
+            "edit",
+            json.dumps(
+                {"path": AUTHORITY, "edits": [{"oldText": "Root: Codex", "newText": "Root: pi"}]}
+            ),
+        ),
+        (
+            "edit_file",
+            json.dumps({"Path": AUTHORITY, "Target": "Root: Codex", "Replacement": "Root: pi"}),
+        ),
+        (
+            "Write",
+            json.dumps(
+                {
+                    "file_path": AUTHORITY,
+                    "content": f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: pi\n\nScope.\n",
+                }
+            ),
+        ),
+        (
+            "apply_patch",
+            (
+                "*** Begin Patch\n"
+                f"*** Update File: {AUTHORITY}\n"
+                "@@\n"
+                " protocol: v5.5\n"
+                "-Root: Codex\n"
+                "+Root: pi\n"
+                "*** End Patch\n"
+            ),
+        ),
+        (
+            "FileChange",
+            json.dumps(
+                {
+                    AUTHORITY: {
+                        "type": "update",
+                        "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: Codex\n+Root: pi\n",
+                    }
+                }
+            ),
+        ),
+    ],
+)
+def test_apply_authority_edit_reconstructs_structured_updates(tool, raw):
+    initial = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nScope.\n"
+    touched, updated = apply_authority_edit(initial, tool, raw, AUTHORITY, CWD)
+    assert touched is True
+    assert updated is not None
+    assert "Root: pi\n" in updated and "Root: Codex" not in updated
+
+
+def test_apply_authority_edit_ignores_other_paths_and_fails_closed():
+    initial = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nScope.\n"
+    other = json.dumps(
+        {"file_path": f"{CWD}/codex/{RUN}/PLAN.md", "old_string": "a", "new_string": "b"}
+    )
+    assert apply_authority_edit(initial, "Edit", other, AUTHORITY, CWD) == (False, initial)
+    missing = json.dumps(
+        {"file_path": AUTHORITY, "old_string": "Root: Absent\n", "new_string": "Root: pi\n"}
+    )
+    assert apply_authority_edit(initial, "Edit", missing, AUTHORITY, CWD) == (True, None)
+    delete_patch = f"*** Begin Patch\n*** Delete File: {AUTHORITY}\n*** End Patch\n"
+    assert apply_authority_edit(initial, "apply_patch", delete_patch, AUTHORITY, CWD) == (
+        True,
+        None,
+    )
