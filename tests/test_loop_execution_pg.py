@@ -1688,3 +1688,55 @@ def test_amended_root_handover_fails_closed_on_filechange_move_onto_authority(cl
         "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
     ).fetchall()
     assert root_id == planner
+
+
+def test_amended_root_handover_fails_closed_on_omitted_truncated_mutation_input(clean):
+    """A completed mutation with omitted input (input_text=None, input_truncated=True) fails closed."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: agy\n\nScope.\n"
+    planner = session(clean, "pi-planner", agent="pi", at=T0)
+    call(
+        clean,
+        planner,
+        "write-auth",
+        "write",
+        {"path": AUTHORITY, "content": initial_body},
+        at=T0 + timedelta(minutes=1),
+    )
+    t_edit = T0 + timedelta(minutes=5)
+    clean.execute(
+        "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,started_at,ended_at,outcome,"
+        "source_id,byte_offset) SELECT agent,'omitted-edit',id,'edit',%s,%s,'ok',0,0 "
+        "FROM ah.session WHERE id=%s",
+        (t_edit, t_edit + timedelta(seconds=1), planner),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+        "ts,input_text,output_text,input_truncated,output_truncated,source_id,byte_offset) "
+        "SELECT agent,'omitted-edit',id,namespace,profile,'call','edit','omitted-edit',%s,NULL,"
+        "'ok',true,false,0,0 FROM ah.session WHERE id=%s",
+        (t_edit, planner),
+    )
+    executor = session(clean, "agy-exec", agent="antigravity", at=T0 + timedelta(minutes=10))
+    call(
+        clean,
+        executor,
+        "read-auth",
+        "read_file",
+        {"Path": AUTHORITY},
+        at=T0 + timedelta(minutes=11),
+    )
+    clean.execute(
+        "INSERT INTO ah.session (agent, session_uid, is_stub, is_subagent, root_session_id, "
+        "parent_session_id, first_event_at, last_event_at, agent_type) "
+        "VALUES ('antigravity', 'agy-child', false, true, %s, %s, %s, %s, 'worker')",
+        (executor, executor, T0 + timedelta(minutes=12), T0 + timedelta(minutes=13)),
+    )
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, executor)
+
+    ((root_id,),) = clean.execute(
+        "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == planner

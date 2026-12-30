@@ -889,3 +889,4 @@ def test_truncated_authority_target_resolves_relative_paths():
     assert not truncated_authority_target(
         "FileChange", cut_fc_other, AUTHORITY, CWD, input_truncated=True
     )
+    assert truncated_authority_target("edit", None, AUTHORITY, CWD, input_truncated=True)

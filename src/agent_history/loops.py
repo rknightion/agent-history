@@ -2266,7 +2266,8 @@ AUTHORITY_EDITS_SQL = """
     FROM ah.tool_io i
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
     LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
-    WHERE i.session_id = %s AND position('AUTHORITY.md' in i.input_text) > 0
+    WHERE i.session_id = %s
+      AND (COALESCE(position('AUTHORITY.md' in i.input_text) > 0, false) OR COALESCE(i.input_truncated, false))
       AND (i.ts > %s OR (i.ts = %s AND i.id > %s))
       AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
@@ -2482,7 +2483,7 @@ def _enqueue_amended_handover_roots(conn: psycopg.Connection) -> None:
               SELECT 1 FROM ah.tool_io i
               WHERE i.session_id = p.id AND i.ts >= l.launch_ts
                 AND l.launch_uid <> p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || i.io_uid
-                AND position('AUTHORITY.md' in i.input_text) > 0
+                AND (COALESCE(position('AUTHORITY.md' in i.input_text) > 0, false) OR COALESCE(i.input_truncated, false))
                 AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
           )
         ON CONFLICT DO NOTHING
