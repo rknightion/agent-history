@@ -51,9 +51,10 @@ def calls(monkeypatch):
     return seen
 
 
-@pytest.mark.parametrize("similar", [False, True])
-def test_json_rules(monkeypatch, capsys, similar):
-    changes = [change(1)] if similar else []
+@pytest.mark.parametrize(
+    "similar,changes", [(False, []), (False, [change(1)]), (True, [change(1)])]
+)
+def test_json_rules(monkeypatch, capsys, similar, changes):
 
     def psql(cmd, *, input, **options):
         rows = changes if "subject" in input else [{"effect": 3}]

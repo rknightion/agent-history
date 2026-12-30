@@ -21,6 +21,8 @@ docker compose run --rm indexer efficiency
 
 Put the global options before the command: `--format aligned|csv|json|expanded`, `--config` and `--dsn`.
 
+With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. Notices go to standard error.
+
 ```sh
 agent-history --format csv search "flaky test" --mode bm25 --since 7d
 ```
@@ -149,7 +151,7 @@ Each entry is upserted as active. A row the file no longer lists is deactivated,
 
 ## Run SQL
 
-`agent-history sql "<statement>"` runs read-only SQL directly on the server. Several semicolon-separated statements are allowed, psql backslash commands are not, and a failed query exits with status 1. `agent-history schema` lists tables, views and functions. The [MCP server](mcp.md) offers `sql` (limited to one read-only statement) and `schema` tools.
+`agent-history sql "<statement>"` runs read-only SQL directly on the server. Several semicolon-separated statements are allowed, psql backslash commands are not, and a failed query exits with status 1. With `--format json`, one query returns an array of rows and several queries return an array of those arrays in statement order. Use queries that can appear in a `FROM` subquery for this format. `agent-history schema` lists tables, views and functions. The [MCP server](mcp.md) offers `sql` (limited to one read-only statement) and `schema` tools.
 
 The search and report commands are SQL functions you can call yourself:
 
