@@ -513,6 +513,103 @@ def apply_authority_edit(
     return True, None
 
 
+_JSON_PATH_KEYS: dict[str, tuple[str, ...]] = {
+    "write": ("file_path", "path"),
+    "edit": ("file_path", "path"),
+    "multiedit": ("file_path", "path"),
+    "write_file": ("Path",),
+    "edit_file": ("Path",),
+}
+
+
+def _extract_json_string_fields(raw: str, key: str) -> tuple[bool, list[str] | None]:
+    """Decode every unescaped JSON property `key` from a possibly truncated object prefix.
+
+    Returns `(found, values)`. `(True, None)` means the key appeared with an undecodable or
+    non-string value (for example, truncated mid-string).
+    """
+    decoder = json.JSONDecoder()
+    values: list[str] = []
+    found = False
+    for match in re.finditer(rf'(?<!\\)"{re.escape(key)}"\s*:\s*', raw):
+        found = True
+        pos = match.end()
+        if pos >= len(raw) or raw[pos] != '"':
+            return True, None
+        try:
+            value, _ = decoder.raw_decode(raw, pos)
+        except ValueError:
+            return True, None
+        if not isinstance(value, str):
+            return True, None
+        values.append(value)
+    return found, values
+
+
+def truncated_authority_target(
+    tool: str,
+    raw: str | None,
+    target: str,
+    cwd: str | None,
+    *,
+    input_truncated: bool,
+) -> bool:
+    """Whether a truncated structured mutation targets, or may target, `target`.
+
+    When only output was truncated, `raw` is complete and exact path resolution decides. When input
+    was truncated, relative paths are resolved against `cwd` and any ambiguity fails closed.
+    """
+    if not raw:
+        return True
+    touched, _ = structured_content(tool, raw, target, cwd)
+    if touched:
+        return True
+    if not input_truncated:
+        return False
+    short = tool.rsplit(".", 1)[-1].lower()
+    if keys := _JSON_PATH_KEYS.get(short):
+        candidates: list[str] = []
+        for key in keys:
+            found, values = _extract_json_string_fields(raw, key)
+            if not found:
+                continue
+            if values is None:
+                return True
+            candidates.extend(values)
+        if not candidates:
+            return True
+        return any(
+            (resolved := _path(candidate, cwd)) is None or resolved == target
+            for candidate in candidates
+        )
+    candidates = []
+    if short == "apply_patch":
+        for line in re.split(r"\r?\n|\\r\\n|\\n", raw):
+            if match := PATCH_FILE.fullmatch(line):
+                candidates.append(match[2])
+            elif line.startswith("*** Move to: "):
+                candidates.append(line[13:])
+    elif short == "filechange":
+        for match in re.finditer(r'(?<!\\)"([^"\\]*(?:\\.[^"\\]*)*)"\s*:\s*\{', raw):
+            try:
+                key_text = json.loads(f'"{match[1]}"')
+            except ValueError:
+                return True
+            if isinstance(key_text, str):
+                candidates.append(key_text)
+    if any(
+        (resolved := _path(candidate, cwd)) is None or resolved == target
+        for candidate in candidates
+    ):
+        return True
+    folder = os.path.basename(os.path.dirname(target))
+    if target in raw or f"{folder}/{AUTHORITY}" in raw:
+        return True
+    if cwd and os.path.normpath(cwd) == os.path.dirname(target) and AUTHORITY in raw:
+        return True
+    return not candidates
+
+
 def closeout_path(authority: str) -> str:
     return os.path.join(os.path.dirname(authority), CLOSEOUT)
 

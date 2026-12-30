@@ -16,6 +16,7 @@ from agent_history.loop_identity_run import (
     document,
     heredoc_names,
     project,
+    truncated_authority_target,
 )
 
 AT = datetime(2026, 11, 23, 9, tzinfo=UTC)
@@ -801,4 +802,31 @@ def test_apply_authority_edit_ignores_other_paths_and_fails_closed():
     assert apply_authority_edit(initial, "apply_patch", delete_patch, AUTHORITY, CWD) == (
         True,
         None,
+    )
+
+
+def test_truncated_authority_target_resolves_relative_paths():
+    run_dir = f"{CWD}/codex/{RUN}"
+    cut_auth = '{"file_path": "AUTHORITY.md", "old_string": "Root: pi", "new_string": "cut'
+    full_auth = json.dumps(
+        {"file_path": "AUTHORITY.md", "old_string": "Root: pi", "new_string": "Root: Codex"}
+    )
+    cut_plan = '{"file_path": "PLAN.md", "old_string": "See AUTHORITY.md", "new_string": "cut'
+    full_plan = json.dumps(
+        {"file_path": "PLAN.md", "old_string": "See AUTHORITY.md", "new_string": "Done"}
+    )
+    assert truncated_authority_target("Edit", cut_auth, AUTHORITY, run_dir, input_truncated=True)
+    assert truncated_authority_target("Edit", full_auth, AUTHORITY, run_dir, input_truncated=False)
+    assert not truncated_authority_target(
+        "Edit", cut_plan, AUTHORITY, run_dir, input_truncated=True
+    )
+    assert not truncated_authority_target(
+        "Edit", full_plan, AUTHORITY, run_dir, input_truncated=False
+    )
+    sibling_dir = f"{CWD}/codex/other"
+    cut_patch = (
+        f'{{"input": "*** Begin Patch\\n*** Update File: ../{RUN}/AUTHORITY.md\\n@@\\n-Root: pi'
+    )
+    assert truncated_authority_target(
+        "apply_patch", cut_patch, AUTHORITY, sibling_dir, input_truncated=True
     )

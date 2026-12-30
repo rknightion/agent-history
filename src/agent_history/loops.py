@@ -2240,7 +2240,7 @@ EXECUTOR_CANDIDATES_SQL = """
           AND position(%s in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
     )
     SELECT l.id, l.goal_path, x.id, x.agent, x.cwd, i.input_text, i.ts,
-           p.id, p.agent, p.cwd, w.id, w.ts, w.tool_name, w.input_text,
+           p.id, p.agent, p.cwd, w.id, w.ts, COALESCE(w.call_uid, w.item_uid), w.tool_name, w.input_text,
            EXISTS (SELECT 1 FROM ah.session k
                    WHERE k.root_session_id=p.id AND k.id<>p.id AND k.is_subagent
                      AND k.first_event_at >= l.launch_ts AND k.first_event_at <= x.last_event_at)
@@ -2259,8 +2259,9 @@ EXECUTOR_CANDIDATES_SQL = """
 """
 
 AUTHORITY_EDITS_SQL = """
-    SELECT i.ts, i.tool_name, i.input_text, i.output_text,
-           COALESCE(i.input_truncated, false) OR COALESCE(i.output_truncated, false)
+    SELECT i.ts, i.kind, COALESCE(i.call_uid, o.call_uid, i.item_uid),
+           i.tool_name, i.input_text, i.output_text,
+           COALESCE(i.input_truncated, false), COALESCE(i.output_truncated, false)
     FROM ah.tool_io i
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
     LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
@@ -2293,23 +2294,55 @@ def _read_path(raw: str | None, cwd: str | None) -> str | None:
     return os.path.normpath(path)
 
 
-def _effective_authority_body(
-    initial_body: str,
-    mutations: Sequence[tuple[Any, str, str | None, str | None, bool]],
-    authority: str,
-    base: str | None,
+def _dedup_authority_mutations(
+    mutations: Sequence[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]],
     read_ts: Any,
-) -> str | None:
-    """Reconstruct `AUTHORITY.md` after the planner's completed structured updates up to `read_ts`."""
-    current = initial_body
-    folder = PurePosixPath(authority).parent.name
-    for edit_ts, edit_tool, edit_raw, edit_out, truncated in mutations:
+    launch_uid: str | None,
+) -> list[tuple[str, str | None, bool, bool]]:
+    """Keep one representation per underlying mutation up to `read_ts`, preferring executed ops."""
+    ordered: list[str | int] = []
+    chosen: dict[str | int, tuple[str, str, str | None, bool, bool]] = {}
+    for index, (edit_ts, kind, mut_uid, edit_tool, edit_raw, edit_out, in_trunc, out_trunc) in enumerate(mutations):
         if edit_ts > read_ts:
             break
         if _apply_patch_failed(edit_tool, edit_out):
             continue
-        if truncated:
-            if not edit_raw or f"{folder}/AUTHORITY.md" in edit_raw or authority in edit_raw:
+        if launch_uid is not None and mut_uid == launch_uid:
+            continue
+        key: str | int = mut_uid if mut_uid is not None else index
+        candidate = (kind, edit_tool, edit_raw, in_trunc, out_trunc)
+        if key not in chosen:
+            ordered.append(key)
+            chosen[key] = candidate
+            continue
+        prev_kind, _, _, prev_in_trunc, prev_out_trunc = chosen[key]
+        prev_trunc = prev_in_trunc or prev_out_trunc
+        cur_trunc = in_trunc or out_trunc
+        # Prefer a non-truncated record; when equal, prefer the executed FileChange op over the call.
+        if (prev_trunc and not cur_trunc) or (prev_trunc == cur_trunc and kind == "op" and prev_kind != "op"):
+            chosen[key] = candidate
+    return [
+        (edit_tool, edit_raw, in_trunc, out_trunc)
+        for key in ordered
+        for _, edit_tool, edit_raw, in_trunc, out_trunc in (chosen[key],)
+    ]
+
+
+def _effective_authority_body(
+    initial_body: str,
+    mutations: Sequence[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]],
+    authority: str,
+    base: str | None,
+    read_ts: Any,
+    launch_uid: str | None = None,
+) -> str | None:
+    """Reconstruct `AUTHORITY.md` after the planner's completed structured updates up to `read_ts`."""
+    current = initial_body
+    for edit_tool, edit_raw, in_trunc, out_trunc in _dedup_authority_mutations(mutations, read_ts, launch_uid):
+        if in_trunc or out_trunc:
+            if loop_identity_run.truncated_authority_target(
+                edit_tool, edit_raw, authority, base, input_truncated=in_trunc
+            ):
                 return None
             continue
         touched, updated = loop_identity_run.apply_authority_edit(current, edit_tool, edit_raw, authority, base)
@@ -2323,7 +2356,7 @@ def _effective_authority_body(
 def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
     """Prefer the named executing harness over the writer. Keep the original pi fallback."""
     chosen: dict[int, int] = {}
-    edit_cache: dict[tuple[int, int], list[tuple[Any, str, str | None, str | None, bool]]] = {}
+    edit_cache: dict[tuple[int, int], list[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]]] = {}
     for (
         loop_id,
         authority,
@@ -2337,6 +2370,7 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
         base,
         write_io_id,
         write_ts,
+        write_mut_uid,
         tool,
         write,
         busy,
@@ -2351,7 +2385,7 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
             edit_cache[key] = conn.execute(
                 AUTHORITY_EDITS_SQL, (planner_id, write_ts, write_ts, write_io_id)
             ).fetchall()
-        body = _effective_authority_body(initial_body, edit_cache[key], authority, base, read_ts)
+        body = _effective_authority_body(initial_body, edit_cache[key], authority, base, read_ts, write_mut_uid)
         if not body:
             continue
         init_has_decl, init_declared = _declared_root(initial_body)

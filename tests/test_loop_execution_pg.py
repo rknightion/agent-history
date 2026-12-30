@@ -1431,3 +1431,163 @@ def test_amended_root_handover_requeues_retained_run_without_dirty_sessions(clea
     assert clean.execute(
         "SELECT value FROM ah.meta WHERE key=%s", (loops.AMENDED_HANDOVER_MARKER,)
     ).fetchone() == ("1",)
+
+
+def _filechange_op(db, sid, item_uid, changes, *, at, call_uid=None):
+    db.execute(
+        "INSERT INTO ah.tool_op(agent,item_uid,call_uid,session_id,item_type,status,is_error,"
+        "started_at,completed_at,source_id,byte_offset) "
+        "SELECT agent,%s,%s,id,'FileChange','completed',false,%s,%s,0,0 FROM ah.session WHERE id=%s",
+        (item_uid, call_uid, at, at + timedelta(seconds=1), sid),
+    )
+    db.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+        "item_uid,ts,input_text,source_id,byte_offset) "
+        "SELECT agent,%s,id,namespace,profile,'op','FileChange',%s,%s,%s,%s,0,0 "
+        "FROM ah.session WHERE id=%s",
+        (f"item:{item_uid}", call_uid, item_uid, at, json.dumps(changes), sid),
+    )
+
+
+def test_amended_root_handover_deduplicates_codex_apply_patch_and_filechange(clean):
+    """Dual apply_patch + FileChange for one call ID replay once; standalone FileChange still runs."""
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Claude Code\n\nScope.\n"
+    add_patch = (
+        "*** Begin Patch\n"
+        f"*** Add File: {AUTHORITY}\n"
+        + "".join(f"+{line}\n" for line in initial_body.splitlines())
+        + "*** End Patch\n"
+    )
+    update_patch = (
+        "*** Begin Patch\n"
+        f"*** Update File: {AUTHORITY}\n"
+        "@@\n"
+        " protocol: v5.5\n"
+        "-Root: Claude Code\n"
+        "+Root: agy\n"
+        "*** End Patch\n"
+    )
+    planner = session(clean, "codex-planner", agent="codex", at=T0)
+    t_launch = T0 + timedelta(minutes=1)
+    call(clean, planner, "call-launch", "apply_patch", {"input": add_patch}, at=t_launch)
+    _filechange_op(
+        clean,
+        planner,
+        "call-launch",
+        {AUTHORITY: {"type": "add", "content": initial_body}},
+        at=t_launch,
+        call_uid="call-launch",
+    )
+    # Same call ID recorded as both an apply_patch call and a completed FileChange op.
+    t_edit1 = T0 + timedelta(minutes=5)
+    call(clean, planner, "call-edit-1", "apply_patch", {"input": update_patch}, at=t_edit1)
+    _filechange_op(
+        clean,
+        planner,
+        "call-edit-1",
+        {
+            AUTHORITY: {
+                "type": "update",
+                "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: Claude Code\n+Root: agy\n",
+            }
+        },
+        at=t_edit1,
+        call_uid="call-edit-1",
+    )
+    # Followed by a standalone FileChange op with no paired apply_patch call.
+    _filechange_op(
+        clean,
+        planner,
+        "fc-only-2",
+        {
+            AUTHORITY: {
+                "type": "update",
+                "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: agy\n+Root: pi\n",
+            }
+        },
+        at=T0 + timedelta(minutes=10),
+        call_uid=None,
+    )
+    executor = session(clean, "pi-exec-codex", agent="pi", at=T0 + timedelta(minutes=15))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=16))
+    lanes = [
+        _pi_child(clean, executor, "pi-exec-codex", f"lane-{n}", T0 + timedelta(minutes=20 + n))
+        for n in range(2)
+    ]
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, executor)
+
+    ((loop_id, root_id),) = clean.execute(
+        "SELECT id, root_session_id FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == executor
+    assert sorted(
+        r[0]
+        for r in clean.execute("SELECT session_id FROM ah.lane WHERE loop_run_id=%s", (loop_id,))
+    ) == sorted(lanes)
+
+
+@pytest.mark.parametrize(
+    ("target_name", "in_trunc", "out_trunc", "expect_handover"),
+    [
+        ("AUTHORITY.md", True, False, False),
+        ("AUTHORITY.md", False, True, False),
+        ("PLAN.md", True, False, True),
+    ],
+)
+def test_amended_root_handover_fails_closed_on_truncated_relative_authority_edit(
+    clean, target_name, in_trunc, out_trunc, expect_handover
+):
+    """Relative AUTHORITY.md edits in the run folder fail closed when input or output is truncated."""
+    run_dir = f"{CWD}/codex/{RUN}"
+    initial_body = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: pi\n\nScope.\n"
+    planner = session(clean, "rel-planner", agent="claude", at=T0)
+    clean.execute("UPDATE ah.session SET cwd=%s WHERE id=%s", (run_dir, planner))
+    t_launch = T0 + timedelta(minutes=1)
+    call(
+        clean,
+        planner,
+        "write-auth",
+        "Write",
+        {"file_path": "AUTHORITY.md", "content": initial_body},
+        at=t_launch,
+    )
+    t_edit = T0 + timedelta(minutes=5)
+    raw_edit = (
+        f'{{"file_path": "{target_name}", "old_string": "See AUTHORITY.md", "new_string": "cut'
+        if in_trunc
+        else json.dumps(
+            {
+                "file_path": target_name,
+                "old_string": "Root: pi\n",
+                "new_string": "Root: Codex\n",
+            }
+        )
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_call(agent,call_uid,session_id,tool_name,started_at,ended_at,outcome,"
+        "source_id,byte_offset) SELECT agent,'trunc-edit',id,'Edit',%s,%s,'ok',0,0 "
+        "FROM ah.session WHERE id=%s",
+        (t_edit, t_edit + timedelta(seconds=1), planner),
+    )
+    clean.execute(
+        "INSERT INTO ah.tool_io(agent,io_uid,session_id,namespace,profile,kind,tool_name,call_uid,"
+        "ts,input_text,output_text,input_truncated,output_truncated,source_id,byte_offset) "
+        "SELECT agent,'trunc-edit',id,namespace,profile,'call','Edit','trunc-edit',%s,%s,'ok',"
+        "%s,%s,0,0 FROM ah.session WHERE id=%s",
+        (t_edit, raw_edit, in_trunc, out_trunc, planner),
+    )
+    executor = session(clean, "pi-rel", agent="pi", at=T0 + timedelta(minutes=10))
+    call(clean, executor, "read-auth", "read", {"path": AUTHORITY}, at=T0 + timedelta(minutes=11))
+    _pi_child(clean, executor, "pi-rel", "lane-0", T0 + timedelta(minutes=15))
+    clean.commit()
+
+    dirty(clean, planner)
+    dirty(clean, executor)
+
+    ((root_id,),) = clean.execute(
+        "SELECT root_session_id FROM ah.loop_run WHERE mode='run'"
+    ).fetchall()
+    assert root_id == (executor if expect_handover else planner)
