@@ -352,6 +352,7 @@ def run(
     *,
     as_command: bool = False,
     rows: list | None = None,
+    json_arrays: list[str] | None = None,
 ) -> int:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-P", "pager=off"]
     if fmt == "csv":
@@ -375,10 +376,14 @@ def run(
         cmd += ["-v", f"{key}={value}"]
     if as_command:
         return _psql([*cmd, "-c", sql], stdin=subprocess.DEVNULL).returncode
-    if rows is not None:
+    if rows is not None or json_arrays is not None:
         proc = _psql(cmd, input=sql, stdout=subprocess.PIPE)
         if not proc.returncode:
-            rows.extend(json.loads(proc.stdout))
+            if json_arrays is not None:
+                # Keep json_agg's numeric tokens intact rather than round-tripping via float.
+                json_arrays.append(proc.stdout.strip())
+            elif rows is not None:
+                rows.extend(json.loads(proc.stdout))
         return proc.returncode
     return _psql(cmd, input=sql).returncode
 
@@ -1655,12 +1660,12 @@ def execute(args) -> int:
             summary = f"SELECT * FROM ah.v_loop_summary WHERE loop_run_id = ANY({array}) ORDER BY launch_ts;"
             lanes = f"SELECT l.* FROM unnest({array}) AS r(id), ah.loop_lanes(r.id) AS l ORDER BY l.first_event_at;"
         if fmt == "json":
-            document = {"summary": [], "lanes": []}
-            rc = run(summary, {}, fmt, rows=document["summary"]) or run(
-                lanes, {}, fmt, rows=document["lanes"]
+            arrays: list[str] = []
+            rc = run(summary, {}, fmt, json_arrays=arrays) or run(
+                lanes, {}, fmt, json_arrays=arrays
             )
             if not rc:
-                print(json.dumps(document, ensure_ascii=False))
+                print(f'{{"summary": {arrays[0]}, "lanes": {arrays[1]}}}')
             return rc
         return run(summary, {}, "expanded" if fmt == "aligned" else fmt) or run(lanes, {}, fmt)
     if args.cmd == "outcomes":
