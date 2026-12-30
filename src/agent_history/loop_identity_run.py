@@ -6,11 +6,14 @@ successful structured write creates that folder's `AUTHORITY.md` with the qualif
 `# Authority: <repo> run-<YYYYMMDD>-<n>` (the run name equal to the folder name) and a supported
 protocol on the next non-empty line. The run starts at that write. It ends when the sibling `CLOSEOUT.md`
 is written with `# Closeout: <repo> run-<YYYYMMDD>-<n>` and the same protocol. Its landed and parked
-counts are the collected integers of that closeout's `## Landed` and `## Parked` headings.
+counts are the collected integers of that closeout's `## Landed` and `## Parked` headings. Its merge
+total is the closeout's own, else the collected integer of the folder's census.
 
 Rows of this dialect have `mode = 'run'` and the protocol from the authority write. Each dialect
 uses only its own evidence. This one reads collected metadata and complete successful structured
 transcript writes. It never opens a file or infers the repository from a header or checkout name.
+Shell text is read for one shape only: `authority_heredoc`, a quoted heredoc that creates an
+`AUTHORITY.md`. It is the last resort for a run's start and needs a matching collected copy.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ from .loop_identity_v3 import (
     load_repo_aliases,
     structured_content,
 )
+from .run_refusals import _skip_paren, _skip_quote
 
 MODE = "run"
 RUN_PROTOCOLS = frozenset({"v5", "v5.5"})
@@ -159,6 +163,190 @@ def authority_targets(tool: str, raw: str | None, cwd: str | None) -> list[tuple
         if protocol := _document_protocol("authority", place[1], content):
             found.append((target, protocol))
     return found if len(found) == 1 else []
+
+
+_SHELL_TOOLS = frozenset({"bash", "exec_command", "shell", "run_command"})
+_COMMAND_KEYS = ("command", "cmd", "CommandLine")
+_HEREDOC = re.compile(r"""<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"$`\\\n]+)"|([^\s'"|&;<>()]+))""")
+_SHELL_WORD = r"""((?:"[^"`]*"|'[^'$]*'|[^\s"'`;|&<>()\\])+)"""
+# `cat` with one heredoc (its position in the command kept between NULs) and one `>`, in either order.
+_CAT_HEREDOC = re.compile(
+    rf"\s*cat\s*(?:>\s*{_SHELL_WORD}\s*\x00(\d+)\x00|\x00(\d+)\x00\s*>\s*{_SHELL_WORD})\s*"
+)
+
+
+# After one of these, later text may never run although the call succeeds.
+_BRANCH = re.compile(
+    r"\s*(?:(?:if|then|elif|else|while|until|for|select|do|case|function|return|exec|[{])(?!\S)"
+    r"|exit(?!\S)(?!\s+0*[1-9][0-9]*\s*$))"
+)
+
+
+@dataclass(frozen=True)
+class AuthorityHeredoc:
+    target: str  # as written, quotes removed: a variable in it is never expanded
+    line1: str
+    protocol: str
+    body: str
+
+
+def _heredoc_files(command: str) -> list[tuple[str, str | None]]:
+    """(target, literal body) of each `cat > target <<'X'`; the body is None for an unquoted delimiter.
+
+    A linear scan that skips quotes, comments, substitutions and heredoc bodies, so a command quoted
+    inside any of them is never taken for one that ran. A shape it cannot follow yields nothing. A
+    command after `&&` or `||`, or anywhere after a group, a function, a branch, a loop or an exit that
+    can succeed, may not have run and is left out.
+    """
+    if "\x00" in command:
+        return []
+    commands: list[str] = []
+    bodies: list[str | None] = []
+    waiting: list[tuple[str, bool, bool]] = []
+    current, i, conditional, branched = "", 0, False, False
+
+    def close() -> None:
+        nonlocal current, branched
+        branched = branched or bool(_BRANCH.match(current))
+        if not (conditional or branched):
+            commands.append(current)
+        current = ""
+
+    while i < len(command):
+        char = command[i]
+        if char in "'\"" or command.startswith("$(", i):
+            end = _skip_quote(command, i, 0) if char != "$" else _skip_paren(command, i + 2, 0)
+            # A heredoc inside a substitution hides where the substitution ends.
+            if end < 0 or ("$(" in command[i:end] and "<<" in command[i:end]):
+                return []
+            current += command[i:end]
+            i = end
+        elif char == "`":
+            return []
+        elif char == "\\":
+            current += command[i : i + 2]
+            i += 2
+        elif char == "#" and (not current or current[-1].isspace()):
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
+        elif command.startswith("<<<", i):
+            current += "<<<"
+            i += 3
+        elif command.startswith("<<", i):
+            if not (opened := _HEREDOC.match(command, i)):
+                return []
+            dash, single, double, bare = opened.groups()
+            current += f"\x00{len(bodies) + len(waiting)}\x00"
+            waiting.append((single or double or bare, bool(dash), bare is None))
+            i = opened.end()
+        elif char == "\n":
+            i += 1
+            for delimiter, dash, quoted in waiting:
+                lines: list[str] = []
+                while True:
+                    if i >= len(command):
+                        return []  # no closing delimiter: the body is not known to be whole
+                    end = command.find("\n", i)
+                    end = len(command) if end < 0 else end
+                    line = command[i:end].lstrip("\t") if dash else command[i:end]
+                    i = end + 1
+                    if line == delimiter:
+                        break
+                    lines.append(line + "\n")
+                bodies.append("".join(lines) if quoted else None)
+            waiting = []
+            goes_on = conditional and not current.strip()  # the line ended in an operator
+            close()
+            conditional = goes_on
+        elif command.startswith(("&&", "||"), i):
+            close()
+            conditional = True
+            i += 2
+        elif char == "&" and (current.endswith(">") or command.startswith("&>", i)):
+            current += char  # a redirection
+            i += 1
+        elif char in ";|&":
+            close()
+            conditional = conditional and char == "|"
+            i += 2 if command.startswith("|&", i) else 1
+        elif char in "()":
+            # Only a plain subshell surely runs: not a function, a pattern or one behind an operator.
+            opens = char == "("
+            branched = branched or (opens and (conditional or bool(current.strip())))
+            close()
+            conditional = False
+            i += 1
+        else:
+            current += char
+            i += 1
+    if waiting:
+        return []
+    close()
+    return [
+        (re.sub("[\"']", "", match[1] or match[4]), bodies[int(match[2] or match[3])])
+        for text in commands
+        if (match := _CAT_HEREDOC.fullmatch(text))
+    ]
+
+
+def authority_heredoc(tool: str, raw: str | None) -> AuthorityHeredoc | None:
+    """The one AUTHORITY.md a shell call creates whole from a quoted heredoc, else None.
+
+    Its literal body must open with the qualified header and a supported protocol. This is the only
+    shell text any rule reads. It names no folder by itself: see `heredoc_names`.
+    """
+    if not raw or tool.rsplit(".", 1)[-1].lower() not in _SHELL_TOOLS:
+        return None
+    try:
+        args = json.loads(raw, object_pairs_hook=_unique)
+    except ValueError, RecursionError:
+        return None
+    commands = [args[k] for k in _COMMAND_KEYS if k in args] if isinstance(args, dict) else []
+    if len(commands) != 1 or not isinstance(commands[0], str):
+        return None
+    files = [f for f in _heredoc_files(commands[0]) if f[0].rsplit("/", 1)[-1] == AUTHORITY]
+    if len(files) != 1:
+        return None
+    target, body = files[0]
+    line1 = (body or "").partition("\n")[0]
+    header = AUTHORITY_HEADER.fullmatch(line1)
+    if body is None or not header or not run_name(header[2]):
+        return None
+    protocol = _document_protocol("authority", header[2], body)
+    return AuthorityHeredoc(target, line1, protocol, body) if protocol else None
+
+
+def heredoc_names(target: str, authority: str) -> bool:
+    """Whether a heredoc's target, as written, can be this exact path.
+
+    Every literal part must appear in order. A variable may stand for any text, so it is no evidence.
+    """
+    literal = re.sub(r"\$(?:\w+|\{[^{}]*\}|\([^()]*\))|^~[^/]*", "\x00", target)
+    literal = re.sub(r"/(?:\.?/)+", "/", literal.removeprefix("./"))
+    if "$" in literal or ".." in literal.split("/"):
+        return False
+    if not literal.startswith(("/", "\x00")):
+        literal = "\x00/" + literal
+    first, *rest = literal.split("\x00")
+    if not rest:
+        return literal == authority
+    last = rest.pop()
+    if not authority.startswith(first) or not authority.endswith(last):
+        return False
+    position, end = len(first), len(authority) - len(last)
+    for part in rest:
+        if (found := authority.find(part, position, max(end, 0))) < 0:
+            return False
+        position = found + len(part)
+    return position <= end
+
+
+def authority_body(tool: str, raw: str | None, target: str, cwd: str | None) -> str | None:
+    """The whole AUTHORITY.md the launch call of a run created, by structured write or heredoc."""
+    _, body = structured_content(tool, raw, target, cwd)
+    if not body and (heredoc := authority_heredoc(tool, raw)):
+        body = heredoc.body
+    return body
 
 
 def closeout_path(authority: str) -> str:
@@ -341,6 +529,7 @@ def project(
     origins: Iterable[str] = (),
     following: datetime | None = None,
     tied: bool = False,
+    shared: bool = False,
     aliases: Mapping[str, str] | None = None,
 ) -> RunProjection:
     """Fail-closed repository and closeout end for one run of this dialect.
@@ -352,6 +541,9 @@ def project(
     run's header and protocol and share one hash. The latest in-window captured write must be unique;
     complete bytes must qualify and match a collected copy when one exists, and an edit needs a
     collected copy saved at or after it. The end is the earliest of the evidence that remains.
+
+    The census count needs no qualified closeout: GitHub is its source, and the folder names its run.
+    A folder `shared` with another run cannot say whose census it holds.
     """
     place = document(authority)
     empty = RunProjection(None, None, following)
@@ -394,34 +586,37 @@ def project(
     if len(repos) > 1:
         return empty
     repo = next(iter(repos), None)
+    counts = {r["merged_count"] for r in closeouts if r.get("merged_count") is not None}
+    census = counts.pop() if len(counts) == 1 and not (tied or shared) else None
+    unfinished = RunProjection(repo, None, following, census)
     if tied or any(inside(r["file_mtime"]) and r.get("protocol") != protocol for r in authorities):
-        return RunProjection(repo, None, following)
+        return unfinished
     snapshots = set()
     ends = []
     for row in closeouts:
         if not qualified("run_closeout", run, row.get("line1")) or row.get("protocol") != protocol:
-            return RunProjection(repo, None, following)
+            return unfinished
         snapshots.add(row["sha256"])
         ends.append(row["file_mtime"])
     if len(snapshots) > 1:
-        return RunProjection(repo, None, following)
+        return unfinished
     eligible = [w for w in writes if inside(w.started) and inside(w.ended)]
-    merged_prs = None
+    merged_prs = census
     if eligible:
         latest = max(w.ended for w in eligible)
         latest_writes = {w for w in eligible if w.ended == latest}
         if len(latest_writes) != 1:
-            return RunProjection(repo, None, following)
+            return unfinished
         (written,) = latest_writes
         if written.sha256 is None:
             # Only a collected copy saved at or after the edit (mtimes may be whole seconds) stands in.
             if not snapshots or any(
                 r["file_mtime"] < written.started.replace(microsecond=0) for r in closeouts
             ):
-                return RunProjection(repo, None, following)
+                return unfinished
         elif written.protocol != protocol or (snapshots and written.sha256 not in snapshots):
-            return RunProjection(repo, None, following)
-        merged_prs = written.merged_prs
+            return unfinished
+        merged_prs = census if written.merged_prs is None else written.merged_prs
         ends.append(written.ended)
     return RunProjection(repo, min(ends) if ends else None, following, merged_prs)
 
@@ -454,7 +649,9 @@ SELECTION_SQL = """
                  (SELECT min(n.launch_ts) FROM ah.loop_run n
                   WHERE n.root_session_id=l.root_session_id AND n.launch_ts>l.launch_ts AND n.mode='run')) AS following,
            EXISTS(SELECT 1 FROM ah.loop_run n WHERE n.report_path=l.report_path AND n.mode='run'
-                  AND n.launch_ts=l.launch_ts AND n.launch_uid<>l.launch_uid) AS tied
+                  AND n.launch_ts=l.launch_ts AND n.launch_uid<>l.launch_uid) AS tied,
+           EXISTS(SELECT 1 FROM ah.loop_run n WHERE n.report_path=l.report_path AND n.mode='run'
+                  AND n.launch_uid<>l.launch_uid) AS shared
     FROM selected p JOIN ah.loop_run l USING(launch_uid) JOIN ah.session s ON s.id=l.root_session_id
     WHERE l.mode='run' AND l.launch_ts IS NOT NULL ORDER BY l.launch_uid
 """
@@ -491,17 +688,27 @@ def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
         remote,
         following,
         tied,
+        shared,
     ) in selected_rows:
         metadata = [
             dict(
                 zip(
-                    ("path", "kind", "sha256", "line1", "file_mtime", "repo_origin", "protocol"),
+                    (
+                        "path",
+                        "kind",
+                        "sha256",
+                        "line1",
+                        "file_mtime",
+                        "repo_origin",
+                        "protocol",
+                        "merged_count",
+                    ),
                     values,
                     strict=True,
                 )
             )
             for values in conn.execute(
-                "SELECT path,kind,sha256,line1,file_mtime,repo_origin,protocol FROM ah.loop_run_metadata "
+                "SELECT path,kind,sha256,line1,file_mtime,repo_origin,protocol,merged_count FROM ah.loop_run_metadata "
                 "WHERE ((kind='authority' AND path=%s) OR (kind='run_closeout' AND path=%s AND file_mtime >= %s)) "
                 "AND file_mtime < COALESCE(%s::timestamptz,'infinity')",
                 (authority, closeout, started, following),
@@ -542,6 +749,7 @@ def projections(conn, also: Iterable[str] = ()) -> dict[str, RunProjection]:
             origins=[found for url in urls if (found := _remote(url))],
             following=following,
             tied=tied,
+            shared=shared,
             aliases=aliases,
         )
     conn.execute(

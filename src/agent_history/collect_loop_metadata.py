@@ -8,11 +8,16 @@ A qualified closeout also yields two integers, the distinct task IDs or `#N` iss
 its `## Landed` and `## Parked` headings. A charter yields the ordered task IDs that open the rows under its
 `## First wave` heading. The body is read in memory while it is hashed and then discarded; only
 the integers and the IDs leave this module.
+
+A run folder's `census.csv`, which the run tooling writes from GitHub, yields one integer on the
+`run_closeout` row: the number of distinct merged pull requests. None of its rows is kept.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import os
 import re
 import stat
@@ -22,7 +27,7 @@ from typing import Any
 
 from . import collect_loop_common
 from .loop_identity_run import AUTHORITY, CLOSEOUT, declared_protocol, qualified, run_name
-from .loop_identity_v3 import CLOSEOUT_HEADER
+from .loop_identity_v3 import CLOSEOUT_HEADER, ORIGIN
 
 COLS = [
     ("machine", "text"),
@@ -36,6 +41,7 @@ COLS = [
     ("parked_count", "integer"),
     ("task_ids", "text[]"),
     ("protocol", "text"),
+    ("merged_count", "integer"),
 ]
 KEY = ["machine", "kind", "path"]
 SOURCE_NAME = re.compile(r"(charter|closeout)-[\w.-]*-loop[0-9]+\.md")
@@ -59,6 +65,20 @@ ENTRY = re.compile(
 # A first-wave ID must also have this exact bounded shape; a longer token is skipped, not cut.
 STRICT_TASK_ID = re.compile(r"[A-Z][A-Z0-9]{0,15}-[0-9]{1,6}(?:\.[0-9]{1,4}){0,3}")
 MAX_CHARTER_TASK_IDS = 200
+CENSUS = "census.csv"
+CENSUS_HEADER = [
+    "repo",
+    "kind",
+    "number",
+    "lane",
+    "ledger",
+    "github",
+    "reason",
+    "returned_at",
+    "opened_at",
+    "merged_at",
+    "closed_at",
+]
 
 
 def _sections(body: str, kinds: tuple[str, ...]) -> dict[str, list[str] | None]:
@@ -121,6 +141,30 @@ def charter_task_ids(body: str) -> list[str]:
     return ids
 
 
+def census_merges(body: str) -> int | None:
+    """Distinct merged pull requests of a census, or None when any part of it is malformed."""
+    merged = set()
+    try:
+        rows = csv.reader(io.StringIO(body, newline=""), strict=True)
+        if next(rows, None) != CENSUS_HEADER:
+            return None
+        for row in rows:
+            if len(row) != len(CENSUS_HEADER):
+                return None
+            repo, kind, number, github = row[0], row[1], row[2], row[5]
+            if (
+                not ORIGIN.fullmatch(repo)
+                or kind not in ("pr", "issue")
+                or not re.fullmatch(r"[1-9][0-9]{0,9}", number)
+            ):
+                return None
+            if kind == "pr" and github == "merged":
+                merged.add((repo.lower(), number))
+    except csv.Error:
+        return None
+    return len(merged)
+
+
 class Changed(OSError):
     """The anchored source no longer describes the observed snapshot."""
 
@@ -152,18 +196,16 @@ def _folder(codex_fd: int, folder: tuple[str, int, tuple] | None) -> None:
         raise Changed("run folder changed")
 
 
-def _snapshot(
+def _read(
     repo: Path,
     repo_fd: int,
     codex_fd: int,
     root: tuple,
     parent: tuple,
     name: str,
-    kind: str,
-    machine: str,
-    origin: str | None,
-    folder: tuple[str, int, tuple] | None = None,
-) -> dict[str, Any]:
+    folder: tuple[str, int, tuple] | None,
+) -> tuple[os.stat_result, bytes, bytearray | None, str]:
+    """(stat, bounded first line, the rest unless oversized, sha256) of one unchanged regular file."""
     # A run-folder document is opened below its anchored folder; every other source directly below codex/.
     dir_fd = codex_fd if folder is None else folder[1]
     relative = Path(name) if folder is None else Path(folder[0]) / name
@@ -203,6 +245,23 @@ def _snapshot(
         _folder(codex_fd, folder)
         if any(_version(info) != _version(before) for info in (after, bound, public)):
             raise Changed(name)
+    return before, first, body, digest.hexdigest()
+
+
+def _snapshot(
+    repo: Path,
+    repo_fd: int,
+    codex_fd: int,
+    root: tuple,
+    parent: tuple,
+    name: str,
+    kind: str,
+    machine: str,
+    origin: str | None,
+    folder: tuple[str, int, tuple] | None = None,
+) -> dict[str, Any]:
+    before, first, body, digest = _read(repo, repo_fd, codex_fd, root, parent, name, folder)
+    relative = Path(name) if folder is None else Path(folder[0]) / name
     line1 = None
     if kind == "closeout":
         try:
@@ -243,7 +302,7 @@ def _snapshot(
         "machine": machine,
         "path": str(repo / "codex" / relative),
         "kind": kind,
-        "sha256": digest.hexdigest(),
+        "sha256": digest,
         "line1": line1,
         "file_mtime": collect_loop_common.utc_from_ns(before.st_mtime_ns),
         "repo_origin": origin,
@@ -251,13 +310,17 @@ def _snapshot(
         "parked_count": parked,
         "task_ids": task_ids,
         "protocol": protocol,
+        "merged_count": None,
     }
 
 
 def _run_folder(
     repo, repo_fd, codex_fd, root, parent, name, machine, origin, report
 ) -> Iterator[dict[str, Any]]:
-    """AUTHORITY.md and CLOSEOUT.md of one run folder, through a no-follow folder descriptor."""
+    """AUTHORITY.md and CLOSEOUT.md of one run folder, through a no-follow folder descriptor.
+
+    The closeout's row carries the census count. A census that cannot be read leaves it None.
+    """
     try:
         folder_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=codex_fd)
     except OSError as error:
@@ -270,11 +333,20 @@ def _run_folder(
             if document not in present:
                 continue
             try:
-                yield _snapshot(
+                row = _snapshot(
                     repo, repo_fd, codex_fd, root, parent, document, kind, machine, origin, folder
                 )
             except OSError as error:
                 report(error)
+                continue
+            if kind == "run_closeout" and CENSUS in present:
+                try:
+                    _, first, body, _ = _read(repo, repo_fd, codex_fd, root, parent, CENSUS, folder)
+                    if body is not None:
+                        row["merged_count"] = census_merges((first + body).decode("utf-8"))
+                except (OSError, UnicodeDecodeError) as error:
+                    report(error)
+            yield row
     finally:
         os.close(folder_fd)
 

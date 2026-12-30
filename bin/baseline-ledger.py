@@ -123,6 +123,8 @@ REPLAYED = (
     "090_lane_brief_headers.sql",
     # Requeues uncoded refusal candidates; a fresh catalogue has none.
     "091_workflow_refusal_codes.sql",
+    # Adds the collected census merge count and requeues heredoc run writers; a fresh catalogue has none.
+    "092_run_census_and_heredoc.sql",
 )
 
 
