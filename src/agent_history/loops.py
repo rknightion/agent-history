@@ -1757,6 +1757,7 @@ RUN_WRITES_SQL = f"""
 # It only says where to look: each pass reads the call again. The uids come from the transcripts, so a
 # rebuild leaves them valid. Structured writes and prepared reads never carry one of these uids.
 HEREDOC_KEY = "loops_heredoc_writes_v1"
+HEREDOC_MARKER = "loops_heredoc_copies_v1"  # the collected copies those calls were last settled against
 NOT_HEREDOC_SQL = (
     "NOT EXISTS (SELECT 1 FROM ah.meta h WHERE h.key = 'loops_heredoc_writes_v1' AND h.value::jsonb ? l.launch_uid)"
 )
@@ -2340,12 +2341,41 @@ PREPARED_RUNS_SQL = """
 PREPARED_MARKER = "loops_prepared_runs_v1"
 
 
+def _enqueue_heredoc_roots(conn: psycopg.Connection) -> None:
+    """Revisit a heredoc whose copies now give another answer, for any collected value that decides it.
+
+    That includes the saved time, which no other rule reads. Without a change nothing is revisited, so a
+    heredoc nobody ran does not mark its session on every pass.
+    """
+    digest = _one_row(
+        conn.execute(
+            "SELECT md5(COALESCE(string_agg(concat_ws(chr(31), machine, path, COALESCE(line1, ''), "
+            "COALESCE(protocol, ''), extract(epoch FROM file_mtime)), chr(30) ORDER BY machine, path), '')) "
+            "FROM ah.loop_run_metadata WHERE kind = 'authority'"
+        )
+    )[0]
+    changed = conn.execute(
+        "INSERT INTO ah.meta AS m (key, value) VALUES (%s, %s) "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE m.value <> EXCLUDED.value RETURNING 1",
+        (HEREDOC_MARKER, digest),
+    ).fetchone()
+    if not changed:
+        return
+    runs = _heredoc_runs(conn)
+    for write in _heredoc_writes(conn):
+        authority = _heredoc_authority(conn, write)
+        row = runs.get(write.uid)
+        if (row.authority != authority) if row else (authority and not _run_on(conn, authority)):
+            conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (write.session_id,))
+
+
 def enqueue_prepared_roots(conn: psycopg.Connection) -> None:
     """Revisit unlinked launch sessions and prepared runs when the collected AUTHORITY.md headers change.
 
     The header can be collected after the root's last transcript line, which marks no session. The first
     pass has no marker and covers every session the catalogue holds; later ones read only the last week's.
     """
+    _enqueue_heredoc_roots(conn)
     digest = _one_row(
         conn.execute(
             "SELECT md5(COALESCE(string_agg(concat_ws(chr(31), machine, path, COALESCE(line1, ''), "
@@ -2376,13 +2406,6 @@ def enqueue_prepared_roots(conn: psycopg.Connection) -> None:
         "INSERT INTO ah.meta (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
         (PREPARED_MARKER, digest),
     )
-    # A heredoc whose copy has just been collected, or no longer agrees, is settled by the next pass.
-    runs = _heredoc_runs(conn)
-    for write in _heredoc_writes(conn):
-        authority = _heredoc_authority(conn, write)
-        row = runs.get(write.uid)
-        if (row.authority != authority) if row else (authority and not _run_on(conn, authority)):
-            conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (write.session_id,))
 
 
 def _authority_copies_agree(conn: psycopg.Connection, authority: str, protocol: str | None) -> bool | None:

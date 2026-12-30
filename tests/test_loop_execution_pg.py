@@ -783,6 +783,42 @@ def test_a_root_that_wrote_its_authority_in_a_heredoc_owns_the_run(clean, copy_f
     assert links(clean) == CLAUDE_ROOT_LINKS
 
 
+STALE_COPIES = {
+    "saved-earlier": ("file_mtime=file_mtime - interval '1 day'", "file_mtime=%s"),
+    "other-header": ("line1='# Authority: different-project " + HEREDOC_RUN + "'", "line1=%s"),
+    "other-protocol": ("protocol='v5'", "protocol=%s"),
+}
+
+
+@pytest.mark.parametrize("case", STALE_COPIES)
+def test_a_copy_that_becomes_valid_starts_the_run_without_new_transcripts(clean, case):
+    stale, valid = STALE_COPIES[case]
+    authority_copy(clean)
+    clean.execute(f"UPDATE ah.loop_run_metadata SET {stale}")
+    for sid in claude_root(clean):
+        dirty(clean, sid)
+    assert runs(clean) == []
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+    value = {
+        "saved-earlier": after(60),
+        "other-header": HEREDOC_LINE1,
+        "other-protocol": "v5.5",
+    }[case]
+    clean.execute(f"UPDATE ah.loop_run_metadata SET {valid}", (value,))
+    refresh(clean)
+    assert runs(clean) == [(HEREDOC_PATH, "root", "root", WRITTEN, "v5.5")]
+    assert links(clean) == CLAUDE_ROOT_LINKS
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+
+
+def test_a_heredoc_nobody_ran_does_not_keep_the_catalogue_busy(clean):
+    authority_copy(clean)
+    dirty(clean, planner(clean))
+    assert runs(clean) == []
+    refresh(clean)
+    assert load.post_passes(clean)["dirty_sessions"] == 0
+
+
 def planner(db, *, root="agy"):
     sid = session(db, "planner", agent="claude", at=T0)
     claude_lane(db, sid, "scout", after(-10))
