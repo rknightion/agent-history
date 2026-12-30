@@ -1233,10 +1233,11 @@ A shell heredoc is the last resort, and the one place where shell text is read. 
 complete successful untruncated shell call (`Bash`, `bash`, `exec_command`, `shell` or `run_command`) of a
 top-level session runs `cat` with a quoted heredoc (`<<'X'` or `<<"X"`, optionally `<<-`) redirected by `>`
 to a path ending in `AUTHORITY.md`, and its literal body has the qualified first line and a supported
-protocol. A call that creates several `AUTHORITY.md` files, an unquoted delimiter, `printf`, an append and a
-command quoted inside another text start nothing. Nothing is expanded: the folder is the one
-collected `AUTHORITY.md` path with the same first line and protocol that fits the literal parts of the
-target and was saved no earlier than the call. Of several such paths only the one whose checkout is the
+protocol. A call that creates several `AUTHORITY.md` files, an unquoted delimiter, `printf`, an append, a
+command quoted inside another text and a command that may not have run (after `&&` or `||`, or anywhere
+after a function, a branch, a loop or an `exit` that can succeed) start nothing. Nothing is expanded: the folder is the one
+collected `AUTHORITY.md` path with the same first line and protocol that fits every literal part of the
+target in order and was saved no earlier than the call. Of several such paths only the one whose checkout is the
 session's working directory or an ancestor of it counts, and every collected copy of the path must agree.
 The earliest such call claims the path, unless its session had already read or edited the file. A run on
 that path from a structured write or a prepared read takes precedence and removes this one, whichever is

@@ -603,6 +603,16 @@ def heredoc(command, key="command"):
         ("Bash", "command", "cat > $R/AUTHORITY.md <<'EOF'\n{}EOF"),
         ("bash", "command", 'cat <<"EOF" > "$R"/AUTHORITY.md\n{}EOF\n'),
         ("functions.exec_command", "cmd", "cat >'codex/x/AUTHORITY.md' <<'E O'\n{}E O\n"),
+        (
+            "bash",
+            "command",
+            "cd x || exit 1\ncat > $R/AUTHORITY.md <<'EOF' && echo ok || true\n{}EOF",
+        ),
+        (
+            "bash",
+            "command",
+            "make 2>&1 | tail; cat > $R/AUTHORITY.md <<'EOF'\n{}EOF\nif x; then y; fi",
+        ),
         ("shell", "command", "(cat > $R/AUTHORITY.md <<'EOF'\n{}EOF\n)"),
         (
             "run_command",
@@ -655,6 +665,19 @@ GOOD = "cat > $R/AUTHORITY.md <<'EOF'\n" + HEREDOC_BODY + "EOF\n"
         "x=$(cat <<'Q'\nit's\nQ\n)\n" + GOOD,
         "# cat > $R/AUTHORITY.md <<'EOF'\n" + HEREDOC_BODY.replace("`", "").replace("'", ""),
         "write() { " + GOOD + "}",
+        # The call succeeds although the command may never have run.
+        "false && " + GOOD + "true",
+        "true || " + GOOD,
+        "false &&\n" + GOOD + "true",
+        "false && x 2>&1 | " + GOOD + "true",
+        "false && (\n" + GOOD + ")\ntrue",
+        "write() {\n" + GOOD + "}\ntrue",
+        "function write {\n" + GOOD + "}\ntrue",
+        "if false; then\n" + GOOD + "fi",
+        "for x in $none; do\n" + GOOD + "done",
+        "case x in y)\n" + GOOD + ";; esac",
+        "test -e $R && exit 0\n" + GOOD,
+        "exit\n" + GOOD,
     ],
 )
 def test_other_shell_text_yields_no_authority(command):
@@ -678,6 +701,12 @@ def test_other_shell_text_yields_no_authority(command):
         ("$ROOT/fixture/AUTHORITY.md", False),
         ("fixture/AUTHORITY.md", False),
         ("$R/../AUTHORITY.md", False),
+        ("$ROOT/wrong/${RUN}/AUTHORITY.md", False),
+        ("$ROOT/codex/${RUN}/AUTHORITY.md", True),
+        ("$ROOT/codex/run-$DAY-$N/AUTHORITY.md", True),
+        ("$ROOT/codex/other-$DAY/AUTHORITY.md", False),
+        ("${X%/*}/codex/$RUN/AUTHORITY.md", True),
+        (f"$A/{RUN}/codex/$B/AUTHORITY.md", False),
     ],
 )
 def test_a_heredoc_target_fits_a_path_only_by_its_literal_parts(target, fits):

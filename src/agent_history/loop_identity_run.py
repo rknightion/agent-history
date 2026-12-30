@@ -175,6 +175,13 @@ _CAT_HEREDOC = re.compile(
 )
 
 
+# After one of these, later text may never run although the call succeeds.
+_BRANCH = re.compile(
+    r"\s*(?:(?:if|then|elif|else|while|until|for|select|do|case|function|return|exec|[{])(?!\S)"
+    r"|exit(?!\S)(?!\s+0*[1-9][0-9]*\s*$))"
+)
+
+
 @dataclass(frozen=True)
 class AuthorityHeredoc:
     target: str  # as written, quotes removed: a variable in it is never expanded
@@ -187,14 +194,24 @@ def _heredoc_files(command: str) -> list[tuple[str, str | None]]:
     """(target, literal body) of each `cat > target <<'X'`; the body is None for an unquoted delimiter.
 
     A linear scan that skips quotes, comments, substitutions and heredoc bodies, so a command quoted
-    inside any of them is never taken for one that ran. A shape it cannot follow yields nothing.
+    inside any of them is never taken for one that ran. A shape it cannot follow yields nothing. A
+    command after `&&` or `||`, or anywhere after a group, a function, a branch, a loop or an exit that
+    can succeed, may not have run and is left out.
     """
     if "\x00" in command:
         return []
     commands: list[str] = []
     bodies: list[str | None] = []
     waiting: list[tuple[str, bool, bool]] = []
-    current, i = "", 0
+    current, i, conditional, branched = "", 0, False, False
+
+    def close() -> None:
+        nonlocal current, branched
+        branched = branched or bool(_BRANCH.match(current))
+        if not (conditional or branched):
+            commands.append(current)
+        current = ""
+
     while i < len(command):
         char = command[i]
         if char in "'\"" or command.startswith("$(", i):
@@ -238,18 +255,33 @@ def _heredoc_files(command: str) -> list[tuple[str, str | None]]:
                     lines.append(line + "\n")
                 bodies.append("".join(lines) if quoted else None)
             waiting = []
-            commands.append(current)
-            current = ""
-        elif char in ";|&()":
-            commands.append(current)
-            current = ""
+            goes_on = conditional and not current.strip()  # the line ended in an operator
+            close()
+            conditional = goes_on
+        elif command.startswith(("&&", "||"), i):
+            close()
+            conditional = True
+            i += 2
+        elif char == "&" and (current.endswith(">") or command.startswith("&>", i)):
+            current += char  # a redirection
+            i += 1
+        elif char in ";|&":
+            close()
+            conditional = conditional and char == "|"
+            i += 2 if command.startswith("|&", i) else 1
+        elif char in "()":
+            # Only a plain subshell surely runs: not a function, a pattern or one behind an operator.
+            opens = char == "("
+            branched = branched or (opens and (conditional or bool(current.strip())))
+            close()
+            conditional = False
             i += 1
         else:
             current += char
             i += 1
     if waiting:
         return []
-    commands.append(current)
+    close()
     return [
         (re.sub("[\"']", "", match[1] or match[4]), bodies[int(match[2] or match[3])])
         for text in commands
@@ -287,20 +319,26 @@ def authority_heredoc(tool: str, raw: str | None) -> AuthorityHeredoc | None:
 def heredoc_names(target: str, authority: str) -> bool:
     """Whether a heredoc's target, as written, can be this exact path.
 
-    The literal parts before and after its variables must fit. A variable itself is not evidence.
+    Every literal part must appear in order. A variable may stand for any text, so it is no evidence.
     """
-    parts, path = [p for p in target.split("/") if p not in ("", ".")], authority.split("/")[1:]
-    if ".." in parts:
+    literal = re.sub(r"\$(?:\w+|\{[^{}]*\}|\([^()]*\))|^~[^/]*", "\x00", target)
+    literal = re.sub(r"/(?:\.?/)+", "/", literal.removeprefix("./"))
+    if "$" in literal or ".." in literal.split("/"):
         return False
-    unknown = [n for n, part in enumerate(parts) if "$" in part or (n == 0 and part[0] == "~")]
-    if not unknown:
-        return parts == path if target.startswith("/") else path[-len(parts) :] == parts
-    before, after = parts[: unknown[0]], parts[unknown[-1] + 1 :]
-    return (
-        len(before) + len(after) <= len(path)
-        and path[-len(after) :] == after
-        and (not target.startswith("/") or path[: len(before)] == before)
-    )
+    if not literal.startswith(("/", "\x00")):
+        literal = "\x00/" + literal
+    first, *rest = literal.split("\x00")
+    if not rest:
+        return literal == authority
+    last = rest.pop()
+    if not authority.startswith(first) or not authority.endswith(last):
+        return False
+    position, end = len(first), len(authority) - len(last)
+    for part in rest:
+        if (found := authority.find(part, position, max(end, 0))) < 0:
+            return False
+        position = found + len(part)
+    return position <= end
 
 
 def authority_body(tool: str, raw: str | None, target: str, cwd: str | None) -> str | None:
