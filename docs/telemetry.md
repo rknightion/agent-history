@@ -155,6 +155,8 @@ These describe the latest run, not lifetime totals.
 - `agent_efficiency_malformed_records_total` counts complete transcript records the parser could not read. It is zero until one is seen and carries no record content.
 - Gauges such as `agent_efficiency_rate_limit_used_percent`, `agent_efficiency_context_fill_ratio`, `agent_efficiency_active_threads` and `agent_efficiency_roots_without_lanes`.
 
+The `protocol` label on `agent_efficiency_root_llm_calls_by_protocol_total` and `agent_efficiency_root_time_seconds_by_protocol_total` includes `v5.6`. The collector uses the declared protocol of the catalogue run window when available, otherwise the first human prompt. Counts recorded before a protocol was recognised retain their original label.
+
 Which transcripts the efficiency counters read is described in [Supported transcript sources](sources.md#efficiency-classification-by-agent).
 The Codex efficiency counters do not count usage from forwarded `raw_response_completed` events, even though the [catalogue can record it](sources.md#codex-cli). A reviewer's own token usage record can contribute when its transcript is read.
 
