@@ -23,6 +23,8 @@ Put the global options before the command: `--format aligned|csv|json|expanded`,
 
 With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. Notices go to standard error.
 
+After upgrading, update scripts that consume separate `loop` or `rules` JSON outputs to read these object properties. For `sql` with several queries, read the array of result arrays described under [Run SQL](#run-sql).
+
 ```sh
 agent-history --format csv search "flaky test" --mode bm25 --since 7d
 ```

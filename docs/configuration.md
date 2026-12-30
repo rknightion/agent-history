@@ -17,7 +17,9 @@ agent-history reads one TOML file. It looks in this order and uses the first tha
 3. `$XDG_CONFIG_HOME/agent-history/config.toml` when `XDG_CONFIG_HOME` is set.
 4. `~/.config/agent-history/config.toml`.
 
-A path supplied by `--config` or a non-empty `AGENT_HISTORY_CONFIG` must name a readable file. If neither is supplied, the default file is optional. To select built-in defaults explicitly, point `--config` at an empty file.
+A path supplied by `--config` or a non-empty `AGENT_HISTORY_CONFIG` must name a readable file. If neither is supplied, a missing default file uses built-in defaults; an existing default file must be readable. To select built-in defaults explicitly, point `--config` at an empty file.
+
+When upgrading, replace any explicitly configured missing path with a readable TOML file, or unset it to use the optional default path. Otherwise one-shot commands fail and periodic workers retry without running their pass.
 
 Every key is optional. Without a file, the indexer reads the three default agent homes listed under [Sources](#sources). A configuration error makes a one-shot command exit with status 2 and print `agent-history: config: <reason>`. Unknown keys are errors at the top level and in `[collector]`, `[enrich]`, `[efficiency]`, `[litellm]`, `[exporter]` and `[classification]`. A periodic worker reports `<command> failed (config: <key>); retrying` and tries again on the next pass. The line names the key at fault, never its value or a path.
 
