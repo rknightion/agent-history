@@ -353,6 +353,20 @@ def test_periodic_nested_config_diagnostic_is_suppressed(monkeypatch, tmp_path, 
     )  # Interactive diagnostics stay useful.
 
 
+def test_periodic_explicit_config_required(monkeypatch, tmp_path, capsys):
+    from agent_history import cli, load
+
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "fixture.toml"))
+    monkeypatch.setattr(load, "connect", lambda dsn: pytest.fail("unexpected connection"))
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopWorker()))
+    with pytest.raises(StopWorker):
+        cli.main(["embed", "--every", "1"])
+    assert capsys.readouterr() == (
+        "",
+        "agent-history: embed failed (config: config_file); retrying\n",
+    )
+
+
 def test_periodic_nested_provider_diagnostic_is_suppressed(monkeypatch, tmp_path, capsys):
     from agent_history import cli, load
 
