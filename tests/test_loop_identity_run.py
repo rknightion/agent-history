@@ -642,6 +642,25 @@ def test_a_tab_stripping_heredoc_loses_only_its_leading_tabs():
     assert found is not None and found.body == HEREDOC_BODY
 
 
+def test_v56_authority_heredoc_and_closeout_require_matching_protocol():
+    body = AUTHORITY_BODY.replace("v5", "v5.6")
+    assert authority_targets("Write", write(AUTHORITY, body), CWD) == [(AUTHORITY, "v5.6")]
+    found = authority_heredoc("Bash", heredoc(GOOD.replace("v5.5", "v5.6")))
+    assert found is not None and found.protocol == "v5.6"
+    v56_closeout = closeout_write(
+        "Write",
+        write(CLOSEOUT, CLOSEOUT_BODY.replace("v5", "v5.6")),
+        CLOSEOUT,
+        CWD,
+        AT + timedelta(hours=1),
+        AT + timedelta(hours=1, seconds=1),
+    )
+    assert v56_closeout is not None and v56_closeout.protocol == "v5.6"
+    assert check(writes=[v56_closeout], protocol="v5.6").end == v56_closeout.ended
+    assert check([collected(protocol="v5.5")], protocol="v5.6").end is None
+    assert check([collected(protocol="v5.6")], protocol="v5.5").end is None
+
+
 GOOD = "cat > $R/AUTHORITY.md <<'EOF'\n" + HEREDOC_BODY + "EOF\n"
 
 

@@ -21,7 +21,7 @@ docker compose run --rm indexer efficiency
 
 Put the global options before the command: `--format aligned|csv|json|expanded`, `--config` and `--dsn`.
 
-With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. Notices go to standard error.
+With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. `cache` returns `by_model` and `sessions` arrays in one object. Notices go to standard error.
 
 After upgrading, update scripts that consume separate `loop` or `rules` JSON outputs to read these object properties. For `sql` with several queries, read the array of result arrays described under [Run SQL](#run-sql).
 
@@ -61,6 +61,7 @@ If no query vector can be built, `search` prints `vector search unavailable ... 
 | `commits` | Git commits and pushes made by agents. `--quality` resolves to ground truth, and `--weekly` summarises per repository and week. |
 | `tools` | Tool reliability. |
 | `usage`, `cost` | Daily token usage, and daily priced cost per namespace, agent and model. |
+| `cache` | Weekly cached share of input by harness and model, plus sessions with more than 10 turns and less than 75% reuse (harnesses without cache reporting are left out). |
 | `limits` | Rate-limit forecast per window. |
 | `hooks` | Hook latency per event and name (Claude Code only). |
 | `denials`, `permissions` | User rejections, auto-mode blocks and permission-log prompts, and the denial patterns worth a permission rule. |
@@ -76,11 +77,15 @@ If no query vector can be built, `search` prints `vector search unavailable ... 
 
 Most take `--since` with the `<N>h`, `<N>d` or `<N>w` form, and `--all` or `--ns` to set the namespaces. Run `agent-history <command> --help` for the options of one command. Some of these, such as `unused` and `denials`, read tables that the [collector](operations.md#collectors) fills, so they have less to report until you run it.
 
+`cache` defaults to `--since 7d`. Its weekly rows use UTC weeks. Cached share is cache-read tokens divided by uncached input plus cache-read and both cache-write token counts. Calls without `cache_read` and `<synthetic>` model calls are excluded; compaction calls are included. The low-reuse report counts all turns in each session, while its token totals cover calls in the selected window. The SQL functions also accept an exclusive `until` timestamp.
+
 `rules --similar` compares embedded human and queued prompts with the rule text at each change. It reports the number of matches out of all human and queued prompts, and the rate per 100, for the selected namespaces on each side. Only prompts with embeddings can match, and broad vector searches are approximate and can miss matches. Each side is capped at 5000 matches; a capped count and rate say `at least`, and the rate is rounded down to one decimal place. With no human turns, it prints `no rate`. The window is 14 days on each side by default; set `--days` to change it. An unfinished after window ends at the current time, and the output can show how much of it is covered. The command needs a configured local checkout and query embeddings; see [Privacy and redaction](privacy.md#what-leaves-the-database) for what is sent.
 
 `loop ID` also takes the absolute path of a run's closeout file. `loop ID --spend-by-role` prints the cost table by role, and `loop ID --usage` prints a Markdown usage block. A figure the catalogue does not record prints as `unknown` or `not recorded`, never as 0. The count rules are in [Loop task count precedence](https://github.com/rknightion/agent-history/blob/main/docs/loop-counts.md) and [Completed-loop health observations](https://github.com/rknightion/agent-history/blob/main/docs/loop-health.md), and the definitions are in the [catalogue contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md).
 
 For an execution run, a qualifying closeout ends the run. Without one, a later launch on the same root or exact report path ends it; otherwise the recorded end is the root's last event, not proof of completion. A matching Orca worker can link after that last event, but only before a closeout or replacement launch. The worker must also satisfy the identity and task-evidence rules in the catalogue contract.
+
+Run-folder protocols `v5`, `v5.5` and `v5.6` use matching declarations in `AUTHORITY.md` and `CLOSEOUT.md`. The merge count comes from an explicit total in the closeout, or from the collected census when the closeout has no usable total. The collector accepts `census.json` only when its version is 1 and its digest, run name, reconciled coverage and optional whole-run merge count validate. If that file is absent, it counts distinct merged pull requests in the legacy `census.csv`. Either file must be at most 1048576 bytes. An invalid, unreadable, changing or oversized `census.json` supplies no count and does not fall back to CSV. Conflicting collected counts or another run sharing the folder can also leave the census count unknown.
 
 ## The efficiency classifier
 
@@ -165,6 +170,7 @@ The search and report commands are SQL functions you can call yourself:
 | `ah.session_timeline(...)` | The timeline behind the `session` command and tool. |
 | `ah.why(sha_prefix)`, `ah.who_touched(path_like, lim)` | Commit provenance, and sessions that touched a path. |
 | `ah.recent_loops(repo, lim)`, `ah.active_sessions(minutes)`, `ah.infra_actions(...)` | Loops, running sessions and remote actions. |
+| `ah.weekly_cache_share(since, namespaces, until)`, `ah.low_cache_sessions(since, namespaces, until)` | Weekly cached input share by harness and model, and sessions over 10 turns with under 75% reuse (omitting harnesses without `cache_read`). |
 | `ah.efficiency(namespaces, session_uid, agent_id)`, `ah.efficiency_calls(...)` | The efficiency classifier. |
 
 Some examples:

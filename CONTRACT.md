@@ -1151,7 +1151,7 @@ lifecycle unless independent replacement or qualified state-close evidence still
 end. A v3 closeout does not require a legacy notification receipt. Projection reads retained
 catalogue evidence only, never the indexer's local document paths.
 
-### Run-folder dialect (protocols v5 and v5.5) and declared protocol (migration 053)
+### Run-folder dialect (protocols v5, v5.5 and v5.6) and declared protocol (migration 053)
 
 Migration `053_loop_protocol.sql` adds nullable `ah.loop_run.protocol`, nullable
 `ah.loop_run_metadata.protocol`, the metadata kinds `authority` and `run_closeout`, and nullable
@@ -1174,14 +1174,15 @@ The run-folder dialect has no charter and no launch text. A run folder is
 `n` counting from 1. Its documents are `AUTHORITY.md`, whose first line is
 `# Authority: <repo> run-<YYYYMMDD>-<n>`, and `CLOSEOUT.md`, whose first line is
 `# Closeout: <repo> run-<YYYYMMDD>-<n>`; in both the run name must equal the folder name and the
-declared protocol must be `v5` or `v5.5`. Both documents must declare the same version.
+declared protocol must be `v5`, `v5.5` or `v5.6`. Both documents must declare the same version.
 The collector records them for configured checkouts as kinds
 `authority` and `run_closeout` under the same metadata-only rules as charters and closeouts:
 anchored no-follow descriptors for `codex/`, the run folder and the file, a qualified line 1 or
 NULL, the protocol token, and for a qualified `run_closeout` the `landed_count` and
 `parked_count` of its `## Landed` and `## Parked` headings, counted exactly as for a v3 closeout
 (a `- #<n> <title>` line is one entry). The `run_closeout` row also carries `merged_count` from the
-folder's `census.csv` (see `merged_prs` below). No other file of the folder is read.
+folder's `census.json` receipt (or legacy `census.csv` when `census.json` is absent; see `merged_prs`
+below). No other file of the folder is read.
 
 A run of this dialect is recognised from the root's own transcript, never from a collected file alone.
 Its root is the top-level session whose complete successful structured write (`Write`/`write`,
@@ -1291,9 +1292,14 @@ explicit `## Landed` bullet such as `- 4 pull requests merged.` or `- 4 project 
 from a unique `| Merges |` row's `Whole run` column in a markdown table under `## Measures` (such
 as `| Merges | - | 85 (3.826/h) | 36 (12/h) |`). When both appear they must agree; conflicting or
 malformed values give no total. Without a total from the closeout, `merged_prs` is the collected
-`ah.loop_run_metadata.merged_count` (migration 092): the distinct `(repo, number)` rows with `kind=pr` and
-`github=merged` in the `census.csv` beside the closeout, which the run tooling writes from GitHub. The
-collector reads that file under the same anchored rules, up to 1 MiB, and stores only the integer. A
+`ah.loop_run_metadata.merged_count` (migration 092): when `census.json` sits beside the closeout, its
+`counts.merges` integer after verifying `version == 1`, the canonical `sha256:` digest (over the JSON
+payload excluding `digest` and `generated_at`), `run.name` equal to the folder name,
+`coverage.reconciled` equal to `true` and agreement with `speed.whole.merges` when present; when
+`census.json` is absent, the distinct `(repo, number)` rows with `kind=pr` and `github=merged` in the
+legacy 11-column `census.csv` beside the closeout. A present `census.json` that is unverified,
+unreconciled, malformed, oversized or changing stores NULL and never falls back to `census.csv`. The
+collector reads either file under the same anchored rules, up to 1 MiB, and stores only the integer. A
 missing, malformed, oversized or changing census stores NULL. The count needs a collected closeout in the
 run's window but not a qualified one. Copies that disagree, or another run on the same folder, leave
 `merged_prs` NULL. Task counts and repository activity are independent. Both
@@ -1525,7 +1531,7 @@ they fall in, using that run's declared `protocol`. Outside a window, or when th
 none, it uses the thread's first human prompt. The stalled-root gauges use the same label. Counts
 made before the catalogue knew of the run keep the label they were given.
 For the prompt it recognises v3 inline launches through the same pure target grammar.
-It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5` or `other` and uses `none`
+It labels declared contracts as `v2.0`, `v2.1`, `v4`, `v5`, `v5.5`, `v5.6` or `other` and uses `none`
 when no contract or v3 launch is recognised. Explicit unexpired waits
 and pauses suppress stalled-root observations, not token/call accounting. Expiry or new root
 activity restores the existing stall rules; missing or invalid quiet evidence never suppresses

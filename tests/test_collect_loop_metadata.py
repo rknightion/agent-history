@@ -1,6 +1,7 @@
 """Metadata collection crosses the filesystem and explicit git-origin boundary."""
 
 import hashlib
+import json
 import os
 import subprocess
 
@@ -472,7 +473,7 @@ def test_charter_and_closeout_carry_their_declared_protocol(repo):
     assert (rows["closeout"]["protocol"], rows["closeout"]["landed_count"]) == (None, 1)
 
 
-@pytest.mark.parametrize("protocol", ["v5", "v5.5"])
+@pytest.mark.parametrize("protocol", ["v5", "v5.5", "v5.6"])
 def test_run_folder_documents_are_collected_with_counts_and_protocol(repo, protocol):
     authority = (AUTHORITY_HEADER + f"\n\nprotocol: {protocol}\n\nPrivate scope.\n").encode()
     closeout = (
@@ -702,5 +703,215 @@ def test_a_linked_or_changing_census_counts_nothing(repo, tmp_path, monkeypatch)
 
     monkeypatch.setattr(cm.hashlib, "sha256", raced)
     row, errors = census_rows(repo, None)
+    assert row["merged_count"] is None and row["line1"] == RUN_CLOSEOUT_HEADER
+    assert [e["error"] for e in errors] == ["Changed"]
+
+
+def make_receipt(
+    merges=4,
+    *,
+    run=RUN,
+    version=1,
+    reconciled=True,
+    whole_merges="same",
+    digest="auto",
+    extra=None,
+):
+    payload = {
+        "version": version,
+        "run": {
+            "name": run,
+            "id": "run-secret-id",
+            "prefix": run,
+            "repositories": [{"repo_id": 101, "repo": "sample/project", "aliases": []}],
+        },
+        "times": {
+            "launched_at": "2026-11-23T09:00:00Z",
+            "delivery_end_at": "2026-11-23T10:00:00Z",
+            "final_close_at": "2026-11-23T10:30:00Z",
+            "elapsed_s": 5400,
+            "delivery_elapsed_s": 3600,
+        },
+        "counts": {
+            "merges": merges,
+            "merges_per_hour": 2.667,
+            "delivery_merges_per_hour": 4.0,
+            "pr_opened_here_merged": merges,
+            "pr_inherited_merged": 1,
+            "pr_inherited_total": 1,
+            "pr_unmatched_merged": 1,
+            "pr_unmatched_total": 1,
+            "pr_closed_unmerged": 0,
+            "pr_comparison": 0,
+            "pr_release": 0,
+            "pr_open": 0,
+            "issue_closed": 3,
+            "issue_released": 0,
+            "issue_open": 0,
+        },
+        "speed": {
+            "whole": {
+                "start": "2026-11-23T09:00:00Z",
+                "end": "2026-11-23T10:30:00Z",
+                "delivery_end": "2026-11-23T10:00:00Z",
+                "elapsed_s": 5400,
+                "delivery_elapsed_s": 3600,
+                "merges": merges if whole_merges == "same" else whole_merges,
+                "merges_per_hour": 2.667,
+                "delivery_merges_per_hour": 4.0,
+                "return_samples": 4,
+                "return_to_pr_median_s": 30,
+                "return_to_pr_max_s": 60,
+                "open_to_merge_median_s": 300,
+                "root_gaps": [],
+                "root_gaps_status": "ok",
+                "root_gaps_unknown_intervals": 0,
+                "lanes": 4,
+                "lanes_total": 6,
+                "lanes_by_kind": {"build": 4, "scout": 1, "proof": 1, "resumed": 0, "other": 0},
+                "lanes_per_merge": 1.0,
+                "missed": [],
+            },
+            "busiest": {},
+        },
+        "inherited_prs": [{"repo": "sample/project", "number": 1, "reason": "carried"}],
+        "unmatched_rows": [{"repo": "sample/project", "number": 2, "reason": "unmatched"}],
+        "ci": {"summary": {"merged_prs": merges}, "entries": []},
+        "coverage": {
+            "sessions_source": "sessions.json",
+            "sessions_complete": True,
+            "refill_observations": 2,
+            "activity_events": 10,
+            "github_ci_queried": True,
+            "repo_ids_complete": True,
+            "reconciled": reconciled,
+        },
+        "findings": [] if reconciled is True else ["unmatched state"],
+        "notes": ["private note text"],
+        "missed_causes": [],
+    }
+    if extra:
+        payload.update(extra)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    computed = "sha256:" + hashlib.sha256(canonical).hexdigest()
+    receipt = {**payload, "generated_at": "2026-11-23T10:31:00Z"}
+    if digest == "auto":
+        receipt["digest"] = computed
+    elif digest is not None:
+        receipt["digest"] = digest
+    return (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+CENSUS_BYTES = CENSUS.encode()
+
+
+def receipt_rows(
+    repo, receipt, *, csv_bytes=CENSUS_BYTES, closeout=RUN_CLOSEOUT_HEADER + "\nprotocol: v5.5\n"
+):
+    run_file(repo, RUN, "AUTHORITY.md", (AUTHORITY_HEADER + "\nprotocol: v5.5\n").encode())
+    run_file(repo, RUN, "CLOSEOUT.md", closeout.encode())
+    if csv_bytes is not None:
+        run_file(repo, RUN, "census.csv", csv_bytes)
+    if receipt is not None:
+        run_file(repo, RUN, "census.json", receipt)
+    errors = []
+    rows = {row["kind"]: row for row in cm.metadata(repo, "test-machine", errors)}
+    assert rows["authority"]["merged_count"] is None
+    return rows["run_closeout"], errors
+
+
+@pytest.mark.parametrize("closeout", [RUN_CLOSEOUT_HEADER + "\nprotocol: v5.5\n", "Closed.\n"])
+def test_census_receipt_yields_reconciled_merge_count_and_keeps_legacy_csv_fallback(repo, closeout):
+    # Receipt wins over legacy census.csv (which has 2 merged rows) and leaks no receipt body.
+    row, errors = receipt_rows(repo, make_receipt(4), closeout=closeout)
+    assert (row["merged_count"], errors) == (4, [])
+    assert not any(
+        token in str(value)
+        for value in row.values()
+        for token in ("private note", "run-secret-id", "carried", "unmatched")
+    )
+    assert receipt_rows(repo, make_receipt(0))[0]["merged_count"] == 0
+    # Removing census.json restores the legacy census.csv fallback for old runs.
+    (repo / "codex" / RUN / "census.json").unlink()
+    assert receipt_rows(repo, None)[0]["merged_count"] == 2
+
+
+def _tampered_receipt():
+    raw = json.loads(make_receipt(4).decode("utf-8"))
+    raw["counts"]["merges"] = 99
+    return json.dumps(raw).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        b"",
+        b"{not json",
+        make_receipt(4, version=2),
+        make_receipt(4, version=True),
+        make_receipt(4, reconciled=False),
+        make_receipt(4, reconciled="true"),
+        _tampered_receipt(),
+        make_receipt(4, digest=None),
+        make_receipt(4, digest="sha256:" + "0" * 64),
+        make_receipt(4, run="run-20261124-1"),
+        make_receipt(4, whole_merges=5),
+        make_receipt(-1),
+        make_receipt(True),
+        make_receipt(4.0),
+        make_receipt(2**31),
+        b'{"version": 1, "version": 1}',
+        b'{"version": 1, "counts": {"merges": NaN}}',
+        make_receipt(4) + b"\xff",
+        make_receipt(4, extra={"notes": ["x" * (1024 * 1024)]}),
+    ],
+    ids=[
+        "empty",
+        "syntax",
+        "version_2",
+        "version_bool",
+        "unreconciled",
+        "reconciled_str",
+        "tampered_digest",
+        "missing_digest",
+        "wrong_digest",
+        "wrong_run",
+        "speed_mismatch",
+        "negative",
+        "merges_bool",
+        "merges_float",
+        "int32_overflow",
+        "duplicate_key",
+        "nan_constant",
+        "bad_utf8",
+        "oversized",
+    ],
+)
+def test_unverified_or_malformed_census_receipt_counts_nothing(repo, receipt):
+    # A valid legacy census.csv sits beside census.json; refusal must never fall back to it.
+    row, _ = receipt_rows(repo, receipt, csv_bytes=CENSUS.encode())
+    assert row["merged_count"] is None and row["line1"] == RUN_CLOSEOUT_HEADER
+
+
+def test_linked_or_changing_census_receipt_counts_nothing(repo, tmp_path, monkeypatch):
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(make_receipt(4))
+    (repo / "codex" / RUN).mkdir()
+    link = repo / "codex" / RUN / "census.json"
+    link.symlink_to(outside)
+    row, errors = receipt_rows(repo, None, csv_bytes=CENSUS.encode())
+    assert row["merged_count"] is None and errors
+    link.unlink()
+    run_file(repo, RUN, "census.json", make_receipt(4))
+    replacement = make_receipt(9)
+    original = cm.hashlib.sha256
+
+    def raced(data):
+        if data.startswith(b"{"):
+            link.write_bytes(replacement)
+        return original(data)
+
+    monkeypatch.setattr(cm.hashlib, "sha256", raced)
+    row, errors = receipt_rows(repo, None, csv_bytes=CENSUS.encode())
     assert row["merged_count"] is None and row["line1"] == RUN_CLOSEOUT_HEADER
     assert [e["error"] for e in errors] == ["Changed"]

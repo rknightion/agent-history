@@ -24,7 +24,7 @@ Some data is kept as metadata only:
 - Author emails are compared with your configured `owner_emails` and only the result, `author_is_owner`, is stored.
 - Claude `session-owner` and `curious-sprout` records are counted, but their account and organisation identifiers are not indexed.
 - Permission-log and `REPL` call metadata hold a bounded description of at most 200 characters, with secret-shaped spans redacted, plus validated identifiers. Raw command arguments, `REPL` code and target text are not stored.
-- Loop closeout and charter files contribute hashes, one qualified line, timestamps and a few task counts. The bodies are not stored.
+- Loop closeout and charter files contribute hashes, one qualified line, timestamps and a few task counts. A run-folder census contributes only its merged pull request count. The document and census bodies are not stored.
 
 The collector tables store git subjects, tracker titles, file paths, repository slugs, workflow names and installed-feature names verbatim. Treat them like the transcripts.
 

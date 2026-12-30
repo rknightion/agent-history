@@ -1530,6 +1530,10 @@ def build_parser():
     p = scoped(sub.add_parser("week", help="per day/project summary of the last week"))
     p.add_argument("--since", default="7d")
     p = scoped(
+        sub.add_parser("cache", help="weekly cached share by harness/model and low-reuse sessions")
+    )
+    p.add_argument("--since", default="7d")
+    p = scoped(
         sub.add_parser("digest", help="correction digest: interrupts, rejections, what followed")
     )
     p.add_argument("--since", default="7d")
@@ -1887,6 +1891,24 @@ def execute(args) -> int:
     if args.cmd == "week":
         since = since_sql(args.since) or "now() - interval '7 days'"
         return run(f"SELECT * FROM ah.week({since}, {ns_literal(namespaces(args))});", {}, fmt)
+    if args.cmd == "cache":
+        since = since_sql(args.since) or "now() - interval '7 days'"
+        ns = ns_literal(namespaces(args))
+        by_model = f"SELECT * FROM ah.weekly_cache_share({since}, {ns});"
+        sessions = f"SELECT * FROM ah.low_cache_sessions({since}, {ns});"
+        if fmt == "json":
+            arrays: list[str] = []
+            rc = run(by_model, {}, fmt, json_arrays=arrays) or run(
+                sessions, {}, fmt, json_arrays=arrays
+            )
+            if not rc:
+                print(f'{{"by_model": {arrays[0]}, "sessions": {arrays[1]}}}')
+            return rc
+        rc = run(by_model, {}, fmt)
+        if rc:
+            return rc
+        print("\n-- low cache sessions (>10 turns, <75% reuse) --", file=sys.stderr)
+        return run(sessions, {}, fmt)
     if args.cmd == "digest":
         since = since_sql(args.since) or "now() - interval '7 days'"
         return run(

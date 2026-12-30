@@ -247,7 +247,7 @@ def test_authority_write_starts_a_v5_run_and_its_lanes_return(clean, tmp_path):
     assert clean.execute("SELECT lanes_total, lanes_returned FROM ah.loops").fetchone() == (3, 2)
 
 
-@pytest.mark.parametrize("protocol", ["v5", "v5.5"])
+@pytest.mark.parametrize("protocol", ["v5", "v5.5", "v5.6"])
 def test_closeout_write_finishes_the_run_and_collected_counts_apply(clean, tmp_path, protocol):
     body = CLOSEOUT_BODY.replace("v5", protocol)
     run_root(
