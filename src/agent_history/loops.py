@@ -463,9 +463,10 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
             run_projected = loop_identity_run.projections(conn, also=retracted_uids)
             loop_identity_run.refresh_completion(conn, run_projected)
             executors = _refresh_executor_runs(conn, run_projected)
-            executor_set = set(executors)
+            planner_runs = _refresh_planner_runs(conn, run_projected, set(executors))
+            retagged = set(executors) | set(planner_runs)
             for uid, loop_id, root_id, launch_ts in retracted_survivors:
-                if uid not in executor_set:
+                if uid not in retagged:
                     value = run_projected.get(uid)
                     _tag_tree(
                         conn,
@@ -517,7 +518,7 @@ def refresh_live(conn: psycopg.Connection, previous_loops: Sequence[str] = ()) -
         with telemetry.operation("postpass.loops_progress"):
             lane_returns = _refresh_lane_returns(conn)
             _refresh_progress(
-                conn, list(previous_loops) + executors + detached + retracted_uids + lane_returns
+                conn, list(previous_loops) + executors + planner_runs + detached + retracted_uids + lane_returns
             )
         with telemetry.operation("postpass.loops_state_counts"):
             _refresh_state_counts(conn)
@@ -2048,8 +2049,22 @@ def _tag_runs(conn: psycopg.Connection, root_id: int, root_key: str, root_last: 
         )
     }
     runs = sorted(filtered.items(), key=lambda item: (item[1][2], item[0]))
+    handed_over = (
+        {
+            r[0]
+            for r in conn.execute(
+                "SELECT launch_uid FROM ah.loop_run WHERE launch_uid = ANY(%s) AND root_session_id <> %s",
+                ([f"{root_key}:{entry[0]}" for _, entry in runs], root_id),
+            )
+        }
+        if runs
+        else set()
+    )
     for index, (authority, (io_uid, _io_id, ts, protocol, _tool, _raw)) in enumerate(runs):
-        next_ts = runs[index + 1][1][2] if index + 1 < len(runs) else None
+        next_ts = next(
+            (entry[2] for _, entry in runs[index + 1 :] if f"{root_key}:{entry[0]}" not in handed_over),
+            None,
+        )
         end_ts, evidence = (next_ts, "next_launch") if next_ts is not None else (root_last, "root_last_event")
         row = conn.execute(
             "INSERT INTO ah.loop_run (launch_uid, root_session_id, status, repo_slug, naming, mode, report_path, "
@@ -2225,8 +2240,8 @@ EXECUTOR_CANDIDATES_SQL = """
         WHERE i.session_id IN (SELECT executor_id FROM pairs) AND lower(i.tool_name) IN ('read','read_file')
           AND position(%s in i.input_text) > 0 AND NOT COALESCE(i.input_truncated, false)
     )
-    SELECT l.id, l.goal_path, x.id, x.agent, x.cwd, i.input_text,
-           p.agent, p.cwd, w.tool_name, w.input_text,
+    SELECT l.id, l.goal_path, x.id, x.agent, x.cwd, i.input_text, i.ts,
+           p.id, p.agent, p.cwd, w.id, w.ts, COALESCE(w.call_uid, w.item_uid), w.tool_name, w.input_text,
            EXISTS (SELECT 1 FROM ah.session k
                    WHERE k.root_session_id=p.id AND k.id<>p.id AND k.is_subagent
                      AND k.first_event_at >= l.launch_ts AND k.first_event_at <= x.last_event_at)
@@ -2242,6 +2257,24 @@ EXECUTOR_CANDIDATES_SQL = """
     JOIN ah.tool_io w ON w.session_id=p.id
          AND l.launch_uid=p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || w.io_uid
     ORDER BY l.id, x.first_event_at, x.id, i.ts, i.id
+"""
+
+AUTHORITY_EDITS_SQL = """
+    SELECT CASE WHEN i.kind = 'call' THEN t.ended_at ELSE o.completed_at END AS completed_at,
+           i.kind, COALESCE(i.call_uid, o.call_uid, i.item_uid),
+           i.tool_name, i.input_text, i.output_text,
+           COALESCE(i.input_truncated, false), COALESCE(i.output_truncated, false)
+    FROM ah.tool_io i
+    LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
+    LEFT JOIN ah.tool_op o ON o.agent = i.agent AND o.item_uid = i.item_uid AND o.session_id = i.session_id
+    WHERE i.session_id = %s
+      AND (COALESCE(position('AUTHORITY.md' in i.input_text) > 0, false) OR COALESCE(i.input_truncated, false))
+      AND (i.ts > %s OR (i.ts = %s AND i.id > %s))
+      AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
+      AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
+           (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
+            AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
+    ORDER BY completed_at, i.ts, i.id
 """
 
 
@@ -2264,20 +2297,111 @@ def _read_path(raw: str | None, cwd: str | None) -> str | None:
     return os.path.normpath(path)
 
 
+def _dedup_authority_mutations(
+    mutations: Sequence[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]],
+    read_ts: Any,
+    launch_uid: str | None,
+) -> list[tuple[str, str | None, bool, bool]]:
+    """Keep one representation per underlying mutation completed by `read_ts`, preferring executed ops."""
+    ordered: list[str | int] = []
+    chosen: dict[str | int, tuple[str, str, str | None, bool, bool]] = {}
+    for index, (completed_at, kind, mut_uid, edit_tool, edit_raw, edit_out, in_trunc, out_trunc) in enumerate(
+        mutations
+    ):
+        if completed_at > read_ts:
+            break
+        if _apply_patch_failed(edit_tool, edit_out):
+            continue
+        if launch_uid is not None and mut_uid == launch_uid:
+            continue
+        key: str | int = mut_uid if mut_uid is not None else index
+        candidate = (kind, edit_tool, edit_raw, in_trunc, out_trunc)
+        if key not in chosen:
+            ordered.append(key)
+            chosen[key] = candidate
+            continue
+        prev_kind, _, _, prev_in_trunc, prev_out_trunc = chosen[key]
+        prev_trunc = prev_in_trunc or prev_out_trunc
+        cur_trunc = in_trunc or out_trunc
+        # Prefer a non-truncated record; when equal, prefer the executed FileChange op over the call.
+        if (prev_trunc and not cur_trunc) or (prev_trunc == cur_trunc and kind == "op" and prev_kind != "op"):
+            chosen[key] = candidate
+    return [
+        (edit_tool, edit_raw, in_trunc, out_trunc)
+        for key in ordered
+        for _, edit_tool, edit_raw, in_trunc, out_trunc in (chosen[key],)
+    ]
+
+
+def _effective_authority_body(
+    initial_body: str,
+    mutations: Sequence[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]],
+    authority: str,
+    base: str | None,
+    read_ts: Any,
+    launch_uid: str | None = None,
+) -> str | None:
+    """Reconstruct `AUTHORITY.md` after the planner's completed structured updates up to `read_ts`."""
+    current = initial_body
+    for edit_tool, edit_raw, in_trunc, out_trunc in _dedup_authority_mutations(mutations, read_ts, launch_uid):
+        if in_trunc or out_trunc:
+            if loop_identity_run.truncated_authority_target(
+                edit_tool, edit_raw, authority, base, input_truncated=in_trunc
+            ):
+                return None
+            continue
+        touched, updated = loop_identity_run.apply_authority_edit(current, edit_tool, edit_raw, authority, base)
+        if touched:
+            if updated is None:
+                return None
+            current = updated
+    return current
+
+
 def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
     """Prefer the named executing harness over the writer. Keep the original pi fallback."""
     chosen: dict[int, int] = {}
-    for loop_id, authority, sid, agent, cwd, raw, writer, base, tool, write, busy in conn.execute(
-        EXECUTOR_CANDIDATES_SQL, (loop_identity_run.MODE, roots, roots, "AUTHORITY.md")
-    ).fetchall():
+    edit_cache: dict[tuple[int, int], list[tuple[Any, str, str | None, str, str | None, str | None, bool, bool]]] = {}
+    for (
+        loop_id,
+        authority,
+        sid,
+        agent,
+        cwd,
+        raw,
+        read_ts,
+        planner_id,
+        writer,
+        base,
+        write_io_id,
+        write_ts,
+        write_mut_uid,
+        tool,
+        write,
+        busy,
+    ) in conn.execute(EXECUTOR_CANDIDATES_SQL, (loop_identity_run.MODE, roots, roots, "AUTHORITY.md")).fetchall():
         if loop_id in chosen or _read_path(raw, cwd) != authority:
             continue
-        body = loop_identity_run.authority_body(tool, write, authority, base)
+        initial_body = loop_identity_run.authority_body(tool, write, authority, base)
+        if not initial_body:
+            continue
+        key = (planner_id, write_io_id)
+        if key not in edit_cache:
+            edit_cache[key] = conn.execute(
+                AUTHORITY_EDITS_SQL, (planner_id, write_ts, write_ts, write_io_id)
+            ).fetchall()
+        body = _effective_authority_body(initial_body, edit_cache[key], authority, base, read_ts, write_mut_uid)
         if not body:
             continue
+        init_has_decl, init_declared = _declared_root(initial_body)
         has_decl, declared = _declared_root(body)
+        amended = has_decl != init_has_decl or declared != init_declared
         if has_decl:
             if declared != agent or (writer == agent and busy):
+                continue
+            # A writer that declared itself Root (or left Root unset) and already ran lanes
+            # executed the run; a later Root edit is a mid-run transfer, not a pre-run plan revision.
+            if amended and (not init_has_decl or init_declared == writer) and busy:
                 continue
         elif agent != "pi" or busy:
             continue
@@ -2302,7 +2426,9 @@ def _bind_run_executors(conn: psycopg.Connection, roots: list[int]) -> None:
         conn.execute(
             "UPDATE ah.session SET loop_link_method = 'plan' WHERE id = %s AND loop_run_id = %s", (planner, loop_id)
         )
-        conn.execute("INSERT INTO dirty_now VALUES (%s) ON CONFLICT DO NOTHING", (session_id,))
+        # Re-project both the new root and any earlier run still owned by the planner whose window
+        # was previously bounded by this run's launch_ts.
+        conn.execute("INSERT INTO dirty_now VALUES (%s), (%s) ON CONFLICT DO NOTHING", (session_id, planner))
 
 
 # The operator's launch line for a run: "Run protocol v5.5: read ..., then ... in codex/run-<date>-<n>/."
@@ -2339,6 +2465,35 @@ PREPARED_RUNS_SQL = """
 """
 
 PREPARED_MARKER = "loops_prepared_runs_v1"
+AMENDED_HANDOVER_MARKER = "loops_amended_handover_v1"
+
+
+def _enqueue_amended_handover_roots(conn: psycopg.Connection) -> None:
+    """Revisit retained unhanded-over runs whose writer mutated AUTHORITY.md after launch, once."""
+    if conn.execute("SELECT 1 FROM ah.meta WHERE key = %s", (AMENDED_HANDOVER_MARKER,)).fetchone():
+        return
+    conn.execute(
+        """
+        INSERT INTO dirty_now (session_id)
+        SELECT DISTINCT l.root_session_id
+        FROM ah.loop_run l
+        JOIN ah.session p ON p.id = l.root_session_id
+        WHERE l.mode = 'run' AND l.launch_ts IS NOT NULL AND l.goal_path IS NOT NULL
+          AND starts_with(l.launch_uid, p.agent || '/' || p.session_uid || '/' || p.agent_id || ':')
+          AND EXISTS (
+              SELECT 1 FROM ah.tool_io i
+              WHERE i.session_id = p.id AND i.ts >= l.launch_ts
+                AND l.launch_uid <> p.agent || '/' || p.session_uid || '/' || p.agent_id || ':' || i.io_uid
+                AND (COALESCE(position('AUTHORITY.md' in i.input_text) > 0, false) OR COALESCE(i.input_truncated, false))
+                AND lower(i.tool_name) ~ '(^|[.])(write|write_file|edit|edit_file|multiedit|apply_patch|filechange)$'
+          )
+        ON CONFLICT DO NOTHING
+        """
+    )
+    conn.execute(
+        "INSERT INTO ah.meta (key, value) VALUES (%s, '1') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        (AMENDED_HANDOVER_MARKER,),
+    )
 
 
 def _enqueue_heredoc_roots(conn: psycopg.Connection) -> None:
@@ -2375,6 +2530,7 @@ def enqueue_prepared_roots(conn: psycopg.Connection) -> None:
     The header can be collected after the root's last transcript line, which marks no session. The first
     pass has no marker and covers every session the catalogue holds; later ones read only the last week's.
     """
+    _enqueue_amended_handover_roots(conn)
     _enqueue_heredoc_roots(conn)
     digest = _one_row(
         conn.execute(
@@ -2757,6 +2913,54 @@ def _refresh_executor_runs(conn: psycopg.Connection, projected: dict[str, loop_i
             "WHERE l.id=%s AND (l.end_evidence IS NULL OR l.end_evidence IN ('root_last_event','next_launch'))",
             (end, end, loop),
         )
+        if end is not None:
+            conn.execute(
+                "WITH detached AS (UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL "
+                "WHERE loop_run_id=%s AND loop_link_method IN ('lineage','heuristic') AND first_event_at >= %s "
+                "RETURNING id) DELETE FROM ah.lane WHERE loop_run_id=%s AND session_id IN (SELECT id FROM detached)",
+                (loop, end, loop),
+            )
+        _tag_tree(conn, loop, owner, start, end)
+        changed.append(uid)
+    return changed
+
+
+def _refresh_planner_runs(
+    conn: psycopg.Connection,
+    projected: dict[str, loop_identity_run.RunProjection],
+    excluded: set[str],
+) -> list[str]:
+    """Re-tag a planner's own runs against their updated windows after a handover moves a sibling run."""
+    candidates = [uid for uid in projected if uid not in excluded]
+    if not candidates:
+        return []
+    changed = []
+    for uid, loop, owner, start in conn.execute(
+        """
+        SELECT l.launch_uid, l.id, l.root_session_id, l.launch_ts
+        FROM ah.loop_run l
+        JOIN ah.session x ON l.root_session_id = x.id
+        WHERE l.launch_uid = ANY(%s) AND l.mode = 'run'
+          AND starts_with(l.launch_uid, x.agent || '/' || x.session_uid || '/' || x.agent_id || ':')
+          AND EXISTS (
+              SELECT 1 FROM ah.loop_run h
+              WHERE h.mode = 'run' AND h.root_session_id <> x.id
+                AND starts_with(h.launch_uid, x.agent || '/' || x.session_uid || '/' || x.agent_id || ':')
+          )
+          AND (EXISTS (SELECT 1 FROM dirty_now d JOIN ah.session s ON s.id = d.session_id
+                       WHERE COALESCE(s.root_session_id, s.id) = x.id)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.loop_run_id = l.id
+                          AND s.loop_link_method IN ('lineage', 'heuristic')
+                          AND l.end_evidence IN ('closeout', 'next_launch') AND s.first_event_at >= l.end_ts)
+               OR EXISTS (SELECT 1 FROM ah.session s WHERE s.root_session_id = x.id AND s.id <> x.id
+                          AND s.loop_run_id IS NULL AND s.first_event_at >= l.launch_ts
+                          AND (l.end_evidence = 'root_last_event' OR s.first_event_at < l.end_ts)))
+        ORDER BY l.launch_ts, l.id
+        """,
+        (candidates,),
+    ).fetchall():
+        value = projected[uid]
+        end = value.end or value.following
         if end is not None:
             conn.execute(
                 "WITH detached AS (UPDATE ah.session SET loop_run_id=NULL, loop_link_method=NULL "

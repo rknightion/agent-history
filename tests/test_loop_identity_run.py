@@ -8,6 +8,7 @@ import pytest
 
 from agent_history.loop_identity_run import (
     CloseoutWrite,
+    apply_authority_edit,
     authority_heredoc,
     authority_targets,
     closeout_path,
@@ -15,6 +16,7 @@ from agent_history.loop_identity_run import (
     document,
     heredoc_names,
     project,
+    truncated_authority_target,
 )
 
 AT = datetime(2026, 11, 23, 9, tzinfo=UTC)
@@ -730,3 +732,180 @@ def test_other_shell_text_yields_no_authority(command):
 )
 def test_a_heredoc_target_fits_a_path_only_by_its_literal_parts(target, fits):
     assert heredoc_names(target, AUTHORITY) is fits
+
+
+@pytest.mark.parametrize(
+    ("tool", "raw"),
+    [
+        (
+            "Edit",
+            json.dumps(
+                {"file_path": AUTHORITY, "old_string": "Root: Codex\n", "new_string": "Root: pi\n"}
+            ),
+        ),
+        (
+            "MultiEdit",
+            json.dumps(
+                {
+                    "file_path": AUTHORITY,
+                    "edits": [
+                        {"old_string": "Root: Codex\n", "new_string": "Root: pi\n"},
+                        {"old_string": "Scope.\n", "new_string": "Updated.\n"},
+                    ],
+                }
+            ),
+        ),
+        (
+            "edit",
+            json.dumps(
+                {"path": AUTHORITY, "edits": [{"oldText": "Root: Codex", "newText": "Root: pi"}]}
+            ),
+        ),
+        (
+            "edit_file",
+            json.dumps({"Path": AUTHORITY, "Target": "Root: Codex", "Replacement": "Root: pi"}),
+        ),
+        (
+            "Write",
+            json.dumps(
+                {
+                    "file_path": AUTHORITY,
+                    "content": f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: pi\n\nScope.\n",
+                }
+            ),
+        ),
+        (
+            "apply_patch",
+            (
+                "*** Begin Patch\n"
+                f"*** Update File: {AUTHORITY}\n"
+                "@@\n"
+                " protocol: v5.5\n"
+                "-Root: Codex\n"
+                "+Root: pi\n"
+                "*** End Patch\n"
+            ),
+        ),
+        (
+            "FileChange",
+            json.dumps(
+                {
+                    AUTHORITY: {
+                        "type": "update",
+                        "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: Codex\n+Root: pi\n",
+                    }
+                }
+            ),
+        ),
+    ],
+)
+def test_apply_authority_edit_reconstructs_structured_updates(tool, raw):
+    initial = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nScope.\n"
+    touched, updated = apply_authority_edit(initial, tool, raw, AUTHORITY, CWD)
+    assert touched is True
+    assert updated is not None
+    assert "Root: pi\n" in updated and "Root: Codex" not in updated
+
+
+def test_apply_authority_edit_ignores_other_paths_and_fails_closed():
+    initial = f"# Authority: project {RUN}\nprotocol: v5.5\nRoot: Codex\n\nScope.\n"
+    other = json.dumps(
+        {"file_path": f"{CWD}/codex/{RUN}/PLAN.md", "old_string": "a", "new_string": "b"}
+    )
+    assert apply_authority_edit(initial, "Edit", other, AUTHORITY, CWD) == (False, initial)
+    missing = json.dumps(
+        {"file_path": AUTHORITY, "old_string": "Root: Absent\n", "new_string": "Root: pi\n"}
+    )
+    assert apply_authority_edit(initial, "Edit", missing, AUTHORITY, CWD) == (True, None)
+    delete_patch = f"*** Begin Patch\n*** Delete File: {AUTHORITY}\n*** End Patch\n"
+    assert apply_authority_edit(initial, "apply_patch", delete_patch, AUTHORITY, CWD) == (
+        True,
+        None,
+    )
+    move_onto = json.dumps(
+        {
+            f"{CWD}/codex/{RUN}/DRAFT.md": {
+                "type": "update",
+                "move_path": AUTHORITY,
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert apply_authority_edit(initial, "FileChange", move_onto, AUTHORITY, CWD) == (True, None)
+    rel_move_onto = json.dumps(
+        {
+            "DRAFT.md": {
+                "type": "update",
+                "move_path": "AUTHORITY.md",
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert apply_authority_edit(
+        initial, "FileChange", rel_move_onto, AUTHORITY, f"{CWD}/codex/{RUN}"
+    ) == (True, None)
+    update_and_move_onto = json.dumps(
+        {
+            AUTHORITY: {
+                "type": "update",
+                "unified_diff": "@@ -2,3 +2,3 @@\n protocol: v5.5\n-Root: Codex\n+Root: pi\n",
+            },
+            f"{CWD}/codex/{RUN}/DRAFT.md": {
+                "type": "update",
+                "move_path": AUTHORITY,
+                "unified_diff": "@@ -1 +1 @@\n-a\n+b\n",
+            },
+        }
+    )
+    assert apply_authority_edit(initial, "FileChange", update_and_move_onto, AUTHORITY, CWD) == (
+        True,
+        None,
+    )
+
+
+def test_truncated_authority_target_resolves_relative_paths():
+    run_dir = f"{CWD}/codex/{RUN}"
+    cut_auth = '{"file_path": "AUTHORITY.md", "old_string": "Root: pi", "new_string": "cut'
+    full_auth = json.dumps(
+        {"file_path": "AUTHORITY.md", "old_string": "Root: pi", "new_string": "Root: Codex"}
+    )
+    cut_plan = '{"file_path": "PLAN.md", "old_string": "See AUTHORITY.md", "new_string": "cut'
+    full_plan = json.dumps(
+        {"file_path": "PLAN.md", "old_string": "See AUTHORITY.md", "new_string": "Done"}
+    )
+    assert truncated_authority_target("Edit", cut_auth, AUTHORITY, run_dir, input_truncated=True)
+    assert truncated_authority_target("Edit", full_auth, AUTHORITY, run_dir, input_truncated=False)
+    assert not truncated_authority_target(
+        "Edit", cut_plan, AUTHORITY, run_dir, input_truncated=True
+    )
+    assert not truncated_authority_target(
+        "Edit", full_plan, AUTHORITY, run_dir, input_truncated=False
+    )
+    sibling_dir = f"{CWD}/codex/other"
+    cut_patch = (
+        f'{{"input": "*** Begin Patch\\n*** Update File: ../{RUN}/AUTHORITY.md\\n@@\\n-Root: pi'
+    )
+    assert truncated_authority_target(
+        "apply_patch", cut_patch, AUTHORITY, sibling_dir, input_truncated=True
+    )
+    full_fc_move = json.dumps(
+        {
+            "DRAFT.md": {
+                "type": "update",
+                "move_path": "AUTHORITY.md",
+                "unified_diff": "@@ -1 +1 @@\n-old\n+new\n",
+            }
+        }
+    )
+    assert truncated_authority_target(
+        "FileChange", full_fc_move, AUTHORITY, run_dir, input_truncated=False
+    )
+    cut_fc_move = '{"DRAFT.md": {"type": "update", "move_path": "AUTHORITY.md", "unified_diff": "'
+    assert truncated_authority_target(
+        "FileChange", cut_fc_move, AUTHORITY, run_dir, input_truncated=True
+    )
+    cut_fc_other = '{"PLAN.md": {"type": "update", "move_path": null, "unified_diff": "+See '
+    assert not truncated_authority_target(
+        "FileChange", cut_fc_other, AUTHORITY, CWD, input_truncated=True
+    )
+    assert truncated_authority_target("edit", None, AUTHORITY, CWD, input_truncated=True)

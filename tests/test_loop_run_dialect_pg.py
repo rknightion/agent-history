@@ -32,7 +32,12 @@ CLOSEOUT_BODY = (
     + "\nprotocol: v5\n\n## Landed\n- #11 First\n- #12 Second\n\n## Parked\n- #13 Waits\n\n"
     "## Decisions needed\n\n## Spend by role\n"
 )
-MARKERS = ("loops_identity_v3_projection_v1", "loops_run_projection_v1", loops.LANE_RETURNS_MARKER)
+MARKERS = (
+    "loops_identity_v3_projection_v1",
+    "loops_run_projection_v1",
+    loops.LANE_RETURNS_MARKER,
+    loops.AMENDED_HANDOVER_MARKER,
+)
 
 
 def wipe(db):
