@@ -130,8 +130,9 @@ id into a file, commit message or pull request.
 
 ## CI security audit
 
-`.github/workflows/ci.yml` calls the shared `rknightion/.github/.github/workflows/zizmor.yml`
-reusable, pinned by commit SHA. The caller grants
+Pull requests run enforcing Zizmor with annotations inside `pr-metadata` in
+`.github/workflows/ci.yml`. Pushes and dispatches call the shared
+`rknightion/.github/.github/workflows/zizmor.yml` reusable, pinned by commit SHA, granting
 `security-events: write`, `contents: read` and `actions: read` for its SARIF upload. Code Scanning
 and SARIF upload are available for this public repository without enabling a paid private-repository
 security feature. Keep the pinned reusable and the failing audit gate; do not bypass the audit or
