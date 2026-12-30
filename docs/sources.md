@@ -70,7 +70,7 @@ An `opencode-` namespace is a spool. For each session, in `projects/<encoded-cwd
 
 `<encoded-cwd>` is the session's first directory with every `/` and `.` replaced by `-`. The repository does not include the exporter or plugin that writes these files. See the [OpenCode section of the contract](https://github.com/rknightion/agent-history/blob/main/CONTRACT.md#opencode-native-transcripts) for the record formats.
 
-The parser recognises `session_asset` in schema records and `session_v2.doorbell` without reporting schema drift. It does not read `session_asset` rows or store the `doorbell` value.
+The parser recognises `session_asset`, `tool_blob` and `tool_state` in schema records and `session_v2.doorbell` without reporting schema drift. It does not read the rows of those three tables or store the `doorbell` value.
 
 In native exports, Code Mode `execute` inner calls are stored as separate tool calls. An inner call with status `interrupted` has outcome `interrupted` and is marked as an error. Existing rows are not corrected automatically; a [rebuild](operations.md#rebuild-the-catalogue) re-reads retained transcripts if you need to correct their outcomes.
 

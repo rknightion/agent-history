@@ -630,6 +630,26 @@ def test_opencode_session_asset_table_raises_no_drift(tmp_path):
     assert _drift(store) == []
 
 
+def test_opencode_270_tool_state_tables_raise_no_drift(tmp_path):
+    records = [
+        oc.session(oc.ROOT, oc.T0),
+        oc.envelope(
+            "schema",
+            oc.ROOT,
+            oc.T0 + 1,
+            "schema",
+            tables={
+                **SCHEMA_250,
+                "tool_blob": ["hash", "value"],
+                "tool_state": ["session_id", "model", "epoch_start", "baseline", "changes"],
+            },
+            opencodeVersion="2.7.0",
+        ),
+    ]
+    store = parse(oc.write(tmp_path, oc.ROOT, records))
+    assert _drift(store) == []
+
+
 def test_opencode_session_doorbell_column_raises_no_drift(tmp_path):
     first = oc.session(oc.ROOT, oc.T0)
     first["session"]["doorbell"] = 1
