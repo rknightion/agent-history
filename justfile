@@ -48,10 +48,15 @@ lint:
 typecheck-tools:
     uv run --locked --group dev python scripts/check_python.py ty
 
-# Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them)
+# Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them).
+# Run serially when AGENT_HISTORY_TEST_DSN is set, because database tests truncate shared tables.
 [group('check')]
 test:
-    uv run --locked --group dev python -m pytest -n auto -q
+    #!/usr/bin/env bash
+    set -euo pipefail
+    parallel=(-n auto)
+    if [ -n "${AGENT_HISTORY_TEST_DSN:-}" ]; then parallel=(); fi
+    uv run --locked --group dev python -m pytest ${parallel[@]+"${parallel[@]}"} -q
     python3 -m unittest discover -s bin -p 'test_leak_scan.py'
 
 # One synthetic collection rendered as Prometheus text and decoded OTLP, every mapped family compared
