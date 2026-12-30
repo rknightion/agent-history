@@ -52,5 +52,7 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('gemini-helium-medium', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-12-19 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-helium)'),
     ('gemini-helium-tiered-xhigh', '2000-01-01', 1.50, 0.075, NULL, NULL, 7.50, 'google pricing 2026-12-19 (ai.google.dev/gemini-api/docs/pricing, standard, as gemini-helium)'),
     ('deepseek/deepseek-flash',  '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-14 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash = DeepSeek-V4.1-Flash-1214, off-peak; peak is double)'),
-    ('deepseek-flash',           '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-22 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash, off-peak; peak is double)')
+    ('deepseek-flash',           '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-22 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash, off-peak; peak is double)'),
+    ('deepseek-v4p1-flash-1214', '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'fireworks pricing 2026-12-30 (docs.fireworks.ai/serverless/pricing, Standard; the ultrafast id is the Ultra-fast Preview row)'),
+    ('deepseek-v4p1-flash-1214-ultrafast', '2000-01-01', 0.375, 0.0075, NULL, NULL, 1.50, 'fireworks pricing 2026-12-30 (docs.fireworks.ai/serverless/pricing, Standard; the ultrafast id is the Ultra-fast Preview row)')
 ON CONFLICT (model, effective_from) DO NOTHING;

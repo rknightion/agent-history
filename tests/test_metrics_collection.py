@@ -73,6 +73,8 @@ def test_the_seed_names_the_models_it_prices():
         "claude-opus-5-5-medium",
         "deepseek/deepseek-flash",
         "deepseek-flash",
+        "deepseek-v4p1-flash-1214",
+        "deepseek-v4p1-flash-1214-ultrafast",
         "gpt-6.2-sol",
         "gpt-6.2-sol-fast",
         "gpt-6.2-astra-fast",
