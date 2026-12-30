@@ -1728,7 +1728,16 @@ def _declared_root(body: str) -> tuple[bool, str | None]:
     return True, (_ROOT_ALIASES.get(name, name) if name else None)
 
 
-RUN_WRITES_SQL = """
+# A shell call that is `ok` may still have failed or be running: only a recorded process result proves it.
+# Codex keeps that in the output frame (`run_refusals.CODEX_FRAME`); other harnesses mark a failure.
+SHELL_RAN_SQL = r"""(
+    (i.kind = 'call' AND t.is_error IS NOT TRUE AND t.background IS NOT TRUE AND t.timed_out IS NOT TRUE
+     AND t.interrupted IS NOT TRUE AND t.deadline_hit IS NOT TRUE AND COALESCE(t.exit_code, 0) = 0
+     AND (i.agent <> 'codex' OR t.exit_code = 0 OR COALESCE(i.output_text COLLATE "C" ~
+          '^Chunk ID: [A-Za-z0-9]+\r?\nWall time: [0-9]+([.][0-9]+)? seconds\r?\nProcess exited with code 0\r?\n', false)))
+    OR (i.kind = 'op' AND (i.agent <> 'codex' OR o.exit_code = 0)))"""
+
+RUN_WRITES_SQL = f"""
     SELECT i.id, i.io_uid, i.tool_name, i.input_text, s.cwd, i.ts, i.output_text
     FROM ah.tool_io i JOIN ah.session s ON s.id = i.session_id
     LEFT JOIN ah.tool_call t ON t.agent = i.agent AND t.call_uid = i.call_uid AND t.session_id = i.session_id
@@ -1736,7 +1745,7 @@ RUN_WRITES_SQL = """
     WHERE i.session_id = %s AND position('AUTHORITY.md' in i.input_text) > 0
       AND (lower(i.tool_name) ~ '(^|[.])(write|write_file|apply_patch|filechange)$'
            OR (lower(i.tool_name) ~ '(^|[.])(bash|exec_command|shell|run_command)$'
-               AND position('# Authority: ' in i.input_text) > 0))
+               AND position('# Authority: ' in i.input_text) > 0 AND {SHELL_RAN_SQL}))
       AND NOT COALESCE(i.input_truncated, false) AND NOT COALESCE(i.output_truncated, false)
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
            (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
@@ -2484,7 +2493,7 @@ def _drop_runs(conn: psycopg.Connection, dropped: list[tuple[int, int]]) -> list
 
 
 # Read by the unique (agent, io_uid) index, never by a scan of a transcript.
-HEREDOC_WRITES_SQL = """
+HEREDOC_WRITES_SQL = f"""
     SELECT u.uid, s.id, s.agent, s.cwd, s.last_event_at, i.id, i.tool_name, i.input_text, i.ts,
            COALESCE(t.ended_at, o.completed_at)
     FROM ah.meta h CROSS JOIN LATERAL jsonb_each_text(h.value::jsonb) u(uid, io_uid)
@@ -2499,6 +2508,7 @@ HEREDOC_WRITES_SQL = """
       AND ((i.kind = 'call' AND t.outcome = 'ok' AND t.ended_at IS NOT NULL) OR
            (i.kind = 'op' AND o.status = 'completed' AND o.completed_at IS NOT NULL
             AND o.is_error IS FALSE AND (o.exit_code IS NULL OR o.exit_code = 0)))
+      AND {SHELL_RAN_SQL}
     ORDER BY i.ts, i.id
 """
 
@@ -2572,9 +2582,14 @@ def _heredoc_authority(conn: psycopg.Connection, write: _HeredocWrite) -> str | 
     if len(paths) > 1:
         cwd = PurePosixPath(write.cwd or "")
         paths = [p for p in paths if cwd.is_relative_to(PurePosixPath(p).parent.parent.parent)]
-    if len(paths) != 1 or not _authority_copies_agree(conn, paths[0], write.found.protocol):
+    if len(paths) != 1:
         return None
-    return paths[0]
+    disagrees = conn.execute(
+        "SELECT 1 FROM ah.loop_run_metadata WHERE kind = 'authority' AND path = %s "
+        "AND (line1 IS DISTINCT FROM %s OR protocol IS DISTINCT FROM %s) LIMIT 1",
+        (paths[0], write.found.line1, write.found.protocol),
+    ).fetchone()
+    return None if disagrees else paths[0]
 
 
 def _open_heredoc_runs(conn: psycopg.Connection, roots: list[int]) -> list[int]:

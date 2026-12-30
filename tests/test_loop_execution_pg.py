@@ -836,6 +836,9 @@ REFUSALS = {
     "scratch": "UPDATE ah.tool_io SET input_text=replace(input_text,'$R/A','/tmp/fixture/A') WHERE tool_name='Bash'",
     "failed": "UPDATE ah.tool_call SET outcome='error' WHERE tool_name='Bash'",
     "unfinished": "UPDATE ah.tool_call SET ended_at=NULL WHERE tool_name='Bash'",
+    "nonzero-exit": "UPDATE ah.tool_call SET exit_code=1 WHERE tool_name='Bash'",
+    "background": "UPDATE ah.tool_call SET background=true WHERE tool_name='Bash'",
+    "timed-out": "UPDATE ah.tool_call SET timed_out=true WHERE tool_name='Bash'",
     "truncated-input": "UPDATE ah.tool_io SET input_truncated=true WHERE tool_name='Bash'",
     "truncated-output": "UPDATE ah.tool_io SET output_truncated=true WHERE tool_name='Bash'",
     "subagent": "UPDATE ah.session SET is_subagent=true WHERE session_uid='root'",
@@ -847,7 +850,9 @@ REFUSALS = {
 }
 
 
-@pytest.mark.parametrize("case", [*REFUSALS, "ambiguous", "disagreeing-copy", "already-read"])
+@pytest.mark.parametrize(
+    "case", [*REFUSALS, "ambiguous", "disagreeing-copy", "other-header", "already-read"]
+)
 def test_a_heredoc_without_whole_evidence_starts_no_run(clean, case):
     authority_copy(clean)
     sid = claude_root(clean)[0]
@@ -859,10 +864,45 @@ def test_a_heredoc_without_whole_evidence_starts_no_run(clean, case):
         clean.execute("UPDATE ah.session SET cwd='/tmp/elsewhere' WHERE id=%s", (sid,))
     elif case == "disagreeing-copy":
         authority_copy(clean, machine="machine-b", protocol="v5")
+    elif case == "other-header":
+        authority_copy(clean, machine="machine-b")
+        clean.execute(
+            "UPDATE ah.loop_run_metadata SET line1=%s WHERE machine='machine-b'",
+            (f"# Authority: different-project {HEREDOC_RUN}",),
+        )
     else:
         call(clean, sid, "read-first", "Read", {"file_path": HEREDOC_PATH}, at=after(-1))
     dirty(clean, sid)
     assert runs(clean) == [] and links(clean) == {}
+
+
+CODEX_FRAME = "Chunk ID: ab12\nWall time: 0.1 seconds\n{}Original token count: 3\nOutput:\nok\n"
+
+
+@pytest.mark.parametrize(
+    ("output", "counts"),
+    [
+        (CODEX_FRAME.format("Process exited with code 0\n"), True),
+        (CODEX_FRAME.format("Process exited with code 1\n"), False),
+        (CODEX_FRAME.format("Process running with session ID 7\n"), False),
+        ("ok", False),
+        (None, False),
+    ],
+)
+def test_a_codex_heredoc_counts_only_with_a_recorded_zero_exit(clean, output, counts):
+    authority_copy(clean)
+    sid = claude_root(clean, root="Codex")[0]
+    # The codex parser records a finished function call as ok whatever its process did.
+    for table in ("session", "tool_io", "tool_call"):
+        key = "id" if table == "session" else "session_id"
+        clean.execute(f"UPDATE ah.{table} SET agent='codex' WHERE {key}=%s", (sid,))
+    clean.execute(
+        "UPDATE ah.tool_io SET tool_name='exec_command',output_text=%s,"
+        "input_text=replace(input_text,'\"command\"','\"cmd\"') WHERE session_id=%s AND tool_name='Bash'",
+        (output, sid),
+    )
+    dirty(clean, sid)
+    assert bool(runs(clean)) is counts
 
 
 def test_of_several_matching_copies_the_sessions_own_checkout_counts(clean):
