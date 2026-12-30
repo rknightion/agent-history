@@ -133,7 +133,7 @@ Run `agent-history seed-pricing` after upgrading if you use the optional list pr
 
 | You see | Likely cause and fix |
 | --- | --- |
-| `agent-history: config: <reason>`, exit status 2 | The configuration file has an invalid or unknown key. Fix the key the message names. See [Configuration](configuration.md). |
+| `agent-history: config: <reason>`, exit status 2 | The configuration file cannot be read, is not valid TOML, or has an invalid or unknown key. Check the selected file and fix the reported problem. See [Configuration](configuration.md#the-configuration-file). |
 | `agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)` | `bm25-search`, `efficiency` or `rebuild-check` found no connection string. Set `AGENT_HISTORY_READER_DSN` or `AGENT_HISTORY_DSN`. |
 | `agent-history: configure AGENT_HISTORY_ENV or a reader DSN` | A `psql` reader command has no reader connection. Set `AGENT_HISTORY_READER_DSN` or `reader_dsn`. |
 | `agent-history: psql is required for this command. In the container, use bm25-search or efficiency.` | The `psql` client is missing. Install it where you run the command, or use the direct-connection commands in the container as shown in [Search and SQL](search-and-sql.md#the-reader-commands). |
