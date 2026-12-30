@@ -574,6 +574,181 @@ def test_wrapped_timezone_defaults_to_utc_and_accepts_a_choice(db):
     assert result["london"]["latest_night_session"]["local_time"] == "00:30"
 
 
+@needs_db
+def test_cache_reuse_weekly_and_low_reuse_sessions(db):
+    from datetime import date
+    from decimal import Decimal
+
+    pre_since, pre_until = "2026-12-21T00:00:00+00", "2026-12-23T00:00:00+00"
+    norm_since, norm_until = "2026-12-28T00:00:00+00", "2026-12-30T00:00:00+00"
+    namespaces = [
+        "pi-cache-test",
+        "claude-cache-test",
+        "agy-cache-test",
+        "opencode-cache-test",
+    ]
+    created_sessions: list[int] = []
+
+    def add_session(agent: str, uid: str, namespace: str, ts: str, turns: int) -> int:
+        session_id = db.execute(
+            "INSERT INTO ah.session (agent, session_uid, namespace, is_stub, "
+            "first_event_at, last_event_at, title) "
+            "VALUES (%s, %s, %s, false, %s, %s, %s) RETURNING id",
+            (agent, uid, namespace, ts, ts, uid),
+        ).fetchone()[0]
+        created_sessions.append(session_id)
+        for i in range(turns):
+            db.execute(
+                "INSERT INTO ah.turn (session_id, turn_key, origin, started_at) "
+                "VALUES (%s, %s, 'human', %s)",
+                (session_id, f"t{i}", ts),
+            )
+        return session_id
+
+    def add_call(
+        agent: str,
+        session_id: int,
+        response_id: str,
+        ts: str,
+        model: str,
+        inp: int | None,
+        cache_read: int | None,
+        cw5: int | None = 0,
+        cw1: int | None = 0,
+        stop_reason: str = "stop",
+    ) -> None:
+        db.execute(
+            "INSERT INTO ah.llm_call (agent, response_id, session_id, ts, model, stop_reason, "
+            "input_uncached, cache_read, cache_write_5m, cache_write_1h, output, "
+            "source_id, byte_offset) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 10, 0, 0)",
+            (agent, response_id, session_id, ts, model, stop_reason, inp, cache_read, cw5, cw1),
+        )
+
+    pre_ts = "2026-12-21T12:00:00+00"
+    norm_ts = "2026-12-28T12:00:00+00"
+    try:
+        # Pre-fix period: warm calls plus uncached compaction requests drop reuse well below 75%.
+        pre_fix = add_session("pi", "pre-fix-root", "pi-cache-test", pre_ts, 12)
+        for i in range(11):
+            add_call("pi", pre_fix, f"pre-warm-{i}", pre_ts, "model-a", 1000, 99000)
+        for i in range(19):
+            add_call(
+                "pi",
+                pre_fix,
+                f"pre-compact-{i}",
+                pre_ts,
+                "model-a",
+                200000,
+                0,
+                stop_reason="compaction",
+            )
+        add_call("pi", pre_fix, "pre-synthetic", pre_ts, "<synthetic>", 500000, 0)
+
+        low_edge = add_session("pi", "boundary-low", "pi-cache-test", pre_ts, 11)
+        add_call("pi", low_edge, "edge-low", pre_ts, "model-b", 2501, 7499)
+
+        ok_edge = add_session("pi", "boundary-ok", "pi-cache-test", pre_ts, 11)
+        add_call("pi", ok_edge, "edge-ok", pre_ts, "model-b", 2500, 7500)
+
+        short = add_session("pi", "short-low", "pi-cache-test", pre_ts, 10)
+        add_call("pi", short, "short-1", pre_ts, "model-b", 9000, 1000)
+
+        partial = add_session("pi", "partial-null", "pi-cache-test", pre_ts, 12)
+        for i in range(10):
+            add_call("pi", partial, f"part-warm-{i}", pre_ts, "model-b", 1000, 9000)
+        add_call("pi", partial, "part-missing", pre_ts, "model-b", 50000, None, None, None)
+
+        cw_low = add_session("claude", "cache-write-low", "claude-cache-test", pre_ts, 12)
+        add_call("claude", cw_low, "cw-1", pre_ts, "model-c", 1000, 7000, 1000, 1000)
+
+        agy_low = add_session("antigravity", "cache-write-null", "agy-cache-test", pre_ts, 12)
+        add_call("antigravity", agy_low, "agy-1", pre_ts, "model-e", 4000, 6000, None, None)
+
+        nocache = add_session("opencode", "no-cache-long", "opencode-cache-test", pre_ts, 15)
+        add_call("opencode", nocache, "nc-1", pre_ts, "model-d", 50000, None, None, None)
+
+        # Normal week: high cache reuse and a harness without cache reporting raise nothing.
+        norm_ok = add_session("pi", "normal-root", "pi-cache-test", norm_ts, 15)
+        add_call("pi", norm_ok, "norm-1", norm_ts, "model-a", 10000, 90000)
+
+        norm_nc = add_session("opencode", "normal-nocache", "opencode-cache-test", norm_ts, 15)
+        add_call("opencode", norm_nc, "norm-nc-1", norm_ts, "model-d", 50000, None, None, None)
+        db.commit()
+
+        pre_sessions = rows(
+            db,
+            "SELECT * FROM ah.low_cache_sessions(%s, %s, %s)",
+            (pre_since, namespaces, pre_until),
+        )
+        assert [
+            (r["session_uid"], r["turns"], r["cached_share"], r["cache_write"])
+            for r in pre_sessions
+        ] == [
+            ("pre-fix-root", 12, Decimal("0.2222"), 0),
+            ("cache-write-null", 12, Decimal("0.6000"), None),
+            ("cache-write-low", 12, Decimal("0.7000"), 2000),
+            ("boundary-low", 11, Decimal("0.7499"), 0),
+        ]
+
+        pre_weekly = rows(
+            db,
+            "SELECT * FROM ah.weekly_cache_share(%s, %s, %s)",
+            (pre_since, namespaces, pre_until),
+        )
+        assert [
+            (
+                r["week"],
+                r["agent"],
+                r["model"],
+                r["llm_calls"],
+                r["sessions"],
+                r["cache_write"],
+                r["cached_share"],
+            )
+            for r in pre_weekly
+        ] == [
+            (date(2026, 12, 21), "pi", "model-a", 30, 1, 0, Decimal("0.2222")),
+            (date(2026, 12, 21), "antigravity", "model-e", 1, 1, None, Decimal("0.6000")),
+            (date(2026, 12, 21), "claude", "model-c", 1, 1, 2000, Decimal("0.7000")),
+            (date(2026, 12, 21), "pi", "model-b", 13, 4, 0, Decimal("0.8154")),
+        ]
+
+        scoped = rows(
+            db,
+            "SELECT session_uid FROM ah.low_cache_sessions(%s, %s, %s)",
+            (pre_since, ["pi-cache-test"], pre_until),
+        )
+        assert [r["session_uid"] for r in scoped] == ["pre-fix-root", "boundary-low"]
+
+        norm_sessions = rows(
+            db,
+            "SELECT * FROM ah.low_cache_sessions(%s, %s, %s)",
+            (norm_since, namespaces, norm_until),
+        )
+        assert norm_sessions == []
+
+        norm_weekly = rows(
+            db,
+            "SELECT week, agent, model, cached_share FROM ah.weekly_cache_share(%s, %s, %s)",
+            (norm_since, namespaces, norm_until),
+        )
+        assert norm_weekly == [
+            {
+                "week": date(2026, 12, 28),
+                "agent": "pi",
+                "model": "model-a",
+                "cached_share": Decimal("0.9000"),
+            }
+        ]
+    finally:
+        db.rollback()
+        if created_sessions:
+            db.execute("DELETE FROM ah.llm_call WHERE session_id = ANY(%s)", (created_sessions,))
+            db.execute("DELETE FROM ah.turn WHERE session_id = ANY(%s)", (created_sessions,))
+            db.execute("DELETE FROM ah.session WHERE id = ANY(%s)", (created_sessions,))
+        db.commit()
+
+
 # --- resume command (no database) ----------------------------------------------------------------
 
 
