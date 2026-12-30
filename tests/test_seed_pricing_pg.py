@@ -132,7 +132,7 @@ def run_cli(command, expected, dbname=None):
     # Takes a database name, never a DSN: pytest prints the arguments of a failing frame.
     result = subprocess.run(
         [sys.executable, "-m", "agent_history.cli", "--dsn", writer_dsn(dbname), command],
-        env={**os.environ, "AGENT_HISTORY_CONFIG": "/dev/null/absent"},
+        env={**os.environ, "AGENT_HISTORY_CONFIG": "/dev/null"},
         capture_output=True,
         text=True,
         timeout=60,

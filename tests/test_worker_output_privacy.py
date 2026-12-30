@@ -94,7 +94,7 @@ def test_single_shot_worker_failure_is_one_bounded_line(tmp_path, how):
         [
             *command(how),
             "--config",
-            str(tmp_path / "absent.toml"),
+            "/dev/null",
             "--dsn",
             malformed_dsn(secret),
             "index",
@@ -119,7 +119,7 @@ def test_vocab_connection_failure_is_one_bounded_line(tmp_path, subcommand):
         [
             *command("console"),
             "--config",
-            str(tmp_path / "absent.toml"),
+            "/dev/null",
             "--dsn",
             malformed_dsn(secret),
             "vocab",
@@ -140,7 +140,7 @@ def test_tag_connection_failure_names_only_the_error_type(tmp_path, via):
     # tag is not a worker command: its own handler bounds a connection failure to the error type.
     secret = marker("cred")
     env = environment()
-    argv = [*command("console"), "--config", str(tmp_path / "absent.toml")]
+    argv = [*command("console"), "--config", "/dev/null"]
     if via == "dsn":
         argv += ["--dsn", malformed_dsn(secret)]
     else:
@@ -191,7 +191,7 @@ def test_single_shot_index_rejects_a_source_without_echoing_it(tmp_path):
             [
                 *command("console"),
                 "--config",
-                str(tmp_path / "absent.toml"),
+                "/dev/null",
                 "--dsn",
                 DSN,
                 "index",

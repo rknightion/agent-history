@@ -205,7 +205,7 @@ def test_periodic_index_writes_worker_snapshot(monkeypatch, tmp_path):
     monkeypatch.setattr(load, "refresh", refresh)
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopLoop()))
     with __import__("pytest").raises(StopLoop):
-        cli.main(["--config", str(tmp_path / "missing.toml"), "index", "--every", "1"])
+        cli.main(["--config", "/dev/null", "index", "--every", "1"])
     assert recorded == [
         __import__("pathlib").Path("/var/lib/alloy/textfile-agent-history/agent-history.prom")
     ]

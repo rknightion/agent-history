@@ -79,7 +79,7 @@ def test_periodic_iteration_exception_retries(monkeypatch, tmp_path, option, cap
     monkeypatch.setattr(load, "connect", connect)
     monkeypatch.setattr(cli.time, "sleep", sleep)
     with pytest.raises(StopLoop):
-        cli.main(["--config", str(tmp_path / "missing.toml"), "index", *option])
+        cli.main(["--config", "/dev/null", "index", *option])
     assert len(calls) == 2
     assert sleeps == [1, 1]
     assert "retrying" in capsys.readouterr().err

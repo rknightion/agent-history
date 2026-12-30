@@ -64,7 +64,7 @@ def catalogue():
 def run_init(name):
     result = subprocess.run(
         [sys.executable, "-m", "agent_history.cli", "--dsn", writer_dsn(name), "init"],
-        env={**os.environ, "AGENT_HISTORY_CONFIG": "/dev/null/absent"},
+        env={**os.environ, "AGENT_HISTORY_CONFIG": "/dev/null"},
         capture_output=True,
         text=True,
         timeout=90,

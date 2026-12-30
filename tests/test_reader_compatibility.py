@@ -406,6 +406,7 @@ def test_legacy_provenance_tools_keep_unscoped_default_output(monkeypatch):
 
 def test_summary_and_task_tools_bind_arguments_and_preserve_columns(monkeypatch, tmp_path):
     observed = []
+    (tmp_path / "config.toml").touch()
     monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setattr(mcp_server, "_ns", lambda *a: (["claude-lab"], "lab"))
     monkeypatch.setattr(mcp_server, "query_vector", lambda *a, **kw: None)
