@@ -48,10 +48,15 @@ lint:
 typecheck-tools:
     uv run --locked --group dev python scripts/check_python.py ty
 
-# Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them)
+# Unit tests (database tests skip without AGENT_HISTORY_TEST_DSN; `just ci` runs them).
+# Run serially when AGENT_HISTORY_TEST_DSN is set, because database tests truncate shared tables.
 [group('check')]
 test:
-    uv run --locked --group dev python -m pytest -q
+    #!/usr/bin/env bash
+    set -euo pipefail
+    parallel=(-n auto)
+    if [ -n "${AGENT_HISTORY_TEST_DSN:-}" ]; then parallel=(); fi
+    uv run --locked --group dev python -m pytest ${parallel[@]+"${parallel[@]}"} -q
     python3 -m unittest discover -s bin -p 'test_leak_scan.py'
 
 # One synthetic collection rendered as Prometheus text and decoded OTLP, every mapped family compared
@@ -72,7 +77,12 @@ ci: check pg-test alerts-test
 # run time), so CI can give each shard its own container. See tests/sharding.py.
 [group('check')]
 [positional-arguments]
-pg-test shard="": typecheck-tools
+pg-test shard="": typecheck-tools (_pg-test shard)
+
+# Run the database shard without typecheck-tools; CI runs the type check once in the required check job.
+[positional-arguments]
+[private]
+_pg-test shard="":
     #!/usr/bin/env bash
     set -euo pipefail
     shard_args=()
