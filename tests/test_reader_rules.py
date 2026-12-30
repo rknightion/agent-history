@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -48,6 +49,42 @@ def calls(monkeypatch):
         reader, "narrow_rule_similarity", lambda *args: seen["similar"].append(args)
     )
     return seen
+
+
+@pytest.mark.parametrize("similar", [False, True])
+def test_json_rules(monkeypatch, capsys, similar):
+    changes = [change(1)] if similar else []
+
+    def psql(cmd, *, input, **options):
+        rows = changes if "subject" in input else [{"effect": 3}]
+        result = json.dumps(rows)
+        if not options.get("stdout") and not options.get("capture_output"):
+            print(result)
+        return subprocess.CompletedProcess(cmd, 0, result)
+
+    def query(sql, variables):
+        if "similar_messages" in sql:
+            return [{"n": "2", "turns": "4", "days": "7"}]
+        return changes
+
+    monkeypatch.setattr(reader, "_psql", psql)
+    monkeypatch.setattr(reader, "query", query)
+    monkeypatch.setattr(reader, "find_local_checkout", lambda slug: Path("checkout"))
+    monkeypatch.setattr(reader, "query_vector", lambda text: "[0]")
+    monkeypatch.setattr(
+        reader.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "rule text", "")
+    )
+    args = ["--similar"] if similar else []
+    assert reader.main(["--format", "json", "rules", "--all", *args]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["changes"] == changes
+    assert result["effects"] == ([{"effect": 3}] if changes else [])
+    if similar:
+        assert result["similar"][0]["sha"] == change(1)["sha"]
+        assert result["similar"][0]["before"]["matches"] == 2
+        assert result["similar"][0]["after"]["turns"] == 4
+    else:
+        assert "similar" not in result
 
 
 def test_database_calls_do_not_grow_with_paths(calls):

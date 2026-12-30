@@ -272,6 +272,57 @@ def test_reader_sql_refuses_leading_backslash_without_starting_psql(monkeypatch,
         assert observed == []
 
 
+def test_json_sql_queries(monkeypatch, capsys):
+    from agent_history import reader
+
+    def psql(cmd, **options):
+        sql = cmd[cmd.index("-c") + 1]
+        assert options["stdin"] == subprocess.DEVNULL
+        assert "SELECT 1 -- note\n)" in sql
+        assert "1 -- note\n;" not in sql
+        rows = ['[{"?column?":1}]']
+        if "SELECT 'a;b'" in sql:
+            assert sql.count("json_agg(") == 2
+            assert "SELECT 'a;b', $tag$;--$tag$\n)" in sql
+            rows.append('[{"value":"a;b"}]')
+        else:
+            assert sql.count("json_agg(") == 1
+        return subprocess.CompletedProcess(cmd, 0, "\0".join(rows) + "\0")
+
+    monkeypatch.setattr(reader, "_psql", psql)
+    for suffix in ("", "\n; -- end", "\n; /* ; */ SELECT 'a;b', $tag$;--$tag$; -- end"):
+        assert reader.main(["--format", "json", "sql", "SELECT 1 -- note" + suffix]) == 0
+        first = [{"?column?": 1}]
+        expected = [first, [{"value": "a;b"}]] if "a;b" in suffix else first
+        assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_json_loop_summary_and_lanes(monkeypatch, capsys):
+    from agent_history import reader
+
+    def psql(cmd, *, input, **options):
+        if "report_path" in input:
+            result = "id\n42\n43\n"
+        elif "v_loop_summary" in input:
+            result = '[{"loop_run_id":42}]'
+        else:
+            assert "loop_lanes" in input
+            result = '[{"lane":"sample"}]'
+        if not options.get("stdout") and not options.get("capture_output"):
+            print(result)
+        return subprocess.CompletedProcess(cmd, 0, result)
+
+    monkeypatch.setattr(reader, "_psql", psql)
+    for value in ("42", "/tmp/sample.md"):
+        assert reader.main(["--format", "json", "loop", value]) == 0
+        output = capsys.readouterr()
+        assert json.loads(output.out) == {
+            "summary": [{"loop_run_id": 42}],
+            "lanes": [{"lane": "sample"}],
+        }
+        assert ("2 launches" in output.err) == (value != "42")
+
+
 def test_reader_sql_uses_command_mode_and_formats_in_real_psql(capfd, tmp_path):
     import pytest
 
