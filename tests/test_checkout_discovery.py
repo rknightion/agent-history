@@ -13,14 +13,18 @@ from agent_history.metrics import archive, checkout
 
 @pytest.mark.parametrize("provenance", ["missing", "no-file", "no-table", "empty-table"])
 def test_only_actual_file_tables_allow_discovery(tmp_path, monkeypatch, provenance):
-    # HOME is supplied before Python starts by the test runner, before config imports.
-    path = tmp_path / "config.toml"
-    if provenance in ("no-table", "empty-table"):
-        path.write_text("[sources]\n" if provenance == "empty-table" else "[collector]\n")
-    config = load_config(path)
     if provenance == "no-file":
         config = Config(sources={"pi-example": tmp_path / "unproven"})
         config.collector.homes = {str(tmp_path / "also-unproven"): "pi-other"}
+    elif provenance == "missing":
+        monkeypatch.delenv("AGENT_HISTORY_CONFIG", raising=False)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        config = load_config()
+        assert config.path is None
+    else:
+        path = tmp_path / "config.toml"
+        path.write_text("[sources]\n" if provenance == "empty-table" else "[collector]\n")
+        config = load_config(path)
     config.exporter.state_dir = tmp_path / "state"
 
     def refuse(*args, **kwargs):

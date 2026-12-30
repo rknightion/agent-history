@@ -303,21 +303,83 @@ def _psql(cmd: list[str], **options) -> subprocess.CompletedProcess[str]:
         )
 
 
+# Skip quoted tokens and comments when finding PostgreSQL query terminators.
+_SQL_TOKEN = re.compile(
+    r'''\s+|--[^\r\n]*|/\*|;|[eE]'(?:[^'\\]|\\.|'')*'|'(?:[^']|'')*'|"(?:[^"]|"")*"'''
+    r"""|(?P<tag>\$(?:[^\W\d]\w*)?\$).*?(?P=tag)|[^\W\d][\w$]*|.""",
+    re.DOTALL,
+)
+
+
+def _statements(sql: str) -> list[str]:
+    statements = []
+    start = pos = 0
+    has_sql = False
+    while match := _SQL_TOKEN.match(sql, pos):
+        token = match[0]
+        pos = match.end()
+        if token == "/*":
+            depth = 1
+            for marker in re.finditer(r"/\*|\*/", sql[pos:]):
+                depth += 1 if marker[0] == "/*" else -1
+                if not depth:
+                    pos += marker.end()
+                    break
+            else:
+                # Leave an unterminated comment for PostgreSQL to diagnose.
+                has_sql = True
+                break
+        elif token == ";":
+            if has_sql:
+                statements.append(sql[start : pos - 1].strip())
+            start = pos
+            has_sql = False
+        elif not token.isspace() and not token.startswith("--"):
+            has_sql = True
+    if has_sql:
+        statements.append(sql[start:].strip())
+    return statements
+
+
+def _json_query(sql: str) -> str:
+    return f"SELECT coalesce(json_agg(t), '[]'::json) FROM ({sql}\n) t;"
+
+
 def run(
-    sql: str, variables: dict[str, str], fmt: str = "aligned", *, as_command: bool = False
+    sql: str,
+    variables: dict[str, str],
+    fmt: str = "aligned",
+    *,
+    as_command: bool = False,
+    rows: list | None = None,
 ) -> int:
     cmd = [PSQL, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-P", "pager=off"]
     if fmt == "csv":
         cmd.append("--csv")
     elif fmt == "json":
-        sql = f"SELECT coalesce(json_agg(t), '[]'::json) FROM ({sql.rstrip().rstrip(';')}) t;"
         cmd += ["-A", "-t"]
+        if as_command:
+            # Keep one server command and preserve PostgreSQL's JSON numbers verbatim.
+            wrapped = "\n".join(_json_query(statement) for statement in _statements(sql))
+            proc = _psql(
+                [*cmd, "-0", "-c", wrapped], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+            )
+            if not proc.returncode:
+                sets = [part for part in proc.stdout.split("\0") if part.strip()]
+                print(sets[0] if len(sets) == 1 else "[" + ",".join(sets) + "]")
+            return proc.returncode
+        sql = _json_query(sql.rstrip().rstrip(";"))
     elif fmt == "expanded":
         cmd += ["-x"]
     for key, value in variables.items():
         cmd += ["-v", f"{key}={value}"]
     if as_command:
         return _psql([*cmd, "-c", sql], stdin=subprocess.DEVNULL).returncode
+    if rows is not None:
+        proc = _psql(cmd, input=sql, stdout=subprocess.PIPE)
+        if not proc.returncode:
+            rows.extend(json.loads(proc.stdout))
+        return proc.returncode
     return _psql(cmd, input=sql).returncode
 
 
@@ -458,9 +520,16 @@ SIMILAR_CAP = 5000
 
 
 def narrow_rule_similarity(
-    repo_slug: str, path: str, sha: str, committed_at: str, days: int, ns: list[str] | None
+    repo_slug: str,
+    path: str,
+    sha: str,
+    committed_at: str,
+    days: int,
+    ns: list[str] | None,
+    *,
+    records: list | None = None,
 ) -> None:
-    """Prints similar human prompts per 100 human turns before/after a rule change (`rules --similar`)."""
+    """Report similar human prompts per 100 human turns before and after a rule change."""
     checkout = find_local_checkout(repo_slug)
     if checkout is None:
         print(
@@ -493,6 +562,7 @@ def narrow_rule_similarity(
     scope = ns_literal(ns)
     edge = ":'committed_at'::timestamptz"
     sides = []
+    record: dict[str, object] = {"repo_slug": repo_slug, "path": path, "sha": sha}
     covered = float(days)
     for side, lo, hi in (
         ("before", f"{edge} - {window}", edge),
@@ -517,9 +587,19 @@ def narrow_rule_similarity(
             rate = f"{floor}{per_100:.1f} per 100"
         else:
             rate = "no rate"
+        record[side] = {
+            "matches": n,
+            "turns": turns,
+            "days": float(row["days"]),
+            "capped": capped,
+            "per_100": per_100 if turns else None,
+        }
         sides.append(f"{side}={floor}{n} of {turns} human turns ({rate})")
         if side == "after":
             covered = float(row["days"])
+    if records is not None:
+        records.append(record)
+        return
     short = f"  after window covers {covered:g} of {int(days)} days" if covered < days else ""
     print(f"  similar human prompts near {path}@{sha[:12]}: {', '.join(sides)}{short}")
 
@@ -1553,13 +1633,9 @@ def execute(args) -> int:
         )
     if args.cmd == "loop":
         if args.id.isdigit() and not (args.usage or args.spend_by_role):
-            rc = run(
-                f"SELECT * FROM ah.v_loop_summary WHERE loop_run_id = {int(args.id)};",
-                {},
-                "expanded" if fmt == "aligned" else fmt,
-            )
-            return rc or run(f"SELECT * FROM ah.loop_lanes({int(args.id)});", {}, fmt)
-        ids = resolve_loop(args.id)
+            ids = [int(args.id)]
+        else:
+            ids = resolve_loop(args.id)
         if args.usage:
             print(loop_usage(ids), end="")
             return 0
@@ -1567,18 +1643,26 @@ def execute(args) -> int:
             print(loop_spend_by_role(ids), end="")
             return 0
         if len(ids) > 1:
-            print(f"{len(ids)} launches share this closeout; showing them together as one run.")
-        array = loop_id_array(ids)
-        rc = run(
-            f"SELECT * FROM ah.v_loop_summary WHERE loop_run_id = ANY({array}) ORDER BY launch_ts;",
-            {},
-            "expanded" if fmt == "aligned" else fmt,
-        )
-        return rc or run(
-            f"SELECT l.* FROM unnest({array}) AS r(id), ah.loop_lanes(r.id) AS l ORDER BY l.first_event_at;",
-            {},
-            fmt,
-        )
+            print(
+                f"{len(ids)} launches share this closeout; showing them together as one run.",
+                file=sys.stderr if fmt == "json" else sys.stdout,
+            )
+        if args.id.isdigit():
+            summary = f"SELECT * FROM ah.v_loop_summary WHERE loop_run_id = {ids[0]};"
+            lanes = f"SELECT * FROM ah.loop_lanes({ids[0]});"
+        else:
+            array = loop_id_array(ids)
+            summary = f"SELECT * FROM ah.v_loop_summary WHERE loop_run_id = ANY({array}) ORDER BY launch_ts;"
+            lanes = f"SELECT l.* FROM unnest({array}) AS r(id), ah.loop_lanes(r.id) AS l ORDER BY l.first_event_at;"
+        if fmt == "json":
+            document = {"summary": [], "lanes": []}
+            rc = run(summary, {}, fmt, rows=document["summary"]) or run(
+                lanes, {}, fmt, rows=document["lanes"]
+            )
+            if not rc:
+                print(json.dumps(document, ensure_ascii=False))
+            return rc
+        return run(summary, {}, "expanded" if fmt == "aligned" else fmt) or run(lanes, {}, fmt)
     if args.cmd == "outcomes":
         from .outcomes import report
 
@@ -1822,20 +1906,29 @@ def execute(args) -> int:
         path_expr = ":'path_like'" if args.path_like else "NULL"
         path_vars = {"path_like": args.path_like} if args.path_like else {}
         source = policy_changes_sql(path_expr, since_expr, args.default_branch)
-        rc = run(
+        listing = (
             f"SELECT repo_slug, sha, committed_at, subject, author_is_owner, on_default, path, change, "
-            f"insertions, deletions FROM {source} "
-            f"ORDER BY committed_at DESC;",
-            path_vars,
-            fmt,
+            f"insertions, deletions FROM {source} ORDER BY committed_at DESC;"
         )
-        if rc:
-            return rc
-        changed = query(
-            f"SELECT repo_slug, path, sha, committed_at FROM {source} ORDER BY repo_slug, path, committed_at;",
-            path_vars,
-        )
+        document = {"changes": [], "effects": []}
+        if args.similar:
+            document["similar"] = []
+        if fmt == "json":
+            changed = document["changes"]
+            rc = run(listing, path_vars, fmt, rows=changed)
+            if rc:
+                return rc
+        else:
+            rc = run(listing, path_vars, fmt)
+            if rc:
+                return rc
+            changed = query(
+                f"SELECT repo_slug, path, sha, committed_at FROM {source} ORDER BY repo_slug, path, committed_at;",
+                path_vars,
+            )
         if not changed:
+            if fmt == "json":
+                print(json.dumps(document))
             return rc
         if len(changed) >= POLICY_CHANGES_CAP:
             oldest = min(row["committed_at"] for row in changed)
@@ -1846,12 +1939,12 @@ def execute(args) -> int:
             )
         # rule effects (and --similar's similar_messages) are namespace-scoped human-behaviour signals;
         # policy_changes itself is git-commit based and has no namespace to filter on.
-        print("\n-- rule effects --", file=sys.stderr)
-        rc = run(
-            rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch),
-            path_vars,
-            fmt,
-        )
+        effects = rule_effects_sql(path_expr, since_expr, int(args.days), ns, args.default_branch)
+        if fmt == "json":
+            rc = run(effects, path_vars, fmt, rows=document["effects"])
+        else:
+            print("\n-- rule effects --", file=sys.stderr)
+            rc = run(effects, path_vars, fmt)
         if rc:
             return rc
         if args.similar:
@@ -1863,7 +1956,10 @@ def execute(args) -> int:
                     row["committed_at"],
                     int(args.days),
                     ns,
+                    **({"records": document["similar"]} if fmt == "json" else {}),
                 )
+        if fmt == "json":
+            print(json.dumps(document, ensure_ascii=False))
         return 0
     if args.cmd == "permissions":
         since = since_sql(args.since) or "now() - interval '7 days'"

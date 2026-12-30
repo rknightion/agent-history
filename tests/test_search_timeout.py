@@ -37,6 +37,7 @@ def search_db(monkeypatch, tmp_path):
 
 def test_hybrid_timeout_retries_bm25_with_identical_scope(monkeypatch, tmp_path):
     calls = []
+    (tmp_path / "config.toml").touch()
     monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "config.toml"))
 
     def run(sql, params):

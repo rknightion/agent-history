@@ -52,7 +52,7 @@ def cli(*argv):
     # The DSN travels in the environment, never in argv, so a failing assertion cannot print it.
     return subprocess.run(
         [sys.executable, "-m", "agent_history.cli", *argv],
-        env={**os.environ, "AGENT_HISTORY_DSN": DSN, "AGENT_HISTORY_CONFIG": "/dev/null/absent"},
+        env={**os.environ, "AGENT_HISTORY_DSN": DSN, "AGENT_HISTORY_CONFIG": "/dev/null"},
         capture_output=True,
         text=True,
         timeout=60,

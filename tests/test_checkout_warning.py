@@ -174,9 +174,14 @@ def test_observer_storage_failure_does_not_stop_other_collectors(tmp_path, monke
 
 @pytest.mark.parametrize("existing", [True, False])
 def test_implicit_default_sources_are_not_observed(tmp_path, monkeypatch, capsys, existing):
-    path = tmp_path / "config.toml"
+    args = ["--dry-run"]
     if existing:
+        path = tmp_path / "config.toml"
         path.write_text(f'[collector]\nlock_file = "{tmp_path / "lock"}"\n')
+        args.extend(["--config", str(path)])
+    else:
+        monkeypatch.delenv("AGENT_HISTORY_CONFIG", raising=False)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     # The default lock lives under HOME: never contend with a real collector holding it.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(collect_git, "machine_name", lambda: ("example-machine", "example-machine"))
@@ -189,7 +194,7 @@ def test_implicit_default_sources_are_not_observed(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(
         "agent_history.metrics.efficiency.EfficiencyCollector.inventory", refuse_inventory
     )
-    assert collect_git._main(["--dry-run", "--config", str(path)]) == 0
+    assert collect_git._main(args) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["loop_checkout_observation"] == "unavailable"
     assert summary["errors"] == []

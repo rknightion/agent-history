@@ -312,11 +312,11 @@ def test_cli_enrich_dispatch(monkeypatch, capsys, tmp_path):
             pass
 
     monkeypatch.setattr(load, "connect", lambda dsn=None: Conn())
-    absent = ["--config", str(tmp_path / "absent.toml")]
+    defaults = ["--config", "/dev/null"]
     assert "enrich" in cli.PERIODIC and "enrich" in cli.WORKER_COMMANDS
     # Off by default: no pass runs.
     monkeypatch.setattr(enrich, "run", lambda *a, **k: pytest.fail("ran while disabled"))
-    assert cli.main([*absent, "enrich"]) == 2
+    assert cli.main([*defaults, "enrich"]) == 2
     assert "enrich" in capsys.readouterr().err
     calls = {}
     monkeypatch.setattr(
@@ -326,7 +326,7 @@ def test_cli_enrich_dispatch(monkeypatch, capsys, tmp_path):
             calls.setdefault("retag", (topic, summaries)) and {"tags": 0}
         ),
     )
-    assert cli.main([*absent, "enrich", "retag", "--topic", "alpha"]) == 0
+    assert cli.main([*defaults, "enrich", "retag", "--topic", "alpha"]) == 0
     assert calls["retag"] == ("alpha", False)
     monkeypatch.setattr(enrich, "from_config", lambda config: (enrich.Settings(["claude-a"]), None))
     monkeypatch.setattr(
@@ -336,7 +336,7 @@ def test_cli_enrich_dispatch(monkeypatch, capsys, tmp_path):
             calls.setdefault("run", (limit, session)) and enrich.EnrichStats()
         ),
     )
-    assert cli.main([*absent, "enrich", "--once", "--limit", "5", "--session", "s1"]) == 0
+    assert cli.main([*defaults, "enrich", "--once", "--limit", "5", "--session", "s1"]) == 0
     assert calls["run"] == (5, "s1")
     for argv in (
         ["enrich", "--once", "--every", "5"],
@@ -344,7 +344,7 @@ def test_cli_enrich_dispatch(monkeypatch, capsys, tmp_path):
         ["enrich", "--every", "5", "retag"],
     ):
         with pytest.raises(SystemExit):
-            cli.main([*absent, *argv])
+            cli.main([*defaults, *argv])
 
 
 def test_telemetry_is_content_free_genai(monkeypatch, otlp):  # noqa: F811

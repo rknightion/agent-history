@@ -6,6 +6,7 @@
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import IO, ClassVar, cast, override
 
 import pytest
@@ -616,9 +617,7 @@ def test_periodic_indexer_collects_nothing_without_metric_export(tmp_path, monke
     telemetry.setup("agent-history-index")
     try:
         assert (
-            cli._start_collection(
-                SimpleNamespace(config=tmp_path / "absent.toml", dsn=None), tmp_path
-            )
+            cli._start_collection(SimpleNamespace(config=Path("/dev/null"), dsn=None), tmp_path)
             is None
         )
     finally:

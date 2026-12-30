@@ -251,7 +251,7 @@ def test_actual_periodic_cli_malformed_source_exits_without_payload(tmp_path):
             "-m",
             "agent_history.cli",
             "--config",
-            str(tmp_path / "absent.toml"),
+            "/dev/null",
             "--dsn",
             dsn,
             "index",
@@ -286,7 +286,7 @@ def test_periodic_system_exit_is_numeric_and_does_not_retry(
         cli.time, "sleep", lambda seconds: pytest.fail("SystemExit must escape, not retry")
     )
     with pytest.raises(SystemExit) as caught:
-        cli.main(["--config", str(tmp_path / "absent.toml"), "index", "--every", "1"])
+        cli.main(["--config", "/dev/null", "index", "--every", "1"])
     assert caught.value.code == expected
     output = capsys.readouterr()
     assert output.out == output.err == ""
@@ -308,7 +308,7 @@ def test_periodic_other_base_exceptions_escape(monkeypatch, tmp_path, exception)
         cli.time, "sleep", lambda seconds: pytest.fail("BaseException must escape, not retry")
     )
     with pytest.raises(exception):
-        cli.main(["--config", str(tmp_path / "absent.toml"), "index", "--every", "1"])
+        cli.main(["--config", "/dev/null", "index", "--every", "1"])
 
 
 @pytest.mark.parametrize("command", ["index", "embed"])
@@ -327,7 +327,7 @@ def test_periodic_outer_exception_does_not_log_paths(monkeypatch, tmp_path, caps
 
     monkeypatch.setattr(cli.time, "sleep", sleep)
     with pytest.raises(StopWorker):
-        cli.main(["--config", str(tmp_path / "absent.toml"), command, "--every", "0.1"])
+        cli.main(["--config", "/dev/null", command, "--every", "0.1"])
     output = capsys.readouterr()
     assert output.out == ""
     assert output.err == f"agent-history: {command} failed (io); retrying\n" * 2
@@ -353,6 +353,20 @@ def test_periodic_nested_config_diagnostic_is_suppressed(monkeypatch, tmp_path, 
     )  # Interactive diagnostics stay useful.
 
 
+def test_periodic_explicit_config_required(monkeypatch, tmp_path, capsys):
+    from agent_history import cli, load
+
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "fixture.toml"))
+    monkeypatch.setattr(load, "connect", lambda dsn: pytest.fail("unexpected connection"))
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopWorker()))
+    with pytest.raises(StopWorker):
+        cli.main(["embed", "--every", "1"])
+    assert capsys.readouterr() == (
+        "",
+        "agent-history: embed failed (config: config_file); retrying\n",
+    )
+
+
 def test_periodic_nested_provider_diagnostic_is_suppressed(monkeypatch, tmp_path, capsys):
     from agent_history import cli, load
 
@@ -365,9 +379,9 @@ def test_periodic_nested_provider_diagnostic_is_suppressed(monkeypatch, tmp_path
     )  # Only the database connection edge is replaced.
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: (_ for _ in ()).throw(StopWorker()))
     with pytest.raises(StopWorker):
-        cli.main(["--config", str(tmp_path / "absent.toml"), "embed", "--every", "1"])
+        cli.main(["--config", "/dev/null", "embed", "--every", "1"])
     output = capsys.readouterr()
     assert output.out == ""
     assert output.err == "agent-history: embed failed (status); retrying\n"
-    assert cli.main(["--config", str(tmp_path / "absent.toml"), "embed"]) == 2
+    assert cli.main(["--config", "/dev/null", "embed"]) == 2
     assert "embeddings are off" in capsys.readouterr().err

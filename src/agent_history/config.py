@@ -727,14 +727,15 @@ def parse_config(data: dict[str, Any], path: Path | None = None) -> Config:
 
 
 def load_config(path: Path | None = None) -> Config:
+    explicit = path is not None or bool(os.environ.get("AGENT_HISTORY_CONFIG"))
     path = path or config_path()
     try:
         with path.open("rb") as handle:
             data = tomllib.load(handle)
-    except FileNotFoundError, NotADirectoryError:
-        return parse_config({}, None)
     except tomllib.TOMLDecodeError:
         raise ConfigError("the config file is not valid TOML", key="config_file") from None
-    except OSError:
+    except OSError as exc:
+        if not explicit and isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+            return parse_config({}, None)
         raise ConfigError("cannot read the config file", key="config_file") from None
     return parse_config(data, path)

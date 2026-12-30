@@ -21,8 +21,36 @@ def test_defaults_are_the_three_local_homes(monkeypatch, tmp_path):
     assert not config.embedding.enabled and config.dsn is None
 
 
-def test_missing_file_means_defaults(tmp_path):
-    assert load_config(tmp_path / "absent.toml").default_context == "default"
+def test_missing_implicit_config_means_defaults(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_HISTORY_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    config = load_config()
+    assert config.default_context == "default"
+    assert config.path is None
+    assert config.namespaces() == ["claude-local", "codex-local", "pi-local"]
+
+
+@pytest.mark.parametrize("source", ["argument", "environment"])
+def test_explicit_config_required(tmp_path, monkeypatch, capsys, source):
+    from agent_history import cli, mcp_server, reader
+
+    path = tmp_path / "fixture.toml"
+    options = ["--config", str(path)]
+    if source == "environment":
+        path.touch()
+        path = path / "child.toml"
+        monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(path))
+        options = []
+    monkeypatch.setenv("AGENT_HISTORY_READER_DSN", "dbname=synthetic")
+    monkeypatch.setattr(reader, "_psql", lambda *a, **kw: pytest.fail("unexpected query"))
+    assert cli.main([*options, "search", "hello", "--mode", "bm25"]) == 2
+    assert capsys.readouterr() == ("", "agent-history: config: cannot read the config file\n")
+    with pytest.raises(ConfigError) as error:
+        load_config(path if options else None)
+    assert error.value.key == "config_file"
+    if not options:
+        with pytest.raises(mcp_server.ToolError, match="^config: cannot read the config file$"):
+            mcp_server._config()
 
 
 def test_config_file_read_diagnostic(tmp_path, capsys):

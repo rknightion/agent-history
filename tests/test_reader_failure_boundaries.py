@@ -49,7 +49,7 @@ def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch
         cli.main(
             [
                 "--config",
-                str(tmp_path / "absent.toml"),
+                "/dev/null",
                 "index",
                 "--archive-root",
                 str(tmp_path),
@@ -78,7 +78,7 @@ def test_periodic_index_survives_opaque_collection_and_pass_failures(monkeypatch
 
 
 def test_reader_dsn_opaque_parse_failure_exits_before_running_psql(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(tmp_path / "absent.toml"))
+    monkeypatch.setenv("AGENT_HISTORY_CONFIG", "/dev/null")
     monkeypatch.setenv("AGENT_HISTORY_READER_DSN", "synthetic")
     parse = Mock(side_effect=OpaqueFailure("opaque reader payload"))
     monkeypatch.setattr(pq, "Conninfo", SimpleNamespace(parse=parse))

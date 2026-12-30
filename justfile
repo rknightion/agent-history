@@ -145,7 +145,7 @@ _pg-pytest *args:
     AGENT_HISTORY_TEST_DSN="postgresql://ah_writer:${writer}@${base}" \
     AGENT_HISTORY_TEST_READER_DSN="postgresql://ah_reader:${reader}@${base}" \
     AGENT_HISTORY_TEST_ADMIN_DSN="postgresql://postgres:${admin}@${base}" \
-    AGENT_HISTORY_CONFIG=/dev/null/absent \
+    AGENT_HISTORY_CONFIG=/dev/null \
         uv run --locked --group dev python -m pytest -q -rs "$@"
 
 # Check docs/ page kinds and links using the docs-check pin in .github/workflows/ci.yml
