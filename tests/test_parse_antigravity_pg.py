@@ -476,7 +476,7 @@ def test_multiple_drift_issues_on_one_step_line_survive_in_postgres(conn, tmp_pa
             ),
             ag.step(
                 ag.ROOT,
-                2,
+                3,
                 "PLANNER_RESPONSE",
                 "NEW_SOURCE",
                 "PAUSED",

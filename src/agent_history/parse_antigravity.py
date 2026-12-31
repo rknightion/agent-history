@@ -465,7 +465,8 @@ class AntigravityParser:
         self, index: int, step: dict[str, Any], pos: LinePos, captured: datetime | None
     ) -> list[Row]:
         rows: list[Row] = []
-        if index != self.s["max"] + 1:
+        # agy's own transcript can skip a single index, so only two or more missing is drift.
+        if index > self.s["max"] + 2:
             self._issue(rows, pos, "unknown_type", "capture/step_gap")
         self.s["max"] = index
         for name in sorted(set(step) - STEP_FIELDS):

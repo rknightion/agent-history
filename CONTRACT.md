@@ -701,8 +701,9 @@ and `error_code` and `response_id`, which are recognised and not stored) and too
 since: like `RUNNING`, it gives a tool result no outcome. Anything else is a parse issue, once per
 file and value: `unknown_type` (`step/<type>`, `source/<source>`, `status/<status>`, `format/`,
 `record/`, `workspace/`) or `unknown_field` (`step/<field>`, `tool_call/<field>`), and the step
-still fills what rows it can (an unknown step type keeps its content as a `system_reminder`). A gap
-in the step indexes is `unknown_type` `capture/step_gap`, and a `raw_line` record is `unknown_type`
+still fills what rows it can (an unknown step type keeps its content as a `system_reminder`). Two or
+more consecutive missing step indexes are `unknown_type` `capture/step_gap` (agy's own transcript can
+skip a single index, so one missing step is not flagged), and a `raw_line` record is `unknown_type`
 `capture/unkeyed_line`. Every distinct `(kind, detail)` on a line is emitted and stored on that line
 without deferring to a later line.
 
