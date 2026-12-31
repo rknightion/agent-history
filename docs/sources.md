@@ -80,6 +80,8 @@ An `antigravity-` namespace holds one append-only file per conversation: `projec
 
 The parser recognises the step fields `error_code` and `response_id` without recording a parse issue, but does not store their values.
 
+An Antigravity transcript can skip one step index without a parse issue. Two or more consecutive missing indexes produce an `unknown_type` issue with detail `capture/step_gap`, at most once per file. Existing gap issues are not automatically recalculated on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh them.
+
 ## Incremental indexing
 
 `agent-history index` remembers how far it has read each file and parses only the new bytes. Where Antigravity rewrites an earlier step of a conversation, agent-history purges the rows that file owns and parses the whole file again in one transaction. Bytes after the last complete record are left unindexed and show up as lag in `agent_history_lag_bytes`.
