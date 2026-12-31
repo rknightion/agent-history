@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import antigravity_raw as ag
+import pytest
 
 from agent_history import load
 from agent_history.memstore import MemStore, run_file
@@ -298,15 +299,20 @@ def test_step_response_id_is_recognised_and_not_stored(tmp_path):
     assert "synthetic-response-0001" not in repr(store.tables)
 
 
-def test_step_gap_is_reported(tmp_path):
+@pytest.mark.parametrize(
+    ("after_one", "expected"),
+    [(3, []), (4, [("unknown_type", "capture/step_gap")])],
+)
+def test_step_gap_is_reported_from_two_missing_steps(tmp_path, after_one, expected):
+    """agy's own transcript can skip a single index, so only a run of two or more is drift."""
     c = ag.ROOT
     records = [
         ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
         ag.planner(c, 1, [], content="one"),
-        ag.planner(c, 3, [], content="three"),
+        ag.planner(c, after_one, [], content="later"),
     ]
     store = parse(ag.write(tmp_path, c, records))
-    assert issues(store) == [("unknown_type", "capture/step_gap")]
+    assert issues(store) == expected
 
 
 def test_later_line_for_a_step_wins_within_a_file(tmp_path):
@@ -755,7 +761,7 @@ def test_multiple_issues_of_same_kind_on_one_step_line_are_all_emitted(tmp_path)
         ag.step(c, 0, "USER_INPUT", "USER_EXPLICIT", content="<USER_REQUEST>hi</USER_REQUEST>"),
         ag.step(
             c,
-            2,
+            3,
             "PLANNER_RESPONSE",
             "NEW_SOURCE",
             "PAUSED",
