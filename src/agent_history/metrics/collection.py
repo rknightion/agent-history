@@ -31,6 +31,7 @@ _DEFAULT_LABELS = MetricsLabels()
 # Never accept prefixes: a vendor-looking prefix can still contain private text.
 PUBLIC_MODELS = frozenset(
     {
+        "auto",  # Fireworks Nexus Auto, a router with no single list price
         "gpt-6.2-sol",
         "gpt-6.2-sol-fast",
         "gpt-6.2-astra-fast",
