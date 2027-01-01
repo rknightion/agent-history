@@ -88,6 +88,10 @@ def test_known_models_keep_their_public_label(model):
     assert public_model(f"{model}-private") == "other"
 
 
+def test_the_auto_router_keeps_its_public_label():
+    assert public_model("auto") == "auto"
+
+
 @pytest.mark.parametrize(
     "section",
     [None, {}, [], "bad", {"models": "bad"}, {"models": ["example-model", 1]}, {"unexpected": []}],
