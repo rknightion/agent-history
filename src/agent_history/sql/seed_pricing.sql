@@ -54,5 +54,7 @@ INSERT INTO model_pricing (model, effective_from, input_per_mtok, cached_input_p
     ('deepseek/deepseek-flash',  '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-14 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash = DeepSeek-V4.1-Flash-1214, off-peak; peak is double)'),
     ('deepseek-flash',           '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'deepseek pricing 2026-12-22 (api-docs.deepseek.com/quick_start/pricing, deepseek-flash, off-peak; peak is double)'),
     ('deepseek-v4p1-flash-1214', '2000-01-01',  0.15, 0.003,  NULL, NULL,  0.60, 'fireworks pricing 2026-12-30 (docs.fireworks.ai/serverless/pricing, Standard; the ultrafast id is the Ultra-fast Preview row)'),
-    ('deepseek-v4p1-flash-1214-ultrafast', '2000-01-01', 0.375, 0.0075, NULL, NULL, 1.50, 'fireworks pricing 2026-12-30 (docs.fireworks.ai/serverless/pricing, Standard; the ultrafast id is the Ultra-fast Preview row)')
+    ('deepseek-v4p1-flash-1214-ultrafast', '2000-01-01', 0.375, 0.0075, NULL, NULL, 1.50, 'fireworks pricing 2026-12-30 (docs.fireworks.ai/serverless/pricing, Standard; the ultrafast id is the Ultra-fast Preview row)'),
+    ('accounts/fireworks/models/kimi-k3p1-pro', '2000-01-01',  2.00,  0.20,  NULL, NULL, 10.00, 'fireworks pricing 2027-01-01 (docs.fireworks.ai/serverless/pricing, Standard; DeepSeek V4.1 Flash / 1017 rate)'),
+    ('accounts/fireworks/routers/deepseek-flash-latest', '2000-01-01',  0.30, 0.006,  NULL, NULL,  1.20, 'fireworks pricing 2027-01-01 (docs.fireworks.ai/serverless/pricing, Standard; DeepSeek V4.1 Flash / 1017 rate)')
 ON CONFLICT (model, effective_from) DO NOTHING;
