@@ -373,12 +373,6 @@ COMMENT ON VIEW ah.v_manual_tag_cost_daily IS
 -- 15 minutes apart join one active span; it is never more than wall_s. The task counters are
 -- ah.loops' own, NULL when unknown. llm_calls never counts '<synthetic>' rows; synthetic_calls does.
 CREATE OR REPLACE VIEW ah.v_loop_summary AS
--- Resolve pi summary/detail pairs once per statement. Joining the underlying view
--- directly to members can repeat every sibling lookup for each child of a busy root.
--- Membership stays local to each launch so unrelated detail cannot suppress usage.
-WITH lane_detail AS MATERIALIZED (
-    SELECT summary_id, detail_session_id FROM ah.v_pi_lane_usage_detail
-)
 SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_slug, l.campaign_slug, l.loop_number, l.mode,
        l.protocol, l.report_path, l.launch_ts, l.end_ts, l.end_evidence, l.budget_s,
        EXTRACT(EPOCH FROM (l.end_ts - l.launch_ts))::bigint AS wall_s,
@@ -403,10 +397,12 @@ SELECT l.id AS loop_run_id, COALESCE(live.status, l.status) AS status, l.repo_sl
        -- A spawn whose child is not yet linked counts as its own.
        (SELECT count(DISTINCT COALESCE(x.child_session_id::text, 'spawn:' || x.id))
         FROM ah.subagent_spawn x
-        WHERE (x.parent_session_id = l.root_session_id
-               AND x.spawned_at >= l.launch_ts AND x.spawned_at < COALESCE(l.end_ts, 'infinity'))
-           OR x.parent_session_id IN (SELECT s.id FROM ah.session s
-                                      WHERE s.loop_run_id = l.id AND s.id <> l.root_session_id)) AS subagents,
+        -- One array of parents, so that each loop looks its spawns up by index.
+        WHERE x.parent_session_id = ANY (ARRAY(SELECT l.root_session_id UNION ALL
+                                               SELECT s.id FROM ah.session s
+                                               WHERE s.loop_run_id = l.id AND s.id <> l.root_session_id))
+          AND (x.parent_session_id <> l.root_session_id
+               OR (x.spawned_at >= l.launch_ts AND x.spawned_at < COALESCE(l.end_ts, 'infinity')))) AS subagents,
        COALESCE(rw.compactions, 0) + COALESCE(m.compactions, 0) AS compactions,
        COALESCE(rw.commits, 0) + COALESCE(m.commits, 0) AS commits,
        COALESCE(rw.pushes, 0) + COALESCE(m.pushes, 0) AS pushes,
@@ -450,8 +446,13 @@ LEFT JOIN LATERAL (
         FROM members s JOIN ah.llm_call c ON c.session_id = s.id
         WHERE (NOT s.windowed OR (c.ts >= l.launch_ts AND c.ts < COALESCE(l.end_ts, 'infinity')))
           AND (c.pi_lane_run_id IS NULL OR NOT EXISTS (
-              SELECT 1 FROM lane_detail d JOIN members detail ON detail.id = d.detail_session_id
-              WHERE d.summary_id = c.id AND NOT detail.windowed))
+              -- OFFSET 0 looks up each summary by id. Joined from the members instead, the view
+              -- reads every summary of the owner once per lane. Membership stays local to each
+              -- launch so unrelated detail cannot suppress usage.
+              SELECT 1 FROM (SELECT d.detail_session_id FROM ah.v_pi_lane_usage_detail d
+                             WHERE d.summary_id = c.id OFFSET 0) d
+              JOIN members detail ON detail.id = d.detail_session_id
+              WHERE NOT detail.windowed))
         GROUP BY s.id, s.agent, s.windowed, s.namespace, c.model, c.ts::date, c.service_tier
     )
     SELECT sum(llm_calls)::bigint AS llm_calls, sum(synthetic_calls)::bigint AS synthetic_calls,
@@ -600,11 +601,14 @@ RETURNS SETOF ah.v_loop_summary LANGUAGE sql STABLE AS $$
     SELECT * FROM ah.v_loop_summary WHERE loop_run_id = ANY(loop_ids) ORDER BY launch_ts
 $$;
 
--- Most recent loops, optionally for one repo.
+-- Most recent loops, optionally for one repo. The loops are chosen from ah.loop_run first, so the
+-- view computes its aggregates for those loops only.
 CREATE OR REPLACE FUNCTION ah.recent_loops(repo text DEFAULT NULL, lim integer DEFAULT 20)
 RETURNS SETOF ah.v_loop_summary LANGUAGE sql STABLE AS $$
-    SELECT * FROM ah.v_loop_summary WHERE repo IS NULL OR repo_slug = repo
-    ORDER BY launch_ts DESC LIMIT lim
+    SELECT * FROM ah.v_loop_summary
+    WHERE loop_run_id = ANY (ARRAY(SELECT l.id FROM ah.loop_run l WHERE repo IS NULL OR l.repo_slug = repo
+                                   ORDER BY l.launch_ts DESC LIMIT lim))
+    ORDER BY launch_ts DESC
 $$;
 
 CREATE OR REPLACE FUNCTION ah.loop_lanes(loop_id bigint)
