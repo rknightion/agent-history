@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.37.2](https://github.com/rknightion/agent-history/compare/v0.37.1...v0.37.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **cli:** give mcp the --dsn it is given ([#660](https://github.com/rknightion/agent-history/issues/660)) ([afb54bb](https://github.com/rknightion/agent-history/commit/afb54bb1c280243d4060e88e7331ff84de905e1f))
+* **cli:** never read a second config file for the writer DSN ([#647](https://github.com/rknightion/agent-history/issues/647)) ([dcfde72](https://github.com/rknightion/agent-history/commit/dcfde72df42d29a98ffd16645797463db4237c24))
+* **cli:** refuse csv and expanded in the direct readers ([#657](https://github.com/rknightion/agent-history/issues/657)) ([fbefa38](https://github.com/rknightion/agent-history/commit/fbefa38829ba440808d0706e1691c39ffa7bb61c))
+* **cli:** refuse index scope flags that would be dropped ([#655](https://github.com/rknightion/agent-history/issues/655)) ([3dc723b](https://github.com/rknightion/agent-history/commit/3dc723b79b7c962861065c11460988d017d843af))
+* **collect:** report config errors and exit 2 from the standalone collector ([#649](https://github.com/rknightion/agent-history/issues/649)) ([6268754](https://github.com/rknightion/agent-history/commit/6268754c61c184351bc87da5e217161de592a61f))
+* **loader:** resolve pi lineage only for the families of changed sessions ([#659](https://github.com/rknightion/agent-history/issues/659)) ([ce2d6ec](https://github.com/rknightion/agent-history/commit/ce2d6ecdabb89c6298e058feb0ec64288b531a9c))
+* **loops:** keep pi state logs that carry a review verdict ([#653](https://github.com/rknightion/agent-history/issues/653)) ([f507fdd](https://github.com/rknightion/agent-history/commit/f507fdd8eae408e68582da0443a0665084365e4f))
+* **loops:** search unlinked Orca workers only when their evidence changes ([#650](https://github.com/rknightion/agent-history/issues/650)) ([ab00786](https://github.com/rknightion/agent-history/commit/ab007868b5dd989924b96ce7bec990dc7f47b0ce))
+* **mcp:** filter the loops tool by context in SQL ([#656](https://github.com/rknightion/agent-history/issues/656)) ([917bac4](https://github.com/rknightion/agent-history/commit/917bac41fce7a75eb87ac13001ed52a4d6459816))
+* **mcp:** filter the touched and why tools by context in SQL ([#658](https://github.com/rknightion/agent-history/issues/658)) ([e242d64](https://github.com/rknightion/agent-history/commit/e242d64c0bee8c671296ff9787b459c657e4dfe9))
+* **parser:** recognise host-row and review-mode records ([#645](https://github.com/rknightion/agent-history/issues/645)) ([9f90080](https://github.com/rknightion/agent-history/commit/9f90080c1765896a0b1f394116200dfebcfe88d3))
+
+
+### Performance Improvements
+
+* **catalogue:** compute recent loop totals only for the listed loops ([#648](https://github.com/rknightion/agent-history/issues/648)) ([93c10da](https://github.com/rknightion/agent-history/commit/93c10daa807a740a31bb80a596d9529715bfbe0f))
+* **catalogue:** read the stored cost of active sessions ([#651](https://github.com/rknightion/agent-history/issues/651)) ([ba34c5c](https://github.com/rknightion/agent-history/commit/ba34c5ce7c254c03cae547aa5b4600adbbd1e386))
+
+
+### Documentation
+
+* refresh documentation for changes since 9f90080c1765 ([#654](https://github.com/rknightion/agent-history/issues/654)) ([1c2ae96](https://github.com/rknightion/agent-history/commit/1c2ae96b9540a317bc6be9c0b5b7e511c9797611))
+
 ## [0.37.1](https://github.com/rknightion/agent-history/compare/v0.37.0...v0.37.1) (2027-01-02)
 
 
