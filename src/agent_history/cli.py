@@ -393,6 +393,11 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--once and --every are exclusive")
         if args.limit < 1:
             parser.error("--limit must be positive")
+    if args.command == "index":
+        if args.namespace and not args.archive_root:
+            parser.error("--namespace requires --archive-root")
+        if args.source and args.archive_root:
+            parser.error("--source cannot be used with --archive-root")
     if args.command not in workers or getattr(args, "enrich_command", None):
         return _dispatch(args, parser, argv, reader_commands)
     with telemetry.lifecycle("agent-history-" + args.command):
