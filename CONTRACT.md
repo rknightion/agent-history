@@ -1415,7 +1415,9 @@ from calls in a half-open timestamp range. It filters on the indexed `llm_call.t
 UTC grouping.
 
 `ah.v_agent_commit_quality` resolves a commit its sha does not resolve through the same session's
-nearest pull request event at or after it (else the latest before it): the earliest default-branch
+nearest pull request event at or after it (else the latest before it). Lookups do not count: a `view`,
+or an `output_regex` row with no action, which is another `gh` command that printed the URL. A session
+with only lookups leaves the commit unresolved. The match is the earliest default-branch
 `git_commit` of that pull request's repository, at or after the commit, whose subject ends with
 `(#<number>)`, GitHub's squash subject. `resolved_by` is `sha`, `pr_number` or NULL and
 `pr_number` names the pull request used. Every commit squashed into one pull request resolves to
