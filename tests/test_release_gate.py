@@ -160,7 +160,20 @@ def test_release_without_successful_ci_is_held_loudly_until_a_rerun_passes(
     newer = repo.commit("src/a.py", "success")
     assert repo.gate() == ("", newer, True)
     run["conclusion"] = "success"
-    assert repo.gate() == (release, newer, False)
+    assert repo.gate() == (release, "", False)
+
+
+def test_one_run_never_builds_two_images_and_a_follow_up_builds_the_newer(repo: Repo) -> None:
+    repo.published = repo.commit("src/a.py", "success")
+    release = repo.commit("CHANGELOG.md", "success", release=True)
+    newer = repo.commit("src/a.py", "success")
+    # Both builds would upload artifacts of the same name, which one workflow run cannot hold.
+    _, out = repo.run("release-please.yml", "gate")
+    assert (out["release"], out["edge"], out.get("follow_up")) == (release, "", "true")
+    repo.pulls.clear()
+    repo.published = release
+    _, out = repo.run("release-please.yml", "gate")
+    assert (out["release"], out["edge"], out["follow_up"]) == ("", newer, "")
 
 
 def test_running_ci_holds_a_release_that_an_older_commit_would_trigger(repo: Repo) -> None:
