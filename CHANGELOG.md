@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.37.3](https://github.com/rknightion/agent-history/compare/v0.37.2...v0.37.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **catalogue:** credit commits only to pull requests the session worked on ([#663](https://github.com/rknightion/agent-history/issues/663)) ([633c987](https://github.com/rknightion/agent-history/commit/633c98731397f0c4a9040fe627f0699dd536b451))
+* **cli:** report why a periodic worker fails or stops ([#662](https://github.com/rknightion/agent-history/issues/662)) ([b6a58f7](https://github.com/rknightion/agent-history/commit/b6a58f7b39697b5e26af418f8bce73156a9cac8d))
+* **outcomes:** order watch receipts by when their command finished ([#661](https://github.com/rknightion/agent-history/issues/661)) ([c2a1ea5](https://github.com/rknightion/agent-history/commit/c2a1ea508bfcac36dc2c9244806e3b33ffcc51fe))
+
 ## [0.37.2](https://github.com/rknightion/agent-history/compare/v0.37.1...v0.37.2) (2027-01-02)
 
 
