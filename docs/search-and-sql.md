@@ -20,6 +20,7 @@ docker compose run --rm indexer efficiency
 ```
 
 Put the global options before the command: `--format aligned|csv|json|expanded`, `--config` and `--dsn`.
+`bm25-search`, `efficiency` and `tag ls` print tab-separated text (`aligned`) or `json`, and refuse `csv` and `expanded`.
 
 With `--format json`, `loop` returns one object with `summary` and `lanes` arrays. The `--usage` and `--spend-by-role` reports remain Markdown. `rules` returns `changes` and `effects` arrays in one object. `--similar` adds a `similar` array with before and after counts for each change it could compare. `cache` returns `by_model` and `sessions` arrays in one object. Notices go to standard error.
 

@@ -398,6 +398,14 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--namespace requires --archive-root")
         if args.source and args.archive_root:
             parser.error("--source cannot be used with --archive-root")
+    # These print their own rows instead of going through psql, as the other readers do.
+    if args.format in ("csv", "expanded") and (
+        args.command in ("bm25-search", "efficiency")
+        and not args.json
+        or args.command == "tag"
+        and args.tag_command == "ls"
+    ):
+        parser.error("bm25-search, efficiency and tag ls support only --format aligned or json")
     if args.command not in workers or getattr(args, "enrich_command", None):
         return _dispatch(args, parser, argv, reader_commands)
     with telemetry.lifecycle("agent-history-" + args.command):
