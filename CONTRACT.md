@@ -950,7 +950,8 @@ up on a rebuild):
   bookkeeping (unknown `retained_context` subtypes still report `unknown_type`).
   `event_msg/item_completed` for `ContextCompaction` computes `duration_ms` from positive
   `started_at_ms`/`completed_at_ms` and merges `duration_ms` onto the paired `ah.compaction` row
-  (or emits a compaction row if none preceded it). `event_msg/error` and `event_msg/stream_error`
+  (or emits a compaction row if none preceded it). `EnteredReviewMode` and `ExitedReviewMode` items are
+  recognised and counted only. `event_msg/error` and `event_msg/stream_error`
   emit `api_error` and `stream_error` session events with bounded scalar error details;
   `entered_review_mode` and `exited_review_mode` emit `review_mode` (`"enter"`/`"exit"`); and
   `response_item/configuration_update` emits `effort_change` when effort changes (matching

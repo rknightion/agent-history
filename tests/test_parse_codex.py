@@ -1226,6 +1226,26 @@ def test_context_compaction_item_completed_merges_duration_ms(tmp_path, batch_li
         f"{P}:6", "t2", 1750)
 
 
+def test_codex_review_mode_items_are_known_and_not_tool_ops(tmp_path):
+    def item(ordinal, itype):
+        return {"timestamp": "2026-12-01T10:00:02Z", "type": "event_msg", "ordinal": ordinal,
+                "payload": {"type": "item_completed", "thread_id": P, "turn_id": "t1",
+                            "item": {"type": itype, "id": f"item-{ordinal}"}}}
+
+    records = [
+        {"timestamp": "2026-12-01T10:00:00Z", "type": "session_meta", "payload": {"id": P}, "ordinal": 0},
+        {"timestamp": "2026-12-01T10:00:01Z", "type": "event_msg",
+         "payload": {"type": "task_started", "turn_id": "t1"}, "ordinal": 1},
+        item(2, "EnteredReviewMode"),
+        item(3, "ExitedReviewMode"),
+    ]
+    store = load_records(tmp_path, records)
+    assert not store.issues
+    assert not store.rows("tool_op")
+    seen = {r["subtype"] for r in store.rows("record_type_seen")}
+    assert {"item_completed/EnteredReviewMode", "item_completed/ExitedReviewMode"} <= seen
+
+
 def test_codex_error_stream_error_review_mode_and_config_effort_events(tmp_path):
     long_msg = "x" * 500
     records = [
