@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from agent_history.outcomes import report
 
 
@@ -121,6 +123,79 @@ def test_unsupported_raw_status_never_links_a_commit():
             "sessions"
         ][0]
         assert lane["status"] is None and not lane.get("merged")
+
+
+@pytest.mark.parametrize("kind", ["pi_watch", "pi_watch_read"])
+def test_receipt_is_ordered_by_when_its_command_finished(kind):
+    sha, old_head, new_head = "1" * 40, "a" * 40, "b" * 40
+    origin = {"repo": "example/app", "pr": 4, "sha": sha}
+    command = "run-drive sweep"
+
+    def at(second):
+        return f"2026-11-01T08:00:{second:02d}+00:00"
+
+    def shell(second, head, merged):
+        return {
+            "run": "7",
+            "kind": "pi",
+            "at": at(second),
+            "args": json.dumps({"command": command}),
+            "payload": json.dumps({"outcomes": [dict(origin, head=head, merged=merged)]}),
+        }
+
+    def receipt(second, finished, head, merged, **read):
+        body = {
+            "phase": "done",
+            "command": command,
+            "result": {"exit_code": 0, "deadline_hit": False, "signal": None},
+            "last_observed_at": f"2026-11-01T08:00:{finished:02d}.000Z",
+            "tail": [json.dumps({"outcomes": [dict(origin, head=head, merged=merged)]})],
+        }
+        args = {
+            "watch": json.dumps({"command": command}),
+            "read": json.dumps({"path": "/tmp/loop-wait/r/receipts/w1.json", **read}),
+            "id": "w1",
+        }
+        return {
+            "run": "7",
+            "kind": kind,
+            "at": at(second),
+            "args": json.dumps(args),
+            "payload": json.dumps(body),
+        }
+
+    def lane(*events):
+        member = {
+            "run": 7,
+            "sid": 4,
+            "role": "worker",
+            "settings": None,
+            "requests": None,
+            "raw": {"v": 3, "lane": "build", "status": "candidate", "sha": sha},
+        }
+        rows = [{"run": "7", "kind": "session", "payload": json.dumps(member)}, *events]
+
+        def query(_, variables):
+            if variables:
+                return [dict(**t, runs="0") for t in json.loads(variables["targets"])]
+            return rows
+
+        return report("ARRAY[7]", "NULL", query)["sessions"][0]
+
+    # An old receipt read again after a newer result does not replace it.
+    seen = lane(shell(5, new_head, True), receipt(9, 2, old_head, False))
+    assert (seen["head"], seen["merged"]) == (new_head, True)
+    # A watch that started before another result but finished after it is the newer one.
+    seen = lane(shell(5, old_head, False), receipt(9, 8, new_head, True))
+    assert (seen["head"], seen["merged"]) == (new_head, True)
+    if kind == "pi_watch_read":
+        # A partial read does not hide the later full one.
+        seen = lane(
+            shell(1, old_head, False),
+            receipt(6, 4, new_head, True, limit=5),
+            receipt(9, 4, new_head, True),
+        )
+        assert (seen["head"], seen["merged"]) == (new_head, True)
 
 
 def test_watch_framed_and_receipt_drain_outcomes_link_fail_closed():
