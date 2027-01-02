@@ -35,6 +35,7 @@ CLOSEOUT_BODY = (
 MARKERS = (
     "loops_identity_v3_projection_v1",
     "loops_run_projection_v1",
+    "loops_orca_checked_v1",
     loops.LANE_RETURNS_MARKER,
     loops.AMENDED_HANDOVER_MARKER,
 )

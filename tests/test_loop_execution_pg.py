@@ -201,6 +201,84 @@ def test_orca_lanes_search_the_root_output_only_for_workers_that_name_the_run(cl
     assert read <= transcript, f"one worker names the run but {read} of {transcript} rows were read"
 
 
+def unlinked_orca_workers(db, tmp_path):
+    """A settled catalogue: one worker names the run without dispatch evidence, the others name another run."""
+    run_root(tmp_path)
+    refresh(db, tmp_path)
+    loop, root = db.execute("SELECT id,root_session_id FROM ah.loop_run").fetchone()
+    db.execute("UPDATE ah.session SET profile='test' WHERE id=%s", (root,))
+    call(db, root, "noise", "status", {}, output="nothing dispatched")
+    workers = []
+    for n in range(5):
+        task = f"task_{n:08x}"
+        workers.append(session(db, task))
+        folder = RUN if n == 0 else "run-20261004-99"
+        message(
+            db, workers[-1], "human_prompt", f"Your task ID is: {task}\nWork on {folder}/worker."
+        )
+        db.execute(
+            "INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (workers[-1],)
+        )
+    refresh(db)
+    assert db.execute("SELECT count(*) FROM ah.lane").fetchone() == (0,)
+    assert db.execute(
+        "SELECT count(*) FROM ah.session WHERE orca_task_id IS NOT NULL"
+    ).fetchone() == (5,)
+    return loop, root, workers
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["quiet", "unrelated-session"])
+def test_unlinked_orca_workers_are_not_searched_again_when_nothing_relevant_changed(
+    clean, tmp_path, busy
+):
+    unlinked_orca_workers(clean, tmp_path)
+    other = session(clean, "unrelated")
+    message(clean, other, "human_prompt", "Work on something else.")
+    clean.commit()
+    clean.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY)")
+    if busy:
+        clean.execute("INSERT INTO dirty_now VALUES (%s)", (other,))
+    before = {table: rows_read(clean, table) for table in ("message", "tool_io")}
+    loops.refresh_orca_lanes(clean)
+    read = {table: rows_read(clean, table) - count for table, count in before.items()}
+    assert read == {"message": 0, "tool_io": 0}, f"transcript rows read again: {read}"
+
+
+@pytest.mark.parametrize("change", ["root-output", "task-mapping", "worker-prompt", "run-window"])
+def test_an_unlinked_orca_worker_still_links_when_its_evidence_arrives(clean, tmp_path, change):
+    loop, root, workers = unlinked_orca_workers(clean, tmp_path)
+    worker, task = workers[0], "task_00000000"
+    if change == "root-output":
+        call(clean, root, "late", "status", {}, output=task, at=AT + timedelta(minutes=1))
+        dirty(clean, root)
+    elif change == "task-mapping":
+        clean.execute("INSERT INTO ah.orca_task_run VALUES (%s,'run_deadbeef',%s)", (task, root))
+        refresh(clean)
+    elif change == "worker-prompt":
+        worker, task = workers[1], "task_00000001"
+        call(clean, root, "late", "status", {}, output=task, at=AT + timedelta(minutes=1))
+        dirty(clean, root)
+        assert clean.execute("SELECT count(*) FROM ah.lane").fetchone() == (0,)
+        clean.execute(
+            "UPDATE ah.message SET text=%s WHERE session_id=%s",
+            (f"Your task ID is: {task}\nWork on {RUN}/worker.", worker),
+        )
+        dirty(clean, worker)
+    else:
+        # The evidence was there, but the run had ended before this worker started.
+        collect(clean, when=AT)
+        call(clean, root, "late", "status", {}, output=task, at=AT)
+        dirty(clean, root)
+        assert clean.execute("SELECT end_evidence FROM ah.loop_run").fetchone() == ("closeout",)
+        assert clean.execute("SELECT count(*) FROM ah.lane").fetchone() == (0,)
+        clean.execute("UPDATE ah.loop_run_metadata SET file_mtime=%s", (END,))
+        clean.commit()
+        assert load.post_passes(clean)["dirty_sessions"] == 0
+    assert clean.execute("SELECT loop_run_id,session_id,link_method FROM ah.lane").fetchall() == [
+        (loop, worker, "orca")
+    ]
+
+
 @pytest.mark.parametrize("mapped", [False, True], ids=["root-output", "task-mapping"])
 def test_orca_worker_links_after_the_roots_last_event(clean, tmp_path, mapped):
     run_root(tmp_path)
