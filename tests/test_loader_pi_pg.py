@@ -58,8 +58,7 @@ def test_pi_header_family_is_coherent_across_independently_arriving_parents(clea
                   "(SELECT id FROM ah.session WHERE session_uid=%s), spawn_depth=1 "
                   "WHERE session_uid IN (%s,%s)",
                   (fixture.DIRECTORY_ROOT, fixture.DIRECTORY_ROOT, fixture.CHILD, fixture.NESTED_PARENT))
-    clean.execute("DELETE FROM ah.dirty_session")
-    clean.commit()
+    _as_older_indexer(clean)
     assert refresh().files_parsed == 0
     for uid in (fixture.CHILD, fixture.NESTED_PARENT):
         assert family(uid) == (fixture.HEADER_PARENT, None, None, None, None)
@@ -91,6 +90,13 @@ def test_pi_header_family_is_coherent_across_independently_arriving_parents(clea
     assert clean.execute("SELECT agent_type FROM ah.session WHERE session_uid=%s",
                          (fixture.CHILD,)).fetchone() == (None,)
     clean.rollback()
+
+
+def _as_older_indexer(db):
+    """Leave planted rows as an upgrade finds them: nothing dirty, and no record of a full lineage pass."""
+    db.execute("DELETE FROM ah.dirty_session")
+    db.execute("DELETE FROM ah.meta WHERE key='pi_lineage_converged_v1'")
+    db.commit()
 
 
 def _lineage_fixture():
@@ -146,8 +152,7 @@ def test_pi_upgrade_from_stale_spawn_links_equals_a_fresh_index(clean, tmp_path)
         (fixture.DIRECTORY_ROOT, fixture.DIRECTORY_ROOT, fixture.DIRECTORY_ROOT, fixture.CHILD))
     clean.execute("UPDATE ah.subagent_spawn SET child_session_id=(SELECT id FROM ah.session WHERE session_uid=%s) "
                   "WHERE spawn_uid='lineage-spawn:0'", (fixture.CHILD,))
-    clean.execute("DELETE FROM ah.dirty_session")
-    clean.commit()
+    _as_older_indexer(clean)
     assert _pi_lineage_snapshot(clean) != fresh
     assert refresh().files_parsed == 0
     assert _pi_lineage_snapshot(clean) == fresh
@@ -189,8 +194,7 @@ def test_pi_chain_stops_at_its_root_and_stored_depth_stays_within_the_walk_bound
         clean.execute("UPDATE ah.session SET root_session_uid=NULL, root_session_id=NULL, spawn_depth=NULL "
                       "WHERE agent='pi' AND session_uid IN (%s,%s,%s,%s)",
                       (fixture.CHILD, fixture.HEADER_PARENT, fixture.NESTED_PARENT, fixture.NESTED_CHILD))
-        clean.execute("DELETE FROM ah.dirty_session")
-        clean.commit()
+        _as_older_indexer(clean)
         refresh()
         got = _pi_lineage_snapshot(clean)
         assert [r for r in got[0] if r[0] in (fixture.CHILD, fixture.NESTED_CHILD, deep_uid)] == \
@@ -224,6 +228,98 @@ def test_pi_cyclic_headers_and_ambiguous_directory_parents_do_not_invent_a_famil
     assert clean.execute("SELECT count(*) FROM ah.subagent_spawn").fetchone()[0] == 0
     assert load.refresh(clean, hot, cold, textfile=None, log=lambda *_: None).errors == 0
     clean.rollback()
+
+
+def _pi_session(db, uid, *, parent=None, path=None):
+    """One indexed pi session: a child when it has a header parent or a directory path."""
+    sid = db.execute(
+        "INSERT INTO ah.session (agent, session_uid, namespace, is_stub, is_subagent, parent_session_uid, agent_path) "
+        "VALUES ('pi', %s, 'pi-test', false, %s, %s, %s) RETURNING id",
+        (uid, bool(parent or path), parent, path)).fetchone()[0]
+    db.execute("INSERT INTO ah.dirty_session VALUES (%s) ON CONFLICT DO NOTHING", (sid,))
+    return sid
+
+
+def _settle_lineage(db):
+    """Run one pass, then show that a full recomputation of every pi child finds nothing left to change."""
+    load.post_passes(db)
+    db.commit()
+    settled = _pi_lineage_snapshot(db)
+    _as_older_indexer(db)
+    load.post_passes(db)
+    db.commit()
+    assert _pi_lineage_snapshot(db) == settled
+    return {row[0]: row[1:5] for row in settled[0]}
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["quiet", "other-family"])
+def test_pi_lineage_pass_reads_only_the_affected_families(clean, busy):  # noqa: F811
+    roots, children = 200, 2000
+    clean.execute("INSERT INTO ah.session (agent, session_uid, namespace, is_stub, is_subagent, root_session_uid) "
+                  "SELECT 'pi', 'root-' || n, 'pi-test', false, false, 'root-' || n FROM generate_series(0, %s) n",
+                  (roots - 1,))
+    clean.execute("INSERT INTO ah.session (agent, session_uid, namespace, is_stub, is_subagent, parent_session_uid) "
+                  "SELECT 'pi', 'child-' || n, 'pi-test', false, true, 'root-' || n %% %s FROM generate_series(1, %s) n",
+                  (roots, children))
+    _as_older_indexer(clean)
+    clean.execute("ANALYZE ah.session")
+    clean.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS")
+    load._link_pi_lineage(clean)
+    assert clean.execute("SELECT count(*) FROM ah.session c JOIN ah.session r ON r.id=c.root_session_id "
+                         "WHERE c.is_subagent AND c.spawn_depth=1 AND r.session_uid=c.parent_session_uid"
+                         ).fetchone() == (children,)
+    clean.commit()
+    clean.execute("ANALYZE ah.session")
+    if busy:
+        clean.execute("INSERT INTO dirty_now SELECT id FROM ah.session WHERE session_uid='root-7'")
+    # Whole-table scans and hash joins are still cheap on a table this small, and would count every row.
+    # Turn them off so that the count shows what the statements ask for, as on a large table.
+    for method in ("seqscan", "hashjoin", "mergejoin"):
+        clean.execute(f"SET LOCAL enable_{method} = off")
+
+    def rows_read():
+        return clean.execute("SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables "
+                             "WHERE schemaname='ah' AND relname='session'").fetchone()[0]
+
+    before = rows_read()
+    load._link_pi_lineage(clean)
+    read = rows_read() - before
+    clean.rollback()
+    assert read < children, f"{read} session rows read beside {children} settled children"
+
+
+@pytest.mark.parametrize("evidence", ["header-parent", "directory-parent", "second-directory-match", "relaunch-undone"])
+def test_pi_lineage_follows_evidence_that_arrives_after_its_children(clean, evidence):  # noqa: F811
+    if evidence == "header-parent":
+        _pi_session(clean, "child", parent="root")
+        _pi_session(clean, "grandchild", parent="child")
+        got = _settle_lineage(clean)
+        assert got["child"] == (None, None, None, None) and got["grandchild"] == ("child", None, None, None)
+        _pi_session(clean, "root")
+        got = _settle_lineage(clean)
+        assert got["child"] == ("root", "root", "root", 1) and got["grandchild"] == ("child", "root", "root", 2)
+        return
+    if evidence == "relaunch-undone":
+        owner = _pi_session(clean, "owner")
+        root = _pi_session(clean, "root")
+        _pi_session(clean, "child", parent="root")
+        clean.execute("UPDATE ah.session SET root_session_id=%s, loop_link_method='relaunch' WHERE id=%s", (owner, root))
+        assert _settle_lineage(clean)["child"] == ("root", "root", "owner", 1)
+        # Withdrawing the run clears the link of its relaunched root and marks nothing dirty.
+        clean.execute("UPDATE ah.session SET loop_link_method=NULL WHERE id=%s", (root,))
+        assert _settle_lineage(clean)["child"] == ("root", "root", "root", 1)
+        return
+    _pi_session(clean, "root")
+    child = _pi_session(clean, "child", path="root/a/run-0/b/run-0")
+    assert _settle_lineage(clean)["child"] == (None, None, None, None)
+    lane = _pi_session(clean, "lane", parent="root", path="root/a/run-0")
+    assert _settle_lineage(clean)["child"] == ("lane", "root", "root", 2)
+    if evidence == "second-directory-match":
+        clean.execute("INSERT INTO ah.subagent_spawn (agent, spawn_uid, parent_session_id, child_session_id, source_id, "
+                      "byte_offset) VALUES ('pi', 'spawn', %s, %s, 0, 0)", (lane, child))
+        _pi_session(clean, "other", parent="root", path="root/a/run-0")
+        assert _settle_lineage(clean)["child"][0] is None
+        assert clean.execute("SELECT child_session_id FROM ah.subagent_spawn").fetchone() == (None,)
 
 
 def build(root: Path) -> tuple[Path, Path]:
