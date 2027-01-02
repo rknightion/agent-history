@@ -1269,6 +1269,11 @@ with a matching run branch on the worker. For a task with no mapping, the root m
 that exact task ID in its tool output during the run. Working directory and time alone never
 establish a link. The worker retains its native session lineage.
 
+An unlinked worker is searched again only after something that the match reads has changed: its own
+session, its task mapping, a run window that holds it, or the transcript of a root whose run its
+prompt names. `ah.meta.loops_orca_checked_v1` keeps a digest of those stored facts per worker.
+`stats` leaves that value out of its report.
+
 A separate unversioned `batch` has one top-level root, a single linked
 `codex/batch-<YYYYMMDD>-<n>/PLAN.md` in its checkout and a matching folder name in a spawned
 child's report. Its date and sequence follow the run-folder rules. The root must have no competing

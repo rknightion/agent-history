@@ -2495,13 +2495,16 @@ def refresh(conn: psycopg.Connection, hot: Path | None = HOT_ROOT, cold: Path | 
 
 
 def stats_report(conn: psycopg.Connection) -> dict[str, Any]:
+    from .loops import ORCA_CHECKED_MARKER
     out: dict[str, Any] = {}
     for table in ("source_file", "session", "turn", "message", "llm_call", "tool_call", "tool_op",
                   "subagent_spawn", "hook_event", "compaction", "git_event", "artifact", "session_event",
                   "rate_limit_sample", "cost_state", "loop_run", "lane", "parse_issue", "tool_io", "attachment",
                   "file_touch", "session_continuation", "session_embedding", "change_log"):
         out[table] = _one_row(conn.execute(f"SELECT count(*) FROM ah.{table}"))[0]
-    out["meta"] = dict(conn.execute("SELECT key, value FROM ah.meta WHERE key NOT LIKE 'migration:%%'").fetchall())
+    # The Orca marker holds a digest per unlinked worker: too long to read, and no use in a report.
+    out["meta"] = dict(conn.execute("SELECT key, value FROM ah.meta WHERE key NOT LIKE 'migration:%%' "
+                                    "AND key <> %s", (ORCA_CHECKED_MARKER,)).fetchall())
     out["sources"] = dict(conn.execute("SELECT status, count(*) FROM ah.source_file GROUP BY 1").fetchall())
     conn.rollback()
     return out
