@@ -251,3 +251,33 @@ def test_unreadable_enrich_key_file_names_only_the_key(tmp_path, monkeypatch):
     with pytest.raises(ConfigError) as caught:
         config.enrich.token()
     assert caught.value.key == "enrich.api_key_file" and str(tmp_path) not in str(caught.value)
+
+
+@pytest.mark.parametrize("command", [["stats"], ["vocab", "version"]])
+@pytest.mark.parametrize("other", ['dsn = "dbname=synthetic"\n', "not toml ["])
+@pytest.mark.parametrize("location", ["default", "environment"])
+def test_chosen_config_without_dsn_reads_no_second_file(
+    tmp_path, monkeypatch, location, other, command
+):
+    from agent_history import cli, telemetry
+
+    for name in ("AGENT_HISTORY_CONFIG", "AGENT_HISTORY_DSN", "XDG_CONFIG_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    second = tmp_path / ".config" / "agent-history" / "config.toml"
+    if location == "environment":
+        second = tmp_path / "other.toml"
+        monkeypatch.setenv("AGENT_HISTORY_CONFIG", str(second))
+    second.parent.mkdir(parents=True, exist_ok=True)
+    second.write_text(other)
+    chosen = tmp_path / "chosen.toml"
+    chosen.touch()
+    monkeypatch.setattr(
+        telemetry, "db_connect", lambda *a, **kw: pytest.fail("unexpected connection")
+    )
+
+    with pytest.raises(SystemExit) as error:
+        cli.main(["--config", str(chosen), *command])
+    assert str(error.value) == (
+        "agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)"
+    )
