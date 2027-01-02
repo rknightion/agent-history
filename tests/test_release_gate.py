@@ -40,7 +40,7 @@ print(json.dumps({"linux/amd64": image, "linux/arm64": image}))
 def script(workflow: str, step: str) -> str:
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
     found = re.search(
-        rf"^( +)- id: {step}\n(?:\1  .*\n)*?\1  run: \|\n((?:\1    .*\n|\n)+)", text, re.M
+        rf"^( +)- id: {step}\n(?:\1  .*\n)*?\1  run: \|\n((?:\1    .*\n|\n)+)", text, re.MULTILINE
     )
     assert found, f"{workflow} has no {step} step: nothing checks CI before it publishes"
     return textwrap.dedent(found[2])
@@ -52,7 +52,7 @@ class Repo:
         self.root.mkdir()
         self.bin = root / "bin"
         self.bin.mkdir()
-        for name, body in (("gh", FAKE_GH), ("docker", FAKE_DOCKER)):
+        for name, body in {"gh": FAKE_GH, "docker": FAKE_DOCKER}.items():
             (self.bin / name).write_text(body, encoding="utf-8")
             (self.bin / name).chmod(0o755)
         self.runs: list[dict[str, object]] = []
@@ -83,7 +83,7 @@ class Repo:
         self.git("commit", "-qm", path)
         sha = self.git("rev-parse", "HEAD")
         status = "completed" if conclusion else "in_progress"
-        run = {
+        run: dict[str, object] = {
             "head_sha": sha,
             "run_number": len(self.runs),
             "status": status,
