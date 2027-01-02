@@ -488,14 +488,26 @@ def touched(path: str, context: str | None = None) -> str:
     return touched_impl(path, context)
 
 
+# ah.recent_loops for one context. The loops are chosen before the view aggregates them, and a loop
+# whose root has no namespace is kept, as in _in_context. Written against the view, so it also
+# answers from a catalogue whose SQL functions have not been upgraded yet.
+CONTEXT_LOOPS_SQL: LiteralString = """
+SELECT * FROM ah.v_loop_summary
+WHERE loop_run_id = ANY (ARRAY(
+    SELECT l.id FROM ah.loop_run l LEFT JOIN ah.session root ON root.id = l.root_session_id
+    WHERE root.namespace IS NULL OR root.namespace = ANY(%s)
+    ORDER BY l.launch_ts DESC LIMIT %s))
+ORDER BY launch_ts DESC
+"""
+
+
 def loops_impl(limit: int, context: str | None = None) -> str:
     ns, ctx = _ns(context)
     lim = _clamp(limit, 1, 100)
-    rows = _run(
-        "SELECT * FROM ah.recent_loops(%s, %s)", (None, 100 if context is not None else lim)
-    )
-    if context is not None:
-        rows = _in_context(rows, ns)[:lim]
+    if context is None:
+        rows = _run("SELECT * FROM ah.recent_loops(%s, %s)", (None, lim))
+    else:
+        rows = _run(CONTEXT_LOOPS_SQL, (ns, lim))
     return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
