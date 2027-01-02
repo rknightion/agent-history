@@ -1767,7 +1767,8 @@ not wire version or date. The original frozen schema uses `open.goal_sha256` and
 `root`/`dispatcher`/`ext`/`daemon` as defined by that schema. The second pi schema is selected by
 `open.charter_sha256`, requires `root = 'llm'`, `root_model` and `first_wave`, and permits
 `by` values `root`, `ext` and `daemon`. Its frozen producer SHA-256 is
-`2da5d19c99c7cb3654efef860be3e467d6cdf607266f2ec507fe7e6ee438d329`.
+`2c8b1f7c410536e75c3228d0c85c38c3d27ad1145003099f52dc9bf257d8f21d`.
+A `return` may carry an optional `verdict`, `PASS` or `FAIL`.
 It rejects legacy-only dispatcher actors, envelope-source admits, gate events and gate/triage
 dispatch kinds. Unknown events, unknown members and invalid types invalidate the snapshot;
 this is a second validator, not a relaxation of the original validator.
