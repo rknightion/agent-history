@@ -153,6 +153,11 @@ def _ensure_search_indexes(conn) -> bool:
     return True
 
 
+def _writer_dsn(args, config) -> str:
+    # "" rather than None: load.connect must not go looking in another config file.
+    return args.dsn or os.environ.get("AGENT_HISTORY_DSN") or config.dsn or ""
+
+
 def _reader(args, config):
     import psycopg
 
@@ -664,7 +669,7 @@ def _dispatch(args, parser, argv, reader_commands):
                 reason = exc if isinstance(exc, vocab.VocabError) else type(exc).__name__
                 print(f"agent-history: vocab: {reason}", file=sys.stderr)
                 return 2
-        with load.connect(args.dsn or os.environ.get("AGENT_HISTORY_DSN") or config.dsn) as conn:
+        with load.connect(_writer_dsn(args, config)) as conn:
             if entries is None:
                 print(vocab.version(conn))
             else:
@@ -738,7 +743,7 @@ def _dispatch(args, parser, argv, reader_commands):
         finally:
             conn.close()
 
-    conn = load.connect(args.dsn or os.environ.get("AGENT_HISTORY_DSN") or config.dsn)
+    conn = load.connect(_writer_dsn(args, config))
     try:
         if args.command == "index":
             if args.archive_root:
