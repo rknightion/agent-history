@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.37.1](https://github.com/rknightion/agent-history/compare/v0.37.0...v0.37.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **antigravity:** flag step_gap only when two or more steps are missing ([#633](https://github.com/rknightion/agent-history/issues/633)) ([8904634](https://github.com/rknightion/agent-history/commit/8904634afe55f5d31a63a4ed735d60d0550ffb59))
+* **metrics:** label the Fireworks Nexus Auto router model ([#637](https://github.com/rknightion/agent-history/issues/637)) ([2a6f9e4](https://github.com/rknightion/agent-history/commit/2a6f9e41d8e17ea5fe264befaef0d83166ba8e09))
+* **pricing:** price and label two Fireworks model ids ([#641](https://github.com/rknightion/agent-history/issues/641)) ([73f5d4e](https://github.com/rknightion/agent-history/commit/73f5d4e87ceb0399d8a0ce571650c9ffcfcbf119))
+
+
+### Documentation
+
+* add LOOP.md with guarded-paths list ([#628](https://github.com/rknightion/agent-history/issues/628)) ([4c90890](https://github.com/rknightion/agent-history/commit/4c90890a3fecbea3ce99df33c905da737f51a7ef))
+* refresh documentation for changes since 75606a1f2d03 ([#638](https://github.com/rknightion/agent-history/issues/638)) ([28d9a0e](https://github.com/rknightion/agent-history/commit/28d9a0e1b156f6873604e7b0f1b5659450d1fddb))
+* refresh documentation for changes since v0.37.0 ([#634](https://github.com/rknightion/agent-history/issues/634)) ([75606a1](https://github.com/rknightion/agent-history/commit/75606a1f2d03554b607ef0a526c5ff35a2689b5d))
+
 ## [0.37.0](https://github.com/rknightion/agent-history/compare/v0.36.0...v0.37.0) (2026-12-30)
 
 
