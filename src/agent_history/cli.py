@@ -753,7 +753,15 @@ def _dispatch(args, parser, argv, reader_commands):
         finally:
             conn.close()
 
-    conn = load.connect(_writer_dsn(args, config))
+    try:
+        conn = load.connect(_writer_dsn(args, config))
+    except load.MissingDSN as exc:
+        if args.command not in PERIODIC:
+            raise
+        # A configuration error like any other: a periodic worker names the key and retries.
+        _config_failure = ConfigError(str(exc), key="dsn")
+        print(exc, file=sys.stderr)
+        return 2
     try:
         if args.command == "index":
             if args.archive_root:

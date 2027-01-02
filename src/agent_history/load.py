@@ -2325,6 +2325,10 @@ def previous_success_timestamp(path: Path | None = TEXTFILE) -> float | None:
 # --- entry points ------------------------------------------------------------------------------
 
 
+class MissingDSN(SystemExit):
+    """No writer connection is configured."""
+
+
 def connect(dsn: str | None = None) -> psycopg.Connection:
     """Writer connection: an explicit DSN, else $AGENT_HISTORY_DSN, else the config file's dsn.
 
@@ -2335,7 +2339,7 @@ def connect(dsn: str | None = None) -> psycopg.Connection:
         from .config import load_config
         dsn = os.environ.get("AGENT_HISTORY_DSN") or load_config().dsn
     if not dsn:
-        raise SystemExit("agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)")
+        raise MissingDSN("agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)")
     return telemetry.db_connect(dsn, application_name="agent-history-index", autocommit=False)
 
 

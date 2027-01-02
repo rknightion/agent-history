@@ -35,6 +35,7 @@ CONFIG_KEYS = frozenset(
     {
         "config_file",
         "top_level",
+        "dsn",
         "dsn_file",
         "reader_dsn_file",
         "sources",
