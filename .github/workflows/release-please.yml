@@ -1,23 +1,102 @@
 name: Release
+# Runs after CI on main, never beside it, so nothing is published from a commit before its CI succeeds.
+# The jobs run trusted code from main only: a pull request's CI run, even from a fork branch named main, is ignored.
 on:
-  push:
+  workflow_run: # zizmor: ignore[dangerous-triggers] only successful push runs pass the gate job, and no payload ref is checked out
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    # A release commit always changes CHANGELOG.md, so it is never filtered; workflow and Renovate config edits alone need no release run.
-    paths-ignore:
-      - ".github/**"
-      - "renovate.json"
-      - "renovate.json5"
-      - ".renovaterc"
-      - ".renovaterc.json"
-      - ".renovaterc.json5"
+  workflow_dispatch: # the follow_up job starts a second run here; a manual run on main passes the same checks
 permissions:
   contents: read
 concurrency:
-  group: release-please
+  # Runs the gate ignores get a group of their own, so that they cannot displace a waiting release run.
+  group: ${{ ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')) && 'release-please' || format('release-please-ignored-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
+  # Decides from the state of main, not from the commit that triggered this run, because a waiting
+  # run can be replaced by a later one and main can move while CI runs.
+  gate:
+    name: find commits that passed CI
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # reads the CI runs
+      contents: read
+      pull-requests: read # finds a merged release pull request that has no release yet
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+      edge: ${{ steps.gate.outputs.edge }}
+      held: ${{ steps.gate.outputs.held }}
+      follow_up: ${{ steps.gate.outputs.follow_up }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          ci_runs="repos/${REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100"
+          release="" held="" follow_up=""
+
+          # release-please tags the merge commit of its own pull request, whatever main points at by
+          # then, so that commit's CI decides.
+          pending="$(gh api "repos/${REPO}/pulls?state=closed&base=main&head=${OWNER}:release-please--branches--main&sort=updated&direction=desc&per_page=100" |
+            jq -r '.[] | select(.merged_at != null and any(.labels[]; .name == "autorelease: pending")) | .merge_commit_sha')"
+          if [[ "${pending}" == *$'\n'* ]]; then
+            held="more than one merged release pull request is waiting for its release"
+          elif [ -n "${pending}" ]; then
+            ci="$(gh api "${ci_runs}&head_sha=${pending}" | jq -r '.workflow_runs
+              | if any(.[]; .conclusion == "success") then "success"
+                elif any(.[]; .status != "completed") then "running"
+                else "\(.[0].conclusion // "missing")" end')"
+            case "${ci}" in
+              success) release="${pending}" ;;
+              running) echo "::notice::CI is still running for release commit ${pending}; its completion starts the next run" ;;
+              *) held="CI for release commit ${pending} is ${ci}: re-run it, and its success publishes the release" ;;
+            esac
+          fi
+
+          # The edge image is the newest commit that passed CI. Skip it when only workflow or Renovate
+          # config changed since the image the branch tag holds, or will hold after this release.
+          edge="$(gh api "${ci_runs}" | jq -r '[.workflow_runs[] | select(.conclusion == "success")] | max_by(.run_number).head_sha // ""')"
+          base="${release}"
+          if [ -z "${base}" ]; then
+            base="$(docker buildx imagetools inspect "ghcr.io/${REPO}:main" --format '{{json .Image}}' |
+              jq -r 'first(.. | objects | .["org.opencontainers.image.revision"] // empty)')" || base=""
+          fi
+          if [ -n "${edge}" ] && [ -n "${base}" ] && git diff --quiet "${base}" "${edge}" -- . ':(exclude).github' ':(exclude)renovate.json' ':(exclude)renovate.json5' ':(exclude).renovaterc*'; then
+            edge=""
+          fi
+          # Both builds would upload artifacts of the same name, so one run builds one image: the
+          # release first, then the newer commit in a run of its own.
+          if [ -n "${release}" ] && [ -n "${edge}" ]; then
+            edge="" follow_up=true
+          fi
+          printf '%s\n' "release=${release}" "edge=${edge}" "held=${held}" "follow_up=${follow_up}" | tee -a "$GITHUB_OUTPUT"
+  held:
+    name: report a release held back by CI
+    needs: gate
+    if: needs.gate.outputs.held != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          HELD: ${{ needs.gate.outputs.held }}
+        run: |
+          echo "::error::${HELD}"
+          exit 1
   release-please:
     name: prepare or publish release
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -41,8 +120,10 @@ jobs:
           token: ${{ steps.bao.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+          # Tag only a release the gate passed; the release pull request is kept up to date either way.
+          skip-github-release: ${{ needs.gate.outputs.release == '' }}
   publish:
-    needs: release-please
+    needs: [gate, release-please]
     if: needs.release-please.outputs.release_created == 'true'
     uses: $/.github/workflows/publish.yml
     permissions:
@@ -54,9 +135,25 @@ jobs:
       security-events: write # uploads container scan results
     with:
       release_tag: ${{ needs.release-please.outputs.tag_name }}
+      commit: ${{ needs.gate.outputs.release }}
+  follow_up:
+    name: start the edge build of a newer commit
+    # After the release image, so that the branch tag ends on the newer commit, and even if that image
+    # failed. Only once the release exists, or the next run would find it pending and start another.
+    needs: [gate, release-please, publish]
+    if: ${{ !cancelled() && needs.gate.outputs.follow_up == 'true' && needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts this workflow again; GITHUB_TOKEN may start a workflow_dispatch run
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api --method POST "repos/${REPO}/actions/workflows/release-please.yml/dispatches" -f ref=main
   edge:
-    needs: release-please
-    if: needs.release-please.outputs.release_created != 'true'
+    needs: gate
+    if: needs.gate.outputs.edge != ''
     uses: $/.github/workflows/publish.yml
     permissions:
       actions: read # permits reusable workflow metadata access
@@ -67,3 +164,4 @@ jobs:
       security-events: write # uploads container scan results
     with:
       release_tag: ""
+      commit: ${{ needs.gate.outputs.edge }}
