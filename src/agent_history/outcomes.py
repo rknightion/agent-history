@@ -256,7 +256,12 @@ def _decode_watch(raw_args, payload, *, require_match):
         return None
     if not isinstance(data, dict) or not _exit_ok(res["exit_code"], command[0], data):
         return None
-    return command[0], data
+    try:
+        finished = datetime.fromisoformat(receipt.get("last_observed_at"))
+    except ValueError, TypeError:
+        finished = None
+    # A finished receipt is not rewritten, so its last observation is when the command finished.
+    return command[0], data, finished if finished and finished.tzinfo else None
 
 
 def _decode_shell(kind, raw_args, payload):
@@ -282,9 +287,20 @@ def _evidence(events):
     latest = {}
     capacity = {}
     previous = {}
+    timed = []
     for row in events:
-        run = int(row["run"])
-        event_at = datetime.fromisoformat(row["at"])
+        event_at, decoded = datetime.fromisoformat(row["at"]), None
+        if row["kind"] in ("pi_watch", "pi_watch_read"):
+            if watched := _decode_watch(
+                row.get("args"), row["payload"], require_match=row["kind"] == "pi_watch_read"
+            ):
+                program, data, finished = watched
+                decoded, event_at = (program, data), finished or event_at
+        elif row["kind"] != "spawn":
+            decoded = _decode_shell(row["kind"], row["args"], row["payload"])
+        timed.append((int(row["run"]), event_at, row, decoded))
+    # A receipt can be read long after its command finished, so order by the command's time.
+    for run, event_at, row, decoded in sorted(timed, key=lambda item: item[:2]):
         if row["kind"] == "spawn":
             # Count one dispatch per observed interval. A later snapshot closes the interval
             # even if no work was dispatched, so elapsed time never crosses a known hold.
@@ -300,12 +316,6 @@ def _evidence(events):
                     cap["dispatched_at"] = row["at"]
                     cap["dispatch_delay_s"] = delay
             continue
-        if row["kind"] in ("pi_watch", "pi_watch_read"):
-            decoded = _decode_watch(
-                row.get("args"), row["payload"], require_match=row["kind"] == "pi_watch_read"
-            )
-        else:
-            decoded = _decode_shell(row["kind"], row["args"], row["payload"])
         if decoded is None:
             continue
         program, data = decoded
