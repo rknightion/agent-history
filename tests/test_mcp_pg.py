@@ -240,6 +240,34 @@ def test_headers_say_when_no_context_filter_was_applied(loaded):
     assert rows and rows == json.loads(json.dumps(expected, default=str))
 
 
+def test_loops_finds_context_loops_older_than_the_newest_hundred(reader):
+    """One loop a minute: 1 to 3 are in the context, 4 has no namespace, 5 to 110 are elsewhere."""
+    with load.connect(DSN) as conn:
+        conn.execute(
+            "TRUNCATE "
+            + ", ".join(f"ah.{t}" for t in load.DATA_TABLES)
+            + " RESTART IDENTITY CASCADE"
+        )
+        conn.execute(
+            "INSERT INTO ah.session (agent, session_uid, is_stub, namespace) "
+            "SELECT 'claude', 'loop-root-' || n, false, CASE WHEN n <= 3 THEN 'claude-local' "
+            "WHEN n > 4 THEN 'claude-elsewhere' END FROM generate_series(1, 110) n"
+        )
+        conn.execute(
+            "INSERT INTO ah.loop_run (launch_uid, root_session_id, launch_ts) "
+            "SELECT session_uid, id, %s::timestamptz + id * interval '1 minute' FROM ah.session",
+            (datetime(2026, 7, 1, tzinfo=UTC),),
+        )
+
+    def roots(*args):
+        body = reader.loops_impl(*args).partition("\n")[2]
+        return [int(r["root_session_uid"].removeprefix("loop-root-")) for r in json.loads(body)]
+
+    assert roots(20) == list(range(110, 90, -1))  # no context: the newest loops of every namespace
+    assert roots(20, "local") == [4, 3, 2, 1]
+    assert roots(2, "local") == [4, 3]
+
+
 @pytest.mark.parametrize(
     "command", [["efficiency"], ["bm25-search", "repository"]], ids=["efficiency", "bm25-search"]
 )
