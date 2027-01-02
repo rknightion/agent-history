@@ -2113,6 +2113,48 @@ def _retract_late_orca_lanes(conn: psycopg.Connection, projected: list[str]) -> 
     return [row[0] for row in rows]
 
 
+# Runs whose dispatch window can hold an Orca worker, and the workers still without a run in one.
+# The search and the check for changes must select the same pairs.
+ORCA_WINDOWS_SQL = """
+    SELECT l.id, l.root_session_id, l.launch_ts,
+           CASE WHEN l.end_evidence='root_last_event' THEN 'infinity'::timestamptz ELSE l.end_ts END AS cutoff,
+           r.profile, r.cwd, split_part(l.goal_path, '/', -2) AS folder
+    FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
+    WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
+"""
+ORCA_WORKER_SQL = """
+    s.first_event_at >= w.launch_ts AND s.first_event_at < w.cutoff
+    AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
+    AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
+    AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
+"""
+# Everything the matching rules read, apart from transcript text. Rename it when those rules change.
+ORCA_CHECKED_MARKER = "loops_orca_checked_v1"
+
+
+def _unlinked_orca_workers(conn: psycopg.Connection) -> dict[str, int]:
+    """A digest per unlinked worker of its own, its windows' and its task mapping's stored facts."""
+    return {
+        str(worker): digest
+        for worker, digest in conn.execute(f"""
+            WITH windows AS MATERIALIZED (
+                SELECT w.*, hashtextextended(w::text, 0) AS digest FROM ({ORCA_WINDOWS_SQL}) w
+            ), waiting AS MATERIALIZED (
+                SELECT s.id, sum(w.digest) AS windows
+                FROM windows w JOIN ah.session s ON {ORCA_WORKER_SQL} GROUP BY s.id
+            )
+            SELECT s.id, hashtextextended(ROW(
+                       n.windows, s.orca_task_id, s.first_event_at, s.git_branch,
+                       EXISTS (SELECT 1 FROM ah.loop_run own WHERE own.root_session_id=s.id),
+                       c.id, c.is_subagent, c.profile, c.cwd,
+                       s.first_event_at BETWEEN c.first_event_at AND c.last_event_at)::text, 0)
+            FROM waiting n JOIN ah.session s ON s.id=n.id
+            LEFT JOIN ah.orca_task_run tr ON tr.orca_task_id=s.orca_task_id
+            LEFT JOIN ah.session c ON c.id=tr.source_session_id
+        """)
+    }
+
+
 def refresh_orca_lanes(conn: psycopg.Connection) -> None:
     """Match dispatched roots after structure has resolved task IDs, in either arrival order.
 
@@ -2121,23 +2163,67 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
     Some task-only dispatches have no task/run pair: require the root's own output in that case.
     That search reads the root's whole window, so match the prompts first (`named`, materialised:
     otherwise the planner may run the search for every worker started in the window).
+
+    A worker that stays unlinked is searched again only when its digest changes, its own session is
+    dirty, or the root of a run that its prompt names is dirty. Changed transcript text always marks
+    its session dirty.
     """
     with telemetry.operation("postpass.loops_refresh_orca_lanes"):
-        rows = conn.execute("""
-            WITH windows AS MATERIALIZED (
-                SELECT l.id, l.root_session_id, l.launch_ts,
-                       CASE WHEN l.end_evidence='root_last_event' THEN 'infinity'::timestamptz ELSE l.end_ts END AS cutoff,
-                       r.profile, r.cwd, split_part(l.goal_path, '/', -2) AS folder
-                FROM ah.loop_run l JOIN ah.session r ON r.id=l.root_session_id
-                WHERE l.mode='run' AND l.goal_path ~ '/codex/run-[0-9]{8}-[1-9][0-9]{0,3}/AUTHORITY[.]md$'
-            ), named AS MATERIALIZED (
+        saved = conn.execute("SELECT value FROM ah.meta WHERE key=%s", (ORCA_CHECKED_MARKER,)).fetchone()
+        before = json.loads(saved[0]) if saved else {"digests": {}, "named_roots": {}}
+        digests = _unlinked_orca_workers(conn)
+        dirty = {r[0] for r in conn.execute("SELECT session_id FROM dirty_now")}
+        search = [
+            int(worker)
+            for worker, digest in digests.items()
+            if before["digests"].get(worker) != digest
+            or int(worker) in dirty
+            or not dirty.isdisjoint(before["named_roots"].get(worker, ()))
+        ]
+        named = _match_orca_workers(conn, search) if search else []
+        rows: list[tuple[Any, ...]] = list(
+            {(sid, loop_id, uid) for sid, _, loop_id, uid in named if loop_id is not None}
+        )
+        linked = {str(sid) for sid, _, _ in rows}
+        searched = {str(sid) for sid in search}
+        named_roots = {
+            worker: roots
+            for worker, roots in before["named_roots"].items()
+            if worker in digests and worker not in searched
+        }
+        for sid, root_id, loop_id, _ in named:
+            if loop_id is None:
+                named_roots.setdefault(str(sid), []).append(root_id)
+        after = {
+            "digests": {worker: digest for worker, digest in digests.items() if worker not in linked},
+            "named_roots": named_roots,
+        }
+        if after != before:
+            conn.execute(
+                "INSERT INTO ah.meta (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (ORCA_CHECKED_MARKER, json.dumps(after)),
+            )
+        # A worker may finish on a later refresh, after the first task ID was linked.
+        rows.extend(conn.execute(
+            "SELECT s.id, l.id, l.launch_uid FROM dirty_now d JOIN ah.session s ON d.session_id=s.id "
+            "JOIN ah.loop_run l ON l.id=s.loop_run_id WHERE s.loop_link_method='orca' "
+            "AND NOT s.id=ANY(%s)",
+            ([r[0] for r in rows],),
+        ).fetchall())
+        for sid, loop_id, _ in rows:
+            _lane(conn, loop_id, sid, "orca")
+        if rows:
+            _refresh_progress(conn, [uid for _, _, uid in rows])
+
+
+def _match_orca_workers(conn: psycopg.Connection, workers: list[int]) -> list[tuple[Any, ...]]:
+    """Link these workers where one run owns them. Returns (worker, root, linked run id, launch uid)
+    for every run that a worker's prompt names; the last two are NULL for a worker left unlinked."""
+    return conn.execute(f"""
+            WITH windows AS MATERIALIZED ({ORCA_WINDOWS_SQL}), named AS MATERIALIZED (
                 SELECT s.id, s.orca_task_id, s.first_event_at, s.git_branch,
                        w.id AS loop_id, w.root_session_id, w.launch_ts, w.cutoff, w.profile, w.cwd, w.folder
-                FROM windows w JOIN ah.session s
-                  ON s.first_event_at >= w.launch_ts AND s.first_event_at < w.cutoff
-                 AND s.id<>w.root_session_id AND s.profile=w.profile AND NOT s.is_subagent
-                 AND (s.root_session_id IS NULL OR s.root_session_id=s.id)
-                 AND s.orca_task_id IS NOT NULL AND s.loop_run_id IS NULL
+                FROM windows w JOIN ah.session s ON {ORCA_WORKER_SQL} AND s.id=ANY(%s)
                 CROSS JOIN LATERAL (
                     SELECT m.text FROM ah.message m WHERE m.session_id=s.id
                     AND m.message_class IN ('human_prompt','queued_prompt')
@@ -2161,22 +2247,13 @@ def refresh_orca_lanes(conn: psycopg.Connection) -> None:
                              AND i.output_text ~ ('(^|[^[:alnum:]_])' || n.orca_task_id || '([^[:alnum:]_]|$)'))))
             ), owned AS (
                 SELECT worker, min(loop_id) AS loop_id FROM candidates GROUP BY worker HAVING count(*)=1
+            ), linked AS (
+                UPDATE ah.session s SET loop_run_id=o.loop_id, loop_link_method='orca'
+                FROM owned o JOIN ah.loop_run l ON l.id=o.loop_id WHERE s.id=o.worker
+                RETURNING s.id, l.id AS loop_id, l.launch_uid
             )
-            UPDATE ah.session s SET loop_run_id=o.loop_id, loop_link_method='orca'
-            FROM owned o JOIN ah.loop_run l ON l.id=o.loop_id WHERE s.id=o.worker
-            RETURNING s.id, l.id, l.launch_uid
-        """).fetchall()
-        # A worker may finish on a later refresh, after the first task ID was linked.
-        rows.extend(conn.execute(
-            "SELECT s.id, l.id, l.launch_uid FROM dirty_now d JOIN ah.session s ON d.session_id=s.id "
-            "JOIN ah.loop_run l ON l.id=s.loop_run_id WHERE s.loop_link_method='orca' "
-            "AND NOT s.id=ANY(%s)",
-            ([r[0] for r in rows],),
-        ).fetchall())
-        for sid, loop_id, _ in rows:
-            _lane(conn, loop_id, sid, "orca")
-        if rows:
-            _refresh_progress(conn, [uid for _, _, uid in rows])
+            SELECT n.id, n.root_session_id, k.loop_id, k.launch_uid FROM named n LEFT JOIN linked k ON k.id=n.id
+        """, (workers,)).fetchall()
 
 
 def _tag_batches(conn: psycopg.Connection, roots: list[int]) -> int:
