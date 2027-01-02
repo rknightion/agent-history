@@ -641,7 +641,7 @@ def _dispatch(args, parser, argv, reader_commands):
 
     set_automation_prefixes(config.classification.automation_prefixes)
 
-    if args.command in reader_commands:
+    if args.command in reader_commands or args.command == "mcp":
         # Preserve the reader's arguments, SQL and output shape, including search's hybrid modes.
         previous = {
             key: os.environ.get(key) for key in ("AGENT_HISTORY_CONFIG", "AGENT_HISTORY_READER_DSN")
@@ -651,6 +651,10 @@ def _dispatch(args, parser, argv, reader_commands):
                 os.environ["AGENT_HISTORY_CONFIG"] = str(args.config)
             if args.dsn:
                 os.environ["AGENT_HISTORY_READER_DSN"] = args.dsn
+            if args.command == "mcp":
+                from .mcp_server import main as mcp_main
+
+                return mcp_main()
             args.cmd = args.command
             return reader.execute(args)
         finally:
@@ -690,13 +694,6 @@ def _dispatch(args, parser, argv, reader_commands):
                 conn.commit()
                 print(json.dumps(vocab.load(conn, entries)))
         return 0
-
-    if args.command == "mcp":
-        if args.config:
-            os.environ["AGENT_HISTORY_CONFIG"] = str(args.config)
-        from .mcp_server import main as mcp_main
-
-        return mcp_main()
 
     if args.command == "rebuild-check":
         with _reader(args, config) as conn:

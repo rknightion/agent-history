@@ -41,7 +41,7 @@ Register the command as a stdio server in your agent or MCP client, with the rea
 }
 ```
 
-The server takes its connection string from `AGENT_HISTORY_READER_DSN`, then `AGENT_HISTORY_MCP_DSN`, then `reader_dsn` or `reader_dsn_file` in the [configuration file](configuration.md). Without any of them every call fails with `no reader DSN: set AGENT_HISTORY_READER_DSN or reader_dsn in the config`.
+The server takes its connection string from `--dsn` (`agent-history --dsn <DSN> mcp`), then `AGENT_HISTORY_READER_DSN`, then `AGENT_HISTORY_MCP_DSN`, then `reader_dsn` or `reader_dsn_file` in the [configuration file](configuration.md). Without any of them every call fails with `no reader DSN: set AGENT_HISTORY_READER_DSN or reader_dsn in the config`.
 
 ## The role checks
 
