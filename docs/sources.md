@@ -43,6 +43,8 @@ Every `.jsonl` file under `sessions/` and `archived_sessions/` is read.
 
 Codex `response_item/compaction` records are recognised and counted in `ah.record_type_seen`; they are encrypted checkpoints and do not create compaction rows. The `compacted` record supplies a compaction.
 
+Codex `EnteredReviewMode` and `ExitedReviewMode` items in `event_msg/item_completed` records are recognised and counted in `ah.record_type_seen`. The items themselves create no rows; `review_mode` session events come from the `entered_review_mode` and `exited_review_mode` events.
+
 For a Guardian reviewer, background compaction or classifier response, Codex can write usage outside the requesting thread's token totals. A `raw_response_completed` event with a `guardian` object, token usage, response ID and timestamp can create an `ah.llm_call` for the requesting session, with `api = 'codex_guardian'`, the Guardian's `parent_turn_id` as `turn_key` and its `model` as the call's model. An event without `guardian` creates no call. If a reviewer's own `token_usage_record` has the same response ID, the catalogue keeps one call and attributes it to the reviewer, regardless of which file is read first.
 
 These records are recognised without changing the parser version. To include them from already indexed lines or clear their historical unknown-type issues, [rebuild](operations.md#rebuild-the-catalogue) from retained transcripts.
@@ -88,7 +90,7 @@ An Antigravity transcript can skip one step index without a parse issue. Two or 
 
 A record that cannot be read, or a record, message or field type that the parser does not know, is recorded as a parse issue with a kind such as `unknown_type` or `unknown_field`. It does not stop indexing. The catalogue collector reports parse issues by kind in `agent_history_parse_issues_total` (see [Telemetry and dashboards](telemetry.md)).
 
-Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` and `response_id` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
+Claude `call-started`, `host-row` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` or `host-row` record does not create a separate tool call; the assistant and user records supply that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` and `response_id` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
 
 ## Namespaces and machines
 

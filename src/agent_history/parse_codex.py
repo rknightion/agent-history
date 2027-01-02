@@ -221,7 +221,8 @@ KNOWN_EVENT = {"token_count", "item_completed", "item_started", "task_started", 
                "thread_rolled_back", "raw_response_completed"}
 KNOWN_ITEMS = {"Reasoning", "CommandExecution", "AgentMessage", "FileChange", "SubAgentActivity",
                "CollabAgentToolCall", "McpToolCall", "ContextCompaction", "UserMessage", "Extension",
-               "ImageView", "WebSearch", "HookPrompt"}
+               "ImageView", "WebSearch", "HookPrompt",
+               "EnteredReviewMode", "ExitedReviewMode"}
 OP_ITEMS = {"CommandExecution", "McpToolCall", "FileChange", "Extension", "ImageView",
             "CollabAgentToolCall", "WebSearch"}
 
