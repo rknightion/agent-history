@@ -1621,16 +1621,71 @@ LINK_SQL: list[LiteralString] = [
     """,
 ]
 
+# Set once a pass has covered every pi child. Rename it when the lineage rules change.
+PI_LINEAGE_MARKER = "pi_lineage_converged_v1"
+
+
+def _select_pi_lineage(conn: psycopg.Connection) -> bool:
+    """Fill `pi_lineage_now` with the pi sessions whose own links this pass must resolve again.
+
+    A changed session can be the parent that a child's header names, or can alter the match of any
+    child that has no header parent and so relies on recorded paths. A top-level session that no
+    longer continues another run also counts: withdrawing a run does not mark it dirty, yet its
+    descendants still carry the run's root. Returns False when there is nothing to resolve.
+    """
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS pi_lineage_now (session_id bigint PRIMARY KEY) ON COMMIT DELETE ROWS")
+    conn.execute("DELETE FROM pi_lineage_now")
+    if conn.execute("SELECT 1 FROM ah.meta WHERE key = %s", (PI_LINEAGE_MARKER,)).fetchone() is None:
+        conn.execute("INSERT INTO pi_lineage_now SELECT id FROM ah.session WHERE agent='pi' AND is_subagent AND NOT is_stub")
+        conn.execute("INSERT INTO ah.meta (key, value) VALUES (%s, now()::text)", (PI_LINEAGE_MARKER,))
+    else:
+        conn.execute("ANALYZE dirty_now")  # see post_passes: a default estimate can choose full scans
+        # OFFSET 0, here and in the family walk, keeps each lookup one index probe per selected session.
+        # Without it a low estimate can make the planner start from every pi child.
+        conn.execute("""
+            WITH changed AS MATERIALIZED (
+                SELECT s.id, s.session_uid FROM dirty_now d JOIN ah.session s ON s.id=d.session_id WHERE s.agent='pi'
+                UNION ALL
+                SELECT x.id, x.session_uid FROM ah.session x
+                WHERE x.agent='pi' AND x.parent_session_uid IS NULL AND NOT x.is_subagent
+                  AND x.root_session_id<>x.id AND x.loop_link_method IS DISTINCT FROM 'relaunch'
+                  AND EXISTS (SELECT 1 FROM ah.session k WHERE k.agent='pi' AND k.is_subagent
+                              AND k.root_session_id=x.root_session_id AND k.root_session_uid=x.session_uid OFFSET 0)
+            )
+            INSERT INTO pi_lineage_now
+            SELECT id FROM changed
+            UNION
+            SELECT c.id FROM changed x CROSS JOIN LATERAL (
+                SELECT id FROM ah.session WHERE agent='pi' AND parent_session_uid=x.session_uid OFFSET 0
+            ) c
+            UNION
+            SELECT c.id FROM ah.session c
+            WHERE c.agent='pi' AND c.parent_session_uid IS NULL AND c.is_subagent AND EXISTS (SELECT 1 FROM changed)
+        """)
+    conn.execute("ANALYZE pi_lineage_now")
+    return conn.execute("SELECT 1 FROM pi_lineage_now LIMIT 1").fetchone() is not None
+
+
 def _link_pi_lineage(conn: psycopg.Connection) -> None:
     """Resolve the parser's existing SessionRow lineage seam, without opening header paths.
 
-    Run even without dirty transcripts, so a catalogue indexed by an older loader converges on
-    what a fresh index produces without any reparse: parent arrivals repair parent/root/depth,
-    and a spawn link (with the call, type and parent the child copied from it) that disagrees with
-    the child's resolved parent is retracted. agent_path remains recorded location evidence, not
-    a second family. Changed children enter the ordinary post-pass queue so loop/lane projections
-    see the repair.
+    The first pass covers every pi child, even without dirty transcripts, so a catalogue indexed by
+    an older loader converges on what a fresh index produces without any reparse. Later passes cover
+    only the families of changed sessions (see `_select_pi_lineage`). Parent arrivals repair
+    parent/root/depth, and a spawn link (with the call, type and parent the child copied from it)
+    that disagrees with the child's resolved parent is retracted. agent_path remains recorded
+    location evidence, not a second family. Changed children enter the ordinary post-pass queue so
+    loop/lane projections see the repair.
     """
+    # The planner's estimates are far above the real work, so compiling these would cost more than running them.
+    conn.execute("SET LOCAL jit = off")
+    if _select_pi_lineage(conn):
+        _resolve_pi_lineage(conn)
+    conn.execute("SET LOCAL jit = DEFAULT")
+
+
+def _resolve_pi_lineage(conn: psycopg.Connection) -> None:
+    """Apply the rules of `_link_pi_lineage` to the sessions in `pi_lineage_now`."""
     # A child whose header parentSession names a file with no uid in its basename (a lane's own
     # `run-0/session.jsonl`) kept that path in its parser state. The parent is the one session
     # whose indexed file ends with that path, below the namespace directory; a path matching no
@@ -1641,7 +1696,7 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
     conn.execute("""
         WITH hdr AS MATERIALIZED (
             SELECT c.id, c.namespace, sf.parser_state->>'parent_file' AS parent_file
-            FROM ah.session c JOIN ah.source_file sf
+            FROM pi_lineage_now n JOIN ah.session c ON c.id=n.session_id JOIN ah.source_file sf
               ON sf.agent='pi' AND sf.file_role='subagent' AND sf.namespace=c.namespace
              AND sf.parser_state->>'sid'=c.session_uid
             WHERE c.agent='pi' AND c.agent_id='' AND c.is_subagent AND NOT c.is_stub
@@ -1662,8 +1717,9 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """)
+    # MATERIALIZED keeps the parent lookups on the selected children: inlined, the planner joined every child.
     conn.execute("""
-        WITH wanted AS (
+        WITH wanted AS MATERIALIZED (
             SELECT c.id, CASE WHEN c.parent_session_uid IS NOT NULL THEN (
                 SELECT p.id FROM ah.session p
                 WHERE p.agent='pi' AND p.agent_id='' AND p.session_uid=c.parent_session_uid
@@ -1674,13 +1730,25 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
                   AND p.agent_path=regexp_replace(c.agent_path, '/[^/]+(/run-[0-9]+)?$', '')
                 HAVING count(*)=1
             ) END AS parent_id
-            FROM ah.session c WHERE c.agent='pi' AND c.is_subagent AND NOT c.is_stub
+            FROM pi_lineage_now n JOIN ah.session c ON c.id=n.session_id
+            WHERE c.agent='pi' AND c.is_subagent AND NOT c.is_stub
         ), changed AS (
             UPDATE ah.session c SET parent_session_id=w.parent_id
             FROM wanted w WHERE c.id=w.id AND c.parent_session_id IS DISTINCT FROM w.parent_id
             RETURNING c.id
         ) INSERT INTO dirty_now SELECT id FROM changed ON CONFLICT DO NOTHING
     """)
+    # Root and depth come from the whole chain, so they can change for every descendant.
+    conn.execute("""
+        WITH RECURSIVE family AS (
+            SELECT session_id AS id FROM pi_lineage_now
+            UNION
+            SELECT c.id FROM family f CROSS JOIN LATERAL (
+                SELECT id FROM ah.session WHERE parent_session_id=f.id AND agent='pi' OFFSET 0
+            ) c
+        ) INSERT INTO pi_lineage_now SELECT id FROM family ON CONFLICT DO NOTHING
+    """)
+    conn.execute("ANALYZE pi_lineage_now")
     # A pi spawn only links to a child of its own parent. Retract older links that name another
     # parent, and clear what the child copied from them: the pi parser never sets agent_type, so
     # parent_call_uid, agent_type and its source on a pi subagent come only from a linked spawn.
@@ -1688,7 +1756,7 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
     conn.execute("""
         WITH stale AS (
             UPDATE ah.subagent_spawn s SET child_session_id = NULL
-            FROM ah.session c
+            FROM pi_lineage_now n JOIN ah.session c ON c.id=n.session_id
             WHERE s.agent='pi' AND s.child_session_id=c.id AND c.agent='pi' AND c.is_subagent
               AND NOT c.is_stub AND c.parent_session_id IS DISTINCT FROM s.parent_session_id
             RETURNING c.id AS child_id, s.parent_session_id AS spawn_parent_id
@@ -1708,7 +1776,8 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
         -- whatever parent a stale row gives it. Reported depth never exceeds the 16-edge bound.
         WITH RECURSIVE chain AS (
             SELECT c.id AS child_id, c.id AS current_id, ARRAY[c.id] AS seen, 0 AS depth
-            FROM ah.session c WHERE c.agent='pi' AND c.is_subagent AND NOT c.is_stub
+            FROM pi_lineage_now n JOIN ah.session c ON c.id=n.session_id
+            WHERE c.agent='pi' AND c.is_subagent AND NOT c.is_stub
             UNION ALL
             SELECT chain.child_id, p.id, chain.seen || p.id, chain.depth+1
             FROM chain JOIN ah.session c ON c.id=chain.current_id
@@ -1735,7 +1804,7 @@ def _link_pi_lineage(conn: psycopg.Connection) -> None:
                   AND p.session_uid=split_part(c.agent_path, '/', 1) AND p.is_subagent)
         ), wanted AS (
             SELECT c.id, t.root_uid, t.root_id, CASE WHEN t.depth > 16 THEN 16 ELSE t.depth END AS depth
-            FROM ah.session c LEFT JOIN terminal t ON t.child_id=c.id
+            FROM pi_lineage_now n JOIN ah.session c ON c.id=n.session_id LEFT JOIN terminal t ON t.child_id=c.id
             WHERE c.agent='pi' AND c.is_subagent AND NOT c.is_stub
         ), changed AS (
             UPDATE ah.session c SET root_session_uid=w.root_uid, root_session_id=w.root_id, spawn_depth=w.depth
