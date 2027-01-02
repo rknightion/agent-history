@@ -1976,7 +1976,9 @@ $$;
 --   running_subagents bigint, last_human_prompt text, last_event_at timestamptz, data_lag_s bigint
 -- Root sessions only (root_session_id = id); running_subagents = descendant sessions whose own
 -- last_event_at also falls inside the window (still producing events "now"). last_human_prompt
--- carries a bounded excerpt (first 120 chars) for interactive inspection.
+-- carries a bounded excerpt (first 120 chars) for interactive inspection. priced_cost_usd is the
+-- session rollup's stored cost, NULL included, so it can lag the calls until the next rollup pass;
+-- only a session with no rollup row yet is priced live.
 CREATE OR REPLACE FUNCTION ah.active_sessions(minutes integer DEFAULT 15)
 RETURNS TABLE (session_id bigint, namespace text, agent text, session_uid text, agent_id text,
                machine text, cwd text, model text, context_tokens bigint, context_window bigint,
@@ -1984,12 +1986,14 @@ RETURNS TABLE (session_id bigint, namespace text, agent text, session_uid text, 
                last_event_at timestamptz, data_lag_s bigint)
 LANGUAGE sql STABLE AS $$
     SELECT s.id, s.namespace, s.agent, s.session_uid, s.agent_id, s.machine, s.cwd,
-           lc.model, lc.context_tokens, lc.context_window, ah.session_cost(s.id),
+           lc.model, lc.context_tokens, lc.context_window,
+           CASE WHEN r.session_id IS NULL THEN ah.session_cost(s.id) ELSE r.priced_cost_usd END,
            (SELECT count(*) FROM ah.session d
              WHERE d.root_session_id = s.id AND d.id <> s.id
                AND d.last_event_at >= now() - make_interval(mins => minutes)),
            lp.excerpt, s.last_event_at, EXTRACT(EPOCH FROM (now() - s.last_event_at))::bigint
     FROM ah.session s
+    LEFT JOIN ah.session_rollup r ON r.session_id = s.id
     LEFT JOIN LATERAL (SELECT c.model, c.context_tokens, c.context_window FROM ah.llm_call c
                        WHERE c.session_id = s.id AND c.model IS DISTINCT FROM '<synthetic>'
                        ORDER BY c.ts DESC LIMIT 1) lc ON true

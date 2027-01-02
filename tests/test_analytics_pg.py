@@ -514,6 +514,30 @@ def test_active_sessions_window(db):
 
 
 @needs_db
+def test_active_sessions_reads_the_stored_cost(db):
+    """The stored cost is returned as it is, NULL included; only a session with no rollup row is priced live."""
+    try:
+        ids = [r[0] for r in db.execute(
+            "INSERT INTO ah.session (agent, session_uid, is_stub, namespace, last_event_at) "
+            "SELECT 'claude', 'active-cost-' || n, false, 'claude-active', now() FROM generate_series(1, 3) n "
+            "RETURNING id").fetchall()]
+        db.execute("UPDATE ah.session SET root_session_id = id WHERE id = ANY(%s)", (ids,))
+        # One million uncached input tokens at 1 USD: each session's live cost is 1 USD.
+        db.execute("INSERT INTO ah.llm_call (agent, response_id, session_id, ts, model, input_uncached, source_id, "
+                   "byte_offset) SELECT 'claude', 'active-cost-' || id, id, now(), 'test-model-5m', 1000000, 0, 0 "
+                   "FROM unnest(%s::bigint[]) id", (ids,))
+        stored, unknown, missing = ids
+        # The stored figure differs from the live one on purpose, to show which was read.
+        db.execute("INSERT INTO ah.session_rollup (session_id, computed_at, priced_cost_usd) "
+                   "VALUES (%s, now(), 42), (%s, now(), NULL)", (stored, unknown))
+        got = dict(db.execute("SELECT session_id, priced_cost_usd FROM ah.active_sessions(15) "
+                              "WHERE namespace = 'claude-active'").fetchall())
+        assert got == {stored: 42, unknown: None, missing: 1}
+    finally:
+        db.rollback()
+
+
+@needs_db
 def test_open_threads_three_kinds(db):
     got = rows(db, f"SELECT * FROM ah.open_threads({LONG_AGO})")
     by_kind = {}
