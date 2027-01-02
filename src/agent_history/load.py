@@ -2257,8 +2257,12 @@ def previous_success_timestamp(path: Path | None = TEXTFILE) -> float | None:
 
 
 def connect(dsn: str | None = None) -> psycopg.Connection:
-    """Writer connection: an explicit DSN, else $AGENT_HISTORY_DSN, else the config file's dsn."""
-    if not dsn:
+    """Writer connection: an explicit DSN, else $AGENT_HISTORY_DSN, else the config file's dsn.
+
+    Only None looks those up. A caller that has already read its config passes "" when it found
+    no DSN, so that no other config file is read.
+    """
+    if dsn is None:
         from .config import load_config
         dsn = os.environ.get("AGENT_HISTORY_DSN") or load_config().dsn
     if not dsn:
