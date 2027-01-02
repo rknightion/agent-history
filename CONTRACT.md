@@ -376,7 +376,9 @@ indexed-content timestamps do not advance for availability updates.
   indexed as evidence only (no messages or model calls). Both direct run-id directories and
   legacy `run-<index>` children under a root session directory establish nested lineage. A child whose
   header `parentSession` names a file with no uid in its basename (a lane's own `run-0/session.jsonl`)
-  gets `parent_session_uid` from the session whose indexed file path ends with that path. Explicit
+  gets `parent_session_uid` from the session whose indexed file path ends with that path. The first
+  pass resolves every child and records `ah.meta.pi_lineage_converged_v1`; later passes resolve only
+  the families of changed sessions, so a parent that arrives late still links its children. Explicit
   agent names from retained spawn/artifact metadata, including `-low` agents, supply lane roles;
   directory names and timing alone never choose an agent type.
 
