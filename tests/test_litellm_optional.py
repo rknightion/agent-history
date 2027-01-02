@@ -175,6 +175,46 @@ def test_a_periodic_config_failure_names_the_key(monkeypatch, capsys, tmp_path, 
     assert private not in "\n".join(lines)
 
 
+@pytest.mark.parametrize("command", ["embed", "enrich", "index"])
+def test_a_worker_without_a_writer_connection_names_the_key(monkeypatch, capsys, tmp_path, command):
+    monkeypatch.delenv("AGENT_HISTORY_DSN", raising=False)
+    private = f"host={marker('host')}"
+    config = tmp_path / "config.toml"
+    # A reader connection is no substitute, and no part of it may reach the worker's log.
+    config.write_text(f'reader_dsn = "{private}"\n')
+    lines = periodic(monkeypatch, capsys, ["--config", str(config), command])
+    assert lines == [f"agent-history: {command} failed (config: dsn); retrying"]
+    assert cli.main(["--config", str(config), command]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "agent-history: no database DSN (set AGENT_HISTORY_DSN or dsn in the config)\n",
+    )
+
+
+def test_a_periodic_worker_recovers_once_a_writer_connection_is_configured(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.delenv("AGENT_HISTORY_DSN", raising=False)
+    config = tmp_path / "config.toml"
+    config.touch()
+    waits = []
+
+    def sleep(_):
+        waits.append(None)
+        if len(waits) > 1:
+            raise KeyboardInterrupt
+        config.write_text('dsn = "host=127.0.0.1 port=1 connect_timeout=2"\n')
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["--config", str(config), "index", "--every", "60"])
+    # The second pass read the new setting and got as far as the unreachable database.
+    assert capsys.readouterr().err.splitlines() == [
+        "agent-history: index failed (config: dsn); retrying",
+        "agent-history: index failed (database); retrying",
+    ]
+
+
 def test_a_periodic_worker_does_not_fail_on_an_unreadable_litellm_dsn(
     monkeypatch, capsys, tmp_path
 ):
