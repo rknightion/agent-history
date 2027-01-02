@@ -894,6 +894,28 @@ def test_call_started_record_is_known_and_duplicates_the_tool_use(tmp_path):
     assert not store.rows("tool_call")
 
 
+def test_host_row_record_is_known_and_stores_no_second_tool_call(tmp_path):
+    sid = "host-row-session"
+    inner = "repl_synthetic"
+    use = {"type": "tool_use", "id": inner, "name": "Bash", "input": {"command": "true"}}
+    result = {"type": "tool_result", "tool_use_id": inner, "content": "synthetic output"}
+    records = [
+        {"type": "assistant", "sessionId": sid, "uuid": "a1", "timestamp": "2026-12-01T10:00:00Z",
+         "message": {"role": "assistant", "id": "msg_synthetic", "content": [use]}},
+        {"type": "host-row", "sessionId": sid, "rowUuid": "row-1", "ranByToolUseId": "toolu_outer",
+         "timestamp": "2026-12-01T10:00:00Z", "block": use},
+        {"type": "user", "sessionId": sid, "uuid": "u1", "timestamp": "2026-12-01T10:00:01Z",
+         "message": {"role": "user", "content": [result]}},
+        {"type": "host-row", "sessionId": sid, "rowUuid": "row-2", "ranByToolUseId": "toolu_outer",
+         "timestamp": "2026-12-01T10:00:01Z", "block": result},
+    ]
+    store = _load_telemetry_records(tmp_path, records)
+    assert not [i.detail for i in store.issues if i.kind == "unknown_type"]
+    assert "host-row" in {r["record_type"] for r in store.rows("record_type_seen")}
+    assert [r["call_uid"] for r in store.rows("tool_call")] == [inner]
+    assert len(store.rows("tool_io")) == 1
+
+
 def test_repl_data_flow_and_derived_from_records_are_known(tmp_path):
     sid = "meta-session"
     records = [

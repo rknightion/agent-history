@@ -929,6 +929,8 @@ bump (Claude and Codex are outside `REPARSE_ROLES`, so bumping their parser vers
 existing indexed files with `parser_upgraded` until a full rebuild; rows indexed earlier pick these
 up on a rebuild):
 
+- Claude `host-row` is recognised and counted only. It repeats a `tool_use` or `tool_result` block of a
+  call run inside another tool call, which the ordinary assistant and user records already carry.
 - Claude `isolation-latch` is recognised as client resume bookkeeping (counted in `record_type_seen`,
   no parse issue). `derived-from` emits `ah.session_continuation` rows (`evidence = 'derived-from'`,
   `via` mapped `clear` -> `clear`, `compact` -> `compaction_continuation`, else `other`, skipping

@@ -192,6 +192,9 @@ KNOWN_TYPES = {
     # Start marker for a tool call: repeats the tool_use block's id, name and input, which the
     # assistant record already carries and the catalogue indexes.
     "call-started",
+    # Host display row for a call run inside another tool call: repeats a tool_use or tool_result block
+    # that the virtual assistant or user record already carries.
+    "host-row",
 }
 DERIVED_VIA = {"clear": "clear", "compact": "compaction_continuation"}
 # The file stem of a diverged copy of a transcript: `<stem>.fork-<machine>-<12 hex>`. Its records

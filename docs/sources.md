@@ -88,7 +88,7 @@ An Antigravity transcript can skip one step index without a parse issue. Two or 
 
 A record that cannot be read, or a record, message or field type that the parser does not know, is recorded as a parse issue with a kind such as `unknown_type` or `unknown_field`. It does not stop indexing. The catalogue collector reports parse issues by kind in `agent_history_parse_issues_total` (see [Telemetry and dashboards](telemetry.md)).
 
-Claude `call-started` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` record does not create a separate tool call; the assistant record supplies that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` and `response_id` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
+Claude `call-started`, `host-row` and `curious-sprout` records are recognised and counted in `ah.record_type_seen`. A `call-started` or `host-row` record does not create a separate tool call; the assistant and user records supply that data. Existing issues for these record types, recognised Claude forks, OpenCode schema names and Antigravity `error_code` and `response_id` fields are not automatically removed on upgrade. A [rebuild](operations.md#rebuild-the-catalogue) re-reads the retained transcripts if you need to refresh historical issues and fork links.
 
 ## Namespaces and machines
 
