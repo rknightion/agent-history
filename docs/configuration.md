@@ -43,7 +43,7 @@ Which connection string a command uses, highest priority first:
 | Writer commands (`init`, `index`, `rebuild`, `embed`, `enrich`, `collect-git`, `vocab` and the others) | `--dsn`, `AGENT_HISTORY_DSN`, then `dsn` or `dsn_file` |
 | `bm25-search` and `efficiency` | `--dsn`, `AGENT_HISTORY_READER_DSN`, `reader_dsn`, `AGENT_HISTORY_DSN`, then `dsn` |
 | Reader commands that run through `psql` (`search`, `sql`, `loops` and the rest) | `--dsn`, `AGENT_HISTORY_READER_DSN`, then `reader_dsn`. With none of them, the PG variables in the file named by `AGENT_HISTORY_ENV`. |
-| `agent-history mcp` | `AGENT_HISTORY_READER_DSN`, `AGENT_HISTORY_MCP_DSN`, then `reader_dsn` |
+| `agent-history mcp` | `--dsn`, `AGENT_HISTORY_READER_DSN`, `AGENT_HISTORY_MCP_DSN`, then `reader_dsn` |
 | `tag` | `--dsn`, then the PG variables in `AGENT_HISTORY_TAGGER_ENV` or `~/.config/agent-history/tagger.env`. It never falls back to the writer. |
 
 When upgrading, ensure the selected configuration file contains `dsn` or `dsn_file`, or supply `--dsn` or `AGENT_HISTORY_DSN` for writer commands. If none is set, a writer command stops without connecting; it does not look for a DSN in another configuration file.
