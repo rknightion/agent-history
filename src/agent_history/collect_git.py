@@ -2760,10 +2760,14 @@ def _main(argv: list[str] | None = None, dsn=None) -> int:
 def run(argv: list[str] | None = None) -> int:
     """Console entry point: a failure outside the reported run is one bounded line, never a traceback."""
     from .cli import bound_diagnostics, failure_line
+    from .config import ConfigError
 
     bound_diagnostics()
     try:
         return main(argv)
+    except ConfigError as exc:
+        print(f"agent-history: config: {exc}", file=sys.stderr)
+        return 2
     except Exception as error:  # noqa: BLE001 - Failures outside the run summary still need one redacted exit line.
         print(failure_line("collect", error), file=sys.stderr)
         return 1

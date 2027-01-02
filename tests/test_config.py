@@ -53,6 +53,31 @@ def test_explicit_config_required(tmp_path, monkeypatch, capsys, source):
             mcp_server._config()
 
 
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "cannot read the config file"),
+        ("bogus_key = 1\n", None),
+        ("not toml [\n", None),
+    ],
+    ids=["missing", "unknown-key", "invalid-toml"],
+)
+def test_standalone_collector_reports_config_errors(tmp_path, capsys, content, reason):
+    from agent_history import cli, collect_git
+
+    path = tmp_path / "fixture.toml"
+    if content is not None:
+        path.write_text(content)
+    assert cli.main(["--config", str(path), "collect", "--dry-run"]) == 2
+    expected = capsys.readouterr()
+    assert expected.out == "" and expected.err.startswith("agent-history: config: ")
+    if reason:
+        assert expected.err == f"agent-history: config: {reason}\n"
+
+    assert collect_git.run(["--config", str(path), "--dry-run"]) == 2
+    assert capsys.readouterr() == expected
+
+
 def test_config_file_read_diagnostic(tmp_path, capsys):
     from agent_history.cli import main
 
