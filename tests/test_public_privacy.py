@@ -267,7 +267,10 @@ def test_actual_periodic_cli_malformed_source_exits_without_payload(tmp_path):
     )
     assert result.returncode == 1
     assert result.stdout == ""
-    assert result.stderr == ""
+    assert private not in result.stderr
+    assert result.stderr == (
+        "agent-history: index stopped (message withheld; run one pass without --every to see it)\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -289,7 +292,11 @@ def test_periodic_system_exit_is_numeric_and_does_not_retry(
         cli.main(["--config", "/dev/null", "index", "--every", "1"])
     assert caught.value.code == expected
     output = capsys.readouterr()
-    assert output.out == output.err == ""
+    assert output.out == ""
+    assert "/synthetic/private" not in output.err
+    assert output.err == (
+        "agent-history: index stopped (message withheld; run one pass without --every to see it)\n"
+    )
 
 
 class StopWorker(BaseException):

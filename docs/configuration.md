@@ -46,7 +46,7 @@ Which connection string a command uses, highest priority first:
 | `agent-history mcp` | `--dsn`, `AGENT_HISTORY_READER_DSN`, `AGENT_HISTORY_MCP_DSN`, then `reader_dsn` |
 | `tag` | `--dsn`, then the PG variables in `AGENT_HISTORY_TAGGER_ENV` or `~/.config/agent-history/tagger.env`. It never falls back to the writer. |
 
-When upgrading, ensure the selected configuration file contains `dsn` or `dsn_file`, or supply `--dsn` or `AGENT_HISTORY_DSN` for writer commands. If none is set, a writer command stops without connecting; it does not look for a DSN in another configuration file.
+When upgrading, ensure the selected configuration file contains `dsn` or `dsn_file`, or supply `--dsn` or `AGENT_HISTORY_DSN` for writer commands. If none is set, a writer command stops without connecting; it does not look for a DSN in another configuration file. A periodic worker prints `<command> failed (config: dsn); retrying` and reads the configuration again on the next pass.
 
 ## Sources
 
