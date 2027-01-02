@@ -169,7 +169,7 @@ The search and report commands are SQL functions you can call yourself:
 | `ah.hybrid_search(q, qvec, namespaces, since, lim, w_vec, classes, automation)` | Reciprocal rank fusion of message BM25, tool input and output BM25 and message-chunk vectors. A NULL `qvec` means BM25 only. |
 | `ah.find_sessions(q, namespaces, lim, automation, tag)` | Sessions that match a phrase or tag. |
 | `ah.session_timeline(...)` | The timeline behind the `session` command and tool. |
-| `ah.why(sha_prefix)`, `ah.who_touched(path_like, lim)` | Commit provenance, and sessions that touched a path. |
+| `ah.why(sha_prefix[, namespaces])`, `ah.who_touched(path_like, lim)` | Commit provenance, and sessions that touched a path. |
 | `ah.recent_loops(repo, lim)`, `ah.active_sessions(minutes)`, `ah.infra_actions(...)` | Loops, running sessions and remote actions. |
 | `ah.weekly_cache_share(since, namespaces, until)`, `ah.low_cache_sessions(since, namespaces, until)` | Weekly cached input share by harness and model, and sessions over 10 turns with under 75% reuse (omitting harnesses without `cache_read`). |
 | `ah.efficiency(namespaces, session_uid, agent_id)`, `ah.efficiency_calls(...)` | The efficiency classifier. |

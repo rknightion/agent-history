@@ -13,7 +13,7 @@ DROP FUNCTION IF EXISTS ah.loop_compare(bigint[]), ah.recent_loops(text, integer
     ah.find_sessions(text, text[], integer, text), ah.find_sessions(text, text[], integer, text, text),
     ah.session_timeline(text, text, integer, integer), ah.tool_reliability(timestamptz, text[]),
     ah.who_touched(text, integer), ah.hook_latency(timestamptz, text[]), ah.denials(timestamptz, text[]),
-    ah.unused_features(integer), ah.why(text), ah.find_sessions(text, text[], integer),
+    ah.unused_features(integer), ah.why(text), ah.why(text, text[]), ah.find_sessions(text, text[], integer),
     ah.correction_digest(timestamptz, text[]), ah.task_effort(text),
     ah.search_summaries(text, text[], timestamptz, integer), ah.week(timestamptz, text[]),
     ah.weekly_cache_share(timestamptz, text[], timestamptz),
@@ -1049,8 +1049,12 @@ $$;
 -- Why was this commit made: agent commit events for a sha prefix (7-40 hex; either side may be the
 -- longer), each with its session, the last human prompt before it (in the session, else its root),
 -- the sub-agent brief when a sub-agent committed, ground-truth git_commit rows for the prefix
--- (near_event = committed within 15 min of an agent event) and the latest CI run per workflow.
-CREATE OR REPLACE FUNCTION ah.why(sha_prefix text)
+-- (near_event = committed within 15 min of a listed agent event) and the latest CI run per workflow.
+-- namespaces limits the agent commit events to those sessions, before the newest 20 are taken; a
+-- session with no namespace is kept.
+-- No default for namespaces: an older version that re-applies its own ah.why(text) beside this one
+-- would make every one-argument call ambiguous.
+CREATE OR REPLACE FUNCTION ah.why(sha_prefix text, namespaces text[])
 RETURNS TABLE (kind text, ts timestamptz, agent text, namespace text, session_uid text, agent_id text,
                machine text, cwd text, title text, loop_run_id bigint, sha text, repo_slug text, detail text)
 LANGUAGE plpgsql STABLE AS $$
@@ -1069,6 +1073,7 @@ BEGIN
         FROM ah.git_event g JOIN ah.session s ON s.id = g.session_id
         WHERE g.op IN ('commit', 'cherry_pick') AND length(g.sha_short) >= 7
           AND (lower(g.sha_short) LIKE p || '%' OR p LIKE lower(g.sha_short) || '%')
+          AND (namespaces IS NULL OR s.namespace IS NULL OR s.namespace = ANY(namespaces))
         ORDER BY g.ts DESC LIMIT 20),
     gc AS (
         SELECT c.*, EXISTS (SELECT 1 FROM ev WHERE abs(EXTRACT(EPOCH FROM c.committed_at - ev.ts)) <= 900) AS near_event
@@ -1120,6 +1125,11 @@ BEGIN
           FROM ah.ci_run c WHERE c.head_sha IN (SELECT gc.sha FROM gc)
           ORDER BY c.head_sha, c.workflow, c.created_at DESC, c.run_id DESC) r;
 END $$;
+
+CREATE OR REPLACE FUNCTION ah.why(sha_prefix text)
+RETURNS TABLE (kind text, ts timestamptz, agent text, namespace text, session_uid text, agent_id text,
+               machine text, cwd text, title text, loop_run_id bigint, sha text, repo_slug text, detail text)
+LANGUAGE sql STABLE AS $$ SELECT * FROM ah.why(sha_prefix, NULL) $$;
 
 -- Best sessions for a phrase: BM25 over messages (top 300 hits, grouped by session) plus the
 -- journal summaries' title/objective (top 100). Returns the hit session itself; is_subagent and

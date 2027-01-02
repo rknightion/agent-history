@@ -461,9 +461,18 @@ def session(
 
 def why_impl(sha: str, context: str | None = None) -> str:
     ns, ctx = _ns(context)
-    rows = _run("SELECT * FROM ah.why(%s)", (sha.strip().lower(),))
-    if context is not None:
-        rows = _in_context(rows, ns)
+    prefix = sha.strip().lower()
+    if context is None:
+        rows = _run("SELECT * FROM ah.why(%s)", (prefix,))
+    else:
+        try:
+            rows = _run("SELECT * FROM ah.why(%s, %s)", (prefix, ns))
+        except ToolError as exc:
+            # A catalogue that is not upgraded yet has only ah.why(text): filter its newest rows.
+            if not isinstance(exc.__cause__, psycopg.errors.UndefinedFunction):
+                raise
+            rows = _run("SELECT * FROM ah.why(%s)", (prefix,))
+        rows = _in_context(rows, ns)  # a prompt carries its message's own namespace
     return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
@@ -474,11 +483,23 @@ def why(sha: str, context: str | None = None) -> str:
     return why_impl(sha, context)
 
 
+# ah.who_touched for one context, filtered before the limit; a session with no namespace is kept, as
+# in _in_context. Written against the tables, so it also answers from a catalogue not upgraded yet.
+CONTEXT_TOUCHED_SQL: LiteralString = """
+SELECT a.ts, a.action, a.path, s.agent, s.namespace, s.session_uid, s.agent_id,
+       COALESCE(s.custom_title, s.title) AS title
+FROM ah.artifact a JOIN ah.session s ON s.id = a.session_id
+WHERE a.path LIKE %s AND (s.namespace IS NULL OR s.namespace = ANY(%s))
+ORDER BY a.ts DESC LIMIT %s
+"""
+
+
 def touched_impl(path: str, context: str | None = None) -> str:
     ns, ctx = _ns(context)
-    rows = _run("SELECT * FROM ah.who_touched(%s, %s)", (path, 200 if context is not None else 50))
-    if context is not None:
-        rows = _in_context(rows, ns)[:50]
+    if context is None:
+        rows = _run("SELECT * FROM ah.who_touched(%s, %s)", (path, 50))
+    else:
+        rows = _run(CONTEXT_TOUCHED_SQL, (path, ns, 50))
     return (_header(ctx, ns) if context is not None else UNSCOPED) + "\n" + _json(rows)
 
 
