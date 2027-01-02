@@ -104,7 +104,9 @@ succeeded. Its `gate` job reads the state of `main`: the merged release pull req
 Renovate config changed since the published one). `publish.yml` checks CI again, a manual dispatch included. Each
 push to `main` has its own CI concurrency group, so a newer push does not cancel a release commit's CI. If that CI
 fails or is cancelled by hand, the next `Release` run fails in `held` and names the commit: re-run its CI, and the
-success publishes the release. `tests/test_release_gate.py` runs the workflow scripts.
+success publishes the release. One run builds one image, because the shared publish workflow uses fixed artifact
+names. When a release and a newer commit are both due, the run publishes the release and its `follow_up` job starts
+`Release` again for the newer commit. `tests/test_release_gate.py` runs the workflow scripts.
 
 ## Task tracking
 
