@@ -118,6 +118,17 @@ def test_v3_frozen_bodies_validate_all_fields(body):
             assert loops.state_progress(encoded(v3_framed({**body, key: [1]}))) is None
 
 
+@pytest.mark.parametrize("verdict", ["PASS", "FAIL"])
+def test_v3_return_accepts_a_review_verdict(verdict):
+    body = {"ev": "return", "lane": "one", "run": "r", "status": "complete", "verdict": verdict}
+    assert cohort(v3_framed(body))[0][1].ledger[2][0] == "return"
+    for refused in ("pass", "MAYBE", "", None, True):
+        assert loops.state_progress(encoded(v3_framed({**body, "verdict": refused}))) is None, (
+            refused
+        )
+    assert loops.state_progress(encoded(v3_framed({**body, "unknown": True}))) is None
+
+
 def test_v3_conflicting_copies_withhold_only_affected_outcomes():
     left = v3_framed(
         {"ev": "land", "task": "EX-1", "sha": "base", "gate": "green", "mode": "after-green"},
