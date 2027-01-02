@@ -530,7 +530,7 @@ def squash_fallback(db, *pull_requests):
         )
         db.execute(
             "INSERT INTO ah.git_commit (repo_slug,sha,context,committed_at,subject,on_default) "
-            "VALUES (%s,%s,'local',%s,%s,true)",
+            "VALUES (%s,%s,'local',%s,%s,true) ON CONFLICT DO NOTHING",
             (
                 repo,
                 md5(f"{repo}#{number}".encode()).hexdigest() + "0" * 8,
@@ -561,6 +561,63 @@ def test_squash_fallback_leaves_a_session_with_only_lookups_unresolved(clean):
         clean, ("view", "output_regex", REPO, 51), (None, "output_regex", REPO, 52)
     )
     assert got == [(None, REPO, None)]
+
+
+@pytest.mark.parametrize(
+    "remark",
+    [("comment", "output_regex"), ("commented", "gitOperation"), ("review", "output_regex")],
+)
+# The second case is another repository's pull request with the same number as the session's own.
+@pytest.mark.parametrize(("repo", "number"), [(REPO, 51), (OTHER_REPO, 52)])
+def test_squash_fallback_passes_over_a_pull_request_only_commented_on(clean, repo, number, remark):
+    got = squash_fallback(clean, (*remark, repo, number), ("create", "output_regex", REPO, 52))
+    assert got == [("pr_number", REPO, 52)]
+
+
+def test_squash_fallback_leaves_a_session_with_only_comments_unresolved(clean):
+    got = squash_fallback(
+        clean, ("comment", "output_regex", REPO, 51), ("review", "output_regex", REPO, 52)
+    )
+    assert got == [(None, REPO, None)]
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        ("create", "output_regex"),
+        ("edited", "gitOperation"),
+        ("merged", "gitOperation"),
+        ("auto-merge-enabled", "gitOperation"),
+        ("ready", "gitOperation"),
+        (None, "pr_link"),
+    ],
+)
+def test_squash_fallback_counts_a_comment_on_the_sessions_own_pull_request(clean, own):
+    # The comment on 51 is nearest the commit; 51's own event is further away than 52's.
+    got = squash_fallback(
+        clean,
+        ("comment", "output_regex", REPO, 51),
+        ("create", "output_regex", REPO, 52),
+        (*own, REPO, 51),
+    )
+    assert got == [("pr_number", REPO, 51)]
+
+
+def test_squash_fallback_reads_a_comment_stored_without_a_url_as_the_session_remote(clean):
+    squash_fallback(
+        clean,
+        ("commented", "gitOperation", REPO, 51),
+        ("created", "gitOperation", REPO, 52),
+        ("created", "gitOperation", REPO, 51),
+    )
+    clean.execute("UPDATE ah.git_event SET pr_url = NULL WHERE event_uid = 'lookup-1'")
+    clean.commit()
+    got = one(
+        clean,
+        "SELECT resolved_by, repo_slug, pr_number FROM ah.v_agent_commit_quality "
+        "WHERE session_uid = 'measure-lookup'",
+    )
+    assert got == {"resolved_by": "pr_number", "repo_slug": REPO, "pr_number": 51}
 
 
 def test_squash_fallback_accepts_a_pull_request_outside_the_session_remote(clean):
