@@ -9,7 +9,9 @@ on:
 permissions: {}
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A push to main keeps its own group: the Release workflow publishes a commit only when that
+  # commit's own CI succeeded, so a newer push must not cancel it.
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:

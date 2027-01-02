@@ -6,6 +6,10 @@ on:
         required: false
         type: string
         default: ""
+      commit:
+        description: Commit to publish; release_tag must point at it
+        required: true
+        type: string
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,28 +18,34 @@ concurrency:
   cancel-in-progress: false
 jobs:
   metadata:
-    name: resolve source commit
+    name: require successful CI for the source commit
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read # reads the commit's CI runs
       contents: read
     outputs:
       commit: ${{ steps.build.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ inputs.release_tag || inputs.commit || github.sha }}
           persist-credentials: false
       - id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EXPECTED: ${{ inputs.commit }}
         run: |
+          set -euo pipefail
           commit="$(git rev-parse HEAD)"
-          # The reusable builds the ref head it checks out, so a head that moved past the
-          # triggering push would publish different source under this commit's tags.
-          if [ "${commit}" != "${GITHUB_SHA}" ]; then
-            # Not a failure of this commit: skip, so a landed SHA never reads red for a moved ref.
-            echo "::notice::ref head ${commit} is not the triggering commit ${GITHUB_SHA}; skipping, a newer run publishes it"
-            exit 0
+          if [ -n "${EXPECTED}" ] && [ "${commit}" != "${EXPECTED}" ]; then
+            echo "::error::checked out ${commit}, expected ${EXPECTED}"; exit 1
+          fi
+          if ! gh api "repos/${REPO}/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${commit}" |
+            jq -e 'any(.workflow_runs[]; .conclusion == "success")' > /dev/null; then
+            echo "::error::CI has not succeeded on main for ${commit}; not publishing it"; exit 1
           fi
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
   image:
@@ -51,6 +61,7 @@ jobs:
     uses: rknightion/.github/.github/workflows/container-publish.yml@939a8c57bb5737d6399ae072c0830048356a0486 # v1.72.2
     with:
       release-tag: ${{ inputs.release_tag }}
+      checkout-ref: ${{ needs.metadata.outputs.commit }}
       dockerfile: Dockerfile
       trivy-ignore-unfixed: true
   sha-tag:

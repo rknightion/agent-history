@@ -96,6 +96,16 @@ request or a push it runs only when `Dockerfile`, `.dockerignore`, `pyproject.to
 `.python-version` changes, and `ci-success` accepts a skip only when the `changes` job says none of them did.
 The builder installs from `uv.lock` with `uv sync --locked`, so update the lock with any dependency change.
 
+## Release and image publishing
+
+The `Release` workflow starts when CI succeeds for a push to `main`, and publishes only commits whose own CI
+succeeded. Its `gate` job reads the state of `main`: the merged release pull request still labelled
+`autorelease: pending`, and the newest commit that passed CI for the `main` image (skipped when only `.github/` or
+Renovate config changed since the published one). `publish.yml` checks CI again, a manual dispatch included. Each
+push to `main` has its own CI concurrency group, so a newer push does not cancel a release commit's CI. If that CI
+fails or is cancelled by hand, the next `Release` run fails in `held` and names the commit: re-run its CI, and the
+success publishes the release. `tests/test_release_gate.py` runs the workflow scripts.
+
 ## Task tracking
 
 This repository has no task board and does not use GitHub Issues for planned work: the maintainer
