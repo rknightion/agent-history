@@ -521,3 +521,120 @@ def test_progress_resolves_each_lane_summary_once_not_once_per_lane(clean, tmp_p
     # A summary needs its own source file and its lane's, whatever the number of lanes.
     assert 0 < read <= 10 * (lanes + 1), f"read {read} source files for {lanes + 1} summaries"
     clean.rollback()
+
+
+def seed_loop_history(db, loops_total=300, lanes=3, calls=10):
+    """Loops of one owner and its lanes, each lane with native detail and a summary in the owner."""
+    db.execute(
+        "INSERT INTO ah.model_pricing (model,effective_from,input_per_mtok,output_per_mtok) "
+        "VALUES (%s,'2026-01-01',1,2)",
+        (PRICED,),
+    )
+    names = {"ns": NAMESPACE, "at": AT, "model": PRICED, "loops": loops_total, "lanes": lanes}
+    # Loop l owns session o<l>; lane 0 is the owner and lanes 1..n are its children.
+    db.execute(
+        "INSERT INTO ah.session (agent,session_uid,is_stub,is_subagent,namespace,first_event_at,last_event_at) "
+        "SELECT 'pi','o' || l || '-' || n,false,n > 0,%(ns)s,%(at)s::timestamptz + l * interval '1 day',"
+        "%(at)s::timestamptz + l * interval '1 day' + interval '2 hours' "
+        "FROM generate_series(1,%(loops)s) l, generate_series(0,%(lanes)s) n",
+        names,
+    )
+    db.execute(
+        "INSERT INTO ah.source_file (rel_path,namespace,agent,profile,file_role,tier,parser_state) "
+        "SELECT CASE WHEN n = 0 THEN 'sessions/o' || l || '.jsonl' "
+        "ELSE 'sessions/o' || l || '/run' || n || '/run-1/session.jsonl' END,%(ns)s,'pi','test',"
+        "CASE WHEN n = 0 THEN 'main' ELSE 'subagent' END,'hot',jsonb_build_object('sid','o' || l || '-' || n) "
+        "FROM generate_series(1,%(loops)s) l, generate_series(0,%(lanes)s) n",
+        names,
+    )
+    db.execute(
+        "INSERT INTO ah.loop_run (launch_uid,root_session_id,repo_slug,mode,launch_ts,end_ts,end_evidence) "
+        "SELECT 'synthetic-history-' || s.id,s.id,"
+        "'example/' || CASE WHEN split_part(s.session_uid,'-',1) IN ('o1','o2') THEN 'old' ELSE 'new' END,"
+        "'v3',s.first_event_at,s.last_event_at,'closeout' FROM ah.session s WHERE NOT s.is_subagent"
+    )
+    db.execute(
+        "INSERT INTO ah.loops (launch_uid,status,launch_ts,end_ts,observed_at) "
+        "SELECT launch_uid,'finished',launch_ts,end_ts,now() FROM ah.loop_run"
+    )
+    db.execute(
+        "UPDATE ah.session s SET root_session_id=o.id,parent_session_id=nullif(o.id,s.id),loop_run_id=l.id,"
+        "loop_link_method='lineage' FROM ah.session o JOIN ah.loop_run l ON l.root_session_id=o.id "
+        "WHERE o.session_uid=split_part(s.session_uid,'-',1) || '-0'"
+    )
+    db.execute(
+        "INSERT INTO ah.session_rollup (session_id,computed_at) SELECT id,now() FROM ah.session"
+    )
+    db.execute(
+        "INSERT INTO ah.lane (loop_run_id,session_id,lane_name,role,link_method) "
+        "SELECT loop_run_id,id,session_uid,'worker','lineage' FROM ah.session WHERE is_subagent"
+    )
+    db.execute(
+        "INSERT INTO ah.subagent_spawn (agent,spawn_uid,parent_session_id,child_session_id,spawned_at,"
+        "source_id,byte_offset) SELECT 'pi','spawn-' || session_uid,parent_session_id,id,"
+        "first_event_at + interval '1 minute',0,0 FROM ah.session WHERE is_subagent"
+    )
+    db.execute(
+        "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,stop_reason,input_uncached,"
+        "cache_read,cache_write_5m,cache_write_1h,output,source_id,byte_offset) "
+        "SELECT 'pi',s.session_uid || '/' || n,s.id,s.first_event_at + n * interval '1 minute',%s,'stop',"
+        "1000000,0,0,0,0,f.id,n FROM ah.session s JOIN ah.source_file f "
+        "ON f.parser_state->>'sid'=s.session_uid, generate_series(1,%s) n",
+        (PRICED, calls),
+    )
+    # Step lanes + 1 names a lane that was never indexed, so that summary still counts.
+    db.execute(
+        "INSERT INTO ah.llm_call (agent,response_id,session_id,ts,model,stop_reason,pi_lane_run_id,pi_lane_step,"
+        "input_uncached,cache_read,cache_write_5m,cache_write_1h,output,source_id,byte_offset) "
+        "SELECT 'pi',s.session_uid || '/usage-' || n,s.id,s.first_event_at + interval '1 hour',%s,"
+        "'usage:subagent','run' || n,1,7000000,0,0,0,0,f.id,1000 + n FROM ah.session s JOIN ah.source_file f "
+        "ON f.parser_state->>'sid'=s.session_uid, generate_series(1,%s) n WHERE NOT s.is_subagent",
+        (PRICED, lanes + 1),
+    )
+    for table in load.DATA_TABLES:
+        db.execute(f"ANALYZE ah.{table}")
+    db.commit()
+
+
+def test_recent_loops_reads_the_listed_loops_not_all_history(clean):  # noqa: F811
+    """Cost discriminator: listing two loops must not read the calls and lanes of the other 298."""
+    seed_loop_history(clean)
+    tables = ("llm_call", "session", "source_file", "subagent_spawn")
+
+    def reads():
+        return dict(
+            clean.execute(
+                "SELECT relname, seq_tup_read + idx_tup_fetch FROM pg_stat_xact_user_tables "
+                "WHERE schemaname = 'ah' AND relname = ANY(%s)",
+                (list(tables),),
+            ).fetchall()
+        )
+
+    def listed(repo):
+        before = reads()
+        rows = clean.execute("SELECT * FROM ah.recent_loops(%s, 2)", (repo,)).fetchall()
+        after = reads()
+        return rows, {table: after[table] - before[table] for table in tables}
+
+    for repo, newest in ((None, 300), ("example/old", 2)):
+        rows, read = listed(repo)
+        assert (
+            rows
+            == clean.execute(
+                "SELECT * FROM ah.v_loop_summary WHERE %s::text IS NULL OR repo_slug = %s "
+                "ORDER BY launch_ts DESC LIMIT 2",
+                (repo, repo),
+            ).fetchall()
+        )
+        # Ten calls in each of four sessions, plus the one summary without native detail.
+        assert clean.execute(
+            "SELECT root_session_uid,lanes,subagents,llm_calls,input_uncached,priced_cost_usd "
+            "FROM ah.recent_loops(%s, 2)",
+            (repo,),
+        ).fetchall() == [
+            (f"o{n}-0", 3, 3, 41, 47_000_000, Decimal(47)) for n in (newest, newest - 1)
+        ]
+        # The two loops hold 88 calls, 8 sessions, 8 files and 6 spawns. History holds 150 times that.
+        total = {t: clean.execute(f"SELECT count(*) FROM ah.{t}").fetchone()[0] for t in tables}
+        over = {t: (read[t], total[t]) for t in tables if read[t] >= total[t] / 4}
+        assert not over, f"listing two loops read (rows, table rows) {over}"
