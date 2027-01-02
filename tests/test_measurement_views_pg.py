@@ -22,6 +22,7 @@ AT = datetime(2031, 3, 3, 9, tzinfo=UTC)
 SYN = "<synthetic>"
 PRICED = "synthetic-measure-priced"
 REPO = "github.com/example-org/measure"
+OTHER_REPO = "github.com/example-org/measure-other"
 REPORT = "/synthetic/measure/codex/run-20310303-1/CLOSEOUT.md"
 
 
@@ -33,7 +34,9 @@ def clean(conn):  # noqa: F811
             + ", ".join(f"ah.{t}" for t in load.DATA_TABLES)
             + " RESTART IDENTITY CASCADE"
         )
-        conn.execute("DELETE FROM ah.git_commit WHERE lower(repo_slug) = %s", (REPO,))
+        conn.execute(
+            "DELETE FROM ah.git_commit WHERE lower(repo_slug) = ANY(%s)", ([REPO, OTHER_REPO],)
+        )
         conn.execute("DELETE FROM ah.loop_run_metadata WHERE path = %s", (REPORT,))
         conn.execute("DELETE FROM ah.model_pricing WHERE model = %s", (PRICED,))
         conn.commit()
@@ -498,6 +501,71 @@ def test_squash_merged_pull_request_resolves_to_the_session(clean):
         (REPO,),
     )
     assert week == {"commits": 4, "resolved": 3, "by_sha": 1, "by_pr": 2, "merges": 1, "lines": 14}
+
+
+def squash_fallback(db, *pull_requests):
+    """What one commit resolves to. Each later (action, evidence, repository, number) is a pull request
+    event of the same session, a minute apart; every pull request is squash-merged after all of them."""
+    sid = session(
+        db, "measure-lookup", agent="codex", remote="https://github.com/example-org/measure.git"
+    )
+    db.execute(
+        "INSERT INTO ah.git_event (agent,event_uid,session_id,ts,op,sha_short,evidence,source_id,byte_offset) "
+        "VALUES ('codex','lookup-commit',%s,%s,'commit','abababa1111','output_regex',0,0)",
+        (sid, AT),
+    )
+    for n, (action, evidence, repo, number) in enumerate(pull_requests, 1):
+        db.execute(
+            "INSERT INTO ah.git_event (agent,event_uid,session_id,ts,op,pr_action,evidence,pr_number,pr_url,"
+            "source_id,byte_offset) VALUES ('codex',%s,%s,%s,'pr',%s,%s,%s,%s,0,0)",
+            (
+                f"lookup-{n}",
+                sid,
+                AT + timedelta(minutes=n),
+                action,
+                evidence,
+                number,
+                f"https://{repo}/pull/{number}",
+            ),
+        )
+        db.execute(
+            "INSERT INTO ah.git_commit (repo_slug,sha,context,committed_at,subject,on_default) "
+            "VALUES (%s,%s,'local',%s,%s,true)",
+            (
+                repo,
+                md5(f"{repo}#{number}".encode()).hexdigest() + "0" * 8,
+                AT + timedelta(hours=1, minutes=n),
+                f"Synthetic change (#{number})",
+            ),
+        )
+    db.commit()
+    return db.execute(
+        "SELECT resolved_by, repo_slug, pr_number FROM ah.v_agent_commit_quality "
+        "WHERE session_uid = 'measure-lookup'"
+    ).fetchall()
+
+
+# The stored forms of a session's own pull request: a command, the harness's record and its link.
+@pytest.mark.parametrize(
+    "own", [("create", "output_regex"), ("created", "gitOperation"), (None, "pr_link")]
+)
+@pytest.mark.parametrize("looked_at", [REPO, OTHER_REPO])
+def test_squash_fallback_passes_over_a_pull_request_only_looked_at(clean, looked_at, own):
+    got = squash_fallback(clean, ("view", "output_regex", looked_at, 51), (*own, REPO, 52))
+    assert got == [("pr_number", REPO, 52)]
+
+
+def test_squash_fallback_leaves_a_session_with_only_lookups_unresolved(clean):
+    # gh pr list, gh api and gh search print pull request URLs too; they are stored with no action.
+    got = squash_fallback(
+        clean, ("view", "output_regex", REPO, 51), (None, "output_regex", REPO, 52)
+    )
+    assert got == [(None, REPO, None)]
+
+
+def test_squash_fallback_accepts_a_pull_request_outside_the_session_remote(clean):
+    got = squash_fallback(clean, ("create", "output_regex", OTHER_REPO, 53))
+    assert got == [("pr_number", OTHER_REPO, 53)]
 
 
 def test_loop_health_root_calls_exclude_synthetic_records(clean):
