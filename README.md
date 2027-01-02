@@ -285,6 +285,8 @@ unchanged.
 Each periodic iteration prints one line: `<command> succeeded`, or `<command> failed (<category>);
 retrying`, where the category is fixed (`config: <key>` names the config key at fault, e.g.
 `config: dsn_file`, never its value or path; then `database`, `io`, `provider`, `status` or `error`).
+A pass that refuses to run ends the worker instead, with `<command> stopped (message withheld; run
+one pass without --every to see it)`.
 An index pass that could not read its optional `[litellm]` usage source still succeeds and prints
 `index succeeded (usage unknown: litellm.<stage>)`.
 

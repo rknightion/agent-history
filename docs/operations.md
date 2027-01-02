@@ -22,6 +22,8 @@ The services run as user `10001` with a read-only root file system and a tempora
 
 Each pass prints one line to standard error: `agent-history: <command> succeeded`, or `agent-history: <command> failed (<category>); retrying`. The category is one of `config: <key>` (the config key at fault, never its value or path), `database`, `io`, `provider`, `status` or `error`. An index pass that could not read the optional [LiteLLM source](configuration.md#litellm-usage) still succeeds and prints `index succeeded (usage unknown: litellm.<stage>)`. The worker discards the nested output of each pass and never prints raw exception messages, because those can quote a connection string, a path or row text.
 
+A pass that refuses to run, for example because the embedding model differs from the catalogue's, ends the worker with a non-zero status instead of a retry. It prints `agent-history: <command> stopped (message withheld; run one pass without --every to see it)`.
+
 A periodic worker stops cleanly on SIGTERM or SIGINT. The pass in flight runs to its own commit or rollback, no new pass starts, and the worker exits with status 0. A stopped container stays stopped until you start it. The enricher has a five-minute grace period because a summary call can take minutes.
 
 When another run holds the database lock, maintenance commands such as `init`, `postpass` and `create-indexes` print `another index run holds the lock; exiting` and leave the work to that run.

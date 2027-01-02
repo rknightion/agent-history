@@ -599,6 +599,11 @@ def _dispatch(args, parser, argv, reader_commands):
                         category = "status"
                 except SystemExit as exc:
                     # Escape, do not retry; the interpreter must never print a raw payload.
+                    print(
+                        f"agent-history: {args.command} stopped "
+                        "(message withheld; run one pass without --every to see it)",
+                        file=sys.stderr,
+                    )
                     raise SystemExit(exc.code if isinstance(exc.code, int) else 1) from None
                 except ConfigError as exc:
                     category = config_category(exc)
