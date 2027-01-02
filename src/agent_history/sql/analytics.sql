@@ -1381,8 +1381,10 @@ GROUP BY r.task_key, b.title, b.status, b.repo_slug, b.context;
 -- resolved_by is 'sha', 'pr_number' or NULL; pr_number is the pull request a 'pr_number' row used.
 -- Every commit squashed into one pull request resolves to the same merge commit.
 -- A lookup is a 'view', or an 'output_regex' row with no action: another gh command (pr list, api,
--- search) that printed the URL. A session with only lookups stays unresolved. Any other action counts,
--- in whichever tense the harness stored it, as does a 'pr_link' row, which has none.
+-- search) that printed the URL. A comment or review counts only when the same session also created,
+-- edited, readied or merged (auto-merge included) that pull request of that repository, or has its
+-- 'pr_link' row. Any other action counts, in whichever tense the harness stored it. A session with
+-- nothing that counts stays unresolved.
 CREATE OR REPLACE VIEW ah.v_agent_commit_quality AS
 SELECT g.id AS git_event_id, g.ts, g.op, g.sha_short, g.branch, s.agent, s.namespace, s.session_uid, s.agent_id,
        s.is_subagent, s.loop_run_id,
@@ -1410,9 +1412,21 @@ LEFT JOIN LATERAL (
            COALESCE(ah.remote_slug(substring(p.pr_url FROM '^(https?://[^/]+/[^/]+/[^/]+)/pull/[0-9]+')),
                     CASE WHEN p.pr_repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' THEN 'github.com/' || lower(p.pr_repo) END,
                     ah.remote_slug(s.git_remote_url)) AS repo_slug
-    FROM ah.git_event p
-    WHERE bysha.sha IS NULL AND p.session_id = g.session_id AND p.op = 'pr' AND p.pr_number IS NOT NULL
-      AND p.pr_action IS DISTINCT FROM 'view' AND (p.pr_action IS NOT NULL OR p.evidence <> 'output_regex')
+    FROM (
+        -- own: the session also authored or landed this pull request. The partition repeats repo_slug
+        -- above in plain SQL, because calling ah.remote_slug for every event doubles the view's time.
+        SELECT e.*,
+               bool_or(e.evidence = 'pr_link'
+                       OR e.pr_action IN ('create', 'created', 'edit', 'edited', 'ready', 'merge', 'merged',
+                                          'auto-merge-enabled'))
+                   OVER (PARTITION BY e.pr_number,
+                         COALESCE(lower(substring(e.pr_url FROM '^https?://([^/]+/[^/]+/[^/]+)/pull/[0-9]+')),
+                                  CASE WHEN e.pr_repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' THEN 'github.com/' || lower(e.pr_repo) END,
+                                  ah.remote_slug(s.git_remote_url))) AS own
+        FROM ah.git_event e
+        WHERE bysha.sha IS NULL AND e.session_id = g.session_id AND e.op = 'pr' AND e.pr_number IS NOT NULL
+          AND e.pr_action IS DISTINCT FROM 'view' AND (e.pr_action IS NOT NULL OR e.evidence <> 'output_regex')) p
+    WHERE p.own OR COALESCE(p.pr_action NOT IN ('comment', 'commented', 'review', 'reviewed'), true)
     ORDER BY (p.ts >= g.ts) DESC, abs(EXTRACT(EPOCH FROM (p.ts - g.ts))), p.id
     LIMIT 1) pr ON true
 LEFT JOIN LATERAL (

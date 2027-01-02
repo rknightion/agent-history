@@ -1416,8 +1416,10 @@ UTC grouping.
 
 `ah.v_agent_commit_quality` resolves a commit its sha does not resolve through the same session's
 nearest pull request event at or after it (else the latest before it). Lookups do not count: a `view`,
-or an `output_regex` row with no action, which is another `gh` command that printed the URL. A session
-with only lookups leaves the commit unresolved. The match is the earliest default-branch
+or an `output_regex` row with no action, which is another `gh` command that printed the URL. A comment
+or review counts only when the same session also created, edited, readied or merged (auto-merge
+included) that pull request of that repository, or has its `pr_link` row. A session with no event that
+counts leaves the commit unresolved. The match is the earliest default-branch
 `git_commit` of that pull request's repository, at or after the commit, whose subject ends with
 `(#<number>)`, GitHub's squash subject. `resolved_by` is `sha`, `pr_number` or NULL and
 `pr_number` names the pull request used. Every commit squashed into one pull request resolves to
