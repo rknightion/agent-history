@@ -268,6 +268,78 @@ def test_loops_finds_context_loops_older_than_the_newest_hundred(reader):
     assert roots(2, "local") == [4, 3]
 
 
+@pytest.fixture
+def scoped_activity(reader):
+    """One session a minute: 1 to 3 are in the context, 4 has no namespace, 5 to 210 are elsewhere.
+
+    Each edits one file and records the same commit, so the context's rows are always the oldest."""
+    at = datetime(2026, 7, 1, tzinfo=UTC)
+    with load.connect(DSN) as conn:
+        conn.execute(
+            "TRUNCATE "
+            + ", ".join(f"ah.{t}" for t in load.DATA_TABLES)
+            + " RESTART IDENTITY CASCADE"
+        )
+        conn.execute(
+            "INSERT INTO ah.session (agent, session_uid, is_stub, namespace) "
+            "SELECT 'claude', 'scoped-' || n, false, CASE WHEN n <= 3 THEN 'claude-local' "
+            "WHEN n > 4 THEN 'claude-elsewhere' END FROM generate_series(1, 210) n"
+        )
+        conn.execute(
+            "INSERT INTO ah.artifact (agent, event_uid, session_id, ts, kind, action, path, evidence_type, "
+            "source_id, byte_offset) SELECT 'claude', session_uid, id, %s::timestamptz + id * interval '1 minute', "
+            "'file', 'edited', '/synthetic/project/shared.py', 'tool', 0, 0 FROM ah.session",
+            (at,),
+        )
+        conn.execute(
+            "INSERT INTO ah.git_event (agent, event_uid, session_id, ts, op, sha_short, evidence, source_id, "
+            "byte_offset) SELECT 'claude', session_uid, id, %s::timestamptz + id * interval '1 minute', "
+            "'commit', 'abcdef1', 'tool', 0, 0 FROM ah.session",
+            (at,),
+        )
+    return reader
+
+
+def _scoped_sessions(out):
+    rows = json.loads(out.partition("\n")[2])
+    return [int(r["session_uid"].removeprefix("scoped-")) for r in rows]
+
+
+def test_touched_finds_context_touches_older_than_the_newest_two_hundred(scoped_activity):
+    touched = scoped_activity.touched_impl
+    assert _scoped_sessions(touched("%/shared.py")) == list(range(210, 160, -1))
+    assert _scoped_sessions(touched("%/shared.py", "local")) == [4, 3, 2, 1]
+    assert _scoped_sessions(touched("%/other.py", "local")) == []
+
+
+def test_why_finds_context_commits_older_than_the_newest_twenty(scoped_activity):
+    why = scoped_activity.why_impl
+    assert sorted(_scoped_sessions(why("abcdef1"))) == list(range(191, 211))
+    assert sorted(_scoped_sessions(why("abcdef1", "local"))) == [1, 2, 3, 4]
+
+
+def test_why_keeps_its_context_on_a_catalogue_that_is_not_upgraded(reader):
+    """An older catalogue has only ah.why(text), which takes no namespaces."""
+    with load.connect(DSN) as conn:
+        try:
+            conn.execute("DROP FUNCTION IF EXISTS ah.why(text), ah.why(text, text[])")
+            conn.execute(
+                "CREATE FUNCTION ah.why(sha_prefix text) RETURNS TABLE (kind text, namespace text) LANGUAGE sql "
+                "AS $$ VALUES ('agent_commit', 'claude-local'), ('agent_commit', 'claude-elsewhere'), "
+                "('git_commit', NULL) $$"
+            )
+            conn.commit()
+            rows = json.loads(reader.why_impl("abcdef1", "local").partition("\n")[2])
+            assert rows == [
+                {"kind": "agent_commit", "namespace": "claude-local"},
+                {"kind": "git_commit", "namespace": None},
+            ]
+        finally:
+            conn.rollback()
+            load.apply_schema(conn, force=True)
+            conn.commit()
+
+
 @pytest.mark.parametrize(
     "command", [["efficiency"], ["bm25-search", "repository"]], ids=["efficiency", "bm25-search"]
 )
